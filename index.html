@@ -780,16 +780,49 @@ function oval(x,y,w,h,c,fill=true,angle=0,stroke=.55){
  ctx.beginPath();ctx.ellipse(x,y,w,h,angle,0,Math.PI*2)
  if(fill){ctx.fillStyle=c;ctx.fill()}else{ctx.strokeStyle=c;ctx.lineWidth=stroke;ctx.stroke()}
 }
+// The event and both building renderers share the same water surface in map units.
+function floodState(elapsed){
+ const ease=u=>{u=Math.max(0,Math.min(1,u));return u*u*(3-2*u)}
+ const level=ease(elapsed/5.5)*ease((22-elapsed)/5.5)
+ return level>0?{level,shore:H+1-(H-142)*level}:null
+}
+function activeFlood(){return lastEvent===0?floodState(22-(s.weatherEnd-clockNow())/1000):null}
+function floodCutY(flood,baseY){
+ if(!flood||baseY<=flood.shore)return null
+ // Depth is measured from the ground anchor, never as a percentage of the sprite.
+ const perspective=.68+.48*clamp01(baseY/H)
+ return baseY-Math.min((baseY-flood.shore)*.69,31*flood.level*perspective)
+}
+function clipFloodBuilding(flood,baseY){
+ const cut=floodCutY(flood,baseY)
+ if(cut===null)return
+ // Intersect the horizontal water plane with the sprite's native alpha/animated paint.
+ ctx.beginPath();ctx.rect(-W,-2*H,3*W,2*H+cut);ctx.clip()
+}
+function paintFloodSurface(t,flood){
+ if(!flood)return
+ const {level,shore}=flood
+ ctx.save();ctx.globalAlpha*=Math.min(1,level*2.7)
+ const water=ctx.createLinearGradient(0,shore,0,H+1)
+ water.addColorStop(0,'#487c8d00');water.addColorStop(.075,'#538699c6')
+ water.addColorStop(.35,'#38667de6');water.addColorStop(1,'#21495fed')
+ ctx.fillStyle=water;ctx.fillRect(0,shore,W,H-shore+1)
+ for(let j=1;j<190;j++){
+  const y=shore+4+(H-shore)*((j*17%199)/199)+Math.sin(j+t*2)
+  if(y>H)continue
+  const x=(j*119+t*13)%(W+30)-15
+  const f=clamp01((y-shore)/50)
+  line(x,y,x+(3+j%15)*(.50+f*.50),y,'rgba(189,231,245,'+(.065+f*.19)+')',.54)
+ }
+ ctx.restore()
+}
 function weatherArt(t,front){
  let m=lastEvent;if(m<0)return
  let elapsed=22-(s.weatherEnd-clockNow())/1000
  ctx.save();ctx.globalAlpha=Math.max(0,Math.min(1,elapsed*2,22-elapsed))
  if(m===0){
  if(!front){
-  ctx.fillStyle='#15395255';ctx.fillRect(0,0,400,340)
-  let water=ctx.createLinearGradient(0,191,0,340);water.addColorStop(0,'#46819188');water.addColorStop(1,'#153f63dd')
-  ctx.fillStyle=water;ctx.fillRect(0,191,400,149)
-  for(let j=1;j<190;j++){let x=(j*119+t*13)%430-20,y=194+j*17%145+Math.sin(j+t*2);line(x,y,x+3+j%15,y,'#b1e6ff77',.6)}
+  ctx.fillStyle='#2639544a';ctx.fillRect(0,0,W,H)
  }else for(let j=0;j<145;j++){let x=(j*103+500-t*36%440)%440,y=(j*57+t*168)%350;line(x,y,x-1.6,y+7,'#c6ebff85',.42)}
  }else if(m===1&&!front){
   glow(216,84,86,75,'#ff4400cc')
@@ -1434,13 +1467,13 @@ if(typeof globalThis!=='undefined')globalThis.UrbanMotion=UrbanMotion;
 
 /* Approved city frame, with separate runtime people and transport passes.
    Coordinates are marked directly on the 1536 × 1024 reference. */
-const urbanPlate=new Image();urbanPlate.src='urban-plate.webp'
+const urbanPlate=new Image();urbanPlate.src='valley-terrain.webp'
 const urbanPeopleImage=new Image();urbanPeopleImage.src='urban-people.webp'
 const urbanVehiclesImage=new Image();urbanVehiclesImage.src='transport8.webp'
 const urbanDecorImage=new Image();urbanDecorImage.src='urban-decor.webp'
 const uxy=([x,y])=>[x*W/1536,y*H/1024]
 const ulist=a=>a.map(uxy)
-const urbanEnabled=()=>s.c.world===0&&epoch>=5&&urbanPlate.naturalWidth>0
+const urbanEnabled=()=>s.c.world===0&&epoch>=5&&!!cityLayersReady()
 const angle8=(dx,dy)=>((Math.round(Math.atan2(dx/aspect,-dy/.61)/(Math.PI/4))%8)+8)%8
 function drawUrbanResident(p,x,y,h){
  if(!urbanPeopleImage.naturalWidth)return false
@@ -1454,13 +1487,7 @@ function drawUrbanResident(p,x,y,h){
  ctx.restore();return true
 }
 const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1024],"atlas":"urban-decor.webp","atlasSize":[950,398],"appearanceSet":"industrial-to-near-future Earth (reference mask; not an era unlock)","assets":{"station":{"x":2,"y":2,"w":230,"h":110,"foot":[105,97],"source":[245,369,230,110]},"rail-shed":{"x":234,"y":2,"w":78,"h":54,"foot":[33,48],"source":[488,371,78,54]},"bus-depot":{"x":314,"y":2,"w":268,"h":97,"foot":[122,87],"source":[857,430,268,97]},"hangar":{"x":584,"y":2,"w":137,"h":61,"foot":[84,57],"source":[1167,378,137,61]},"control-tower":{"x":723,"y":2,"w":80,"h":91,"foot":[36,87],"source":[1104,371,80,91]},"utility":{"x":805,"y":2,"w":124,"h":77,"foot":[79,71],"source":[384,497,124,77]},"corner-shop":{"x":2,"y":114,"w":115,"h":87,"foot":[57,85],"source":[597,496,115,87]},"furnace":{"x":119,"y":114,"w":194,"h":158,"foot":[85,150],"source":[909,552,194,158]},"observatory":{"x":315,"y":114,"w":212,"h":144,"foot":[76,138],"source":[350,782,212,144]},"greenhouse":{"x":529,"y":114,"w":152,"h":138,"foot":[54,125],"source":[139,708,152,138]},"science-shop":{"x":683,"y":114,"w":172,"h":141,"foot":[111,141],"source":[355,626,172,141]},"solar-array":{"x":2,"y":274,"w":130,"h":101,"foot":[77,94],"source":[1217,677,130,101]},"solar-shop":{"x":134,"y":274,"w":166,"h":118,"foot":[90,112],"source":[1065,700,166,118]},"campfire":{"x":302,"y":274,"w":64,"h":52,"foot":[32,44],"source":[633,693,64,52]},"tree-autumn-a":{"x":368,"y":274,"w":117,"h":122,"foot":[52,119],"source":[523,619,117,122]},"tree-autumn-b":{"x":487,"y":274,"w":91,"h":100,"foot":[35,97],"source":[1377,647,91,100]},"bench":{"x":580,"y":274,"w":61,"h":28,"foot":[30,25],"source":[679,874,61,28]},"lamp":{"x":643,"y":274,"w":19,"h":65,"foot":[8,62],"source":[809,734,19,65]},"station-sign":{"x":664,"y":274,"w":37,"h":30,"foot":[19,25],"source":[646,649,37,30]}}};
-const urbanSourceLots=[
- [663,724,1], [298,677,0], [157,678,0], [977,688,1], [358,945,0], [1065,541,0],
- [530,538,1], [1127,574,0], [1154,813,1], [1274,754,1], [1213,867,0], [469,889,1],
- [1341,849,0], [1010,920,0], [1432,873,0], [206,820,1], [228,944,0], [477,754,1],
- [780,916,0], [550,916,0], [287,880,0], [655,846,0], [668,575,1], [1299,899,0],
- [1195,467,1], [1117,891,0], [351,583,0], [569,540,0], [827,396,1], [1056,418,0]
-]
+const urbanSourceLots=[[663,724,1],[299,662,0],[168,678,0],[977,688,1],[358,944,0],[1065,557,0],[530,538,1],[1127,575,0],[1154,813,1],[1274,754,1],[975,412,0],[469,889,1],[1322,658,0],[1009,892,0],[1468,661,0],[206,820,1],[227,933,0],[477,754,1],[708,936,0],[580,948,0],[276,834,0],[655,850,0],[668,575,1],[1398,672,0],[1195,467,1],[1127,861,0],[351,555,0],[581,517,0],[827,396,1],[1205,566,0]]
 const urbanLots=urbanSourceLots.map(([x,y,a])=>[...uxy([x,y]),a])
 const urbanSpineRaw=[[748,1090],[751,1000],[794,919],[873,863],[919,808],[900,752],[859,693],[817,653],[786,611],[785,589],[803,561],[810,532],[807,495],[780,444],[736,409],[697,380],[716,354]]
 const urbanCrossRaw=[[-70,620],[67,615],[184,618],[300,620],[442,625],[588,622],[697,612],[779,601],[884,622],[990,638],[1098,630],[1225,622],[1394,613],[1617,600]]
@@ -1532,8 +1559,15 @@ function roadLanePose(p,amount){
  const n=roadNormal([0,0],[p.xDir,p.yDir]),z=UrbanMotion.depthScale(p.y,{farY:111,nearY:354,far:.52,near:1.20})
  return {...p,x:p.x+n[0]*z*amount*aspect,y:p.y+n[1]*z*amount*ROAD_SLOPE}
 }
-function paintUrbanVehicle(p,t){
- const {spriteType:type,x,y}=p,base=urbanVehicleWorld[type]||21,size=base*(p.scale??UrbanMotion.depthScale(y,{farY:118,nearY:345,far:.50,near:1.2}))
+function paintUrbanVehicle(p,t,flood=null){
+ if(!flood){paintUrbanVehicleArt(p,t);return}
+ ctx.save();clipFloodBuilding(flood,p.groundY??p.y)
+ paintUrbanVehicleArt(p,t)
+ ctx.restore()
+}
+const cityRoadVisualScale=.64
+function paintUrbanVehicleArt(p,t){
+ const {spriteType:type,x,y}=p,base=urbanVehicleWorld[type]||21,size=base*(p.cityRoad?cityRoadVisualScale:1)*(p.scale??UrbanMotion.depthScale(y,{farY:118,nearY:345,far:.50,near:1.2}))
  if(type==='city-train'){paintCityTrain(p,t);return}
  const face=angle8(p.xDir||0,p.yDir||0)
  if(!urbanVehiclesImage.naturalWidth){
@@ -1615,9 +1649,8 @@ const UrbanTraffic=(()=>{
  function canEnter(s,a,stop){
   const active=s.zones.get(stop.zone);
   if(active?.size){
-   if(a.kind==='vehicle')return false;
-   // A group may share one crosswalk, but differing or opposite routes need clearance.
-   if([...active].some(other=>other.kind!=='pedestrian'||other.route.lane!==a.route.lane))return false;
+   if(a.kind==='vehicle'&&[...active].some(other=>other.kind!=='vehicle'||other.token?.group!==stop.group))return false;
+   if(a.kind==='pedestrian'&&[...active].some(other=>other.kind!=='pedestrian'))return false;
   }
   if(a.kind==='pedestrian')return s.lights.walk;
   if(s.yieldToAllPedestrians&&s.actors.some(b=>b.kind==='pedestrian'&&b.token))return false;
@@ -1730,18 +1763,28 @@ if(typeof globalThis!=='undefined')globalThis.UrbanTraffic=UrbanTraffic;
 
 /* Right-hand lanes and full-width zebras based on known curb positions in the registered city plate. */
 const cityStreets={
- n:[[748,1115],[746,1024],[775,949],[835,892],[897,839],[910,799],[898,755],[866,708],[832,665],[800,628],[786,600],[793,572],[803,549],[805,518],[795,481],[773,449],[746,419],[714,397],[695,377],[713,355],[730,327]],
+ n:[[760,1120],[786,1024],[801,979],[831,930],[858,884],[883,834],[875,787],[855,746],[832,717],[807,686],[779,651],[773,627],[782,600],[795,572],[804,550],[799,521],[789,490],[775,464],[758,442],[736,414],[711,394],[695,377],[713,355],[730,327]],
  ew:[[-88,616],[58,616],[177,620],[297,621],[424,623],[536,625],[678,615],[780,607],[889,620],[995,625],[1096,626],[1198,625],[1318,616],[1468,607],[1623,605]]
 }
+/* Each crosswalk is a four-corner curb-to-curb roadway quad, not a screen-space decal. */
 const cityZebra=[
- {id:'north',a:[753,549],b:[835,550],approach:[[746,528],[751,540],[753,549]],after:[[835,550],[842,545],[856,533]]},
- {id:'south',a:[832,734],b:[921,716],approach:[[814,711],[823,723],[832,734]],after:[[921,716],[930,708],[936,700]]},
- {id:'west',a:[692,573],b:[704,656],approach:[[682,566],[690,570],[692,573]],after:[[704,656],[696,662],[688,675]]}
+ {id:'north',quad:[[765,513],[821,507],[835,527],[771,533]],left:[[752,505],[759,518]],right:[[844,515],[848,526]]},
+ {id:'south',quad:[[788,727],[867,695],[887,714],[801,746]],left:[[775,717],[782,739]],right:[[897,702],[907,710]]},
+ {id:'west',quad:[[662,595],[665,625],[686,628],[683,593]],left:[[671,578],[671,587]],right:[[676,641],[685,647]]}
 ]
+const zebraLerp=([ax,ay],[bx,by],f)=>[ax+(bx-ax)*f,ay+(by-ay)*f]
+function zebraEdges(z,f=.5){
+ const [a,b,c,d]=z.quad
+ return [zebraLerp(a,d,f),zebraLerp(b,c,f)]
+}
+function zebraWalk(z,rev){
+ const [a,b]=zebraEdges(z,rev?.72:.28),p=[...z.left,a,b,...z.right]
+ return {a:rev?b:a,b:rev?a:b,points:rev?p.reverse():p}
+}
 const cityStopMarkers={
- southIn:[[912,775],[800,511]],northIn:[[788,506],[917,773]],
- westIn:[[661,615],[942,620]],eastIn:[[940,628],[653,614]],
- busIn:[[912,775],[839,550]]
+ southIn:[[891,759],[800,496]],northIn:[[773,497],[876,770]],
+ westIn:[[648,615],[942,620]],eastIn:[[932,620],[649,614]],
+ busIn:[[891,759],[839,550]]
 }
 let cityControl=null,cityControlClock=0,cityControlEpoch=-1,citySignals=null
 const cityDepth=y=>UrbanMotion.depthScale(y,{farY:111,nearY:354,far:.52,near:1.16})
@@ -1790,15 +1833,13 @@ function createCityControl(t){
  const entrance=UrbanMotion.sample(N.path,merge);busPoints.push([entrance.x,entrance.y])
  busPoints.push(...ulist([[838,543],[857,533],[888,520],[911,513],[929,512]]))
  const busPath=UrbanMotion.path(busPoints,{tension:.20,samples:8})
- const bst=cityArc(busPath,uxy([912,775])),bexit=merge+3
+ const bst=cityArc(busPath,uxy([891,759])),bexit=merge+3
  routes.push({id:'busIn',path:busPath,lane:'southIn',speed:8.7,length:19,radius:3.3,gap:3.8,rightHand:true,stops:[{zone:'plaza',stop:bst,exit:bexit,group:'vertical'}]})
  const crossings=[]
  for(const zebra of cityZebra)for(const rev of [false,true]){
-  const points=[...zebra.approach,...zebra.after],dx=zebra.b[0]-zebra.a[0],dy=zebra.b[1]-zebra.a[1],norm=Math.hypot(dx,dy),off=rev?5.2:-5.2
-  const offset=([x,y])=>[x-dy*off/norm,y+dx*off/norm]
-  if(rev)points.reverse()
-  const path=UrbanMotion.path(ulist(points.map(offset)),{smooth:false})
-  const stop=cityArc(path,uxy(offset(rev?zebra.b:zebra.a))),exit=cityArc(path,uxy(offset(rev?zebra.a:zebra.b)))
+  const trace=zebraWalk(zebra,rev)
+  const path=UrbanMotion.path(ulist(trace.points),{smooth:false})
+  const stop=cityArc(path,uxy(trace.a)),exit=cityArc(path,uxy(trace.b))
   crossings.push({id:zebra.id+(rev?'-back':'-out'),zone:'plaza',path,lane:zebra.id+(rev?'b':'a'),stop,exit,speed:5.7,length:1.8,radius:.9,gap:1.0})
  }
  const signal={phases:[
@@ -1823,6 +1864,7 @@ function createCityControl(t){
   {id:5,crossing:'west-back',start:36,pause:14,speed:5.6}
  ]
  // Railway and apron have separate trajectories. Public road admissions use this one controller.
+ if(epoch<6)vehicles.splice(vehicles.findIndex(a=>a.id==='yellow-bus'),1)
  const obstacles=cityObstructionShapes.filter((_,i)=>i!==2) // the bus depot driveway itself is open
  cityControl=UrbanTraffic.create({motion:UrbanMotion,routes,crossings,vehicles,pedestrians,signal,scaleAt:cityDepth,step:1/45,yieldToAllPedestrians:true,obstacles})
  cityControl.lanes={N,S,E,Q}
@@ -1838,34 +1880,45 @@ function advanceCityControl(t){
  return active
 }
 function drawZebraRoads(){
- for(const p of cityZebra){
-  const [ax,ay]=uxy(p.a),[bx,by]=uxy(p.b)
-  const dx=bx-ax,dy=by-ay,d=Math.hypot(dx,dy)||1,nx=-dy/d,ny=dx/d
-  const depth=cityDepth((ay+by)/2),count=Math.max(7,Math.floor(d/(1.9*depth)))
-  const w=2.58*depth
-  ctx.fillStyle=darkness>.55?'#dfd7baad':'#eee9d5a7'
+ ctx.save();ctx.scale(W/1536,H/1024)
+ const tint=darkness>.55?'#bbc5cba0':'#ede7d4ce'
+ for(const z of cityZebra){
+  const [a,b,c,d]=z.quad
+  const dist=Math.hypot((b[0]+c[0]-a[0]-d[0])*.5,(b[1]+c[1]-a[1]-d[1])*.5)
+  const count=Math.max(5,Math.round(dist/(z.id==='west'?6:8))),margin=Math.min(.09,3/dist)
   for(let n=0;n<count;n++){
-   const a=n/count,b=(n+.54)/count,x=ax+a*dx,y=ay+a*dy,u=ax+b*dx,v=ay+b*dy
-   ctx.beginPath();ctx.moveTo(x-nx*w,y-ny*w);ctx.lineTo(u-nx*w,v-ny*w);ctx.lineTo(u+nx*w,v+ny*w);ctx.lineTo(x+nx*w,y+ny*w);ctx.closePath();ctx.fill()
+   const f=margin+(1-2*margin)*(n+.20)/count,g=margin+(1-2*margin)*(n+.77)/count
+   const corners=[zebraLerp(a,b,f),zebraLerp(a,b,g),zebraLerp(d,c,g),zebraLerp(d,c,f)]
+   ctx.beginPath();ctx.moveTo(...corners[0]);for(const p of corners.slice(1))ctx.lineTo(...p);ctx.closePath()
+   ctx.fillStyle=tint;ctx.globalAlpha=.88+.093*Math.sin(n*2.7+dist);ctx.fill()
   }
  }
+ // Stop bars behind the crossings, in the incoming lane only.
+ ctx.globalAlpha=.72;ctx.strokeStyle=tint;ctx.lineWidth=2.1
+ for(const [a,b] of [
+  [[756,502],[784,497]],[[856,757],[901,740]],[[649,610],[650,624]],[[920,613],[919,626]]
+ ]){ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke()}
+ ctx.restore()
 }
 const cityLightPoles=[
- [[758,568],'vertical'],[[884,685],'vertical'],[[697,585],'horizontal'],[[878,611],'horizontal'],
- [[832,551],'ped'],[[896,689],'ped'],[[704,655],'ped']
+ [[749,502],'vertical'],[[815,767],'vertical'],[[648,632],'horizontal'],[[931,601],'horizontal'],
+ [[756,522],'ped'],[[839,517],'ped'],[[780,739],'ped'],[[897,704],'ped'],[[674,585],'ped'],[[683,637],'ped']
 ]
-function paintSignalPole([px,py],group){
- const [x,y]=uxy([px,py]),z=cityDepth(y),h=z*11
+function paintSignalPole([px,py],group,flood=null){
+ const [x,y]=uxy([px,py]),z=cityDepth(y)*(group==='ped'?.43:.52),h=z*11
+ const cut=floodCutY(flood,y)
+ if(cut!==null&&cut<=y-h-z*6.6)return
+
  const mode=citySignals??{phase:'all-red',groups:{},walk:false}
  const p=group==='ped'
  const lit=p?(mode.walk?'green':'red'):mode.phase===group+'-amber'?'amber':mode.groups[group]??'red'
- ctx.save()
- line(x+z*.5,y,x+z*.5,y-h,'#262e30',Math.max(.7,z*.85))
+ ctx.save();clipFloodBuilding(flood,y)
+ line(x+z*.5,y,x+z*.5,y-h,'#262e30',Math.max(.32,z*.78))
  ctx.fillStyle='#24282a';ctx.fillRect(x-z*1.65,y-h-z*6.6,z*4.15,z*8.15)
  const lamps=p?[['red','#ff5e58'],['green','#62e99c']]:[['red','#ff5148'],['amber','#ffc353'],['green','#5af49d']]
  lamps.forEach(([name,color],i)=>{
   const yy=y-h-z*(5.17-i*2.35)
-  if(name===lit)glow(x+z*.42,yy,z*(darkness>.45?5:3.2),z*(darkness>.45?4.7:2.8),color+'91')
+  if(name===lit&&(cut===null||yy<cut)&&darkness>.24)glow(x+z*.42,yy,z*3.35,z*3.1,color+'64')
   oval(x+z*.42,yy,z*.87,z*.84,name===lit?color:'#682d28')
  })
  ctx.restore()
@@ -1888,15 +1941,15 @@ function cityPedestrians(active){
 }
 
 /* Reference-registered blue-hour treatment: light sources remain warmer than the ambient city. */
-let urbanNightImage=null
+const cityNightCache=new WeakMap()
 const cityLightPositions=[[103,586],[182,583],[260,466],[354,442],[435,440],[644,582],[739,606],[725,648],[835,651],[866,685],[891,712],[918,765],[946,859],[1057,776],[518,732],[382,740],[281,790],[322,871],[848,972],[462,875],[1184,437],[1349,455],[978,471]]
 const cityWindows=[[360,444,128,60],[803,399,79,51],[954,483,122,56],[1204,415,112,86],[1008,646,96,98],[1105,762,106,65],[460,710,90,54],[483,870,108,57],[206,810,84,66],[658,523,69,67],[470,533,122,65],[772,302,297,100]]
 const urbanNightLevel=()=>clamp01(dusk())
-function nightCityPlate(){
- if(urbanNightImage)return urbanNightImage
- const w=urbanPlate.naturalWidth,h=urbanPlate.naturalHeight
+function nightCityPlate(source=urbanPlate){
+ if(cityNightCache.has(source))return cityNightCache.get(source)
+ const w=source.naturalWidth??source.width,h=source.naturalHeight??source.height
  const c=document.createElement('canvas');c.width=w;c.height=h
- const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(urbanPlate,0,0)
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(source,0,0)
  const raster=q.getImageData(0,0,w,h),a=raster.data
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
   const k=(y*w+x)*4,R=a[k],G=a[k+1],B=a[k+2],Y=.26*R+.61*G+.13*B
@@ -1912,11 +1965,11 @@ function nightCityPlate(){
   a[k+2]=Math.min(255,26+B*blue+Y*.045+warm*(B*.40)+highlights*11)
  }
  q.putImageData(raster,0,0)
- urbanNightImage=c;return c
+ cityNightCache.set(source,c);return c
 }
-function drawNightBase(level){
+function drawNightBase(level,source=urbanPlate){
  if(level<.015)return
- ctx.save();ctx.globalAlpha=level;ctx.drawImage(nightCityPlate(),0,0,W,H)
+ ctx.save();ctx.globalAlpha=level;ctx.drawImage(nightCityPlate(source),0,0,W,H)
  // A moon is a distinct sky object, not the daylight sun hidden beneath a blue veil.
  const [x,y]=uxy([1183,68]),r=4.4
  glow(x,y,16,11,'#abbfff62');glow(x,y,8,7,'#c9ddfa75')
@@ -1932,6 +1985,7 @@ function cityLightPools(level){
  ctx.save();ctx.globalAlpha=level
  ctx.globalCompositeOperation='screen'
  for(const [x,y] of cityLightPositions){
+  if(epoch<6&&(x>=1100&&y<510||x===978||[518,382,281,322,462].includes(x)))continue
   const [u,v]=uxy([x,y]),z=UrbanMotion.depthScale(v,{farY:110,nearY:340,far:.52,near:1.24})
   const h=12.4*z
   glow(u,v,z*8.7*aspect,z*4.4,'#c580325f')
@@ -1974,21 +2028,29 @@ function trainFromHistory(curve,head,lap,offsets){
   const at=travel-spacing
   if(at<0||at>curve.length)return
   if(!index){
-   result.push({...UrbanMotion.sample(curve,curve.length-at,true),index,visible:true});return
+   result.push({...UrbanMotion.sample(curve,curve.length-at,true),index,visible:true,travel:at});return
   }
   const i=Math.floor(at/step),a=trainTrail.points[i],b=trainTrail.points[i+1]
   if(!a)return
-  if(!b){result.push({...a,index,visible:true});return}
+  if(!b){result.push({...a,index,visible:true,travel:at});return}
   const f=(at-i*step)/step,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f
   const dx=b.x-a.x,dy=b.y-a.y,mag=Math.hypot(dx,dy)||1
-  result.push({...a,x,y,xDir:dx/mag,yDir:dy/mag,heading:Math.atan2(dy,dx),index,visible:true})
+  result.push({...a,x,y,xDir:dx/mag,yDir:dy/mag,heading:Math.atan2(dy,dx),index,visible:true,travel:at})
  })
  return result
 }
-const platformTrackRaw=[[-145,619],[-34,578],[36,550],[104,526],[162,511],[225,493],[296,475],[365,455],[440,436],[515,419],[583,406],[621,392],[648,375],[656,354]]
+/* Centre of the platform track, measured on the clean isometric plate. */
+const platformTrackRaw=[[-190,646],[-52,594],[0,570],[42,555],[95,538],[145,526],[205,512],[267,496],[326,485],[387,473],[453,459],[510,445],[568,433],[614,422],[650,412],[692,400],[750,389]]
+const cityTrainRef=([x,y])=>[x*1536/W,y*1024/H]
+const cityTrainSample=(curve,d)=>UrbanMotion.sample(curve,Math.max(0,Math.min(curve.length,d)),true)
+function trainContactEnds(curve,p){
+ const d=curve.length-p.travel,half=p.index===1?8.21:8.10
+ const a=cityTrainSample(curve,d-half),b=cityTrainSample(curve,d+half)
+ return {front:[a.x,a.y],rear:[b.x,b.y]}
+}
 function cityTrainAt(t){
  const curve=cityTrainCurve??=UrbanMotion.path(ulist(platformTrackRaw),{tension:.04})
- const stop=cityArc(curve,uxy([222,495])),away=-39,begin=curve.length+2
+ const stop=cityArc(curve,uxy([337,483])),away=-39,begin=curve.length+2
  const approach=2*(begin-stop)/15.4,dwell=6.2,departure=2*(stop-away)/14.7,offscreen=8.5
  const period=approach+dwell+departure+offscreen,phase=(t+6)%period,lap=Math.floor((t+6)/period)
  let distance,speed,state
@@ -1998,51 +2060,191 @@ function cityTrainAt(t){
  else if(phase<approach+dwell+departure){
   const u=(phase-approach-dwell)/departure;distance=stop-(stop-away)*u*u;speed=2*(stop-away)*u/departure;state='departure'
  }else return {state:'outside',speed:0,stationDistance:stop,cars:[]}
- const cars=trainFromHistory(curve,distance,lap,[0,13.55,27.15])
- .filter(p=>p.visible&&p.y>123&&p.x<163)
- .map(p=>({...p,scale:UrbanMotion.depthScale(p.y,{farY:110,nearY:233,far:.52,near:1.04}),alpha:Math.min(1,(163-p.x)/6),spriteType:'city-train',trainRow:p.index,speed,state}))
+ const cars=trainFromHistory(curve,distance,lap,[0,16.85,33.7])
+ .filter(p=>p.visible&&p.x>-26&&p.x<169)
+ .map(p=>({...p,...trainContactEnds(curve,p),scale:1,alpha:Math.min(1,(169-p.x)/11),spriteType:'city-train',trainRow:p.index,speed,state}))
  return {state,speed,stationDistance:stop,cars}
 }
-function paintTrainCouplers(cars){
+function paintTrainCouplers(cars,flood=null){
  for(let i=1;i<cars.length;i++){
   const a=cars[i-1],b=cars[i];if(b.trainRow-a.trainRow!==1)continue
-  const depth=(a.scale+b.scale)*.5
-  ctx.save();ctx.globalAlpha*=Math.min(a.alpha,b.alpha)
-  line(a.x,a.y-depth*.72,b.x,b.y-depth*.72,darkness>.6?'#252935':'#403a36',Math.max(.54,depth*1.65))
+  if(Math.hypot(a.rear[0]-b.front[0],a.rear[1]-b.front[1])>5.5)continue
+  ctx.save();clipFloodBuilding(flood,(a.rear[1]+b.front[1])*.5);ctx.globalAlpha*=Math.min(a.alpha,b.alpha)
+  line(a.rear[0],a.rear[1]-.65,b.front[0],b.front[1]-.65,darkness>.6?'#15191e':'#26262a',.54)
   ctx.restore()
  }
 }
 function paintCityTrain(p,t){
- if(!cityTrainImage.naturalWidth){
-  paintUrbanVehicle({...p,spriteType:p.trainRow?'coach':'train'},t);return
- }
- const face=angle8(p.xDir,p.yDir),length=28.7*p.scale,z=length/(p.trainRow===1?214:210)
+ if(!cityTrainImage.naturalWidth)return
+ const front=cityTrainRef(p.front),rear=cityTrainRef(p.rear)
+ const dx=front[0]-rear[0],dy=front[1]-rear[1],dist=Math.hypot(dx,dy)
+ if(dist<15)return
+ const projected=[-Math.PI/2,-.235,0,.235,Math.PI/2,Math.PI-.235,Math.PI,Math.PI+.235]
+ const theta=Math.atan2(dy,dx)
+ let face=0,cos=-Infinity
+ for(let i=0;i<8;i++){const c=Math.cos(theta-projected[i]);if(c>cos){face=i;cos=c}}
+ const body=[[75,190,200,174,75,174,200,190],[75,196,205,179,75,179,205,196],[76,190,218,191,76,191,218,190]][p.trainRow][face]
+ const z=dist/body
+ const mid=[(front[0]+rear[0])*.5,(front[1]+rear[1])*.5]
  ctx.save();ctx.globalAlpha*=p.alpha??1
- oval(p.x,p.y+length*.024,length*.38*aspect,length*.081,'#1b1b1e6f')
- if(darkness>.13)cityVehicleLamps(p,p.x,p.y,length,darkness)
- ctx.translate(p.x,p.y);ctx.scale(aspect,1)
- if(darkness>.15)ctx.filter='brightness('+(1-.33*darkness)+')'
+ ctx.scale(W/1536,H/1024);ctx.translate(...mid)
+ ctx.rotate(theta-projected[face])
+ ctx.filter=darkness>.08?'brightness('+(1-.46*darkness)+')':'none'
  ctx.drawImage(cityTrainImage,face*256,p.trainRow*160,256,160,-128*z,-116*z,256*z,160*z)
  ctx.restore()
-}
-const cityOcclusionCache=new Map()
-function paintCityOcclusion(night){
- const atlas=urbanDecorManifest.assets
- for(const name of ['furnace','corner-shop','utility','control-tower','solar-shop']){
-  const p=atlas[name];if(!p||!urbanDecorImage.naturalWidth)continue
-  const k=name+':'+Number(night)
-  let c=cityOcclusionCache.get(k)
-  if(!c){
-   c=document.createElement('canvas');c.width=p.w;c.height=p.h
-   const q=c.getContext('2d')
-   const source=night?nightCityPlate():urbanPlate
-   q.drawImage(source,p.source[0],p.source[1],p.source[2],p.source[3],0,0,p.w,p.h)
-   q.globalCompositeOperation='destination-in'
-   q.drawImage(urbanDecorImage,p.x,p.y,p.w,p.h,0,0,p.w,p.h)
-   cityOcclusionCache.set(k,c)
-  }
-  ctx.drawImage(c,p.source[0]*W/1536,p.source[1]*H/1024,p.source[2]*W/1536,p.source[3]*H/1024)
+ if(darkness>.35&&p.trainRow===0){
+  ctx.save();ctx.globalAlpha*=p.alpha*darkness*.56
+  glow(p.front[0],p.front[1]-.7,3.8,1.9,'#ffdea687');ctx.restore()
  }
+}
+const citySpriteManifest={"roads":{"source":"urban-plate.webp","sourceSize":[1536,1024],"drawOrder":["bridge","rail","airport-apron","airport-runway","bus-apron","sidewalk","minor-asphalt","main-asphalt","cross-asphalt"],"assets":{"bridge":{"file":"bridge.webp","source":[0,567,155,92],"x":1443,"y":673,"w":155,"h":92,"mask":"bridge-mask.png"},"rail":{"file":"rail.webp","source":[0,352,666,233],"x":517,"y":673,"w":666,"h":233,"mask":"rail-mask.png"},"airport-apron":{"file":"airport-apron.webp","source":[1141,429,305,50],"x":1614,"y":914,"w":305,"h":50,"mask":"airport-apron-mask.png"},"airport-runway":{"file":"airport-runway.webp","source":[1284,366,252,104],"x":1187,"y":673,"w":252,"h":104,"mask":"airport-runway-mask.png"},"bus-apron":{"file":"bus-apron.webp","source":[827,489,216,62],"x":1394,"y":914,"w":216,"h":62,"mask":"bus-apron-mask.png"},"sidewalk":{"file":"sidewalk.webp","source":[0,357,1536,667],"x":2,"y":2,"w":1536,"h":667,"mask":"sidewalk-mask.png"},"minor-asphalt":{"file":"minor-asphalt.webp","source":[295,673,511,237],"x":2,"y":673,"w":511,"h":237,"mask":"minor-asphalt-mask.png"},"main-asphalt":{"file":"main-asphalt.webp","source":[680,359,280,665],"x":1542,"y":2,"w":280,"h":665,"mask":"main-asphalt-mask.png"},"cross-asphalt":{"file":"cross-asphalt.webp","source":[148,586,1388,65],"x":2,"y":914,"w":1388,"h":65,"mask":"cross-asphalt-mask.png"}},"unionMask":"urban-road-union.png","combined":"urban-roads-full.webp","intersections":{"mainCross":"Main owns row overlap and crossing markings. Cross owns offscreen east/west (sans bridge).","bridge":"Cutout includes stone bridge span with opening; not water beneath.","occlusion":"Objects already baked over the road are absent from paths when a clear boundary is seen."}},"houses":{"source":"urban-plate.webp","sourceSha256":"0fe9bd9c3f6be81d2c1e7ff66dd0b6fd7153a8bba2c87dae48b1801a8498cb23","sourceSize":[1536,1024],"atlas":"urban-buildings.webp","atlasSize":[1024,462],"terrainMask":"terrain-mask.png","assets":{"skyline-glass-spire":{"x":2,"y":2,"w":110,"h":165,"foot":[58,159],"source":[702,208,110,165],"epoch":7,"maskGroup":"skyline"},"furnace":{"x":116,"y":2,"w":194,"h":158,"foot":[85,150],"source":[909,552,194,158],"epoch":4,"maskGroup":"building"},"observatory":{"x":314,"y":2,"w":212,"h":144,"foot":[76,138],"source":[350,782,212,144],"epoch":5,"maskGroup":"building"},"science-shop":{"x":530,"y":2,"w":172,"h":141,"foot":[111,141],"source":[355,626,172,141],"epoch":5,"maskGroup":"building"},"greenhouse":{"x":706,"y":2,"w":152,"h":138,"foot":[54,125],"source":[139,708,152,138],"epoch":3,"maskGroup":"building"},"skyline-steam-pier":{"x":862,"y":2,"w":123,"h":128,"foot":[67,123],"source":[794,242,123,128],"epoch":5,"maskGroup":"skyline"},"skyline-logistics":{"x":2,"y":171,"w":222,"h":123,"foot":[113,117],"source":[873,248,222,123],"epoch":5,"maskGroup":"skyline"},"skyline-powerworks":{"x":228,"y":171,"w":133,"h":122,"foot":[58,119],"source":[597,245,133,122],"epoch":5,"maskGroup":"skyline"},"solar-shop":{"x":365,"y":171,"w":166,"h":118,"foot":[90,112],"source":[1065,700,166,118],"epoch":6,"maskGroup":"building"},"station":{"x":535,"y":171,"w":230,"h":110,"foot":[105,97],"source":[245,369,230,110],"epoch":4,"maskGroup":"building"},"skyline-foundry":{"x":769,"y":171,"w":116,"h":109,"foot":[59,105],"source":[504,259,116,109],"epoch":4,"maskGroup":"skyline"},"solar-array":{"x":889,"y":171,"w":130,"h":101,"foot":[77,94],"source":[1217,677,130,101],"epoch":6,"maskGroup":"building"},"bus-depot":{"x":2,"y":298,"w":268,"h":97,"foot":[122,87],"source":[857,430,268,97],"epoch":5,"maskGroup":"building"},"future-pavilion":{"x":274,"y":298,"w":125,"h":97,"foot":[74,94],"source":[1157,263,125,97],"epoch":8,"maskGroup":"building"},"control-tower":{"x":403,"y":298,"w":80,"h":91,"foot":[36,87],"source":[1104,371,80,91],"epoch":7,"maskGroup":"building"},"corner-shop":{"x":487,"y":298,"w":115,"h":87,"foot":[57,85],"source":[597,496,115,87],"epoch":3,"maskGroup":"building"},"upper-townhouse":{"x":606,"y":298,"w":86,"h":84,"foot":[46,75],"source":[783,348,86,84],"epoch":3,"maskGroup":"building"},"utility":{"x":696,"y":298,"w":124,"h":77,"foot":[79,71],"source":[384,497,124,77],"epoch":4,"maskGroup":"building"},"solar-storage":{"x":824,"y":298,"w":51,"h":77,"foot":[25,71],"source":[1352,688,51,77],"epoch":6,"maskGroup":"building"},"skyline-mining-yard":{"x":879,"y":298,"w":123,"h":76,"foot":[76,70],"source":[416,293,123,76],"epoch":4,"maskGroup":"skyline"},"hangar":{"x":2,"y":399,"w":137,"h":61,"foot":[84,57],"source":[1167,378,137,61],"epoch":7,"maskGroup":"building"},"hill-workshop":{"x":143,"y":399,"w":81,"h":61,"foot":[36,48],"source":[631,455,81,61],"epoch":3,"maskGroup":"building"},"rail-shed":{"x":228,"y":399,"w":78,"h":54,"foot":[33,48],"source":[488,371,78,54],"epoch":4,"maskGroup":"building"},"campfire":{"x":310,"y":399,"w":64,"h":52,"foot":[32,44],"source":[633,693,64,52],"epoch":0,"maskGroup":"landmark"}}}}
+const valleyAtlas=[[2,2,185,133],[194,2,182,167],[386,2,152,167],[578,2,182,167],[2,182,185,144],[194,182,185,162],[386,182,148,167],[578,182,185,147],[2,362,131,167],[194,362,176,167],[386,362,184,167],[578,362,185,166]]
+/* Roads, terrain and building sprites share exact registration in source space. */
+const cityHouseImage=new Image();cityHouseImage.src='urban-buildings.webp'
+const cityRoadImage=new Image();cityRoadImage.src='urban-roads.webp'
+const cityHouseEpoch={'bus-depot':6,'control-tower':6,hangar:6,'skyline-powerworks':5,'skyline-logistics':6,'skyline-steam-pier':6,'skyline-glass-spire':7,'future-pavilion':8}
+const cityRoadEpoch={'bridge':5,rail:5,'airport-apron':6,'airport-runway':6,'bus-apron':6,sidewalk:5,'minor-asphalt':6,'main-asphalt':5,'cross-asphalt':5}
+const cityHouseOwner={campfire:0,furnace:3,utility:6,'solar-shop':8,'solar-array':9,observatory:11,greenhouse:15,'science-shop':17,'corner-shop':22,'upper-townhouse':28}
+const cityOwnerHouse=Object.fromEntries(Object.entries(cityHouseOwner).map(([k,i])=>[i,k]))
+const cityHouseExists=(name,era=epoch,levels=s.l)=>{
+ const a=citySpriteManifest.houses.assets[name]
+ return !!a&&era>=(cityHouseEpoch[name]??Math.max(3,a.epoch))&&(!(name in cityHouseOwner)||!!levels[cityHouseOwner[name]])
+}
+const cityRoadExists=(name,era=epoch)=>era>=(cityRoadEpoch[name]??5)
+function cityPlan(era=epoch,levels=s.l){
+ return {roads:citySpriteManifest.roads.drawOrder.filter(n=>cityRoadExists(n,era)),houses:Object.keys(citySpriteManifest.houses.assets).filter(n=>cityHouseExists(n,era,levels))}
+}
+const cityLayersReady=()=>urbanPlate.naturalWidth&&cityHouseImage.naturalWidth&&cityRoadImage.naturalWidth
+const citySpriteByFeet=([a,b])=>a.source[1]+a.foot[1]-(b.source[1]+b.foot[1])
+function citySheetTile(q,im,a){
+ q.drawImage(im,a.x,a.y,a.w,a.h,...a.source)
+}
+const cityPaintedPlans=new Map()
+function cityComposition(){
+ const plan=cityPlan(),key=plan.roads.join('/')+'|'+plan.houses.join('/')
+ if(cityPaintedPlans.has(key))return cityPaintedPlans.get(key)
+ const c=document.createElement('canvas');c.width=1536;c.height=1024
+ const q=c.getContext('2d');q.drawImage(urbanPlate,0,0,c.width,c.height)
+ for(const name of plan.roads)citySheetTile(q,cityRoadImage,citySpriteManifest.roads.assets[name])
+ const objects=plan.houses.map(n=>citySpriteManifest.houses.assets[n])
+ objects.sort((a,b)=>a.source[1]+a.foot[1]-b.source[1]-b.foot[1])
+ for(const a of objects)citySheetTile(q,cityHouseImage,a)
+ cityPaintedPlans.set(key,c)
+ if(cityPaintedPlans.size>3)cityPaintedPlans.delete(cityPaintedPlans.keys().next().value)
+ return c
+}
+const cityOcclusionNames=['furnace','corner-shop','utility','control-tower','solar-shop']
+const cityFloodNames=Object.keys(citySpriteManifest.houses.assets)
+const cityNightTiles=new WeakMap()
+function paintCityOcclusion(night,flood=null,names=cityOcclusionNames){
+ const composition=cityComposition()
+ const atlas=citySpriteManifest.houses.assets
+ const source=night?nightCityPlate(composition):composition
+ let tiles=cityNightTiles.get(source);if(!tiles){tiles=new Map();cityNightTiles.set(source,tiles)}
+ for(const name of names){
+  if(!cityHouseExists(name))continue
+  const p=atlas[name],top=p.source[1]*H/1024,baseY=(p.source[1]+p.foot[1])*H/1024
+  const cut=floodCutY(flood,baseY)
+  if(cut!==null&&cut<=top)continue
+  const dest=[p.source[0]*W/1536,top,p.w*W/1536,p.h*H/1024]
+  if(cut!==null){ctx.save();clipFloodBuilding(flood,baseY)}
+  if(!night)ctx.drawImage(cityHouseImage,p.x,p.y,p.w,p.h,...dest)
+  else{
+   let tile=tiles.get(name)
+   if(!tile){
+    tile=document.createElement('canvas');tile.width=p.w;tile.height=p.h
+    const q=tile.getContext('2d')
+    q.drawImage(source,...p.source,0,0,p.w,p.h)
+    q.globalCompositeOperation='destination-in'
+    q.drawImage(cityHouseImage,p.x,p.y,p.w,p.h,0,0,p.w,p.h)
+    tiles.set(name,tile)
+   }
+   ctx.drawImage(tile,...dest)
+  }
+  if(cut!==null)ctx.restore()
+ }
+}
+
+const villageImage=new Image();villageImage.src='valley-architecture.webp'
+const historicalEarth=()=>s.c.world===0&&epoch<5&&urbanPlate.naturalWidth>0
+const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
+function valleyBuilding(id,x,y,h,flood=null,widthFactor=1){
+ const frame=valleyAtlas[id];if(!frame||!villageImage.naturalWidth)return false
+ const w=h*frame[2]/frame[3]*aspect*widthFactor
+ ctx.save();clipFloodBuilding(flood,y)
+ oval(x,y-1,w*.36,h*.105,'#352e1f37')
+ ctx.drawImage(villageImage,...frame,x-w/2,y-h,w,h);ctx.restore();return true
+}
+function valleyOwnedBuilding(i,a,x,y,w){
+ if(!historicalEarth()||a!==0)return false
+ const m=earlyOwnedArt[i];if(!m||epoch<m[1])return false
+ return valleyBuilding(m[0],x,y,w*.82,null,1/Math.min(1.5,aspect))
+}
+const valleyHistory=[
+ [1,0,180,254,15],[1,1,218,250,13],
+ [2,1,151,226,11],[2,4,172,221,13],[2,7,229,224,13],
+ [3,4,151,184,13],[3,8,186,171,20],[3,5,217,183,16],[3,6,237,192,9],
+ [4,9,119,164,18],[4,9,144,157,15],[4,11,166,156,15],[4,10,242,168,12]
+]
+const valleyApproaches=[
+ [1,[[178,254],[186,259],[195,263],[208,259],[221,253]],1.07],
+ [2,[[149,227],[167,228],[185,230],[204,232],[230,226]],1.32],
+ [3,[[150,185],[166,190],[184,178],[186,174]],1.7],
+ [3,[[176,187],[191,198],[205,192],[219,187],[237,194]],1.7],
+ [4,[[118,166],[139,167],[160,160],[172,163],[188,181]],2.1]
+]
+function drawValleyApproaches(){
+ ctx.save();ctx.lineJoin='round';ctx.lineCap='round'
+ for(const [when,path,width] of valleyApproaches){
+  if(epoch<when)continue
+  ctx.beginPath();ctx.moveTo(...path[0])
+  for(let i=1;i<path.length-1;i++){
+   const a=path[i],b=path[i+1];ctx.quadraticCurveTo(...a,(a[0]+b[0])/2,(a[1]+b[1])/2)
+  }
+  ctx.lineTo(...path.at(-1));ctx.lineWidth=width;ctx.strokeStyle=epoch<3?'#ae925d96':'#aa92758f';ctx.stroke()
+ }
+ ctx.restore()
+}
+function drawValleySettlement(flood){
+ for(const [first,id,x,y,h] of [...valleyHistory].sort((a,b)=>a[3]-b[3])){
+  if(epoch<first)continue
+  // The oldest camp becomes a small cottage district without leaving overlapping huts.
+  if(first<=1&&epoch>=3)continue
+  valleyBuilding(id,x,y,h,flood)
+ }
+}
+function drawValleyTerrain(t){
+ ctx.drawImage(urbanPlate,0,0,W,H)
+ // Keep the landscape stable through the first epochs, but preserve seasonal and live weather.
+ if(climate()!==2){ctx.save();ctx.fillStyle=seasonColors[climate()];ctx.fillRect(0,0,W,H);ctx.restore()}
+ if(climate()===3){ctx.save();ctx.filter='saturate(.58) brightness(1.05)';ctx.globalAlpha=.27;ctx.drawImage(urbanPlate,0,0,W,H);ctx.restore()}
+ darkness=urbanNightLevel();atmosphere(t)
+}
+function futureDistrict(flood){
+ if(epoch<8)return
+ const ages=[[8,85,1310,353,8.5],[9,27,1352,341,9],[10,43,1426,337,11]]
+ const further=[88,90,94,83,86,87,91,93,89,95]
+ if(epoch>=11)ages.push([11,further[Math.min(further.length-1,epoch-11)],1094,363,8+Math.min(3,(epoch-11)*.4)])
+ for(const [when,id,x,y,h] of ages){
+  if(epoch<when)continue
+  const p=uxy([x,y]),im=tile(id);if(!im)continue
+  ctx.save();clipFloodBuilding(flood,p[1])
+  if(darkness>.1)ctx.filter='brightness('+(1-.42*darkness)+')'
+  drawSeated(ctx,im,p[0],p[1],h,h);ctx.restore()
+ }
+}
+
+const cityPlotEntrances={"1": [[315, 678], [312.3, 670.5], [307, 665]], "2": [[184, 645], [183.0, 662.0], [176, 681]], "4": [[367, 924], [368.4, 934.5], [366, 947]], "5": [[1039, 528], [1051.0, 543.0], [1057, 560]], "7": [[1119, 604], [1121.2, 590.0], [1119, 578]], "12": [[1314, 646], [1315.3, 652.5], [1314, 661]], "13": [[965, 881], [986.2, 887.0], [1001, 895]], "14": [[1479, 639], [1479.6, 650.5], [1476, 664]], "16": [[293, 893], [268.0, 913.5], [235, 936]], "18": [[697, 926], [699.6, 931.5], [700, 939]], "19": [[572, 928], [573.9, 938.5], [572, 951]], "20": [[289, 844], [283.8, 839.5], [276, 837]], "21": [[646, 814], [649.7, 832.5], [647, 853]], "23": [[1390, 642], [1392.7, 657.5], [1390, 675]], "25": [[1103, 833], [1113.9, 847.5], [1119, 864]], "27": [[551, 556], [565.5, 537.0], [573, 520]], "29": [[1217, 603], [1217.8, 585.0], [1213, 569]]}
+function drawPlotEntrances(){
+ ctx.save();ctx.scale(W/1536,H/1024);ctx.lineJoin='round';ctx.lineCap='round'
+ for(const [i,p] of Object.entries(cityPlotEntrances)){
+  if(!s.l[i])continue
+  const [a,c,b]=p
+  ctx.beginPath();ctx.moveTo(...a);ctx.quadraticCurveTo(...c,...b)
+  ctx.strokeStyle=darkness>.55?'#3a3b3a82':'#54463062';ctx.lineWidth=5.1;ctx.stroke()
+  ctx.strokeStyle=darkness>.55?'#6a66536e':epoch>=7?'#b9b09b9a':'#af99709f';ctx.lineWidth=3.45;ctx.stroke()
+ }
+ ctx.restore()
 }
 
 /* One reserved runway. Arrival and departure use the same runway axis and share one clock. */
@@ -2109,12 +2311,12 @@ function cityAirportAt(t){
  return {...s,visible:true,altitude:0,gear:1,gearDown:true,pitch:0,speed:0,groundY:s.y,scale:airportScale(s.y),phase:'parked',leg:'arrival',runway:false}
 }
 
-function liveUrbanTraffic(t){
+function liveUrbanTraffic(t,flood=null){
  const active=advanceCityControl(t)
  cityPedestrians(active)
- for(const p of active.vehicles)if(p.visible&&p.y>118)roadActors.push({p:{...p,spriteType:p.sprite},id:-1})
+ for(const p of active.vehicles)if(p.visible&&p.y>118)roadActors.push({p:{...p,cityRoad:true,spriteType:p.sprite},id:-1})
  const train=cityTrainAt(t)
- paintTrainCouplers(train.cars)
+ paintTrainCouplers(train.cars,flood)
  for(const p of train.cars)roadActors.push({p,id:-1})
  let airborne=null
  if(epoch>=6){
@@ -2127,7 +2329,93 @@ function liveUrbanTraffic(t){
  roadActors.sort((a,b)=>a.p.y-b.p.y)
  return airborne
 }
-function urbanBuilding(i,x,y,baked,t){
+/* Earth industrial district. Retain the same Reactor/AES building ID and game progression. */
+const cityPlantImage=new Image();cityPlantImage.src='city-plant.webp'
+const cityPlantAccess=[[733,431],[752,431],[777,436],[800,438],[827,429],[851,421],[875,416],[902,415],[924,407],[933,402]]
+let cityPlantRoad=null
+function makeCityPlantRoad(){
+ if(cityPlantRoad)return cityPlantRoad
+ const c=document.createElement('canvas');c.width=252;c.height=62
+ const q=c.getContext('2d');q.translate(-724,-385)
+ const path=UrbanMotion.path(cityPlantAccess,{tension:.17,samples:14}),sections=[]
+ for(let d=0;d<=path.length+1;d+=2){
+  const v=UrbanMotion.sample(path,Math.min(d,path.length))
+  const width=6.9-1.6*(d/path.length)**.7,taper=.83+.17*Math.min(1,d/12)
+  sections.push({...v,width:width*taper})
+ }
+ function corridor(add){
+  q.beginPath()
+  for(let side of [-1,1]){
+   const rows=side===1?[...sections].reverse():sections
+   for(let j=0;j<rows.length;j++){
+    const v=rows[j],x=v.x-v.yDir*(v.width+add)*side,y=v.y+v.xDir*(v.width+add)*side
+    if(!j&&side===-1)q.moveTo(x,y);else q.lineTo(x,y)
+   }
+  }
+  q.closePath()
+ }
+ corridor(2.4);q.fillStyle='#9f8c72';q.fill()
+ corridor(.1);const gray=q.createLinearGradient(0,395,0,445);gray.addColorStop(0,'#706971');gray.addColorStop(1,'#6d666b');q.fillStyle=gray;q.fill()
+ q.save();q.clip()
+ let seed=910337;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)|0;return (seed>>>0)/4294967296}
+ for(let i=0;i<2600;i++){
+  const x=735+rnd()*189,y=395+rnd()*52
+  q.fillStyle=i%3?'#d7cdb91e':'#271d1d25';q.fillRect(x,y,.5+rnd()*1.25,.4+rnd()*.65)
+ }
+ q.restore()
+ // Worn edge lines at the driveway entry, no highway center stripe.
+ for(let side of [-1,1]){
+  q.beginPath()
+  for(let j=8;j<sections.length-4;j++){
+   const v=sections[j],x=v.x-v.yDir*(v.width-.55)*side,y=v.y+v.xDir*(v.width-.55)*side
+   if(j===8)q.moveTo(x,y);else q.lineTo(x,y)
+  }
+  q.strokeStyle='#c8ba9a5c';q.lineWidth=.85;q.stroke()
+ }
+ q.globalCompositeOperation='destination-in'
+ const merge=q.createLinearGradient(733,0,752,0);merge.addColorStop(0,'#0000');merge.addColorStop(1,'#000')
+ q.fillStyle=merge;q.fillRect(724,385,c.width,c.height)
+ cityPlantRoad=c;return c
+}
+function drawCityPlantAccess(){
+ if(!s.l[10])return
+ const road=makeCityPlantRoad(),p=uxy([724,385])
+ ctx.save();if(darkness>.04)ctx.filter='brightness('+(1-.46*darkness)+') saturate('+(1-.23*darkness)+')'
+ ctx.drawImage(road,p[0],p[1],road.width*W/1536,road.height*H/1024);ctx.restore()
+}
+function drawCityPlant(x,y,t,flood){
+ const a=stage(10),dims=a===0?[167,82]:[178,91]
+ const w=dims[0]*W/1536,h=dims[1]*H/1024
+ targets[10]=[x,y,w,h]
+ ctx.save();clipFloodBuilding(flood,y)
+ if(darkness>.08)ctx.filter='brightness('+(1-.45*darkness)+') saturate('+(1-.17*darkness)+')'
+ if(a<=1&&cityPlantImage.naturalWidth){
+  if(a===1){
+   // Compact satellite switchyard is visible only after the station upgrade.
+   const [px,py]=uxy([1035,408])
+   ctx.save();ctx.translate(px,py);ctx.scale(W/1536,H/1024)
+   ctx.fillStyle='#6b675b';ctx.beginPath();ctx.moveTo(-4,-12);ctx.lineTo(27,-15);ctx.lineTo(36,-1);ctx.lineTo(1,3);ctx.fill()
+   for(let j=0;j<3;j++){
+    const u=j*9+5
+    line(u,-3,u,-14,'#55585a',1.25);line(u-3,-12,u+3,-12,'#829093',1.35)
+    oval(u,-5,2.1,1.3,'#c1af83')
+   }
+   line(5,-11,23,-12,'#514f4c',.7)
+   ctx.restore()
+  }
+  oval(x,y-1,w*.46,h*.13,'#24241938')
+  ctx.drawImage(cityPlantImage,x-w*.5,y-h,w,h)
+ }else{
+  foundation(10,x,y,w*.95,t)
+  machine(10,buildingSlot(10,a,true).id,x,y,w,h,t)
+ }
+ ctx.filter='none'
+ if(darkness>.3)glow(x-w*.17,y-h*.20,3.8,1.9,'#ffb96b4a')
+ ctx.restore()
+}
+
+function urbanBuilding(i,x,y,baked,t,flood=null){
+ if(i===10){drawCityPlant(x,y,t,flood);return}
  const w=17.5*UrbanMotion.depthScale(y,{farY:112,nearY:336,far:.67,near:1.53}),h=w
  targets[i]=[x,y,Math.max(12,w*aspect),Math.max(13,h)]
  if(i===0){
@@ -2135,11 +2423,13 @@ function urbanBuilding(i,x,y,baked,t){
   return
  }
  if(baked){
-  if(story().active[i]>clockNow())glow(x,y-h*.20,w*.23,w*.15,tones[sector[i]]+'6a')
+  if(story().active[i]>clockNow()){
+   ctx.save();clipFloodBuilding(flood,y);glow(x,y-h*.20,w*.23,w*.15,tones[sector[i]]+'6a');ctx.restore()
+  }
   return
  }
  const art=buildingArt(i);if(!art)return
- ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
+ ctx.save();clipFloodBuilding(flood,y);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  if(darkness>.1)ctx.filter='brightness('+(1-.42*darkness)+') saturate('+(1-.12*darkness)+')'
  foundation(i,0,0,w,t)
  machine(i,buildingSlot(i,stage(i),true).id,0,0,w,h,t)
@@ -2160,25 +2450,34 @@ function drawDistrictDecor(name,sourceX,sourceY,ratio=1){
  ctx.drawImage(urbanDecorImage,p.x,p.y,p.w,p.h,x-p.foot[0]*sx,y-p.foot[1]*sy,p.w*sx,p.h*sy)
 }
 function drawUrban(t){
- ctx.drawImage(urbanPlate,0,0,W,H)
+ const composition=cityComposition()
+ ctx.drawImage(composition,0,0,W,H)
  darkness=urbanNightLevel()
  if(darkness<.8){
   const [x,y]=uxy([695,69]),a=1-darkness
   ctx.save();ctx.globalAlpha=a;glow(x,y,25*aspect,22,'#ffb93d60');glow(x,y,10*aspect,10,'#ffd77e7f');oval(x,y,3.8*aspect,3.8,'#fff4bf');ctx.restore()
  }
- drawNightBase(darkness);drawZebraRoads();cityLightPools(darkness)
+ drawNightBase(darkness,composition);drawPlotEntrances();drawCityPlantAccess();drawZebraRoads();cityLightPools(darkness)
  weatherArt(t,false)
+ const flood=activeFlood()
+ if(flood){
+  paintFloodSurface(t,flood)
+  // Repaint only exposed native-alpha architecture from the registered background.
+  paintCityOcclusion(false,flood,cityFloodNames)
+  if(darkness>.01){ctx.save();ctx.globalAlpha=darkness;paintCityOcclusion(true,flood,cityFloodNames);ctx.restore()}
+ }
+ futureDistrict(flood)
  roadActors=[];sceneryQueue=[]
- const aircraft=liveUrbanTraffic(t)
+ const aircraft=liveUrbanTraffic(t,flood)
  const order=urbanLots.map(([x,y],i)=>i).filter(i=>s.l[i]).sort((a,b)=>urbanLots[a][1]-urbanLots[b][1])
  for(const i of order){
-  const [x,y,baked]=urbanLots[i];people(t,y-.05);urbanBuilding(i,x,y,baked,t)
+  const [x,y,baked]=urbanLots[i];people(t,y-.05,flood);urbanBuilding(i,x,y,baked&&(i===24?cityHouseExists('hangar'):cityHouseExists(cityOwnerHouse[i])),t,flood)
  }
- people(t,Infinity)
- paintCityOcclusion(false)
- if(darkness>.01){ctx.save();ctx.globalAlpha=darkness;paintCityOcclusion(true);ctx.restore()}
- for(const [p,g] of cityLightPoles)paintSignalPole(p,g)
- if(aircraft)paintUrbanVehicle({...aircraft,spriteType:aircraft.gearDown?'aircraft':'aircraftAir'},t)
+ people(t,Infinity,flood)
+ paintCityOcclusion(false,flood)
+ if(darkness>.01){ctx.save();ctx.globalAlpha=darkness;paintCityOcclusion(true,flood);ctx.restore()}
+ for(const [p,g] of cityLightPoles)paintSignalPole(p,g,flood)
+ if(aircraft)paintUrbanVehicle({...aircraft,spriteType:aircraft.gearDown?'aircraft':'aircraftAir'},t,flood)
  weatherArt(t,true);drawMystic(t);visitor(t);overlay(t)
 }
 
@@ -2240,7 +2539,8 @@ function arrange(){
  if(activeCount===1&&epoch===0)return
  // A single through road, with blocks behind parallel access streets. The last curve goes
  // around the hearth and opens toward the foreground, not through the square.
- const anchors=[[199,187],[200,216],[196,241],[201,274],[220,323]],parts=[]
+ const earlyGround=historicalEarth()
+ const anchors=(earlyGround?[[193,190],[192,218],[202,243],[193,275],[220,322]]:[[199,187],[200,216],[196,241],[201,274],[220,323]]),parts=[]
  for(let j=0;j<4;j++){
   const a=anchors[j],b=anchors[j+1]
   parts.push(j!==3?roadLink(a,b,0,true):connectRoad(connectRoad(roadLink(a,[223,279],0,true),roadLink([223,279],[241,291],0,true)),connectRoad(roadLink([241,291],[240,309],0,true),roadLink([240,309],b,0,true))))
@@ -2259,10 +2559,12 @@ function arrange(){
    hasBranch=true
    ids.sort((i,j)=>(pts[i][0]-pts[j][0])*direction)
    const far=pts[ids.at(-1)][0]+direction*5
-   const branch=roadLink(anchor,[far,anchor[1]+[2.2,-1.7,2.4,-1.4][row]],direction*[2.0,2.4,2.8,2.7][row])
+   const reach=earlyGround?[[-5,4],[-3,5],[-5,4],[-1,-5]][row][direction>0?1:0]:[2.2,-1.7,2.4,-1.4][row]
+   const curve=earlyGround?direction*[5.1,-3.3,4.2,-3.5][row]:direction*[2.0,2.4,2.8,2.7][row]
+   const branch=roadLink(anchor,[far,anchor[1]+reach],curve)
    // Through street at the edge instead of the former artificial rounded map-end.
    const border=[direction<0?-24:W+24,anchor[1]+(direction<0?-6:4)]
-   addStreet(row===3?connectRoad(branch,roadLink(branch.at(-1),border,2.2)) : branch,'branch')
+   addStreet(row===3&&!earlyGround?connectRoad(branch,roadLink(branch.at(-1),border,2.2)) : branch,'branch')
    for(const i of ids){
     const [x,y]=pts[i],run=roadToPlot(branch,x),join=run.at(-1)
     const door=i===0?[x,y+11]:[x+Math.sin(i*2)*1.25,y+Math.max(4,sizes[i]*.15)]
@@ -2317,6 +2619,33 @@ function paintStreetNetwork(q){
   }
   q.fill()
  }
+ if(historicalEarth()){
+  // Epoch materials grow from footworn earth to gravel and cobbles; retain a narrow scale at each lot.
+  const eraW=[.62,.73,1,1.08,1.18][Math.max(0,epoch)]||1
+  const lines=epoch>=3,foot=epoch<2
+  for(const p of streets){
+   const half=(p.kind==='main'?(lines?5.4:3.15):p.kind==='branch'?(lines?3.5:2):1.42)*eraW
+   const outer=epoch===4&&p.kind!=='path'?.72:.29
+   const bandHere=(color,r)=>band([p],color,()=>r,()=>-r)
+   bandHere('#4335212d',half+outer+1.35)
+   if(lines&&p.kind!=='path')bandHere(epoch===3?'#a79070ad':'#b3a38fa8',half+outer)
+   bandHere(foot?'#9b7952ac':epoch===2?'#b39a69be':epoch===3?'#958474da':'#82786def',half)
+   if(lines&&p.kind!=='path')bandHere(epoch===3?'#b49d7f58':'#9f92875d',half*.8)
+   for(let i=1;i<p.length;i++){
+    const a=p[i-1],b=p[i],n=roadNormal(a,b),z=roadDepth(b[1])
+    for(let j=0;j<(lines?7:4);j++){
+     const t=rand(),row=roadShift([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],n,(rand()-.5)*half*1.82)
+     q.fillStyle=j%3===0?'#523d2d62':j%3===1?'#ddc49269':'#b0a2906b'
+     const v=lines?.39:.28;q.fillRect(row[0],row[1],(v+rand()*.45)*z*aspect,(.17+rand()*.29)*z)
+    }
+    if(lines&&i%2===0&&p.kind!=='path')for(const side of [-1,1]){
+     const u=roadShift(b,n,side*(half+.08)),v=roadShift(b,n,side*(half+outer))
+     q.strokeStyle='#4b45394f';q.lineWidth=.27*z;q.beginPath();q.moveTo(...u);q.lineTo(...v);q.stroke()
+    }
+   }
+  }
+  return
+ }
  const tracks=streets.filter(r=>r.kind!=='path'),walks=streets.filter(r=>r.kind==='path')
  const stroke=(paths,color,width)=>band(paths,color,s=>width(s),s=>-width(s))
  stroke(tracks,palette[0]+'85',s=>s.lane+s.curb+s.walk+1.25)
@@ -2339,14 +2668,14 @@ function paintStreetNetwork(q){
     q.fillStyle=j%2?palette[5]+'73':palette[3]+'80'
     q.fillRect(v[0],v[1],(.27+rand()*.45)*z*aspect,(.20+rand()*.25)*z)
    }
-   if((era>=2||p.kind==='main'&&era===1)&&p.kind!=='path'&&i%7<3){
+   if((era>=2||!historicalEarth()&&p.kind==='main'&&era===1)&&p.kind!=='path'&&i%7<3){
     q.strokeStyle=era>=2?palette[5]+'95':palette[3]+'75';q.lineWidth=.40*z;q.lineCap='butt'
     q.beginPath();q.moveTo(...a);q.lineTo(...b);q.stroke()
    }
   }
  }
  // Street corners have a visible marked pedestrian connection across the main road.
- if(era>=1)for(const {p} of junctions){
+ if(era>=1&&!historicalEarth())for(const {p} of junctions){
   const z=roadDepth(p[1])
   q.fillStyle=palette[5]+(era>=2?'c4':'91')
   for(let k=-3;k<=3;k++)q.fillRect(p[0]+k*2.35*z*aspect-.44*z,p[1]-2.45*z,1.12*z*aspect,2.3*z)
@@ -2801,15 +3130,22 @@ function draw(ms){
  aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high"
  ctx.save();if(lastEvent===2&&!matchMedia('(prefers-reduced-motion: reduce)').matches){let a=clamp01(Math.min(s.weatherEnd-clockNow(),clockNow()-s.weatherEnd+22000)/1700);ctx.translate(Math.sin(t*23)*.2*a,Math.cos(t*26)*.15*a)}
  if(urbanEnabled()){arrange();drawUrban(t);ctx.restore();return}
- landscape(t);mountScene(t);stream(t);weatherArt(t,false);drawLegacy(t);skyline(t);monuments(t);roadActors=[];road(t);roadPlaza(t);sceneryGround();traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
+ const historic=historicalEarth()
+ if(historic)drawValleyTerrain(t);else landscape(t)
+ mountScene(t);if(!historic)stream(t)
+ weatherArt(t,false);drawLegacy(t)
+ if(historic)drawValleyApproaches();else skyline(t)
+ monuments(t);roadActors=[];road(t);roadPlaza(t);sceneryGround();traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
+ const flood=activeFlood();paintFloodSurface(t,flood)
+ if(historic)drawValleySettlement(flood)
  for(let i of order){
   if(!s.l[i])continue
   let [x,y]=pts[i],a=stage(i),id=buildingSlot(i,a,true).id,w=sizes[i],h=w
   if(i===0&&!a&&activeCount===1&&epoch===0){w=61;[x,y]=hearthPlace()}
-  people(t,y-.1)
+  people(t,y-.1,flood)
   let sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
   targets[i]=[x,y,Math.max(18,w*sx),Math.max(18,w*sy)]
-  ctx.save();ctx.translate(x,y);ctx.scale(sx,sy);ctx.translate(-x,-y)
+  ctx.save();clipFloodBuilding(flood,y);ctx.translate(x,y);ctx.scale(sx,sy);ctx.translate(-x,-y)
   h=w;foundation(i,x,y,w,t)
   let rank=life().rare[i]
   if(life().strain>=0&&i!==0&&i%5===0)picture(ctx,184+life().strain,x-w*.26,y,w*.55,w*.55)
@@ -2845,14 +3181,14 @@ function draw(ms){
     ctx.fillStyle='rgba(255,192,60,'+(1-f)+')'
     ctx.beginPath();ctx.ellipse(x+Math.sin(j*95)*w*.14+Math.sin(j+t*4)*f*6+f*7,y-h*.23-f*h*.95,.36,.78,-.2,0,7);ctx.fill()
    }
-  }else machine(i,id,x,y,w,h,t);if(i)frost(buildingArt(i),x,y,w,h)
+  }else if(!valleyOwnedBuilding(i,a,x,y,w))machine(i,id,x,y,w,h,t);if(i)frost(buildingArt(i),x,y,w,h)
   if(i===2&&climate()!==3)for(let n=0;n<18;n++)oval(x-w*.2+Math.sin(n*3+t)*3,y-w*.09+Math.cos(n+t*flowSpeed()*3)*.65,.43,.21,'#cde9ffff')
   if(i&&s.c.world===0)for(let n=0;n<9;n++){
    let u=x+w*.42*Math.sin(i+3*n);line(u,y,u+.23,y-.3-.65*Math.abs(Math.sin(n*41)),'#71732eb0',.32)
   }
   ctx.restore()
  }
- people(t,Infinity);renderOccasion(t);weatherArt(t,true);lighting(t);lamps();drawMystic(t);visitor(t);overlay(t);ctx.restore()
+ people(t,Infinity,flood);renderOccasion(t);weatherArt(t,true);lighting(t);lamps();drawMystic(t);visitor(t);overlay(t);ctx.restore()
 }
 function pop(str,x,y){let area=document.getElementById('float')
  if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
@@ -4359,14 +4695,14 @@ function drawWalker(p,x,y,t){
  if(p.social>21)oval(.12,-1.12,.14,.08,'#fff5d5')
  ctx.restore()
 }
-function people(t,until){
+function people(t,until,flood=null){
  for(;;){
   const human=walkers[0]?.[1]??Infinity,vehicle=roadActors[0]?.p.y??Infinity,prop=sceneryQueue[0]?.y??Infinity
   const next=Math.min(human,vehicle,prop)
   if(next>until||!Number.isFinite(next))break
   if(prop===next)drawScenery(sceneryQueue.shift())
-  else if(human===next){const [x,y,j,dir,p]=walkers.shift();drawWalker(p,x,y,t)}
-  else{const {p,id}=roadActors.shift();if(p.spriteType)paintUrbanVehicle(p,t);else carriage(p,id,t)}
+  else if(human===next){const [x,y,j,dir,p]=walkers.shift();ctx.save();clipFloodBuilding(flood,y);drawWalker(p,x,y,t);ctx.restore()}
+  else{const {p,id}=roadActors.shift();if(p.spriteType)paintUrbanVehicle(p,t,flood);else carriage(p,id,t)}
  }
 }
 // Arc length lookup, shared by outward and return legs. Keep the last heading while parked.
