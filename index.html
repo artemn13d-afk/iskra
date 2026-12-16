@@ -314,6 +314,15 @@ main:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gr
 #atlas #atlasBody .exhibits .art{display:block;width:60px;height:60px;margin:auto;border-radius:12px}
 #calendar{font-weight:bold;max-width:25%;background:#10254588;padding:3px 6px;border-radius:4px}
 #scene #hint{bottom:2%;top:auto}
+#nextGoalHud{position:absolute;z-index:6;left:50%;bottom:max(5px,1.7%);transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:8px;max-width:calc(100% - 24px);width:max-content;min-height:32px;padding:4px 11px 5px 13px;border:1px solid #9a8569;background:#152236f5;box-shadow:0 2px 6px #060e1a95;border-radius:20px;color:#ffebc5;font:600 12px/1.26 system-ui,sans-serif;text-align:center;touch-action:manipulation}
+#nextGoalHud[hidden],main.introVisible #nextGoalHud{display:none}
+#nextGoalHud span{min-width:0;white-space:normal;overflow-wrap:anywhere}
+#nextGoalHud i{flex:none;color:#ffd691;font:normal 700 17px/1 system-ui}
+#nextGoalHud:hover{background:#263c57}
+#list .nextGoalFocus{outline:2px solid #e8bc78;outline-offset:-2px}
+#nextGoalHud:focus-visible{outline:2px solid #ffdc9b;outline-offset:2px}
+@media(max-width:600px){#nextGoalHud{padding:4px 9px 5px 10px;min-height:38px;max-width:calc(100% - 16px);font-size:11.5px}}
+@media(max-height:500px){#nextGoalHud{min-height:27px;padding-block:2px;font-size:10px}}
 @media(min-aspect-ratio:23/10) and (min-width:1100px){
  body{grid-template-columns:minmax(0,1fr) clamp(420px,32vw,620px)}
  #list,#lab{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:7px;align-content:start}
@@ -595,7 +604,7 @@ main.introVisible{grid-template-rows:auto minmax(0,1fr) max-content max-content 
 </script>
 
 <main inert><header><strong><em>✦</em> NOT JUST A CLICKER</strong><button id=settlement></button><button id=chronicle>✧ Цивилизация</button><button id="walletBadge" type="button" aria-label="Хрониты: 0. Открыть магазин" title="Хрониты · открыть магазин"><span aria-hidden="true">◆</span><b id="walletCount">0</b><span id="walletWord">Хрониты</span></button><button id=help aria-label="Помощь и настройки">Помощь и настройки</button></header><div id=scene><canvas id=map aria-label="Поляна"></canvas><div id=calendar></div>
-<div id=hud><small>ЭНЕРГИЯ</small><div id=total></div><div id=rate></div></div><div id=hint>Нажмите на костёр</div><div id=float></div>
+<div id=hud><small>ЭНЕРГИЯ</small><div id=total></div><div id=rate></div></div><div id=hint>Нажмите на костёр</div><button id="nextGoalHud" type="button" hidden><span></span><i aria-hidden="true">›</i></button><div id=float></div>
 <div hidden id=weatherPanel><span id=weatherCopy></span><button hidden id=ridgeClaim type=button>Осмотреть исполина</button></div><b id="effectBox" hidden></b>
 <button id=star aria-label="Бонус" hidden><canvas id=gem width=120 height=120></canvas></button><div id="starAdOffer" role="group" aria-label="Усиление бонуса" hidden>
 <span id="starAdText" role="status" aria-live="polite"></span><button type="button" data-close aria-label="Скрыть предложение">×</button><button type="button" data-promote>Усилить за рекламу</button><button type="button" data-promote-paid hidden>Без ролика</button></div></div><section id="firstGuide" aria-labelledby="firstGuideTitle" hidden><div><h2 id="firstGuideTitle" aria-live="polite"></h2><p id="firstGuideHint"></p></div><div id="firstGuideActions"><button type="button" id="guide"></button><button type="button" id="firstGuideDetails" aria-haspopup="dialog">Подробнее</button><button type="button" id="firstGuideSkip">Пропустить</button></div></section><div id=ticker role=region aria-label="Новости юнисов"><button id=press type=button><span id=newsMedium>Летопись</span><span id=newsCategory>Вести</span></button><button id=bulletin type=button><canvas hidden id=newsIcon width=65 height=65 aria-hidden=true></canvas><span id=newsText aria-live=polite aria-atomic=true>Вести долины</span></button><button id=tasks type=button>Задания</button></div><footer><button id=reset aria-label="Перерождение">↻ &nbsp; Перерождение &nbsp; <b id=mult></b></button><button id=collect>ϟ Собрать</button><div class="audio"><button id=music aria-label="Музыка" aria-pressed="false">♫ Музыка</button><button id=sound aria-label="Звуковые эффекты">Звук выкл.</button></div></footer></main>
@@ -2622,7 +2631,110 @@ function paintWallet(){
   walletBadge.setAttribute('aria-label','Хрониты: '+balance+'. Открыть магазин')
  }
 }
-function render(){advance();paintWallet();syncFestive();updateChronicle();guideUpdate();arrange();updateTech();paintChargeControls();let v=income();townUpdate();updateBoard()
+// ISKRA_NEXT_GOAL_HUD_V1: this dock only reads progress; routes open existing UI.
+const nextGoalHud=document.getElementById('nextGoalHud')
+const nextGoalText=nextGoalHud.querySelector('span')
+let nextGoalRoute='',nextGoalFocusTimer=0
+const nextGoalNumber=n=>ru.format(n)
+function nextGoalPlural(n,one,two,many){
+ return n%100>=11&&n%100<=14?many:n%10===1?one:n%10>=2&&n%10<=4?two:many
+}
+const nextGoalFindText=n=>n===1?'Осталась 1 находка':'Осталось '+nextGoalNumber(n)+' '+nextGoalPlural(n,'находка','находки','находок')
+function nextGoalMinutes(minutes){
+ const h=Math.floor(minutes/60),m=minutes%60
+ return (h?nextGoalNumber(h)+' ч':'')+(h&&m?' ':'')+(m?m+' мин':'')
+}
+function nextObjective(){
+ if(!booted||!firstGuide.hidden)return null
+ const c=s.c,m=timeline(),era=epoch,def=era+1,now=clockNow(),levels=milestones[def]
+ const objective=(text,action,title)=>({text,action,title})
+ const findsN=developmentFinds(),hoursN=developmentHours(),cap=getCap()
+ const buildable=()=>s.l.some((l,i)=>l<cap&&!required(i))
+ // If the player hid the guide, surface only the next useful step, not another tutorial.
+ if(era===0&&!s.l[1]&&!required(1)){
+  const [count,price]=deal(1,1)
+  if(count){
+   const left=Math.max(0,Math.ceil(price-s.e))
+   return objective(left?'Ещё '+nextGoalNumber(left)+' ϟ до мельницы':'Можно построить мельницу','sources','Открыть источники: мельница')
+  }
+ }
+ if(era<3&&s.l[1]&&!c.trips&&!m.finds.includes(0)){
+  if(!c.trip&&tripOK(0)&&score>=gates[0])return objective('Доступна экспедиция в лес','expeditions','Открыть экспедиции')
+  if(c.trip?.end<=now)return objective('Отряд вернулся из леса','expeditions','Открыть экспедиции и забрать находку')
+ }
+ if(era<3&&m.finds.includes(0)&&!m.origin)return objective('Доступен выбор первого пути','origin','Сравнить постоянные бонусы первого пути')
+ if(def>=11&&def<milestones.length&&def>m.era){
+  const i=def-11,findsLeft=Math.max(0,lateFinds[i]-findsN),needTime=hoursN+1e-9<lateHours[i]
+  const geo=epochs[def]
+  if(score>=levels||!buildable()){
+   if(findsLeft)return objective((needTime||score<levels?'Для эпохи: ':'')+nextGoalFindText(findsLeft)+(needTime||score<levels?'':' до эпохи'),'finds','Находки для эпохи «'+geo+'»')
+   if(needTime){
+    const buildLeft=Math.max(0,practiceAt(lateHours[i])-score)
+    if(buildLeft&&buildable()&&practiceAt(lateHours[i])<=cap*s.l.length)
+     return objective('Ещё '+nextGoalNumber(buildLeft)+' ур. для освоения','eras','Освоение эпохи «'+geo+'»: уровни или время')
+    const minutes=Math.max(1,Math.ceil((lateHours[i]-studyHours())*60))
+    return objective('До освоения ещё '+nextGoalMinutes(minutes),'eras','Требования эпохи «'+geo+'»')
+   }
+  }
+ }
+ // New destinations are genuine milestones. The button opens their list, not the flight.
+ const undiscovered=(_,i)=>i>0&&i!==c.world&&!c.park[i]
+ const unvisited=worlds.findIndex(undiscovered),reachable=worlds.findIndex((v,i)=>undiscovered(v,i)&&canVisit(i))
+ if(reachable>0&&era>=5)
+  return objective('Доступен мир: '+worlds[reachable],'worlds','Открыть миры: '+worlds[reachable])
+ if(Number.isFinite(levels)&&score<levels){
+  const remaining=levels-score
+  if(def>=11&&def>m.era&&(developmentFinds()<lateFinds[def-11]||developmentHours()+1e-9<lateHours[def-11]))
+   return objective('Ещё '+nextGoalNumber(remaining)+' ур. к порогу эпохи','eras','Поздняя эпоха: «'+epochs[def]+'». Открыть полные требования')
+  return objective('Ещё '+nextGoalNumber(remaining)+' ур. до эпохи',def>=11?'eras':'city','Эпохи: порог '+nextGoalNumber(levels)+' суммарных уровней')
+ }
+ if(unvisited>0){
+  if(reachable>0)return objective('Доступен мир: '+worlds[reachable],'worlds','Открыть миры: '+worlds[reachable])
+  const need=planetReq(unvisited)
+  if(c.peak>=need)return objective('Нужен 1 ресурс для перелёта','worlds','Для перелёта в «'+worlds[unvisited]+'» нужен ресурс «'+minerals[unvisited-1]+'» или ступень «Космос»')
+  const percent=Math.max(0,Math.min(99,Math.floor(c.peak/need*100)))
+  return objective('Рекорд для перелёта: '+percent+'%','worlds','Для перелёта в «'+worlds[unvisited]+'» нужен рекорд '+nextGoalNumber(need)+' ϟ/с')
+ }
+ const h=archive()
+ if(h.stage===1&&h.ring<12)return objective('Кольцо: ещё '+nextGoalNumber(12-h.ring)+' '+nextGoalPlural(12-h.ring,'сектор','сектора','секторов'),'scale','Открыть шкалу Кардашёва')
+ if(h.stage===2&&h.stars<100)return objective('Осталось освоить '+nextGoalNumber(100-h.stars)+' млрд звёзд','scale','Открыть шкалу Кардашёва')
+ const epics=epicOpenings.length-(h.epic?.length??0)
+ return epics>0?objective('Эпические открытия: осталось '+nextGoalNumber(epics),'epics','Открыть раздел эпических открытий'):null
+}
+function updateNextGoal(){
+ const v=nextObjective()
+ nextGoalHud.hidden=!v
+ nextGoalRoute=v?.action??''
+ if(!v)return
+ if(nextGoalText.textContent!==v.text)nextGoalText.textContent=v.text
+ if(nextGoalHud.title!==v.title)nextGoalHud.title=v.title
+ const label=v.text+'. '+v.title
+ if(nextGoalHud.getAttribute('aria-label')!==label)nextGoalHud.setAttribute('aria-label',label)
+}
+nextGoalHud.addEventListener('keydown',e=>{if(e.code==='Space')e.stopPropagation()})
+nextGoalHud.onclick=()=>{
+ if(!booted||nextGoalHud.hidden)return
+ if(nextGoalRoute==='city')cityInfo()
+ else if(nextGoalRoute==='sources'){
+  switchTab(false);chooseGroup(0)
+  const mill=rows[1]
+  if(mill&&!mill.hidden){
+   mill.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})
+   ;(mill.lastChild.disabled?mill.querySelector('.about'):mill.lastChild)?.focus({preventScroll:true})
+   mill.classList.add('nextGoalFocus')
+   clearTimeout(nextGoalFocusTimer);nextGoalFocusTimer=setTimeout(()=>mill.classList.remove('nextGoalFocus'),2600)
+  }
+ }
+ else if(nextGoalRoute==='expeditions')book(2)
+ else if(nextGoalRoute==='origin')introGuideChoose()
+ else if(nextGoalRoute==='worlds')book(5)
+ else if(nextGoalRoute==='finds')openTimeline('find')
+ else if(nextGoalRoute==='eras')openTimeline('map')
+ else if(nextGoalRoute==='scale')book(14)
+ else if(nextGoalRoute==='epics'){switchTab(true);selectMode('epic')}
+}
+
+function render(){advance();paintWallet();syncFestive();updateChronicle();guideUpdate();updateNextGoal();arrange();updateTech();paintChargeControls();let v=income();townUpdate();updateBoard()
 total.innerHTML='<em>ϟ</em> '+(s.e>=1e6?fmt(s.e).replace(' ',' <span>'):fmt(s.e))+(s.e>=1e6?'</span>':'');rate.innerHTML='<b>+'+fmt(v,true)+'</b> / сек　 ·　 <b>+'+fmt(tap())+'</b> / клик';mult.textContent='×'+ru.format(1+Math.log2(s.m))+(bonus()?' ✦':'');bulk.dataset.size=qty===nextUpgradeLot?'До апгр.':'×'+qty;hint.hidden=true;hint.textContent=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии';bulk.textContent=qty===nextUpgradeLot?'До апгр.':'Купить ×'+qty
 bulk.title=qty===nextUpgradeLot?'До следующего улучшения · сменить режим покупки':'Сменить режим покупки'
 rows.forEach((r,i)=>{let [n,c,discount]=deal(i),l=s.l[i],locked=required(i),a=stage(i),next=marks.find(v=>v>l)
@@ -3164,6 +3276,32 @@ function paintUrbanVehicle(p,t,flood=null){
  paintUrbanVehicleArt(p,t)
  ctx.restore()
 }
+// ISKRA_VEHICLE_AREA_SHADOWS_V1 — separate baked alpha layers in vehicle poses.
+// A mask lives in exactly the same camera crop and ground pivot as its vehicle.
+// Independent compositing keeps body textures, festive accents and lamps untouched.
+const transportAreaLayouts={fleet:[192,144,8,12],services:[192,144,8,6],specials:[192,144,8,4],branch:[192,144,8,3],airport:[192,176,8,3],legacy:[144,112,8,13],carriage:[192,144,8,6],'city-rail':[384,208,2,9]}
+const transportAreaImages={}
+function transportAreaImage(key){
+ let im=transportAreaImages[key]
+ if(!im){
+  im=transportAreaImages[key]=new Image()
+  im.fetchPriority='low';im.decoding='async'
+  im.src='vehicle-shadows/'+key+'.webp'
+ }
+ const [w,h,cols,rows]=transportAreaLayouts[key]
+ return im.naturalWidth===w*cols&&im.naturalHeight===h*rows?im:null
+}
+function drawTransportArea(key,im,face,row,dx,dy,w,h){
+ if(!im)return false
+ const [cw,ch,cols,rows]=transportAreaLayouts[key]
+ if(face<0||face>=cols||row<0||row>=rows)return false
+ ctx.save();ctx.filter='none'
+ ctx.globalAlpha*=.92-.29*darkness
+ ctx.globalCompositeOperation='multiply'
+ ctx.drawImage(im,face*cw,row*ch,cw,ch,dx,dy,w,h)
+ ctx.restore();return true
+}
+
 const cityRoadVisualScale=.64
 // ISKRA_ROAD_FACING_V1
 // Wrist-free yaw: atlas columns N–NW are projections of 45° ground headings.
@@ -3303,6 +3441,11 @@ function airportPhotoPose(p,type){
 function paintAirportPhoto(p,type,face,size,t){
  const [pitch,row]=airportPhotoPose(p,type),z=size/138.4,yaw=Math.PI/2-face*Math.PI/4
  const heading=Math.sin(face*Math.PI/4)
+ if(!(p.altitude>0)){
+  const ground=row<3?row:0
+  if(!drawTransportArea('airport',transportAreaImage('airport'),face,ground,-96*z,-111*z,192*z,176*z))
+   oval(0,size*.025,size*.37,size*.084,'#171b1e6e')
+ }
  ctx.rotate(-((p.pitch||0)-pitch)*heading*.48)
  ctx.drawImage(festiveAirArt(airportPhotoImage,'airport-photo-festive.webp',1536,1056),face*192,row*176,192,176,-96*z,-111*z,192*z,176*z)
  if(darkness>.23){
@@ -3342,14 +3485,17 @@ function paintUrbanVehicleArt(p,t){
  const cw=expanded?192:144,ch=expanded?144:112,im=service?cityServiceImage:fleet?cityFleetImage:special?cityRoadSpecialImage:urbanVehiclesImage
  if(!airportPhoto&&row>=Math.round(im.naturalHeight/ch))return
  const z=size/(service?cityServiceLengths[row]:fleet?(cityFleetWidth[row]*.56+132*.44):special?cityRoadSpecialWidths[row]:[98,103,91,108,111,113,110,110,104,97,76,92,111][row])
+ const areaKey=service?'services':fleet?'fleet':special?'specials':'legacy'
+ const area=airportPhoto||p.altitude>0?null:transportAreaImage(areaKey)
  ctx.save();ctx.globalAlpha*=p.alpha??1
  if(urbanEnabled()&&!airportPhoto)cityVehicleLamps(p,x,y,size,darkness);
  if(p.altitude>0){
   if(!p.noGroundShadow){ctx.save();ctx.globalAlpha*=Math.max(0,.35-p.altitude*.003);oval(x,p.groundY,size*.41*aspect,size*.095,'#10151b8c');ctx.restore()}
- }else oval(x,y+size*.025,size*.37*aspect,size*.084,'#171b1e6e')
+ }else if(!airportPhoto&&!area)oval(x,y+size*.025,size*.37*aspect,size*.084,'#171b1e6e')
  ctx.translate(x,y);ctx.scale(aspect,1)
  if(roadFace)ctx.transform(roadFace.c,roadFace.d,roadFace.e,roadFace.f,0,0)
  else if(!airportPhoto&&p.pitch&&face!==0&&face!==4)ctx.rotate(-p.pitch*(face<4?1:-1)*.43)
+ if(area)drawTransportArea(areaKey,area,face,row,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z)
  if(urbanEnabled()&&darkness>.16)ctx.filter='brightness('+(1-.36*darkness)+')'
  if(airportPhoto){paintAirportPhoto(p,type,face,size,t);ctx.restore();return}
  ctx.drawImage(im,face*cw,row*ch,cw,ch,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z)
@@ -3590,7 +3736,8 @@ function cityNorthboundLane(){
 const cityZebra=[
  {id:'north',quad:[[765,513],[821,507],[835,527],[771,533]],lanes:[[[750,510],[759,514],[858,512],[864,508]],[[754,531],[761,526],[861,523],[869,529]]]},
  {id:'south',quad:[[788,727],[867,695],[887,714],[801,746]],lanes:[[[765,727],[775,731],[892,702],[898,700]],[[776,751],[786,742],[916,715],[921,721]]]},
- {id:'west',quad:[[662,595],[665,625],[686,628],[683,593]],lanes:[[[664,581],[668,589],[670,637],[664,644]],[[684,580],[679,588],[683,637],[689,644]]]}
+ {id:'west',quad:[[662,595],[665,629],[686,628],[683,593]],lanes:[[[664,581],[668,589],[670,637],[664,644]],[[684,580],[679,588],[683,637],[689,644]]]},
+ {id:'east',quad:[[888,602],[887,637],[905,640],[908,604]],lanes:[[[891,588],[894,598],[889,644],[886,650]],[[908,591],[902,600],[902,646],[909,650]]]}
 ]
 const zebraLerp=([ax,ay],[bx,by],f)=>[ax+(bx-ax)*f,ay+(by-ay)*f]
 function zebraEdges(z,f=.5){
@@ -3605,9 +3752,9 @@ function zebraWalk(z,rev){
  return {a:rev?far:near,b:rev?near:far,points:rev?p.reverse():p}
 }
 const cityStopMarkers={
- southIn:[[891,759],[800,496]],northIn:[[773,497],[876,770]],
- westIn:[[648,615],[942,620]],eastIn:[[932,620],[649,614]],
- busIn:[[891,759],[839,550]]
+ southIn:[[902,768],[800,496]],northIn:[[772,481],[876,770]],
+ westIn:[[622,622],[952,620]],eastIn:[[952,614],[649,614]],
+ busIn:[[902,773],[839,550]]
 }
 let cityControl=null,cityControlClock=0,cityControlEpoch=-1,citySignals=null
 const cityDepth=y=>UrbanMotion.depthScale(y,{farY:111,nearY:354,far:.52,near:1.16})
@@ -3721,7 +3868,7 @@ function createCityControl(t){
  const busPath=UrbanMotion.path(busPoints,{tension:.20,samples:12})
  const busMerge=cityArc(busPath,[entrance.x,entrance.y]),
   busAfter=cityArc(busPath,[returning.x,returning.y]),busPark=cityArc(busPath,uxy(busBay))
- const bst=cityArc(busPath,uxy([901,760])),bexit=cityArc(busPath,uxy([888,512]))
+ const bst=cityArc(busPath,uxy(cityStopMarkers.busIn[0])),bexit=cityArc(busPath,uxy([888,512]))
  // Return joins the right-hand northbound lane north of the zebra.
  // Reserve the crossing on the apron before crossing the pedestrian corridor.
  const returnStop=cityArc(busPath,uxy([860,519])),returnExit=busAfter
@@ -3772,7 +3919,8 @@ function createCityControl(t){
   {id:2,crossing:'west-out',start:0,pause:13,speed:5.5},
   {id:3,crossing:'north-back',start:28,pause:11,speed:5.9},
   {id:4,crossing:'south-out',start:34,pause:12,speed:5.9},
-  {id:5,crossing:'west-back',start:36,pause:14,speed:5.6}
+  {id:5,crossing:'west-back',start:36,pause:14,speed:5.6},
+  {id:8,crossing:'east-out',start:18,pause:23,speed:5.6}
  ]
  // Railway and apron have separate trajectories. Public road admissions use this one controller.
  if(epoch<6)vehicles.splice(vehicles.findIndex(a=>a.id==='yellow-bus'),1)
@@ -3793,30 +3941,98 @@ function advanceCityControl(t){
  citySignals=active.signals
  return active
 }
-function drawZebraRoads(){
- ctx.save();ctx.scale(W/1536,H/1024)
- const tint=darkness>.55?'#bbc5cba0':'#ede7d4ce'
- for(const z of cityZebra){
-  const [a,b,c,d]=z.quad
-  const dist=Math.hypot((b[0]+c[0]-a[0]-d[0])*.5,(b[1]+c[1]-a[1]-d[1])*.5)
-  const count=Math.max(5,Math.round(dist/(z.id==='west'?6:8))),margin=Math.min(.09,3/dist)
-  for(let n=0;n<count;n++){
-   const f=margin+(1-2*margin)*(n+.20)/count,g=margin+(1-2*margin)*(n+.77)/count
-   const corners=[zebraLerp(a,b,f),zebraLerp(a,b,g),zebraLerp(d,c,g),zebraLerp(d,c,f)]
-   ctx.beginPath();ctx.moveTo(...corners[0]);for(const p of corners.slice(1))ctx.lineTo(...p);ctx.closePath()
-   ctx.fillStyle=tint;ctx.globalAlpha=.88+.093*Math.sin(n*2.7+dist);ctx.fill()
+// ISKRA_CITY_JUNCTION_MARKINGS_V1 — plate-native geometry, painted onto the street.
+const junctionStopBars={
+ westIn:[[657,613],[659,629]],eastIn:[[918,604],[916,623]],
+ northIn:[[765,507],[791,498]],southIn:[[869,746],[910,727]]
+}
+const junctionLaneArrows=[
+ [[594,624],[1,-.01],1],[[978,615],[-1,-.02],1],
+ [[769,470],[.52,.86],1],[[916,795],[-.50,-.87],1]
+]
+// The old illustration's dashed median bisected the traffic box. Reconstruct
+// narrow paint-only strips from neighbouring asphalt before adding road marks.
+const junctionOldMedian=[
+ [525,800,4],[540,803,4],[550,803,4],[575,796,4],[588,789,4],
+ [605,780,4],[616,774,4],[628,770,4],[645,772,4],[662,780,4],
+ [681,795,4],[700,814,4],[717,832,4]
+]
+const junctionOldFork=[[528,802,3],[540,810,3],[550,816,3]]
+function cleanJunctionLegacyPaint(q){
+ const ax=755,ay=523,w=95,h=198
+ const pixels=q.getImageData(ax,ay,w,h),data=pixels.data
+ function strip(points){
+  for(let n=0;n<points.length-1;n++){
+   const [Y,X,R]=points[n],[B,V,T]=points[n+1]
+   for(let y=Y;y<(n===points.length-2?B+1:B);y++){
+    const u=(y-Y)/(B-Y),x=Math.round(X+(V-X)*u),r=Math.floor(R+(T-R)*u)
+    const ix=(xx)=>((y-ay)*w+xx-ax)*4
+    const l=ix(x-r-3),m=ix(x+r+3)
+    const edge=Math.min(1,(y-points[0][0]+1)/3,(points.at(-1)[0]-y+1)/3)
+    for(let i=-r;i<=r;i++){
+     const j=ix(x+i),v=(i+r+3)/(2*r+6)
+     // Only lift the pale paint; leave cracks and ordinary asphalt texture.
+     const ref=[0,1,2].map(k=>data[l+k]*(1-v)+data[m+k]*v)
+     const delta=(data[j]+data[j+1]+data[j+2]-ref[0]-ref[1]-ref[2])/3
+     if(delta<12)continue
+     const f=Math.min(1,(delta-12)/17)*edge*Math.min(1,(r+.5-Math.abs(i))/1.4)
+     for(let k=0;k<3;k++)data[j+k]=data[j+k]*(1-f)+ref[k]*f
+    }
+   }
   }
  }
- // Stop bars behind the crossings, in the incoming lane only.
- ctx.globalAlpha=.72;ctx.strokeStyle=tint;ctx.lineWidth=2.1
- for(const [a,b] of [
-  [[756,502],[784,497]],[[856,757],[901,740]],[[649,610],[650,624]],[[920,613],[919,626]]
- ]){ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke()}
- ctx.restore()
+ strip(junctionOldMedian);strip(junctionOldFork)
+ q.putImageData(pixels,ax,ay)
 }
+let junctionPaintTile=null
+function junctionPaintColor(q){
+ if(!junctionPaintTile){
+  junctionPaintTile=document.createElement('canvas');junctionPaintTile.width=53;junctionPaintTile.height=51
+  const p=junctionPaintTile.getContext('2d'),im=p.createImageData(53,51)
+  for(let j=0;j<53*51;j++){
+   const q=(Math.imul(j+301,2654435761)>>>24)&255
+   im.data[j*4]=232+q%10;im.data[j*4+1]=232+q%8;im.data[j*4+2]=221+q%8;im.data[j*4+3]=q>228?140+q%45:208+q%42
+  }p.putImageData(im,0,0)
+ }
+ return q.createPattern(junctionPaintTile,'repeat')
+}
+function junctionMask(q,points,fill){
+ q.beginPath();for(let i=0;i<points.length;i++){const [x,y]=points[i];if(i)q.lineTo(x,y);else q.moveTo(x,y)}
+ q.closePath();q.fillStyle=fill;q.fill()
+}
+function junctionArrow(q,[x,y],[a,b],length,paint){
+ const n=Math.hypot(a,b),ux=a/n,uy=b/n,rx=-uy,ry=ux
+ const p=(u,v)=>[x+(u*ux+v*rx)*length,y+(u*uy+v*ry)*length]
+ const outline=[[-14,-1.7],[3,-1.7],[3,-5.7],[14,0],[3,5.7],[3,1.7],
+ [0,1.7],[-2,5],[-2,8],[1,8],[-4,15],[-9,8],[-6,8],[-6,4],[-5,1.7],[-14,1.7]]
+ junctionMask(q,outline.map(([u,v])=>p(u,v)),paint)
+}
+function drawZebraRoads(q=ctx,width=W,height=H){
+ q.save();q.scale(width/1536,height/1024)
+ const paint=junctionPaintColor(q)
+ q.globalAlpha*=.89-.29*darkness
+ for(const z of cityZebra){
+  const [a,b,c,d]=z.quad
+  const span=(Math.hypot(...[a[0]-b[0],a[1]-b[1]])+Math.hypot(...[c[0]-d[0],c[1]-d[1]]))*.5
+  const count=Math.max(5,Math.round(span/7.6)),margin=Math.min(.09,2.4/span)
+  const inner=f=>margin+(1-2*margin)*f
+  for(let n=0;n<count;n++){
+   const f=inner((n+.10)/count),g=inner((n+.64)/count)
+   junctionMask(q,[zebraLerp(a,b,f),zebraLerp(a,b,g),zebraLerp(d,c,g),zebraLerp(d,c,f)],paint)
+  }
+ }
+ q.lineCap='butt';q.strokeStyle=paint;q.lineWidth=3.0
+ for(const [a,b] of Object.values(junctionStopBars)){
+  q.beginPath();q.moveTo(...a);q.lineTo(...b);q.stroke()
+ }
+ q.globalAlpha*=.85
+ for(const [p,axis,scale] of junctionLaneArrows)junctionArrow(q,p,axis,scale,paint)
+ q.restore()
+}
+
 const cityLightPoles=[
  [[749,502],'vertical'],[[815,767],'vertical'],[[648,632],'horizontal'],[[931,601],'horizontal'],
- [[756,522],'ped'],[[839,517],'ped'],[[780,739],'ped'],[[897,704],'ped'],[[674,585],'ped'],[[683,637],'ped']
+ [[756,522],'ped'],[[839,517],'ped'],[[780,739],'ped'],[[897,704],'ped'],[[674,585],'ped'],[[683,637],'ped'],[[897,596],'ped'],[[907,646],'ped']
 ]
 function paintSignalPole([px,py],group,flood=null){
  const [x,y]=uxy([px,py]),z=cityDepth(y)*(group==='ped'?.43:.52),h=z*11
@@ -3955,8 +4171,10 @@ function paintPhotorealBranchTrain(p,size){
  if(im.naturalWidth!==8*w||im.naturalHeight!==3*h)return false
  const g=urbanRoadFacing(p.xDir||0,p.yDir||0,aspect),z=size/141
  ctx.save();ctx.globalAlpha*=p.alpha??1
- oval(p.x,p.y+size*.026,size*.40*aspect,size*.09,'#171b1e6e')
+ const area=transportAreaImage('branch')
+ if(!area)oval(p.x,p.y+size*.026,size*.40*aspect,size*.09,'#171b1e6e')
  ctx.translate(p.x,p.y);ctx.scale(aspect,1);ctx.transform(g.c,g.d,g.e,g.f,0,0)
+ if(area)drawTransportArea('branch',area,g.face,row,-96*z,-109*z,w*z,h*z)
  if(darkness>.08)ctx.filter='brightness('+(1-.53*darkness)+')'
  ctx.drawImage(im,g.face*w,row*h,w,h,-96*z,-109*z,w*z,h*z)
  if(festiveMovingActive()&&!festiveMovingTile('road',g.face*w,(row+22)*h,w,h,-96*z,-109*z,w*z,h*z)){
@@ -4221,7 +4439,7 @@ function paintCityTrain(p,t){
  const art=freight?[col*w,(stock-5)*h,w,h]:[col*w,(stock>=5?row:stock)*h,w,h]
  // Use a weather-independent projected cast soft-shadow with the actual two bogies.
  // Alpha is cropped to the coupe and sits below the rendered 3D shell.
- if(cityTrainGroundImage.naturalWidth){
+ if(!drawTransportArea('city-rail',transportAreaImage('city-rail'),col,Math.min(8,stock),...dest)&&cityTrainGroundImage.naturalWidth){
   ctx.save();ctx.globalAlpha*=.89-.29*darkness;ctx.globalCompositeOperation='multiply'
   ctx.drawImage(cityTrainGroundImage,...source,...dest);ctx.restore()
  }
@@ -4793,12 +5011,36 @@ const cityMiniLots=Object.freeze({
 // ISKRA_CITY_GENERATOR_RENDER_V1: orthographic art for the existing working lots.
 // ISKRA_LOCALLY_REGISTERED_GENERATORS_V1. Each render is bound to the surveyed plot in the 1536x1024 plate.
 const cityGeneratorPlacement=Object.freeze({"1":[187,559,-0.0831],"2":[201,730,0.1561],"4":[386,986,-0.1385],"5":[1222,588,0.0453],"7":[1068,572,0.0492],"12":[1174,682,-0.0769],"13":[993,931,0.1977],"14":[1468,797,0.1192],"16":[231,909,0.166],"18":[525,952,-0.1093],"19":[1258,874,0.1822],"20":[116,862,0.2038],"21":[655,850,0.3864],"23":[1366,803,0.1283],"25":[1455,957,0.1164],"26":[329,537,-0.1576],"27":[581,517,-0.1132],"29":[1453,553,0.0384]})
-const cityGeneratorFeet=[[148.672,219.926,73.211],[148.672,219.927,73.211],[138.514,220.735,67.476],[140.189,220.591,68.422],[140.189,220.601,68.422],[123.303,213.201,60.629],[123.303,213.201,60.629],[123.303,213.201,60.629],[123.303,213.201,60.629],[117.045,214.321,56.991],[142.359,213.229,67.674],[142.359,213.246,67.674],[142.359,213.261,67.674],[142.359,213.18,67.674],[142.359,213.199,67.674],[127.272,218.291,76.553],[127.272,218.274,76.553],[127.272,218.259,76.553],[127.272,218.296,76.553],[126.704,218.225,76.95],[121.908,219.433,76.054],[121.908,219.453,76.054],[121.908,219.4,76.054],[121.908,219.419,76.054],[121.908,219.441,76.054],[139.244,217.454,69.878],[139.244,217.387,69.878],[139.244,217.405,69.878],[139.244,217.419,69.878],[139.244,217.435,69.878],[118.774,209.925,59.52],[118.248,209.793,59.785],[118.774,209.904,59.52],[118.248,209.892,59.785],[118.248,209.884,59.785],[113.947,213.26,69.255],[113.947,213.283,69.255],[113.947,213.193,69.255],[113.947,213.224,69.255],[113.947,213.246,69.255],[117.707,208.411,71.967],[117.707,208.458,71.967],[117.206,208.616,71.601],[116.756,208.657,71.273],[116.954,209.084,69.959],[142.234,214.176,70.852],[142.234,214.189,70.852],[140.457,214.412,69.83],[140.457,214.422,69.83],[140.457,214.432,69.83],[112.637,208.727,67.162],[112.637,208.613,67.162],[112.637,208.645,67.162],[112.176,208.805,66.832],[112.637,208.706,67.162],[116.597,208.001,64.119],[116.037,208.004,64.418],[116.037,208.007,64.418],[116.597,208.01,64.119],[116.597,208.013,64.119],[105.832,194.534,56.748],[105.832,194.534,56.748],[105.832,194.534,56.748],[105.832,194.534,56.748],[105.832,194.534,56.748],[123.412,213.591,65.836],[123.412,213.596,65.836],[123.412,213.599,65.836],[123.412,213.604,65.836],[122.881,213.496,66.144],[118.199,214.424,66.527],[118.199,214.43,66.527],[118.199,214.432,66.527],[117.642,214.34,66.839],[118.199,214.442,66.527],[147.682,211.127,64.69],[147.263,211.133,64.994],[147.263,211.141,64.994],[147.263,211.149,64.994],[147.263,211.157,64.994],[137.993,214.586,67.154],[137.993,214.593,67.154],[137.993,214.601,67.154],[137.993,214.609,67.154],[137.993,214.617,67.154],[133.425,221.035,70.503],[133.913,221.043,70.17],[133.913,221.049,70.17],[133.425,220.994,70.503],[133.913,221.061,70.17]]
+const cityGeneratorFeet=[[141.589,217.184,70.395],[141.589,217.2,70.395],[141.589,217.186,70.395],[141.589,217.188,70.395],[141.589,217.206,70.395],[127.426,210.554,66.578],[127.426,210.56,66.578],[127.426,210.565,66.578],[127.426,210.57,66.578],[127.426,210.578,66.578],[145.98,212.651,65.803],[145.98,212.652,65.803],[145.98,212.653,65.803],[145.98,212.655,65.803],[145.98,212.656,65.803],[126.168,218.372,75.772],[126.168,218.392,75.772],[126.168,218.418,75.772],[126.168,218.386,75.772],[126.168,218.411,75.772],[124.686,218.274,76.446],[124.686,218.214,76.446],[124.686,218.234,76.446],[124.686,218.262,76.446],[124.686,218.28,76.446],[143.421,217.864,67.614],[143.852,217.865,67.302],[143.421,217.866,67.614],[143.421,217.868,67.614],[143.421,217.869,67.614],[115.079,208.614,63.451],[115.079,208.626,63.451],[115.079,208.641,63.451],[115.079,208.653,63.451],[115.079,208.564,63.451],[117.925,212.667,71.354],[117.925,212.691,71.354],[117.925,212.714,71.354],[117.925,212.737,71.354],[117.925,212.77,71.354],[117.811,208.718,71.24],[117.811,208.633,71.24],[117.811,208.665,71.24],[117.811,208.686,71.24],[117.811,208.717,71.24],[142.097,213.299,70.168],[142.097,213.31,70.168],[142.097,213.326,70.168],[142.097,213.347,70.168],[142.097,213.264,70.168],[113.394,207.869,66.18],[113.394,207.887,66.18],[113.856,207.772,66.504],[113.856,207.799,66.504],[113.394,207.945,66.18],[120.166,208.126,63.824],[120.166,208.128,63.824],[119.625,207.996,64.119],[119.625,207.999,64.119],[119.625,208.002,64.119],[103.594,194.926,54.617],[103.594,194.926,54.617],[103.594,194.926,54.617],[103.594,194.926,54.617],[103.594,194.926,54.617],[114.412,213.709,65.229],[114.412,213.711,65.229],[113.975,213.829,64.93],[113.975,213.829,64.93],[114.412,213.717,65.229],[122.274,214.411,66.527],[122.274,214.418,66.527],[121.794,214.525,66.217],[121.794,214.528,66.217],[122.274,214.432,66.527],[148.321,211.529,63.503],[147.73,211.648,63.213],[147.73,211.645,63.213],[147.73,211.643,63.213],[147.73,211.64,63.213],[142.808,213.302,68.114],[142.808,213.316,68.114],[142.808,213.334,68.114],[142.808,213.347,68.114],[143.254,213.447,67.791],[129.871,220.737,72.922],[129.343,220.683,73.281],[129.871,220.692,72.922],[129.889,220.645,73.644],[130.417,220.654,73.281]]
 const cityGeneratorIds=Object.keys(cityMiniLots).map(Number)
 const cityGeneratorTile=256,cityGeneratorColumns=9,cityGeneratorRows=10
 const cityGeneratorCrops=new Map()
 // ISKRA_ARCHITECTURAL_GENERATORS_V1 — snow sits on roof planes; glazing lights at dusk.
 const cityGeneratorWeatherSheets=new Map()
+// ISKRA_GENERATOR_MATERIAL_REFIT_V1 — separate captured exterior lighting; registered motion frames.
+const cityGeneratorNightPasses=new Map()
+function cityGeneratorNightPass(motion=false){
+ const key=motion?'motion':'body'
+ if(!cityGeneratorNightPasses.has(key)){
+  const image=new Image()
+  cityGeneratorNightPasses.set(key,image)
+  image.src=motion?'source-art/generator-motion-night.webp':'source-art/generator-night.webp'
+ }
+ const im=cityGeneratorNightPasses.get(key),d=cityGeneratorTile
+ if(im.naturalWidth!==(motion?6:9)*d||im.naturalHeight!==(motion?4:10)*d)return null
+ return im
+}
+function cityGeneratorNightTile(art,frame,g){
+ const dark=clamp01((darkness-.08)/.76)
+ if(dark<=.004)return false
+ let moving=Number.isInteger(frame.cityGeneratorMotionSlot),im=cityGeneratorNightPass(moving)
+ if(!im)return false
+ const d=cityGeneratorTile,k=moving?frame.cityGeneratorMotionSlot:art.cityGeneratorSlot,cols=moving?6:cityGeneratorColumns
+ ctx.save();ctx.filter='none';ctx.globalAlpha*=dark
+ ctx.drawImage(im,(k%cols)*d,Math.floor(k/cols)*d,d,d,g.x,g.y,g.w,g.h)
+ ctx.restore()
+ return true
+}
 function cityGeneratorWeatherSheet(effect){
  if(cityGeneratorWeatherSheets.has(effect))return cityGeneratorWeatherSheets.get(effect)
  const im=new Image()
@@ -4875,6 +5117,7 @@ function cityGeneratorMotionArt(i,a,t){
  if(cityGeneratorMotionCrops.has(slot))return cityGeneratorMotionCrops.get(slot)
  const c=document.createElement('canvas');c.width=c.height=d
  c.getContext('2d').drawImage(im,col*d,row*d,d,d,0,0,d,d)
+ c.cityGeneratorMotionSlot=slot
  cityGeneratorMotionCrops.set(slot,c)
  return c
 }
@@ -5200,7 +5443,7 @@ function cityComposition(art=activeEarthSet()){
   else if(name==='rail')continue
   else citySheetTile(q,art.roads,citySpriteManifest.roads.assets[name])
  }
- if(useConnector)paintCrossConnector(q,art,connector)
+ if(useConnector){paintCrossConnector(q,art,connector);cleanJunctionLegacyPaint(q)}
  if(plan.roads.includes('rail'))railGroundArt(q,art)
  const objects=plan.houses.flatMap(n=>cityStructureParts(n,art,repair))
  objects.sort((a,b)=>a.source[1]+a.foot[1]-b.source[1]-b.foot[1])
@@ -5847,10 +6090,17 @@ function urbanBuilding(i,x,y,baked,t,flood=null){
  if(!mini)foundation(i,0,0,w,t)
  if(art.cityGeneratorSlot!==undefined){
   const frame=cityGeneratorMotionArt(i,stage(i),t)||art,g=seatGeometry(art,0,0,side,side)
+  // Keep the new daytime material albedo at noon; fade in the physically lit evening render once loaded.
+  const blend=clamp01((darkness-.08)/.76),nightMotion=Number.isInteger(frame.cityGeneratorMotionSlot)
+  const haveNativeNight=blend>.004&&!!cityGeneratorNightPass(nightMotion)
+  ctx.filter=haveNativeNight||blend<=.004?'none':'brightness('+(1-.43*darkness)+') saturate('+(1-.17*darkness)+')'
   ctx.drawImage(frame,g.x,g.y,g.w,g.h)
+  cityGeneratorNightTile(art,frame,g)
   const snow=winterBlend()
+  ctx.filter='brightness('+(1-.53*darkness)+')'
   if(snow>.006&&!cityGeneratorWeatherTile(art,'snow',g,.82*snow))frost(frame,0,0,side,side,g)
-  cityGeneratorWeatherTile(art,'window',g,.90*clamp01((darkness-.16)/.65))
+  cityGeneratorWeatherTile(art,'window',g,.86*clamp01((darkness-.18)/.57))
+  ctx.filter='none'
   festiveSeated(art,g,i%3===0?'normal':'work',i+20)
  }else{
   machine(i,buildingSlot(i,stage(i),true).id,0,0,side,side,t,quiet)
@@ -9568,11 +9818,11 @@ function trimmed(sheet,col,row){
  let c=document.createElement('canvas');c.width=right-left+1;c.height=bottom-top+1
  c.getContext('2d').drawImage(a,-left,-top);cuts.set(key,c);return c
 }
-function groundedFrame(im,x,y,h,dir=1,ratio=0){
+function groundedFrame(im,x,y,h,dir=1,ratio=0,shadow=true){
  if(!im)return
  ctx.save();ctx.translate(x,y);ctx.scale(aspect*dir,1)
  let w=h*(ratio||im.width/im.height)
- oval(0,0,w*.45,h*.054,'#10100c52')
+ if(shadow)oval(0,0,w*.45,h*.054,'#10100c52')
  ctx.drawImage(im,-w/2,-h,w,h)
  ctx.restore()
 }
@@ -9643,7 +9893,16 @@ function carriage(p,id,t){
  let {x,y,face}=p,side=face==='right'||face==='left',sign=face==='left'?-1:1
  let im=trimmed(3,side?2:face==='back'?1:0,id),[h,w]=vehicleSize(id,y,side)
  if(!im)return
- groundedFrame(im,x,y,h,sign,w/h)
+ const area=transportAreaImage('carriage')
+ if(area){
+  const turn=Number.isFinite(p.xDir)&&Number.isFinite(p.yDir)?urbanRoadFacing(p.xDir,p.yDir,aspect):null
+  const heading=turn?.face??(face==='back'?0:face==='front'?4:sign<0?6:2),z=h*vehicleProportions[id][1]/132
+  ctx.save();ctx.translate(x,y);ctx.scale(aspect,1)
+  if(turn)ctx.transform(turn.c,turn.d,turn.e,turn.f,0,0)
+  drawTransportArea('carriage',area,heading,id,-96*z,-109*z,192*z,144*z)
+  ctx.restore()
+ }
+ groundedFrame(im,x,y,h,sign,w/h,!area)
  ctx.save();ctx.translate(x,y);ctx.scale(aspect*sign,1)
  festiveMovingVehicleSmall(w,h,side,id)
  if(side&&p.moving&&id<4){
