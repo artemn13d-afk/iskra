@@ -2293,18 +2293,25 @@ const urbanCrossRaw=[[-70,620],[67,615],[184,618],[300,620],[442,625],[588,622],
 const urbanRailRaw=[[-122,610],[-9,564],[63,539],[124,520],[190,503],[257,485],[327,469],[392,454],[463,438],[526,424],[591,413],[625,403],[648,385],[653,361]]
 const urbanBusRaw=[[969,511],[933,511],[902,522],[884,542],[858,556],[831,574],[803,592],[786,612],[819,655],[860,699],[902,754],[917,809],[878,862],[797,920],[751,1000],[729,1090]]
 const urbanForeLoop=[[870,806],[807,788],[725,781],[648,785],[575,788],[501,782],[431,774],[369,753],[330,727],[311,698],[319,673],[348,645]]
+// ISKRA_RUNWAY_CENTRE_V1. Least-squares centre of the runway's six white dashes
+// in the native 1536 × 1024 plate (max fit residual under 0.8 source pixels).
+const cityRunway=Object.freeze({
+ slope:.54411575,intercept:-347.43096639,
+ depart:1472,lift:1343,climbEnd:890,touchdown:1483,exit:1431,approach:1894
+})
+const cityRunwayPoint=x=>[x,cityRunway.slope*x+cityRunway.intercept]
 let urbanShapes=null
 function getUrbanShapes(){
  if(urbanShapes)return urbanShapes
  const make=(a,o)=>UrbanMotion.path(ulist(a),o)
- const taxi=make([[1204,437],[1242,440],[1304,442],[1341,454],[1382,454],[1424,449]])
- const lineup=make([[1424,449],[1466,453],[1483,461],[1475,456],[1458,446]])
- const runway=make([[1458,446],[1307,382]],{smooth:false})
- const climb=make([[1307,382],[1244,355],[1182,328],[1070,283],[838,193],[569,77],[388,-57]])
+ const taxi=make([[1253,405],[1253,433],[1256,446],[1272,449],[1286,444.5],[1320,445],[1351,444],[1372,445],[1390,449],[1424,449]])
+ const lineup=make([[1424,449],[1443,453],[1460,457],[1477,461],[1490,464],[1503,464],[1507,461],[1504,459],[1497,460],[1491,462.5],cityRunwayPoint(1484),cityRunwayPoint(cityRunway.depart)],{tension:.16,samples:30})
+ const runway=make([cityRunwayPoint(cityRunway.depart),cityRunwayPoint(cityRunway.lift)],{smooth:false})
+ const climb=make([cityRunwayPoint(cityRunway.lift),cityRunwayPoint(cityRunway.climbEnd)],{smooth:false})
  return urbanShapes={
   spine:make(urbanSpineRaw),cross:make(urbanCrossRaw),bus:make(urbanBusRaw),
   rail:make(urbanRailRaw),side:make(urbanForeLoop),
-  plane:UrbanMotion.takeoff({taxi,lineup,runway,climb,taxiSec:7.8,holdSec:1.55,lineupSec:3.9,rollSec:4.7,climbSec:13.9,climbHeight:98})
+  plane:UrbanMotion.takeoff({taxi,lineup,runway,climb,taxiSec:7.8,holdSec:1.55,lineupSec:6.25,rollSec:4.8,climbSec:13.8,climbHeight:80})
  }
 }
 function urbanLane(curve,step,offset){
@@ -2408,7 +2415,7 @@ function paintUrbanVehicleArt(p,t){
  ctx.save();ctx.globalAlpha*=p.alpha??1
  if(urbanEnabled())cityVehicleLamps(p,x,y,size,darkness);
  if(p.altitude>0){
-  ctx.save();ctx.globalAlpha*=Math.max(0,.35-p.altitude*.003);oval(x,p.groundY,size*.41*aspect,size*.095,'#10151b8c');ctx.restore()
+  if(!p.noGroundShadow){ctx.save();ctx.globalAlpha*=Math.max(0,.35-p.altitude*.003);oval(x,p.groundY,size*.41*aspect,size*.095,'#10151b8c');ctx.restore()}
  }else oval(x,y+size*.025,size*.37*aspect,size*.084,'#171b1e6e')
  ctx.translate(x,y);ctx.scale(aspect,1)
  if(roadFace)ctx.transform(roadFace.c,roadFace.d,roadFace.e,roadFace.f,0,0)
@@ -2480,6 +2487,7 @@ const UrbanTraffic=(()=>{
    if(a.kind==='vehicle'&&[...active].some(other=>other.kind!=='vehicle'||other.token?.group!==stop.group))return false;
    if(a.kind==='pedestrian'&&[...active].some(other=>other.kind!=='pedestrian'))return false;
   }
+  if(stop.group==='rail-crossing')return a.kind==='vehicle'&&!s.railClosed;
   if(a.kind==='pedestrian')return s.lights.walk;
   if(s.yieldToAllPedestrians&&s.actors.some(b=>b.kind==='pedestrian'&&b.token))return false;
   return !s.lights.walk&&s.lights.groups[stop.group]==='green';
@@ -2597,6 +2605,20 @@ const cityStreets={
  n:[[760,1120],[786,1024],[801,979],[831,930],[858,884],[883,834],[875,787],[855,746],[832,717],[807,686],[779,651],[773,627],[782,600],[795,572],[804,550],[799,521],[789,490],[775,464],[758,442],[736,414],[711,394],[695,377],[713,355],[730,327]],
  ew:[[-88,599],[-12,596],[32,596],[65,597],[98,600],[124,602],[145,606],[172,614],[202,618],[238,620],[297,621],[424,623],[536,625],[678,615],[780,607],[889,620],[995,625],[1096,626],[1198,625],[1318,616],[1468,607],[1623,605]]
 }
+/* Measured legal lane center of main-asphalt-mask.png at its source resolution.
+   All northbound vehicles share this exact arc up to the depot turn.
+   The older offset of the illustrative centerline could overlap the painted divider. */
+const cityNorthboundRaw=[
+ [835,1120],[838,1060],[839,1023],[842,1000],[849,977],[859,955],[872,933],[886,911],
+ [901,889],[912,867],[920,845],[923,823],[922,801],[915,779],[901,757],[884,735],
+ [863,713],[842,691],[818,669],[797,647],[790,625],[790,612],[791,597],[800,583],
+ [811,567],[820,552],[826,539],[829,525],[828,511],[824,497],[817,483],[806,468],
+ [791,451],[774,434],[752,417],[725,400],[717,383],[729,366],[737,350],[745,326]
+];
+function cityNorthboundLane(){
+ return {center:UrbanMotion.path(ulist(cityStreets.n),{tension:.08}),
+  path:UrbanMotion.path(ulist(cityNorthboundRaw),{tension:.13,samples:20}),reverse:false}
+}
 /* Each crosswalk is a four-corner curb-to-curb roadway quad, not a screen-space decal. */
 const cityZebra=[
  {id:'north',quad:[[765,513],[821,507],[835,527],[771,533]],lanes:[[[750,510],[759,514],[858,512],[864,508]],[[754,531],[761,526],[861,523],[869,529]]]},
@@ -2650,25 +2672,32 @@ const cityObstructionShapes=[
 function createCityControl(t){
  if(cityControl&&cityControlEpoch===epoch)return
  cityControlClock=t;cityControlEpoch=epoch;citySignals=null
- const N=laneRightOf(cityStreets.n),S=laneRightOf(cityStreets.n,true),E=laneRightOf(cityStreets.ew),Q=laneRightOf(cityStreets.ew,true)
+ const N=cityNorthboundLane(),S=laneRightOf(cityStreets.n,true),E=laneRightOf(cityStreets.ew),Q=laneRightOf(cityStreets.ew,true)
  const catalog=[
   ['southIn',N,'vertical',12.1],['northIn',S,'vertical',10.6],['westIn',E,'horizontal',10.5],['eastIn',Q,'horizontal',9.7]
  ]
  const routes=catalog.map(([id,r,group,speed])=>{
   const [a,b]=ulist(cityStopMarkers[id]),path=r.path,stop=cityArc(path,a),exit=cityArc(path,b)
-  return {id,path,lane:id,rightHand:true,group,speed,length:13,radius:2.9,gap:3,stops:[{zone:'plaza',stop,exit,group}]}
+  const stops=[{zone:'plaza',stop,exit,group}],rail=railRoadStop(path)
+  if(rail&&(rail.exit+7<=stop||rail.stop>=exit+7))stops.push(rail)
+  return {id,path,lane:id,rightHand:true,group,speed,length:13,radius:2.9,gap:3,stops}
  })
  // A northbound bus remains on the right-hand lane approaching the station,
  // then leaves the public road into its own depot driveway.
- const merge=cityArc(N.path,uxy([818,552])),busPoints=[]
+ // Turn only where the main road and paved bus-apron masks actually overlap.
+ const merge=cityArc(N.path,uxy([828,532])),busPoints=[]
  for(let d=0;d<merge;d+=2){
   const p=UrbanMotion.sample(N.path,d);busPoints.push([p.x,p.y])
  }
  const entrance=UrbanMotion.sample(N.path,merge);busPoints.push([entrance.x,entrance.y])
- busPoints.push(...ulist([[838,543],[857,533],[888,520],[911,513],[929,512]]))
+ busPoints.push(...ulist([[830,522],[836,514],[849,510],[867,510],[889,512],[911,513],[929,512]]))
  const busPath=UrbanMotion.path(busPoints,{tension:.20,samples:8})
- const bst=cityArc(busPath,uxy([891,759])),bexit=merge+3
- routes.push({id:'busIn',path:busPath,lane:'southIn',sharedLaneUntil:merge,speed:8.7,length:19,radius:3.3,gap:3.8,rightHand:true,stops:[{zone:'plaza',stop:bst,exit:bexit,group:'vertical'}]})
+ const busMerge=cityArc(busPath,[entrance.x,entrance.y])
+ const bst=cityArc(busPath,uxy([901,760])),bexit=cityArc(busPath,uxy([888,512]))
+ const busStops=[{zone:'plaza',stop:bst,exit:bexit,group:'vertical'}]
+ const busRail=railRoadStop(busPath)
+ if(busRail&&(busRail.exit+10<=bst||busRail.stop>=bexit+10))busStops.push(busRail)
+ routes.push({id:'busIn',path:busPath,lane:'southIn',sharedLaneUntil:busMerge,speed:8.7,length:19,radius:3.3,gap:3.8,rightHand:true,stops:busStops})
  const crossings=[]
  for(const zebra of cityZebra)for(const rev of [false,true]){
   const trace=zebraWalk(zebra,rev)
@@ -2863,119 +2892,168 @@ function cityVehicleLamps(p,x,y,size,level){
  ctx.restore()
 }
 
-const cityTrainImage=new Image();cityTrainImage.src='train8.webp'
-let cityTrainCurve=null
-let trainTrail={lap:null,cursor:0,points:[]}
-function trainFromHistory(curve,head,lap,offsets){
- const travel=curve.length-head,step=.38
- if(trainTrail.lap!==lap||travel<trainTrail.cursor-step)trainTrail={lap,cursor:0,points:[]}
- if(travel>=0){
-  if(!trainTrail.points.length)trainTrail.points.push(UrbanMotion.sample(curve,curve.length,true))
-  const last=Math.min(curve.length,travel)
-  let d=trainTrail.points.length*step,n=Math.ceil(curve.length/step)+1
-  while(d<=last&&trainTrail.points.length<n){
-   trainTrail.points.push(UrbanMotion.sample(curve,curve.length-d,true));d=trainTrail.points.length*step
-  }
-  trainTrail.cursor=last
- }
- const result=[]
- offsets.forEach((spacing,index)=>{
-  const at=travel-spacing
-  if(at<0||at>curve.length)return
-  if(!index){
-   result.push({...UrbanMotion.sample(curve,curve.length-at,true),index,visible:true,travel:at});return
-  }
-  const i=Math.floor(at/step),a=trainTrail.points[i],b=trainTrail.points[i+1]
-  if(!a)return
-  if(!b){result.push({...a,index,visible:true,travel:at});return}
-  const f=(at-i*step)/step,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f
-  const dx=b.x-a.x,dy=b.y-a.y,mag=Math.hypot(dx,dy)||1
-  result.push({...a,x,y,xDir:dx/mag,yDir:dy/mag,heading:Math.atan2(dy,dx),index,visible:true,travel:at})
- })
- return result
-}
-/* Centre of the platform track, measured on the clean isometric plate. */
-/* Extended platform is an independent registered ground layer north of the rails. */
-function cityPlatformExtension(q,season){
- const rail=x=>552-.22*x
- const v=[[414,rail(414)-17],[538,rail(538)-17],[552,rail(552)-12],[551,rail(551)-6.8],[425,rail(425)-7.2]]
- const begin=(dy=0)=>{q.beginPath();q.moveTo(v[0][0],v[0][1]+dy);for(const [x,y] of v.slice(1))q.lineTo(x,y+dy);q.closePath()}
- q.save()
- begin(2.2);q.fillStyle='#35312a76';q.fill()
- begin();const stone=q.createLinearGradient(0,421,0,457)
- stone.addColorStop(0,season==='winter'?'#dce4e5':'#b3a68e')
- stone.addColorStop(1,season==='winter'?'#b8c5c8':'#8c7d67')
- q.fillStyle=stone;q.fill()
- q.clip()
- let seed=5481
- for(let x=416;x<554;x+=4){
-  seed=(Math.imul(seed,1664525)+1013904223)|0
-  const shade=(seed>>>0)%6
-  q.fillStyle=['#342e2722','#c9bea626','#aca18c5a','#5e51362a','#dfd9c147','#42392d20'][shade]
-  q.fillRect(x,rail(x)-15,1.8,7.2)
- }
- q.strokeStyle=season==='winter'?'#f5f8eeaf':'#e0cba084';q.lineWidth=.85
- q.beginPath();q.moveTo(420,rail(420)-8);q.lineTo(549,rail(549)-7.4);q.stroke()
- q.restore()
-}
-const cityPassengerCars=[0,16.85,33.7,50.55,67.4]
-const cityPassengerIndexRow=i=>i===0?0:i===cityPassengerCars.length-1?2:1
-
-const platformTrackRaw=[[-190,593.8],[820,371.6]]
+const cityTrainImage=new Image();cityTrainImage.src='train-rail.webp'
 const cityTrainRef=([x,y])=>[x*1536/W,y*1024/H]
-const cityTrainSample=(curve,d)=>UrbanMotion.sample(curve,Math.max(0,Math.min(curve.length,d)),true)
-function trainContactEnds(curve,p){
- const d=curve.length-p.travel,half=cityPassengerIndexRow(p.index)===1?8.21:8.10
- const a=cityTrainSample(curve,d-half),b=cityTrainSample(curve,d+half)
- return {front:[a.x,a.y],rear:[b.x,b.y]}
+// The annotation was registered once in the 1536 by 1024 world, not in screen pixels.
+const RAIL_ORIGIN=544.337126,RAIL_PITCH=.145230485,RAIL_CROSSING_X=756
+const railLineY=x=>RAIL_ORIGIN-RAIL_PITCH*x
+const railGaugeHalf=2.27
+const railCadence={speed:85,brake:173,dwell:7.2,blank:3.8,westStart:1720,eastStart:-180,westEnd:-373,eastEnd:1909,westStop:272,eastStop:544}
+const railOffsets=[0,68,136,204,272]
+function makeRailTrip(dir){
+ const a=railCadence,from=dir>0?a.eastStart:a.westStart,to=dir>0?a.eastEnd:a.westEnd,stop=dir>0?a.eastStop:a.westStop
+ const enter=(Math.abs(stop-from)-a.brake)/a.speed,exit=(Math.abs(to-stop)-a.brake)/a.speed,ramp=2*a.brake/a.speed
+ return {dir,from,to,stop,enter,exit,ramp,total:enter+exit+2*ramp+a.dwell+a.blank}
+}
+const railSchedule=[makeRailTrip(1),makeRailTrip(-1)]
+function railPhase(t){
+ const a=railCadence,span=railSchedule[0].total+railSchedule[1].total
+ let u=((t+2)%span+span)%span
+ const order=u<railSchedule[0].total?0:1,c=railSchedule[order],dir=c.dir
+ if(order)u-=railSchedule[0].total
+ if(u<c.enter)return {x:c.from+dir*a.speed*u,dir,speed:a.speed,state:'approach'}
+ u-=c.enter
+ if(u<c.ramp){
+  const n=u/c.ramp
+  return {x:c.stop-dir*a.brake*(1-n)**2,dir,speed:a.speed*(1-n),state:'approach'}
+ }
+ u-=c.ramp
+ if(u<a.dwell)return {x:c.stop,dir,speed:0,state:'platform'}
+ u-=a.dwell
+ if(u<c.ramp){
+  const n=u/c.ramp
+  return {x:c.stop+dir*a.brake*n*n,dir,speed:a.speed*n,state:'departure'}
+ }
+ u-=c.ramp
+ if(u<c.exit)return {x:c.stop+dir*(a.brake+a.speed*u),dir,speed:a.speed,state:'departure'}
+ return {x:c.to,dir,speed:0,state:'outside'}
+}
+let cityRailTime=null,cityRailLast=null,cityRailBlocked=false,cityRailShut=false
+function railCrossingAhead(p){return (RAIL_CROSSING_X-p.x)*p.dir}
+function railCrossingClosed(p){
+ if(p.state==='outside')return false
+ const d=railCrossingAhead(p)
+ return d<345&&d>-(railOffsets.at(-1)+75)
+}
+function updateRailTime(t){
+ if(cityRailTime===null||t<cityRailLast){cityRailTime=Math.max(0,t);cityRailLast=t}
+ const dt=Math.max(0,Math.min(.24,t-cityRailLast));cityRailLast=t
+ const next=railPhase(cityRailTime+dt),before=railPhase(cityRailTime),d=railCrossingAhead(next)
+ // Red signals exclude new road vehicles. Already admitted vehicles keep priority;
+ // do not let the nose enter while any road reservation is clearing the tracks.
+ const inside=cityControl?.zones.get('rail-road')?.size>0
+ cityRailBlocked=inside&&next.state!=='outside'&&d<=69&&d>5&&railCrossingAhead(before)>5
+ if(!cityRailBlocked)cityRailTime+=dt
+ cityRailShut=railCrossingClosed(railPhase(cityRailTime))
+ return cityRailTime
+}
+function railRoadStop(path){
+ let last=null
+ for(let d=0;d<=path.length;d+=.35){
+  const p=UrbanMotion.sample(path,d),sp=cityTrainRef([p.x,p.y]),side=sp[1]-railLineY(sp[0])
+  if(last&&side*last.side<=0&&Math.abs(sp[0]-RAIL_CROSSING_X)<35){
+   const f=Math.abs(last.side)/(Math.abs(last.side)+Math.abs(side)||1),at=last.d+(d-last.d)*f
+   return {zone:'rail-road',stop:Math.max(0,at-8.6),exit:Math.min(path.length,at+7.5),group:'rail-crossing'}
+  }
+  last={d,side}
+ }
+ return null
 }
 function cityTrainAt(t){
- const curve=cityTrainCurve??=UrbanMotion.path(ulist(platformTrackRaw),{tension:.04})
- const stop=cityArc(curve,uxy([276,491.28])),away=-39,begin=curve.length+2
- const approach=2*(begin-stop)/15.4,dwell=6.2,departure=2*(stop-away)/14.7,offscreen=8.5
- const period=approach+dwell+departure+offscreen,phase=(t+6)%period,lap=Math.floor((t+6)/period)
- let distance,speed,state
- if(phase<approach){
-  const u=phase/approach;distance=stop+(begin-stop)*(1-u)**2;speed=2*(begin-stop)*(1-u)/approach;state='approach'
- }else if(phase<approach+dwell){distance=stop;speed=0;state='platform'}
- else if(phase<approach+dwell+departure){
-  const u=(phase-approach-dwell)/departure;distance=stop-(stop-away)*u*u;speed=2*(stop-away)*u/departure;state='departure'
- }else return {state:'outside',speed:0,stationDistance:stop,cars:[]}
- const cars=trainFromHistory(curve,distance,lap,cityPassengerCars)
- .filter(p=>p.visible&&p.x>-28&&p.x<185)
- .map(p=>({...p,...trainContactEnds(curve,p),scale:1,alpha:Math.min(1,(185-p.x)/10),spriteType:'city-train',trainRow:cityPassengerIndexRow(p.index),speed,state}))
- return {state,speed,stationDistance:stop,cars}
+ const a=railPhase(t),cars=[]
+ if(a.state!=='outside')for(const [row,gap] of railOffsets.entries()){
+  const x=a.x-a.dir*gap
+  if(x<-45||x>1581)continue
+  const head=x+a.dir*32.1,tail=x-a.dir*32.1,y=railLineY(x),[u,v]=uxy([x,y])
+  const dir=a.dir
+  cars.push({index:row,trainRow:row===0?0:row===4?2:1,railArtRow:row,dir,x:u,y:v,xDir:dir,yDir:-dir*RAIL_PITCH,
+   groundY:v,sourceX:x,sourceY:y,front:uxy([head,railLineY(head)]),rear:uxy([tail,railLineY(tail)]),
+   alpha:1,scale:1,visible:true,spriteType:'city-train',speed:cityRailBlocked?0:a.speed,state:a.state})
+ }
+ return {...a,speed:cityRailBlocked?0:a.speed,cars}
+}
+function paintRailSignals(red,t){
+ if(epoch<5)return
+ ctx.save();ctx.scale(W/1536,H/1024)
+ // Two short roadside signals, slightly outside both travel lanes.
+ for(const [x,y] of [[715,railLineY(715)-7],[797,railLineY(797)+8]]){
+  ctx.fillStyle=darkness>.3?'#293141':'#4c4540';ctx.fillRect(x-1,y-14,2,14)
+  ctx.fillStyle='#19252d';ctx.fillRect(x-4,y-15,8,5.5)
+  const blink=Math.floor(t*2.7)%2
+  for(const [i,k] of [[0,-2],[1,2]]){
+   const on=red&&blink===i
+   if(on)glow(x+k,y-12,7,5,'#ff553876')
+   oval(x+k,y-12,1,1,on?'#ff785f':red?'#8b3031':'#4c4750')
+  }
+ }
+ ctx.restore()
+}
+function railSortDepth(sourceX,footY,left,right,train=cityCurrentTrain){
+ if(!train.some(p=>p.sourceX+43>=left&&p.sourceX-43<=right))return footY
+ const track=railLineY(sourceX)
+ // A wide wagon overlaps several x positions. The side of the track where the
+ // object touches ground, not the sprite center, decides foreground/background.
+ if(Math.abs(footY-track)>25)return footY
+ return footY>track+1?Math.max(footY,railLineY(left)+.9):Math.min(footY,railLineY(right)-.9)
+}
+// ISKRA_RAIL_ART_V3 — native-pitch articulated cars, wheel-contact centres, three separate light layers.
+const cityTrainLightImage=new Image();cityTrainLightImage.src='train-emissive.webp'
+const cityTrainCouplerImage=new Image();cityTrainCouplerImage.src='train-coupler.webp'
+const CITY_RAIL_ART={w:384,h:208,anchorX:192,anchorY:146,pinSpanX:320,pitch:.146}
+function cityRailArtPose(p){
+ const front=cityTrainRef(p.front),rear=cityTrainRef(p.rear)
+ const dx=front[0]-rear[0],dy=front[1]-rear[1],span=Math.abs(dx)
+ if(span<12)return null
+ const index=Number.isInteger(p.index)?p.index:p.trainRow===2?4:p.trainRow===1?1:0
+ const row=Math.min(4,Math.max(0,index)),col=dx<0?1:0
+ const mid=[(front[0]+rear[0])/2,(front[1]+rear[1])/2]
+ return {row,col,mid,front,rear,dx,dy,z:span/CITY_RAIL_ART.pinSpanX}
 }
 function paintTrainCouplers(cars,flood=null){
  for(let i=1;i<cars.length;i++){
   const a=cars[i-1],b=cars[i];if(b.index-a.index!==1)continue
-  if(Math.hypot(a.rear[0]-b.front[0],a.rear[1]-b.front[1])>5.5)continue
-  ctx.save();clipFloodBuilding(flood,(a.rear[1]+b.front[1])*.5);ctx.globalAlpha*=Math.min(a.alpha,b.alpha)
-  line(a.rear[0],a.rear[1]-.65,b.front[0],b.front[1]-.65,darkness>.6?'#15191e':'#26262a',.54)
+  const p=cityRailArtPose(a),q=cityRailArtPose(b);if(!p||!q)continue
+  const x=p.rear[0],y=p.rear[1],X=q.front[0],Y=q.front[1],gap=Math.abs(x-X)
+  if(gap<.15||gap>16)continue
+  ctx.save();clipFloodBuilding(flood,(a.rear[1]+b.front[1])*.5)
+  ctx.globalAlpha*=Math.min(a.alpha??1,b.alpha??1);
+  ctx.scale(W/1536,H/1024);ctx.translate((x+X)/2,(y+Y)/2)
+  const z=Math.min(p.z,q.z),w=gap/80,dy=Y-y
+  // Fix the actual pin line while scaling the chassis/air hoses at the same height as the cars.
+  ctx.transform(w,((X-x?dy/(X-x):-CITY_RAIL_ART.pitch)*w+CITY_RAIL_ART.pitch*z),0,z,0,0)
+  if(cityTrainCouplerImage.naturalWidth){
+   if(darkness>.1)ctx.filter='brightness('+(1-.36*darkness)+')'
+   ctx.drawImage(cityTrainCouplerImage,p.col*136,0,136,64,-68,-40,136,64)
+  }else{
+   line(-40,40*CITY_RAIL_ART.pitch-9,40,-40*CITY_RAIL_ART.pitch-9,'#354048',2.45)
+  }
   ctx.restore()
  }
 }
 function paintCityTrain(p,t){
  if(!cityTrainImage.naturalWidth)return
- const front=cityTrainRef(p.front),rear=cityTrainRef(p.rear)
- const dx=front[0]-rear[0],dy=front[1]-rear[1],dist=Math.hypot(dx,dy)
- if(dist<15)return
- const projected=[-Math.PI/2,-.235,0,.235,Math.PI/2,Math.PI-.235,Math.PI,Math.PI+.235]
- const theta=Math.atan2(dy,dx)
- let face=0,cos=-Infinity
- for(let i=0;i<8;i++){const c=Math.cos(theta-projected[i]);if(c>cos){face=i;cos=c}}
- const body=[[75,190,200,174,75,174,200,190],[75,196,205,179,75,179,205,196],[76,190,218,191,76,191,218,190]][p.trainRow][face]
- const z=dist/body
- const mid=[(front[0]+rear[0])*.5,(front[1]+rear[1])*.5]
- ctx.save();ctx.globalAlpha*=p.alpha??1
+ const g=cityRailArtPose(p);if(!g)return
+ const {w,h,anchorX,anchorY,pitch}=CITY_RAIL_ART
+ const {row,col,mid,dx,dy,z}=g
+ ctx.save();ctx.globalAlpha*=Math.min(1,Math.max(0,p.alpha??1))
  ctx.scale(W/1536,H/1024);ctx.translate(...mid)
- ctx.rotate(theta-projected[face])
- ctx.filter=darkness>.08?'brightness('+(1-.46*darkness)+')':'none'
- ctx.drawImage(cityTrainImage,face*256,p.trainRow*160,256,160,-128*z,-116*z,256*z,160*z)
+ // The artwork already follows -0.146; the minute residual makes the exact source line
+ // register without rotating the cabin toward the ground. Vertical height is never stretched.
+ ctx.transform(z,(dy/dx+pitch)*z,0,z,0,0)
+ const source=[col*w,row*h,w,h],dest=[-anchorX,-anchorY,w,h]
+ if(darkness>.08)ctx.filter='brightness('+(1-.59*darkness)+')'
+ ctx.drawImage(cityTrainImage,...source,...dest)
+ if(cityTrainLightImage.naturalWidth&&darkness>.16){
+  ctx.filter='none'
+  ctx.globalAlpha*=Math.min(.94,Math.max(0,(darkness-.14)/.65))
+  ctx.globalCompositeOperation='screen'
+  ctx.drawImage(cityTrainLightImage,...source,...dest)
+ }
  ctx.restore()
- if(darkness>.35&&p.trainRow===0){
-  ctx.save();ctx.globalAlpha*=p.alpha*darkness*.56
-  glow(p.front[0],p.front[1]-.7,3.8,1.9,'#ffdea687');ctx.restore()
+ if(darkness>.38&&row===0){
+  const [x,y]=g.front
+  ctx.save();ctx.globalAlpha*=Math.min(1,p.alpha??1)*darkness*.52
+  glow(x*W/1536,(y-46*z)*H/1024,2.4,1.3,'#ffdea687');ctx.restore()
  }
 }
 const citySpriteManifest={"roads":{"source":"urban-plate.webp","sourceSize":[1536,1024],"drawOrder":["bridge","rail","airport-apron","airport-runway","bus-apron","sidewalk","minor-asphalt","main-asphalt","cross-asphalt"],"assets":{"bridge":{"file":"bridge.webp","source":[0,567,155,92],"x":1443,"y":673,"w":155,"h":92,"mask":"bridge-mask.png"},"rail":{"file":"rail.webp","source":[0,352,666,233],"x":517,"y":673,"w":666,"h":233,"mask":"rail-mask.png"},"airport-apron":{"file":"airport-apron.webp","source":[1141,429,305,50],"x":1614,"y":914,"w":305,"h":50,"mask":"airport-apron-mask.png"},"airport-runway":{"file":"airport-runway.webp","source":[1284,366,252,104],"x":1187,"y":673,"w":252,"h":104,"mask":"airport-runway-mask.png"},"bus-apron":{"file":"bus-apron.webp","source":[827,489,216,62],"x":1394,"y":914,"w":216,"h":62,"mask":"bus-apron-mask.png"},"sidewalk":{"file":"sidewalk.webp","source":[0,357,1536,667],"x":2,"y":2,"w":1536,"h":667,"mask":"sidewalk-mask.png"},"minor-asphalt":{"file":"minor-asphalt.webp","source":[295,673,511,237],"x":2,"y":673,"w":511,"h":237,"mask":"minor-asphalt-mask.png"},"main-asphalt":{"file":"main-asphalt.webp","source":[680,359,280,665],"x":1542,"y":2,"w":280,"h":665,"mask":"main-asphalt-mask.png"},"cross-asphalt":{"file":"cross-asphalt.webp","source":[148,586,1388,65],"x":2,"y":914,"w":1388,"h":65,"mask":"cross-asphalt-mask.png"}},"unionMask":"urban-road-union.png","combined":"urban-roads-full.webp","intersections":{"mainCross":"Main owns row overlap and crossing markings. Cross owns offscreen east/west (sans bridge).","bridge":"Cutout includes stone bridge span with opening; not water beneath.","occlusion":"Objects already baked over the road are absent from paths when a clear boundary is seen."}},"houses":{"source":"urban-plate.webp","sourceSha256":"0fe9bd9c3f6be81d2c1e7ff66dd0b6fd7153a8bba2c87dae48b1801a8498cb23","sourceSize":[1536,1024],"atlas":"urban-buildings.webp","atlasSize":[1024,462],"terrainMask":"terrain-mask.png","assets":{"skyline-glass-spire":{"x":2,"y":2,"w":110,"h":165,"foot":[58,159],"source":[702,208,110,165],"epoch":7,"maskGroup":"skyline"},"furnace":{"x":116,"y":2,"w":194,"h":158,"foot":[85,150],"source":[909,552,194,158],"epoch":4,"maskGroup":"building"},"observatory":{"x":314,"y":2,"w":212,"h":144,"foot":[76,138],"source":[350,782,212,144],"epoch":5,"maskGroup":"building"},"science-shop":{"x":530,"y":2,"w":172,"h":141,"foot":[111,141],"source":[355,626,172,141],"epoch":5,"maskGroup":"building"},"greenhouse":{"x":706,"y":2,"w":152,"h":138,"foot":[54,125],"source":[139,708,152,138],"epoch":3,"maskGroup":"building"},"skyline-steam-pier":{"x":862,"y":2,"w":123,"h":128,"foot":[67,123],"source":[794,242,123,128],"epoch":5,"maskGroup":"skyline"},"skyline-logistics":{"x":2,"y":171,"w":222,"h":123,"foot":[113,117],"source":[873,248,222,123],"epoch":5,"maskGroup":"skyline"},"skyline-powerworks":{"x":228,"y":171,"w":133,"h":122,"foot":[58,119],"source":[597,245,133,122],"epoch":5,"maskGroup":"skyline"},"solar-shop":{"x":365,"y":171,"w":166,"h":118,"foot":[90,112],"source":[1065,700,166,118],"epoch":6,"maskGroup":"building"},"station":{"x":535,"y":171,"w":230,"h":110,"foot":[105,97],"source":[245,369,230,110],"epoch":4,"maskGroup":"building"},"skyline-foundry":{"x":769,"y":171,"w":116,"h":109,"foot":[59,105],"source":[504,259,116,109],"epoch":4,"maskGroup":"skyline"},"solar-array":{"x":889,"y":171,"w":130,"h":101,"foot":[77,94],"source":[1217,677,130,101],"epoch":6,"maskGroup":"building"},"bus-depot":{"x":2,"y":298,"w":268,"h":97,"foot":[122,87],"source":[857,430,268,97],"epoch":5,"maskGroup":"building"},"future-pavilion":{"x":274,"y":298,"w":125,"h":97,"foot":[74,94],"source":[1157,263,125,97],"epoch":8,"maskGroup":"building"},"control-tower":{"x":403,"y":298,"w":80,"h":91,"foot":[36,87],"source":[1104,371,80,91],"epoch":7,"maskGroup":"building"},"corner-shop":{"x":487,"y":298,"w":115,"h":87,"foot":[57,85],"source":[597,496,115,87],"epoch":3,"maskGroup":"building"},"upper-townhouse":{"x":606,"y":298,"w":86,"h":84,"foot":[46,75],"source":[783,348,86,84],"epoch":3,"maskGroup":"building"},"utility":{"x":696,"y":298,"w":124,"h":77,"foot":[79,71],"source":[384,497,124,77],"epoch":4,"maskGroup":"building"},"solar-storage":{"x":824,"y":298,"w":51,"h":77,"foot":[25,71],"source":[1352,688,51,77],"epoch":6,"maskGroup":"building"},"skyline-mining-yard":{"x":879,"y":298,"w":123,"h":76,"foot":[76,70],"source":[416,293,123,76],"epoch":4,"maskGroup":"skyline"},"hangar":{"x":2,"y":399,"w":137,"h":61,"foot":[84,57],"source":[1167,378,137,61],"epoch":7,"maskGroup":"building"},"hill-workshop":{"x":143,"y":399,"w":81,"h":61,"foot":[36,48],"source":[631,455,81,61],"epoch":3,"maskGroup":"building"},"rail-shed":{"x":228,"y":399,"w":78,"h":54,"foot":[33,48],"source":[488,371,78,54],"epoch":4,"maskGroup":"building"},"campfire":{"x":310,"y":399,"w":64,"h":52,"foot":[32,44],"source":[633,693,64,52],"epoch":0,"maskGroup":"landmark"}}}}
@@ -2983,7 +3061,6 @@ const valleyAtlas=[[2,2,185,133],[194,2,182,167],[386,2,152,167],[578,2,182,167]
 /* Roads, terrain and building sprites share exact registration in source space. */
 const cityHouseImage=new Image();cityHouseImage.src='urban-buildings.webp'
 const cityRoadImage=new Image();cityRoadImage.src='urban-roads.webp'
-const cityStraightRail=new Image();cityStraightRail.src='urban-rail-straight.webp'
 /* Far parapet/deck below traffic and a separately registered near wall/iron railing. */
 const bridgeBackImage=new Image();bridgeBackImage.src='bridge-back.webp'
 const bridgeFrontImage=new Image();bridgeFrontImage.src='bridge-front.webp'
@@ -3025,9 +3102,9 @@ const cityHouseExists=(name,era=epoch,levels=s.l)=>{
 }
 const cityRoadExists=(name,era=epoch)=>era>=(cityRoadEpoch[name]??5)
 function cityPlan(era=epoch,levels=s.l){
- return {roads:citySpriteManifest.roads.drawOrder.filter(n=>cityRoadExists(n,era)),houses:Object.keys(citySpriteManifest.houses.assets).filter(n=>cityHouseExists(n,era,levels))}
+ return {roads:citySpriteManifest.roads.drawOrder.filter(n=>cityRoadExists(n,era)),houses:Object.keys(citySpriteManifest.houses.assets).filter(n=>n!=='rail-shed'&&cityHouseExists(n,era,levels))}
 }
-const cityLayersReady=()=>urbanPlate.naturalWidth&&cityHouseImage.naturalWidth&&cityRoadImage.naturalWidth&&bridgeReady()&&cityStraightRail.naturalWidth
+const cityLayersReady=()=>urbanPlate.naturalWidth&&cityHouseImage.naturalWidth&&cityRoadImage.naturalWidth&&bridgeReady()
 const citySpriteByFeet=([a,b])=>a.source[1]+a.foot[1]-(b.source[1]+b.foot[1])
 function citySheetTile(q,im,a){
  q.drawImage(im,a.x,a.y,a.w,a.h,...a.source)
@@ -3037,13 +3114,13 @@ const earthSeasonNames=['spring','summer','autumn','winter']
 const earthSeasonFiles=[
  ['terrain','valley-terrain.webp'],['houses','urban-buildings.webp'],['village','valley-architecture.webp'],
  ['plant','city-plant.webp'],['roads','urban-roads.webp'],['back','bridge-back.webp'],
- ['front','bridge-front.webp'],['rail','urban-rail-straight.webp'],['materials','historical-road-materials.webp']
+ ['front','bridge-front.webp'],['materials','historical-road-materials.webp']
 ]
 const earthSeasonSets=new Map()
 let lastEarthSet=null
 function standardEarthSet(){
  return {key:'autumn',terrain:urbanPlate,houses:cityHouseImage,village:villageImage,plant:cityPlantImage,
-         roads:cityRoadImage,back:bridgeBackImage,front:bridgeFrontImage,rail:cityStraightRail,materials:earthRoadMaterials,ready:true}
+         roads:cityRoadImage,back:bridgeBackImage,front:bridgeFrontImage,materials:earthRoadMaterials,ready:true}
 }
 function preloadEarthSet(key){
  if(key==='autumn')return standardEarthSet()
@@ -3096,6 +3173,7 @@ function earthVisual(){
  // Fetch occlusion sprites early as well, so they don't flash through stopped traffic.
  if(epoch>=5){
   transitRepairPack(b)
+  loadCrossConnector(b)
   loadCityDepthProps(nextKey)
  }
  if(!b.ready||fraction<=EARTH_BLEND_START)return {a,b:a,t:0}
@@ -3214,6 +3292,8 @@ function fallbackHangar(art,box){
  return parts
 }
 function cityStructureParts(name,art=activeEarthSet(),pack=transitRepairPack(art)){
+ if(name==='station'){const rebuilt=railStationPart(art);if(rebuilt)return [rebuilt]}
+ if(name==='rail-shed')return []
  const a=citySpriteManifest.houses.assets[name]
  if(!a)return []
  if(pack&&(name!=='hangar'||hangarPackComplete(pack))){
@@ -3242,17 +3322,138 @@ function paintHangarTransit(p,t,flood){
  paintUrbanVehicle(p,t,flood);ctx.restore()
 }
 
+const railSceneRegistration={"line":{"intercept":544.3371257985633,"slope":-0.1452304849779092,"source":[0,299,1536,277],"file":"rail-line.webp","extendedX":[-190,1690],"railHeadOffsets":[-2.3,2.3],"platformStop":[272,504.83443388457204]},"platform":{"source":[217,419,382,121],"file":"station-platform.webp","usableX":[223,590],"frontEdgeNormalOffset":-8.5,"proposedStationFoot":[356,466]},"foreground":{"source":[134,329,940,218],"file":"rail-foreground.webp","trees":{"rail-west-larch":{"bbox":[143,475,73,66],"foot":[178,535],"atlas":[9,146,73,66]},"rail-east-birch":{"bbox":[989,348,62,76],"foot":[1018,415],"atlas":[855,19,62,76]}}},"station":{"source":[238,348,240,126],"foot":[356,466],"file":"station-new.webp"},"trees":[{"id":"rail-west-larch","source":[143,475,73,66],"foot":[178,535],"atlas":[9,146]},{"id":"rail-east-birch","source":[989,348,62,76],"foot":[1018,415],"atlas":[855,19]}]}
+const cityRailPacks=new Map()
+function loadCityRailArt(key){
+ if(cityRailPacks.has(key))return cityRailPacks.get(key)
+ const pack={}
+ for(const [role,file] of [['line','rail-line.webp'],['platform','station-platform.webp'],['trees','rail-foreground.webp'],['station',railSceneRegistration.station.file]]){
+  const im=new Image();im.src='rail-redraw/'+key+'/'+file;pack[role]=im
+ }
+ cityRailPacks.set(key,pack);return pack
+}
+function railAsset(pack,role){
+ const im=pack?.[role]
+ if(im?.naturalWidth)return im
+ const fallback=loadCityRailArt('autumn')[role]
+ return fallback?.naturalWidth?fallback:null
+}
+function railAssetKey(art){
+ const p=loadCityRailArt(art.key)
+ return ['line','platform','station'].map(k=>p[k].naturalWidth?'2':railAsset(p,k)?'1':'0').join('')
+}
+function railGroundArt(q,art){
+ const pack=loadCityRailArt(art.key),im=railAsset(pack,'line'),platform=railAsset(pack,'platform')
+ if(im)q.drawImage(im,...railSceneRegistration.line.source)
+ else{
+  // Registration-correct fallback while the seasonal rail art decodes.
+  q.save()
+  const traces=(off,color,width)=>{q.beginPath();q.moveTo(0,railLineY(0)+off);q.lineTo(1536,railLineY(1536)+off);q.strokeStyle=color;q.lineWidth=width;q.stroke()}
+  traces(0,'#615f54',12);traces(0,'#4e4c45',8)
+  for(let x=0;x<1536;x+=8){
+   if(x>707&&x<779)continue
+   const y=railLineY(x);q.beginPath();q.moveTo(x-1,y-4);q.lineTo(x+1,y+4);q.strokeStyle='#403d35';q.lineWidth=1.6;q.stroke()
+  }
+  for(const off of [-2.27,2.27]){traces(off,'#4b4a43',1.8);traces(off-.3,'#c7c1af',.65)}
+  q.restore()
+ }
+ if(cityHouseExists('station')&&platform)q.drawImage(platform,...railSceneRegistration.platform.source)
+}
+let railPlaceholderStation=null
+function makeRailPlaceholderStation([,,w,h]){
+ const c=document.createElement('canvas');c.width=w;c.height=h
+ const q=c.getContext('2d');q.scale(w/208,h/90)
+ const shape=(d,paint)=>{q.fillStyle=paint;q.fill(new Path2D(d))}
+ shape('M 24 68 L 147 40 177 50 176 69 51 84 19 75 Z','#273236')
+ shape('M 21 55 L 138 31 177 43 171 67 52 82 22 70 Z','#a59373')
+ shape('M 52 65 L 54 81 173 66 177 43 Z','#5c5750')
+ shape('M 10 54 L 47 37 150 20 189 42 150 44 49 67 Z','#52666b')
+ shape('M 48 36 L 51 63 13 54 Z','#788b84')
+ q.fillStyle='#ffcb74'
+ for(let i=0;i<6;i++)q.fillRect(59+i*16,60-i*2.35,7,9)
+ return c
+}
+function railStationPart(art){
+ const a=railSceneRegistration.station
+ const im=railAsset(loadCityRailArt(art.key),'station')||(railPlaceholderStation??=makeRailPlaceholderStation(a.source))
+ return {id:'station',x:0,y:0,w:a.source[2],h:a.source[3],source:a.source,foot:[a.foot[0]-a.source[0],a.foot[1]-a.source[1]],im}
+}
+function paintRailTree(prop,visual,flood){
+ const v=visual??earthVisual(),pic=railAsset(loadCityRailArt(v.a.key),'trees')
+ if(!pic)return
+ const b=isEarthBlend(v)?railAsset(loadCityRailArt(v.b.key),'trees'):null
+ const [x,y,w,h]=prop.source,[ax,ay]=prop.atlas,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
+ const anchor=prop.foot[1]*H/1024,alt=b?[b,ax,ay,w,h]:null
+ ctx.save();clipFloodBuilding(flood,anchor)
+ seasonalSprite(ctx,[pic,ax,ay,w,h],alt,v.t,to)
+ if(darkness>.015){
+  ctx.globalAlpha*=darkness
+  seasonalSprite(ctx,wholeSeasonSprite(cityPropNightCrop({im:pic},prop)),b?wholeSeasonSprite(cityPropNightCrop({im:b},prop)):null,v.t,to)
+ }
+ ctx.restore()
+}
+
+const cityCrossConnector={"source":[793,579,355,78],"centerline":[[678,615],[780,607],[889,620],[995,625],[1096,626],[1198,625],[1318,616]],"fallbackMedianRGB":{"autumn":[107,100,107],"spring":[92,90,96],"summer":[110,104,110],"winter":[107,107,118]}}
+// ISKRA_CROSS_CONNECTOR_V1 — repair the gap on the canonical east/west driving lane.
+const cityCrossConnectorImages=new Map()
+function loadCrossConnector(art){
+ const key=art.key
+ if(!cityCrossConnectorImages.has(key)){
+  const im=new Image()
+  cityCrossConnectorImages.set(key,im)
+  im.src='connector-art/'+key+'-cross-connector.webp'
+ }
+ const im=cityCrossConnectorImages.get(key),d=cityCrossConnector.source
+ return im.naturalWidth===d[2]&&im.naturalHeight===d[3]?im:null
+}
+function crossConnectorY(x){
+ const p=cityCrossConnector.centerline
+ let i=0
+ while(i<p.length-2&&x>p[i+1][0])i++
+ const a=p[i],b=p[i+1],u=p[Math.max(i-1,0)],v=p[Math.min(i+2,p.length-1)]
+ const l=b[0]-a[0],t=clamp01((x-a[0])/l),k=(b[1]-u[1])/(b[0]-u[0]),m=(v[1]-a[1])/(v[0]-a[0])
+ return (2*t*t*t-3*t*t+1)*a[1]+(3*t*t-2*t*t*t)*b[1]+(t*t*t-2*t*t+t)*k*l+(t*t*t-t*t)*m*l
+}
+function paintCrossConnector(q,art,im){
+ if(im){q.drawImage(im,...cityCrossConnector.source);return}
+ // Keep the road driveable-looking on the first frame and on optional-file errors.
+ // This shape stays behind building/person layers and is replaced atomically by art.
+ const x0=799,x1=1142,N=343,road=cityCrossConnector.fallbackMedianRGB[art.key]??[105,100,107]
+ const asColor=(a,z)=>'rgba('+a.map(v=>Math.max(0,Math.min(255,Math.round(v)))).join(',')+','+z+')'
+ function band(half,paint,opacity){
+  const g=q.createLinearGradient(x0,0,x1,0)
+  for(const [x,a] of [[799,0],[843,1],[1106,1],[1142,0]])g.addColorStop((x-x0)/N,asColor(paint,a*opacity))
+  q.beginPath()
+  for(let x=x0;x<=x1;x+=3){
+   const y=crossConnectorY(x)-half
+   if(x===x0)q.moveTo(x,y);else q.lineTo(x,y)
+  }
+  for(let x=x1;x>=x0;x-=3){
+   const y=Math.min(crossConnectorY(x)+half,x>=947&&x<=1084?648:656)
+   q.lineTo(x,y)
+  }
+  q.closePath();q.fillStyle=g;q.fill()
+ }
+ q.save()
+ band(21.3,art.key==='winter'?[166,173,179]:[155,144,132],.94)
+ band(17.45,road,1)
+ q.restore()
+}
 const cityPaintedPlans=new Map()
 function cityComposition(art=activeEarthSet()){
- const repair=transitRepairPack(art),plan=cityPlan(),key=art.key+'|'+Number(!!repair)+'|'+Number(hangarPackComplete(repair))+'|'+plan.roads.join('/')+'|'+plan.houses.join('/')
+ const repair=transitRepairPack(art),plan=cityPlan(),useConnector=plan.roads.includes('cross-asphalt')
+ const connector=useConnector?loadCrossConnector(art):null
+ const key=art.key+'|connector:'+Number(!!connector)+'|rail:'+railAssetKey(art)+'|'+Number(!!repair)+'|'+Number(hangarPackComplete(repair))+'|'+plan.roads.join('/')+'|'+plan.houses.join('/')
  if(cityPaintedPlans.has(key))return cityPaintedPlans.get(key)
  const c=document.createElement('canvas');c.width=1536;c.height=1024
  const q=c.getContext('2d');q.drawImage(art.terrain,0,0,c.width,c.height)
  for(const name of plan.roads){
   if(name==='bridge'){q.drawImage(art.back,...bridgeSource);q.drawImage(art.front,...bridgeSource)}
-  else if(name==='rail'){if(cityHouseExists('station'))cityPlatformExtension(q,art.key);q.drawImage(art.rail,0,357,742,216)}
+  else if(name==='rail')continue
   else citySheetTile(q,art.roads,citySpriteManifest.roads.assets[name])
  }
+ if(useConnector)paintCrossConnector(q,art,connector)
+ if(plan.roads.includes('rail'))railGroundArt(q,art)
  const objects=plan.houses.flatMap(n=>cityStructureParts(n,art,repair))
  objects.sort((a,b)=>a.source[1]+a.foot[1]-b.source[1]-b.foot[1])
  for(const a of objects)citySheetTile(q,a.im,a)
@@ -3395,20 +3596,20 @@ function makeHangarDeparture(){
  const existing=getUrbanShapes().plane
  const taxi=UrbanMotion.path(ulist([
   cityHangarGate.parked,[1253,418],cityHangarGate.mouth,[1253,441],[1256,446],
-  [1269,449],[1291,448],[1320,446],[1341,454],[1382,454],[1424,449]
+  [1269,449],[1286,444.5],[1320,445],[1351,444],[1372,445],[1390,449],[1424,449]
  ]),{tension:.19,samples:28})
  return UrbanMotion.takeoff({...existing,taxi,taxiSec:Math.max(9.4,taxi.length/6.1*1.35)})
 }
 function makeLanding(){
  const P=(points,opts)=>UrbanMotion.path(ulist(points),opts)
- const touchdown=[1465,449],turn=[1379,413]
- const approach=P([[1904,632.77],touchdown],{smooth:false})
+ const touchdown=cityRunwayPoint(cityRunway.touchdown),turn=cityRunwayPoint(cityRunway.exit)
+ const approach=P([cityRunwayPoint(cityRunway.approach),touchdown],{smooth:false})
  const roll=P([touchdown,turn],{smooth:false})
  const taxi=P([
-  turn,[1367,407.98],[1358,413],[1361,426],[1351,443],[1324,446],
-  [1290,448],[1272,449],[1259,446],[1254,442],[1253,439],
-  cityHangarGate.mouth,[1253,418],cityHangarGate.parked
- ],{tension:.19,samples:28})
+  turn,cityRunwayPoint(1425),[1418,431],[1412,437],[1402,444],[1385,447],
+  [1371,446],[1351,445],[1322,445],[1286,444.5],[1272,449],[1260,448],
+  [1254,442],[1253,439],cityHangarGate.mouth,[1253,418],cityHangarGate.parked
+ ],{tension:.19,samples:30})
  const vApproach=18.4,vTouch=16.2,vTaxi=4.4
  const inSec=2*approach.length/(vApproach+vTouch),rollSec=2*roll.length/(vTouch+vTaxi)
  const taxiSec=Math.max(7.5,taxi.length/7.1*1.35)
@@ -3444,6 +3645,16 @@ function landingPose(a,t){
  const groundY=p.y,scale=airportScale(groundY)*(1-Math.min(.17,altitude*.0018))
  return {...p,y:groundY-altitude,groundY,visible:true,phase,speed,altitude,gear,gearDown:gear>.50,pitch,scale,runway}
 }
+function departureClearance(p){
+ if(p.phase!=='climb')return p
+ // Lift starts on the runway before its far threshold. Ease upward at the
+ // rotation point, then climb above the pavilion while holding the same yaw.
+ const run=Math.max(0,cityRunway.lift-p.x*1536/W),fade=Math.exp(-run/12),n=run-12*(1-fade)
+ const q=1+n/280,z=1.89*n/q,derivative=1.89*(1-fade)/(q*q)
+ const altitude=z*H/1024,vertical=derivative*(-p.xDir*p.speed)*1536/W*H/1024
+ return {...p,y:p.groundY-altitude,altitude,scale:airportScale(p.groundY)*(1-Math.min(.17,altitude*.0018)),
+  travelHeading:Math.atan2(p.yDir*p.speed-vertical,p.xDir*p.speed),noGroundShadow:p.x*1536/W<1318}
+}
 function cityAirportAt(t){
  if(!airportSchedule){
   const takeoff=makeHangarDeparture(),landing=makeLanding(),clear=8,parked=6
@@ -3452,7 +3663,7 @@ function cityAirportAt(t){
  const C=airportSchedule
  let u=((t+2.6)%C.total+C.total)%C.total
  if(u<C.takeoff.duration){
-  const p=UrbanMotion.plane(C.takeoff,u,{scaleAt:airportScale})
+  const p=departureClearance(UrbanMotion.plane(C.takeoff,u,{scaleAt:airportScale}))
   const local=p.phase==='taxi'?cityHangarPose(p,'hangar-moving-out'):p
   return {...local,leg:'departure',runway:local.phase==='roll'||local.phase==='lineup'}
  }
@@ -3479,10 +3690,13 @@ function cityAirportAt(t){
 
 let cityCurrentTrain=[]
 function liveUrbanTraffic(t,flood=null){
+ createCityControl(t)
+ const trainTime=updateRailTime(t)
+ cityControl.railClosed=cityRailShut
  const active=advanceCityControl(t)
  cityPedestrians(active)
  for(const p of active.vehicles)if(p.visible&&p.y>118)roadActors.push({p:{...p,cityRoad:true,spriteType:p.sprite},id:-1})
- const train=cityTrainAt(t)
+ const train=cityTrainAt(trainTime)
  cityCurrentTrain=train.cars
  for(const p of train.cars)roadActors.push({p,id:-1})
  let airborne=null
@@ -3714,22 +3928,28 @@ function paintCityDepthProp(pack,prop,visual,flood){
  }
  ctx.restore()
 }
-const cityLayerRank={coupler:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,parapet:7,'hangar-back':3,'hangar-plane':8,'hangar-front':9}
+const cityLayerRank={coupler:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,'rail-tree':6,parapet:7,'hangar-back':3,'hangar-plane':8,'hangar-front':9}
 function cityLayerQueue(aircraft=null){
  const q=[],add=(kind,y,id,data)=>q.push({kind,y,id,data,rank:cityLayerRank[kind]})
  for(const name of cityPlan().houses){
-  const a=citySpriteManifest.houses.assets[name]
-  // The long platform lies on the far side of the rails; its visible deck never covers the near train.
-  const y=name==='station'?435:a.source[1]+a.foot[1]
+  const a=name==='station'?(railStationPart(activeEarthSet())??citySpriteManifest.houses.assets[name]):citySpriteManifest.houses.assets[name]
+  const [left,top,w]=a.source
+  const y=railSortDepth(left+a.foot[0],top+a.foot[1],left,left+w)
   if(name==='hangar'){
    // An aircraft on the threshold is sandwiched between the interior and façade.
    add('hangar-back',y*H/1024,name)
    add('hangar-front',(y+.8)*H/1024,name)
   }else add('house',y*H/1024,name)
  }
+ for(const tree of railSceneRegistration.trees){
+  const [x,,w]=tree.source
+  add('rail-tree',railSortDepth(...tree.foot,x,x+w)*H/1024,tree.id,tree)
+ }
  const props=cityDepthProps()
- if(props?.im.naturalWidth)for(const obj of props.entries)if(epoch>=(obj.epoch??5))
-  add('tree',obj.foot[1]*H/1024,obj.id,[props,obj])
+ if(props?.im.naturalWidth)for(const obj of props.entries)if(epoch>=(obj.epoch??5)){
+  const [x,,w]=obj.source
+  add('tree',railSortDepth(...obj.foot,x,x+w)*H/1024,obj.id,[props,obj])
+ }
  for(let i=0;i<urbanLots.length;i++)if(s.l[i]){
   const [x,y,baked]=urbanLots[i]
   add('building',y,i,[x,baked&&(i===24?cityHouseExists('hangar'):cityHouseExists(cityOwnerHouse[i]))])
@@ -3749,6 +3969,33 @@ function cityLayerQueue(aircraft=null){
  if(cityRoadExists('bridge'))add('parapet',632*H/1024,'west-bridge')
  if(aircraft&&aircraft.altitude<10)add('car',aircraft.groundY??aircraft.y,'low-aircraft',{p:{...aircraft,spriteType:aircraft.gearDown?'aircraft':'aircraftAir'},id:-1})
  return q.sort((a,b)=>a.y-b.y||a.rank-b.rank)
+}
+function airportProjectedBounds(p,ratio=aspect){
+ const scale=p.scale??airportScale(p.groundY??p.y),z=25*scale/110
+ return {x:p.x*1536/W,y:p.y*1024/H,ground:(p.groundY??p.y)*1024/H,
+  rx:80*z*ratio*1536/W,top:86*z*1024/H,bottom:40*z*1024/H}
+}
+function airportFrontMasks(p){
+ const b=airportProjectedBounds(p),candidates=[]
+ for(const id of cityPlan().houses){
+  if(id==='hangar'&&p.hangarGate)continue
+  const a=citySpriteManifest.houses.assets[id],[x,y,w,h]=a.source
+  // Only structures nearer than the aircraft's ground projection can cover it.
+  if(b.ground>=y+a.foot[1]+1||b.x+b.rx<x||b.x-b.rx>x+w||b.y+b.bottom<y||b.y-b.top>y+h)continue
+  candidates.push(id)
+ }
+ return candidates
+}
+function paintAirportAirborne(p,t,flood,composition){
+ paintUrbanVehicle({...p,spriteType:p.gearDown?'aircraft':'aircraftAir'},t,flood)
+ const masks=airportFrontMasks(p)
+ if(!masks.length)return
+ const b=airportProjectedBounds(p)
+ ctx.save();ctx.beginPath()
+ ctx.rect((b.x-b.rx-1)*W/1536,(b.y-b.top-1)*H/1024,(b.rx*2+2)*W/1536,(b.top+b.bottom+2)*H/1024)
+ ctx.clip();paintCityOcclusion(false,flood,masks,composition)
+ if(darkness>.01){ctx.globalAlpha*=darkness;paintCityOcclusion(true,flood,masks,composition)}
+ ctx.restore()
 }
 function paintCityDepth(t,flood,composition,aircraft){
  for(const a of cityLayerQueue(aircraft)){
@@ -3770,6 +4017,7 @@ function paintCityDepth(t,flood,composition,aircraft){
     ctx.restore()
    }
   }else if(kind==='tree')paintCityDepthProp(...data,composition,flood)
+  else if(kind==='rail-tree')paintRailTree(data,composition,flood)
   else if(kind==='building')urbanBuilding(id,data[0],y,data[1],t,flood)
   else if(kind==='car'){if(data.p.spriteType)paintUrbanVehicle(data.p,t,flood);else carriage(data.p,data.id,t)}
   else if(kind==='walker'){
@@ -3779,7 +4027,7 @@ function paintCityDepth(t,flood,composition,aircraft){
   else if(kind==='parapet')paintNearBridge(flood,composition)
   else if(kind==='hangar-plane')paintHangarTransit(data,t,flood)
  }
- if(aircraft&&aircraft.altitude>=10)paintUrbanVehicle({...aircraft,spriteType:aircraft.gearDown?'aircraft':'aircraftAir'},t,flood)
+ if(aircraft&&aircraft.altitude>=10)paintAirportAirborne(aircraft,t,flood,composition)
 }
 
 // Calendar Easter eggs. This window follows the verified host clock, not the device date
@@ -3922,6 +4170,7 @@ function drawUrban(t){
  roadActors=[];sceneryQueue=[]
  const aircraft=liveUrbanTraffic(t,flood)
  paintCityDepth(t,flood,composition,aircraft)
+ if(!flood)paintRailSignals(cityRailShut,t)
  drawFestiveGrove(t,flood);weatherArt(t,true);drawMystic(t);visitor(t);overlay(t)
 }
 
