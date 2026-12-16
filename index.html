@@ -467,6 +467,14 @@ main{grid-template-rows:auto minmax(0,1fr) max-content auto}
 }
 @media (max-width:380px) and (max-height:730px) and (orientation:portrait){body{grid-template-rows:minmax(0,63%) minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){#ticker #press.send-news #newsMedium{animation:none}}
+#folklorePoint{position:absolute;z-index:9;transform:translate(-50%,-50%);width:40px;height:40px;padding:4px;display:grid;place-items:center;touch-action:manipulation;border:1px solid #d5e7eea8;border-radius:48% 46% 52% 47%;background:radial-gradient(ellipse,#163746e8,#101c2dbd 72%,#14203033);box-shadow:0 0 14px #9be0ca3a;color:#c1f0dc}
+#folklorePoint[hidden]{display:none}
+#folklorePoint[data-place="вода"]{color:#a9e3fd}
+#folklorePoint[data-place="дома"]{color:#fbe2aa}
+#folklorePoint[data-place="небо"]{color:#ead7ff}
+#folklorePoint[data-fabled="true"]{color:#ffdc91;box-shadow:0 0 18px #f4c56172;border-color:#ffc873b0}
+#folklorePoint:focus-visible,#folklorePoint:hover{outline:2px solid currentColor;outline-offset:2px}
+#folklorePoint svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 </style><style>
 .row[hidden],.unit[hidden]{display:none!important}
 .mystery{display:inline-grid;place-items:center;vertical-align:middle;position:relative;background:#35445d;border-radius:8px;margin-right:8px;overflow:hidden}
@@ -2825,7 +2833,7 @@ function cityPedestrians(active){
 
 /* Reference-registered blue-hour treatment: light sources remain warmer than the ambient city. */
 const cityNightCache=new WeakMap()
-const cityLightPositions=[[103,586],[182,583],[260,466],[354,442],[435,440],[644,582],[739,606],[725,648],[835,651],[866,685],[891,712],[918,765],[946,859],[1057,776],[518,732],[382,740],[281,790],[322,871],[848,972],[462,875],[1184,437],[1349,455],[978,471]]
+const cityLightPositions=[[103,586],[182,583],[260,466],[354,442],[435,440],[644,582],[739,606],[725,648],[835,651],[866,685],[891,712],[918,765],[946,859],[1057,776],[518,732],[382,740],[281,790],[322,871],[462,875],[1184,437],[1349,455],[978,471]]
 const cityWindows=[[360,444,128,60],[803,399,79,51],[954,483,122,56],[1204,415,112,86],[1008,646,96,98],[1105,762,106,65],[460,710,90,54],[483,870,108,57],[206,810,84,66],[658,523,69,67],[470,533,122,65],[772,302,297,100]]
 const urbanNightLevel=()=>clamp01(dusk())
 function nightCityPlate(source=urbanPlate){
@@ -3615,6 +3623,22 @@ function makeLanding(){
  const taxiSec=Math.max(7.5,taxi.length/7.1*1.35)
  return {approach,roll,taxi,vApproach,vTouch,vTaxi,inSec,rollSec,taxiSec,total:inSec+rollSec+taxiSec}
 }
+// ISKRA_AIRCRAFT_DISTANCE_V1: distance along the straight runway axis is
+// proportional to native source x. Foreshortening has zero added slope at
+// both ground joins, so the existing runway perspective stays continuous.
+function aircraftDepartureScale(groundY,x){
+ const d=Math.min(cityRunway.lift-cityRunway.climbEnd,Math.max(0,cityRunway.lift-x))
+ const range=cityRunway.lift-cityRunway.climbEnd
+ const p=-Math.expm1(-d/100)/-Math.expm1(-range/100)
+ return airportScale(groundY)/(1+1.4*p*p)
+}
+function aircraftArrivalScale(groundY,x){
+ const d=Math.max(0,x-cityRunway.touchdown),p=d/(d+112)
+ const touch=airportScale(cityRunwayPoint(cityRunway.touchdown)[1]*H/1024)
+ // Near the threshold blend in the exact local ground derivative as well
+ // as position. The short blend is much smaller than a sprite pixel.
+ return touch/(1+1.4*p*p)+(airportScale(groundY)-touch)*Math.exp(-d/4)
+}
 function landingPose(a,t){
  const {approach,roll,taxi,vApproach,vTouch,vTaxi,inSec,rollSec,taxiSec,total}=a
  if(t<0||t>total)return {visible:false,phase:t<0?'pending':'landed'}
@@ -3642,7 +3666,8 @@ function landingPose(a,t){
   speed=Math.max(0,(3*(m-2)*u*u+2*(3-2*m)*u+m)*taxi.length/taxiSec)
   phase='taxi-in'
  }
- const groundY=p.y,scale=airportScale(groundY)*(1-Math.min(.17,altitude*.0018))
+ const groundY=p.y,scale=phase==='approach'||phase==='flare'
+  ?aircraftArrivalScale(groundY,p.x*1536/W):airportScale(groundY)
  return {...p,y:groundY-altitude,groundY,visible:true,phase,speed,altitude,gear,gearDown:gear>.50,pitch,scale,runway}
 }
 function departureClearance(p){
@@ -3652,7 +3677,7 @@ function departureClearance(p){
  const run=Math.max(0,cityRunway.lift-p.x*1536/W),fade=Math.exp(-run/12),n=run-12*(1-fade)
  const q=1+n/280,z=1.89*n/q,derivative=1.89*(1-fade)/(q*q)
  const altitude=z*H/1024,vertical=derivative*(-p.xDir*p.speed)*1536/W*H/1024
- return {...p,y:p.groundY-altitude,altitude,scale:airportScale(p.groundY)*(1-Math.min(.17,altitude*.0018)),
+ return {...p,y:p.groundY-altitude,altitude,scale:aircraftDepartureScale(p.groundY,p.x*1536/W),
   travelHeading:Math.atan2(p.yDir*p.speed-vertical,p.xDir*p.speed),noGroundShadow:p.x*1536/W<1318}
 }
 function cityAirportAt(t){
@@ -5004,10 +5029,108 @@ const questResidentId=(a,i)=>a.quest>=0
  ?validResident(a.questResident)?a.questResident:validResident(i)?i:0
  :validResident(offer?.who?.j)?offer.who.j:0
 const capNumber=(n,max=1e15)=>Number.isFinite(n)&&n>=0?Math.min(max,Math.floor(n)):0
+// ISKRA_FOLKLORE_V1 — persistent active-time clock; append entries, keeping IDs stable.
+// [id, name, tradition, place, motif, seasons, solar band, min era, Earth alternative worlds, hint, headline, echo, fabled?]
+const folkloreRows=[
+ ['domovoi','Домовой','Славянские поверья','дома','key',[0,2,3],'night',0,[],'У крыльца лежит ключ от двери, которой никто не строил.','Кто-то убрал дрова и оставил счёт на блюдце молока.','Медный ключик'],
+ ['leshii','Леший','Славянские поверья','опушка','track',[1,2],'dusk',0,[6],'У опушки следы ведут внутрь леса, а носки смотрят наружу.','Лесник трижды обошёл один пень. Пень уверяет, что тоже впервые здесь.','Берестяной след'],
+ ['rusalka','Русалка','Славянские поверья','вода','wave',[0,1],'night',0,[2],'На воде качается гребень, хотя волны идут против течения.','С реки донеслось пение. В кружок хора по ошибке записали лодку.','Перламутровый гребень'],
+ ['bannik','Банник','Славянские поверья','дома','curl',[2,3],'dusk',1,[],'У домов пар сложился в завиток, а печи ещё холодные.','Кто-то попросил не занимать в бане четвёртую полку. Полок всего три.','Тёплый лист берёзы'],
+ ['kikimora','Кикимора','Славянские поверья','опушка','thread',[0,2],'night',0,[6],'Под корнем тянется нитка, которую никто не наматывает.','Утром нашли готовый ковёр. К вечеру он распустился в слово «переделать».','Узелок без концов'],
+ ['vodyanoi','Водяной','Славянские поверья','вода','wave',[0,1,2],'dusk',1,[2],'Три пузырька лопаются над одной точкой, складываясь в кружок.','Рыбак поймал квитанцию за пользование дном. Подпись неразборчива: чернила текут.','Окольцованный камешек'],
+ ['polevik','Полевик','Славянские поверья','луг','leaf',[1],'day',1,[6],'Трава клонится к тени, у которой нет хозяина.','Юнисы попросили полевого сторожа поправить межу. Утром межа переехала сама.','Солнечный колос'],
+ ['poludnitsa','Полудница','Славянские поверья','луг','sun',[1,2],'noon',1,[],'Посреди луга вытянулась длинная тень. Для полудня слишком длинная.','Некто отменил работы на полчаса. Солнце возражать не стало.','Белая соломинка'],
+ ['baba','Баба-яга','Русская сказка','опушка','hut',[2,3],'dusk',2,[6],'У леса кто-то переставил дом, но крыльцо всё ещё на старом месте.','Избушка развернулась к юнисам фасадом. Через окно выдали талон на очередь из двух загадок.','Щепка из избушки',true],
+ ['ivan','Сивка-Бурка','Русская сказка','луг','track',[0,1,2],'dusk',0,[6],'Один копытный след полный росы, второй ещё дымится.','Ночной конь перепрыгнул через межу. Межа после этого тоже стала чуточку выше.','Серебряная подкова'],
+ ['firebird','Жар-птица','Русская сказка','небо','feather',[1,2],'night',0,[3,6],'Среди тёмных ветвей горит одно перо. Ветки не дымятся.','Небо себе оставило звёзды, а долине досталось перо. Ночные фонари впервые смутились.','Неугасающее перо',true],
+ ['greywolf','Серый волк','Русская сказка','опушка','track',[2,3],'night',0,[5,6],'На тропе видна цепочка лап и одна аккуратная человеческая ступня.','На развилке серый проводник посоветовал объезд. Купцы сэкономили три дня и потеряли один пирожок.','Лапа на глине'],
+ ['kolobok','Колобок','Русская сказка','тропа','sun',[0,1,2],'day',0,[],'По тропе катится что-то круглое. Пахнет корочкой, но не дымом.','На дороге замечена булочка без сопровождения. Служба движения просит не вступать в песенный спор.','Румяная крошка'],
+ ['pike','Щука из проруби','Русская сказка','вода','fish',[3],'day',1,[1,2],'Лёд над водой звенит, как будто внизу кто-то готов исполнить просьбу.','Рыбаки просят формулировать желания точнее: два ведра уже ушли домой без хозяина.','Ледяная чешуйка'],
+ ['morozko','Морозко','Русская сказка','луг','flake',[3],'night',0,[1],'На снегу появился узор, хотя ветер не шевелит ни одной ветки.','Кто-то оставил в сугробе записку «тепло ли тебе?». Продрогший сугроб не ответил.','Иней без холода'],
+ ['snegurochka','Снегурочка','Русская сказка','дома','flake',[3],'dawn',1,[1],'Перед домами одна снежинка не тает даже на ладони.','Снеговики отказываются признаваться, кто связал шарф и ушёл к первым лучам.','Нетающая снежинка'],
+ ['cat','Кот Баюн','Русская сказка','дома','curl',[2,3],'night',2,[5,6],'На крыльце кто-то мурчит так, что даже тени укладываются спать.','Ночной рассказчик усыпил весь караул. Доклад записали по памяти, а память тоже задремала.','Клубок тихих сказок'],
+ ['koschei','Кощей Бессмертный','Русская сказка','тропа','key',[2,3],'night',3,[4,5],'На тропе мерцает иголка: наклонишься за ней, а она уже лежит чуть дальше.','Старый замок открылся без скрипа. В описи числятся сундук, заяц и очень уставший ревизор.','Ушко нестареющей иглы',true],
+ ['selkie','Селки','Шотландское предание','вода','wave',[0,1,2],'dawn',0,[2],'У воды на камне лежит мокрая шкура, а следы уходят в реку.','На берегу нашли туфли. Владелица попросила оставить их сухими до прилива.','Приливная пуговица'],
+ ['kitsune','Кицунэ','Японские предания','тропа','curl',[0,2],'dusk',2,[5,6],'По тропе плывёт лисий огонёк. За ним бегут ещё два, но след только один.','Торговец вышел с одним хвостом покупателей, вернулся с девятью. Никто ничего не купил.','Маленький лисий огонь'],
+ ['tanuki','Тануки','Японские предания','дома','leaf',[1,2],'night',1,[6],'Лист на крыльце стучит, как крошечный барабан.','Купцы взвесили мешок монет. К утру мешок зашелестел, а монеты отрастили прожилки.','Звенящий лист'],
+ ['pegasus','Пегас','Древнегреческий миф','небо','feather',[0,1],'dawn',2,[7],'Над горизонтом проступили отпечатки копыт, хотя небо без облака.','Конь оттолкнулся от воздуха. У земли всё утро кружилось белое перо.','Пёрышко над облаками',true],
+ ['ariadne','Ариадна','Древнегреческий миф','тропа','thread',[0,1,2],'day',3,[7],'На развилке тонкая нить показывает совсем не туда, куда указатель.','Землемеры нашли выход из старого лабиринта. Вход всё ещё ищут.','Алая нить'],
+ ['yggdrasil','Иггдрасиль','Скандинавский миф','опушка','leaf',[0,2],'dawn',2,[6],'Один корень на опушке отбрасывает девять теней.','Садовники насчитали на дереве девять крон и ни одной лестницы до верхней.','Лист девяти миров',true],
+ ['ratatoskr','Рататоск','Скандинавский миф','опушка','track',[0,1,2],'day',0,[6],'Крошечные следы бегут вверх по коре, будто кто-то носит срочные вести.','Белка принесла новости от корней к верхушке. Верхушка просила передать ответ без пересказа.','Орех-письмо'],
+ ['fenrir','Фенрир','Скандинавский миф','луг','track',[2,3],'night',3,[1,5],'На лугу проступил волчий след размером с первый дом.','Ночью слышали огромного волка. Утром нашли ленточку, которая удержала сама себя.','Лента Глейпнир'],
+ ['simurg','Симург','Персидское предание','небо','feather',[1,2],'dawn',3,[3,4],'Рассвет на секунду стал медным, словно кто-то расправил огромные крылья.','Высоко над долиной заметили птицу. Одно её перо опустилось раньше собственной тени.','Медное перо мудрости',true],
+ ['anansi','Ананси','Аканское предание','дома','thread',[0,1],'dawn',1,[6],'Под карнизом паутинка повторяет все изгибы троп на поляне.','Паук оставил в паутине три истории. Рыбак утверждает, что последняя придумана про него.','Паутина рассказчика'],
+ ['deer','Златорог','Словенское предание','луг','leaf',[0,2],'dawn',2,[1,6],'На холодной траве вспыхнул золотой изгиб и тут же погас.','Пастух заметил серну с золотыми рогами. По её следу расцвёл один-единственный цветок.','Цветок с золотой каймой'],
+ ['oni','Они из горного перевала','Японское предание','небо','mask',[2,3],'dusk',3,[3,4],'У дальнего хребта на миг видна красная маска с белыми рожками.','В горах кто-то громко чихнул. Эхо чихнуло обратно и вежливо извинилось.','Рогатая маска из дерева']
+]
+const folkloreById=new Map(folkloreRows.map(r=>[r[0],r])), folklorePlaces={
+ 'дома':[[63,218],[105,224],[303,224],[335,216]],
+ 'опушка':[[43,160],[72,167],[331,162],[356,177]],
+ 'вода':[[28,205],[54,216],[72,225],[98,219]],
+ 'луг':[[70,226],[133,218],[301,220],[334,225]],
+ 'тропа':[[109,195],[138,212],[251,215],[285,211]],
+ 'небо':[[44,121],[68,134],[332,123],[355,138]]
+}
+const folkloreMotifs={
+ key:'M6 17a5 5 0 1 1 5 5H8v4H4v-9zM8 16h1',
+ track:'M9 10q5-4 8 3 2 4 5 5 5 4 0 6-4 1-7-2-2 2-6 2-6 0-5-4 2-4 5-10zM5 8v3m8-6v3m7-3v3m6 3v3',
+ wave:'M3 19q5 4 10 0t10 0 6-1M3 24q5 4 10 0t10 0 6-1M6 14q2-9 10-9 6 0 7 6-4-4-8 2',
+ curl:'M6 19q-4-7 3-12 9-6 15 1 7 8-2 14-6 4-11-2-4-5 0-8 4-3 7 1 2 3-2 4M8 25l-4 2',
+ thread:'M3 25q9-2 15-15 4-6 8-4 7 4 0 9-5 4-12 3-6 0-7-6 0-4 4-6',
+ leaf:'M5 24Q4 7 26 5q0 17-17 18m-5 4L20 12m-7 8v-6m3 3h6',
+ sun:'M11 17a5 5 0 1 0 10 0 5 5 0 1 0-10 0M16 5v3m0 18v3M4 17h3m18 0h3M7 8l2 2m14 14 2 2M7 26l2-2M23 10l2-2',
+ hut:'M4 14l12-9 12 9M7 13v10h18V13M13 23v-6h6v6M10 23l-2 6m14-6 2 6',
+ feather:'M5 27Q16 7 26 5c0 11-2 15-13 17M10 21l8-5m-2 0 2-6',
+ fish:'M6 16q9-12 17 0l6-6v12l-6-6q-8 12-17 0zm6 0h1',
+ flake:'M16 4v24M5 10l22 12M5 22l22-12M13 6l3 4 3-4m-6 20l3-4 3 4M7 8l1 5H3m26 6h-5l1 5M3 19h5l-1 5m18-16-1 5h5',
+ mask:'M6 13l-2-7 7 5m10 0 7-5-2 7M7 14q9-6 18 0v9q-9 10-18 0zm3 3h4m4 0h4m-10 7h8'
+}
+function folkloreSeed(){
+ try{return crypto.getRandomValues(new Uint32Array(1))[0]||1}catch{return (Math.random()*4294967296>>>0)||1}
+}
+const folkloreWindow=(u,first=false)=>Math.floor((first?40+23*u:35+55*u)*60000)
+function normalizeFolklore(raw){
+ const r=raw&&typeof raw==='object'?raw:{},seed=(r.seed>>>0)||folkloreSeed()
+ const found=Array.isArray(r.found)?[...new Set(r.found.filter(id=>folkloreById.has(id)))]:[]
+ const wait=Number.isFinite(r.wait)?Math.min(5400000,Math.max(0,Math.floor(r.wait))):folkloreWindow(seed/4294967296,true)
+ let p=r.pending,q=folkloreById.get(p?.id),pending=null
+ if(q&&!found.includes(p.id)&&Number.isInteger(p.slot)&&p.slot>=0&&p.slot<4&&Number.isInteger(p.world)&&p.world>=0&&p.world<=8&&Number.isInteger(p.run)&&p.run>=0&&Number.isFinite(p.left)&&p.left>0){
+  pending={id:p.id,slot:p.slot,world:p.world,run:p.run,left:Math.min(95000,Math.floor(p.left))}
+ }
+ return {seed,wait,pending,found}
+}
+function folkloreDraw(f){
+ let n=f.seed;n^=n<<13;n^=n>>>17;n^=n<<5;f.seed=n>>>0||1;return f.seed/4294967296
+}
+function folkloreEligible(r,c){
+ const d=c.light,span=c.day
+ const time={dawn:d>=.025&&d<.16,noon:d>=span*.37&&d<span*.63,day:d>=.11&&d<span-.075,dusk:d>=span-.07&&d<span+.12,night:d>=span+.1||d<.025}
+ return c.era>=r[7]&&(c.world===0||r[8].includes(c.world))&&r[5].includes(c.season)&&time[r[6]]
+}
+function folkloreStep(f,dt,c,spot){
+ if(f.pending){
+  if(f.pending.run!==c.run){f.pending=null;return true}
+  f.pending.left-=dt
+  if(f.pending.left<=0){f.pending=null;return true}
+ }
+ if(f.found.length===folkloreRows.length)return false
+ f.wait=Math.max(0,f.wait-dt)
+ if(f.pending||f.wait>0)return false
+ const have=new Set(f.found), eligible=folkloreRows.filter(r=>!have.has(r[0])&&folkloreEligible(r,c))
+ const fabled=eligible.filter(r=>r[12]), rare=eligible.filter(r=>!r[12])
+ const pool=fabled.length&&folkloreDraw(f)<1/16?fabled:rare
+ if(!pool.length){f.wait=fabled.length?folkloreWindow(folkloreDraw(f)):Math.floor(45000+45000*folkloreDraw(f));return true}
+ const r=pool[Math.floor(folkloreDraw(f)*pool.length)]
+ const slot=spot(r)
+ if(slot<0){f.wait=11000;return true}
+ f.pending={id:r[0],slot,world:c.world,run:c.run,left:r[12]?95000:65000}
+ f.wait=folkloreWindow(folkloreDraw(f));return true
+}
+
 function newStory(seed=Math.floor(Math.random()*1e8)){
  return {seed,serial:0,ends:Array(30).fill(0),active:Array(30).fill(0),uses:Array(30).fill(0),quest:-1,seen:[],sagaSeen:[],done:0,count:0,harvest:0,pieces:[],news:[],used:0}
 }
-function newArchive(){return {festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:12},()=>[0,0]),epic:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
+function newArchive(){return {folklore:normalizeFolklore(),festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:12},()=>[0,0]),epic:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
 const story=()=>s.b.story,archive=()=>s.c.library
 const lineage=x=>peoples[x.seed%12]+' · '+region[x.seed%5]+' №'+(x.serial+1)
 const civilization=x=>x.seed%5
@@ -5036,6 +5159,7 @@ function migrate(c,b,raw,local){
  for(let k of ['active','ends','uses'])x[k]=x[k].map((_,i)=>capNumber(l[k]?.[i],k==='uses'?1e10:clockNow()+1000000))
  function table(v,n,max){return Array.isArray(v)?v.filter(r=>Array.isArray(r)&&r.length===n&&r.every(Number.isFinite)).slice(-max):[]}
  x.news=table(l.news,4,80)
+ h.folklore=normalizeFolklore(a.folklore)
  for(const k of ['festiveGiftYear','festiveNoticeYear'])if(Number.isInteger(a[k])&&a[k]>=2000&&a[k]<=9999)h[k]=a[k]
  h.past=table(a.past,9,60)
  for(let [k,n] of Object.entries({known:300,ages:21,mountains:12,events:19})){
@@ -5230,6 +5354,7 @@ function report(type,id,extra=0){
  let a=story();a.news.unshift([type,id,Math.floor(life().year),extra]);a.news.length=Math.min(80,a.news.length)
 }
 function headline([type,id,year,extra]){
+ if(type===18)return folkloreRows[id]?.[10]||"Необычный след в долине"
  if(type===17)return festiveHeadlines[id]||festiveHeadlines[0]
  if(type===16)return 'Эпическое открытие · '+(epicOpenings[id]?.title||'Новая технология')
  if(type===7)return 'Находка · '+relics[id]+' · '+relicEffect(id)
@@ -5257,7 +5382,7 @@ function historyPanel(){
 }
 function indexPanel(){
  let x=story(),a=archive(),h='<h3>'+lineage(x)+'</h3>'+climateNames[x.seed%4]+' · '+branches[civilization(x)]+' +25% · '+branches[(x.seed+2)%5]+' −10%. Соперник · '+peoples[(x.seed+5)%12]+'.<p>'
- let cats=splitWords('Источники|Открытия|Эпохи|Миры|События|Горы|Перерождения|Коллекции')
+ let cats=splitWords('Источники|Открытия|Эпохи|Миры|События|Горы|Перерождения|Коллекции|Легенды')
  h+=cats.map((v,i)=>button(v,'cat',i,pageType===i)).join(' ')+'</p>'
  if(inspect>=0&&discoveries[inspect]&&remembered(discoveries[inspect])){let d=discoveries[inspect];h+=card(d.label,names[d.i][0]+' · '+d.level+' ур. · '+infoEffect(d))}
  if(pageType===0)h+=viewOrder.filter(nearby).map(i=>card((a.levels[i]?names[i][0]:'◈ ?')+' · '+a.levels[i]+'/500',names[i].map((v,n)=>a.levels[i]>=Math.max(1,n*25)?v:'? '+Math.max(1,n*25)+' ур.').join(' → ')+'<br>'+details(i)+(s.l[i]>100?'<br>'+variants.slice(1).map((v,n)=>a.levels[i]>=(n+5)*25?v:'?').join(' · '):''),button('ⓘ','item',i)+(s.l[i]?button('Применить','cast',i):''))).join('')
@@ -5267,6 +5392,7 @@ function indexPanel(){
  if(pageType===4)h+=events.map((v,i)=>card(a.events.includes(i)?v[0]:'◈ ?',v[1])).join('')+hazards.map((v,i)=>card(heritage().solved.includes(i)?v:'◈ ?',hazardTech[i])).join('')
  if(pageType===5)h+=peaks.map((v,i)=>card(a.mountains.includes(i)?v:'◈ ?',i<7?'С начала игры':['Средневековье','Электричество','Наука','Будущее','Космос'][i-7])).join('')
  if(pageType===6)h+=a.past.slice().reverse().map(([seed,serial,world,age,n,energy,depth,achievements,look])=>card(landmarkIcon(look)+lineage({seed,serial}),worlds[world]+' · '+age+' лет · '+n+' ур. · '+fmt(energy)+' ϟ · достижений '+achievements+' · '+(depth?strata[depth-1]:'Перерождение'))).join('')+(a.past.length?'':'После первого перерождения здесь появится история мира.')
+ if(pageType===8)h+=folklorePanel()
  if(pageType===7)h+=['Личности','Артефакты','Чудеса','Достижения','Концовки'].map((v,i)=>button(v,'museum',i)).join(' ')+card('Гости',guests.map((v,i)=>heritage().visitors.includes(i)?v:'?').join(' · '))
  return h
 }
@@ -5523,6 +5649,7 @@ function townUpdate(){
  tasks.textContent=sagaReady(a.saga)?'◆ История':completed()?'✓ Награда':offer?'! Задание':a.quest>=0?'Задание '+a.count+'/'+questGoal[a.quest]:a.saga?'◆ История':'Задания'
 }
 function scheduleValley(dt){
+ folkloreTick(dt)
  if(archive().after>0)archive().after-=dt;secretTick(dt);seasonBonus(dt)
  meetQuest(dt);timeIncidents(dt)
  if(mountain){
@@ -5535,6 +5662,71 @@ function scheduleValley(dt){
  }
  if((chatClock-=dt)<=0){chatClock=65+Math.random()*75;ambientNews()}
 }
+const folklorePoint=document.createElement('button')
+folklorePoint.id='folklorePoint';folklorePoint.type='button';folklorePoint.hidden=true
+folklorePoint.setAttribute('aria-label','Осмотреть необычный знак')
+folklorePoint.innerHTML='<svg aria-hidden="true" viewBox="0 0 32 32"><path /></svg>'
+document.getElementById('scene').append(folklorePoint)
+const folkloreStroke=folklorePoint.querySelector('path')
+let folklorePaintKey=''
+function folkloreBlocked(){return document.hidden||vkHidden||overlayPause||!!document.querySelector('dialog[open]')}
+function folkloreSpot(row){
+ const points=folklorePlaces[row[3]], occupied=[]
+ for(let i=0;i<targets.length;i++)if(s.l[i]&&targets[i]){
+  const [x,y,w,h]=targets[i];occupied.push([x,y-h*.42,Math.min(28,Math.max(11,w*.36))])
+ }
+ if(mountain)occupied.push([mountain.x,mountain.y,24])
+ if(apparition)occupied.push([apparition.x,apparition.y,25])
+ if(guestPoint)occupied.push([...guestPoint,23])
+ if(offer)occupied.push([offer.who.x,offer.who.y,27])
+ const rect=map.getBoundingClientRect()
+ const ui=['guide','hud','effectBox','weatherPanel','star','starAdOffer','rareTracePoint','festiveGift','ticker','hint','calendar'].map(id=>document.getElementById(id))
+  .filter(el=>el&&!el.hidden&&el.getClientRects().length).map(el=>el.getBoundingClientRect())
+ const values=points.map(([x,y])=>{
+  const px=rect.left+x/W*rect.width,py=rect.top+y/H*rect.height
+  if(!rect.width||ui.some(k=>k.width&&k.height&&px>k.left-21&&px<k.right+21&&py>k.top-21&&py<k.bottom+21))return -Infinity
+  return Math.min(42,...occupied.map(([u,v,r])=>Math.hypot((x-u)*1.03,(y-v)*1.45)-r))
+ })
+ const best=Math.max(...values);return best>0?values.indexOf(best):-1
+}
+function folkloreTick(dt){
+ if(folkloreBlocked())return
+ const f=archive().folklore,world=s.c.world
+ if(folkloreStep(f,Math.round(dt*1000),{world,run:s.c.runs,era:epoch,season:climate(),light:world===5?.96:solar(),day:dayLength()},folkloreSpot))save()
+ folklorePaint()
+}
+function folklorePaint(){
+ const p=archive().folklore.pending,r=folkloreById.get(p?.id)
+ folklorePoint.hidden=!r||p.world!==s.c.world||p.run!==s.c.runs||folkloreBlocked()
+ if(folklorePoint.hidden)return
+ const key=r[0]+':'+p.slot
+ if(key===folklorePaintKey)return
+ folklorePaintKey=key
+ const [x,y]=folklorePlaces[r[3]][p.slot]
+ folklorePoint.style.left=x/W*100+'%';folklorePoint.style.top=y/H*100+'%'
+ folklorePoint.dataset.place=r[3]
+ folklorePoint.dataset.fabled=String(!!r[12])
+ folklorePoint.title=r[9]
+ folkloreStroke.setAttribute('d',folkloreMotifs[r[4]])
+}
+folklorePoint.onclick=()=>{
+ const f=archive().folklore,p=f.pending,r=folkloreById.get(p?.id)
+ if(!r||p.world!==s.c.world||p.run!==s.c.runs||f.found.includes(r[0])||folkloreBlocked())return
+ f.pending=null;f.found.push(r[0]);folklorePaint()
+ report(18,folkloreRows.indexOf(r));save();headlinesUI()
+ show(r[1],'<p>'+r[9]+'</p><p><strong>След в хронике: '+r[11]+'.</strong> '+r[2]+' · '+r[3]+'.</p><p>'+r[10]+'</p>')
+}
+function folklorePanel(){
+ const f=archive().folklore, marks=new Set(f.found)
+ let h='<h3>Легенды · '+marks.size+'/'+folkloreRows.length+'</h3><p>Иногда в долине появляются необычные знаки. Осмотрите их, чтобы оставить след в хронике. Это отдельная коллекция: энергия и производство не меняются.</p>'
+ h+='<p>Ищите у воды, на опушке, на тропах и в небе. Некоторые встречи возможны лишь в свой сезон, час или эпоху. На других мирах встречаются отголоски земных сказаний.</p>'
+ for(const id of f.found.slice().reverse()){
+  const r=folkloreById.get(id)
+  h+=card((r[12]?'✦ ':'◇ ')+r[1],'<b>'+r[11]+'</b> · '+r[2]+' · '+r[3]+'<br>'+r[10])
+ }
+ return h+(marks.size?'<p>Неразгаданных знаков: '+(folkloreRows.length-marks.size)+'.</p>':'<p>Пока ни одного следа. Сначала ищите сам знак, а не имя в списке.</p>')
+}
+
 // ISKRA_RARE_TRACE_V1
 const rareTraceDuration=25000
 const rareTracePoint=document.createElement('button')
@@ -6769,6 +6961,8 @@ function preserve(data){
  for(const key of ['adAutoFrom','adAutoUntil','adAutoThrough','adAutoOwner','adAutoWorld'])n[key]=m[key]
  n.origin=m.origin||n.origin;n.age=Math.max(n.age,m.age);n.era=Math.max(n.era,m.era)
  n.clothes=[...new Set([...n.clothes,...m.clothes])]
+ const pastFolklore=normalizeFolklore(data.c.library.folklore), liveFolklore=archive().folklore
+ data.c.library.folklore=normalizeFolklore({...liveFolklore,found:[...liveFolklore.found,...pastFolklore.found]})
  data.c.loginGifts=mergeLoginGifts(mergeLoginGifts(data.c.loginGifts,s.c.loginGifts),readLoginGiftJournal())
  data.time=clockNow();for(let v of Object.values(data.c.park))v.time=data.time
  data.generation=generation
@@ -7098,6 +7292,7 @@ function nextJoke(){
  return fresh[Math.floor(Math.random()*fresh.length)]
 }
 function newsKind([type,id]){
+ if(type===18)return ["Легенды","fun"]
  if(type===17)return ['Праздник','fun']
  if(type===7)return 'Находка · '+relics[id]+' · '+relicEffect(id)
  if(type===13)return ['Развлечения','fun']
