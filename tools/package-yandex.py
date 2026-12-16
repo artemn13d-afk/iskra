@@ -10,7 +10,7 @@ args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 html = (root / "index.html").read_text(encoding="utf-8")
 marker = "<script>"
-if marker not in html or "name=iskra-yandex" in html:
+if marker not in html or '<meta name="iskra-yandex">' in html:
     raise SystemExit("Expected the GitHub Pages entry point, without the SDK loader.")
 html = html.replace(marker, '<meta name="iskra-yandex"><script src="/sdk.js"></script><script>', 1)
 with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
