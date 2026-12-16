@@ -334,6 +334,16 @@ header strong{font:700 clamp(12px,1.3vw,19px)/1.12 Georgia;letter-spacing:1px;co
 #lab .row .cost .about{position:relative;inset:auto;margin:auto}
 #lab .purchase{position:absolute;inset:0;background:none;border:0;width:100%;height:100%;padding:0;z-index:1}
 #lab .row.ready .cost span{color:#8bf6c9}
+.tech-batch{position:sticky;top:0;z-index:3;display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:7px;align-items:center;margin:0 0 7px;padding:7px 8px;background:#1a293a;border:1px solid #536576;border-radius:8px;box-shadow:0 2px 6px #0006}
+.tech-batch span{display:block;color:#d5e0f0;font:600 12px/1.3 Arial,sans-serif;overflow-wrap:anywhere}
+.tech-batch b{color:#ffdc91}
+.tech-batch small{display:block;color:#f6cb9d;font:400 11px/1.3 Arial,sans-serif;letter-spacing:0;overflow-wrap:anywhere}
+.tech-batch small:empty{display:none}
+.tech-batch button{padding:7px 9px;font-size:12px;white-space:nowrap;background:#775525;border-color:#bc9258;color:#fff4d7}
+.tech-batch button:not(:disabled):hover{background:#9e7235}
+.tech-batch button:disabled{background:#2a3545;border-color:#475465;color:#aab5c5;cursor:default}
+.tech-batch button:focus-visible{outline:2px solid #ffe2a3;outline-offset:2px}
+@media(max-width:390px){.tech-batch{padding:5px 6px;gap:5px}.tech-batch button{padding:6px 7px}}
 
 /* The bulletin is a separate, opaque surface. Era and category colors tint labels, not the reading background. */
 main{grid-template-rows:auto minmax(0,1fr) max-content auto}
@@ -663,6 +673,47 @@ function learn(d){
  tick();if(!unlocked(d)||has(d.id)||s.e<costTech(d))return
  s.e-=costTech(d);learnNews(d);beep(810);save();render();pop(d.label,65,155)
 }
+const techBatch=document.createElement('div')
+techBatch.className='tech-batch'
+techBatch.innerHTML='<div><span id="techBatchPrice">Доступно: 0 · <b>0 ϟ</b></span><small id="techBatchNote"></small></div><button id="buyAllTech" type="button" aria-describedby="techBatchPrice techBatchNote" disabled>Купить всё</button>'
+const techBatchPrice=techBatch.querySelector('span'),techBatchCost=techBatchPrice.lastChild,techBatchNote=techBatch.querySelector('small'),techBatchButton=techBatch.querySelector('button')
+let techBatchText='',techBatchExact=''
+function researchBatch(){
+ const ids=new Set(s.tech),pending=[]
+ let total=0
+ for(const d of discoveries)if(unlocked(d)&&!ids.has(d.id)){
+  ids.add(d.id);pending.push(d);total+=costTech(d)
+ }
+ return {pending,total}
+}
+const techPriceLabel=cost=>(cost>=1e6?'≈ ':'')+fmt(cost)+' ϟ'
+const wholeTechPrice=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0})
+const exactTechPrice=cost=>wholeTechPrice.format(cost)+' ϟ'
+function paintTechBatch({pending,total}){
+ const count=pending.length,short=count>0&&s.e<total,shown=techPriceLabel(total),exact=count&&total>=1e6?exactTechPrice(total):''
+ const note=!count?'Нет доступных открытий':short?'Недостаточно энергии для покупки всех':''
+ const title='Доступно: '+count+' · '
+ if(techBatchText!==title){techBatchPrice.firstChild.nodeValue=title;techBatchText=title}
+ if(techBatchCost.textContent!==shown)techBatchCost.textContent=shown
+ if(techBatchNote.textContent!==note)techBatchNote.textContent=note
+ if(techBatchExact!==exact){techBatchCost.title=exact;techBatchExact=exact}
+ techBatchButton.disabled=!count||short
+}
+function learnAllTech(){
+ tick()
+ // Snapshot requirements and discounted prices before any discovery is applied.
+ const plan=researchBatch()
+ if(!plan.pending.length||s.e<plan.total){
+  paintTechBatch(plan)
+  explain(plan.pending.length?'Недостаточно энергии для покупки всех открытий.':'Нет доступных открытий.')
+  return
+ }
+ s.e-=plan.total
+ for(const d of plan.pending)learnNews(d,false)
+ beep(810);save();render()
+ explain('Куплено открытий: '+plan.pending.length+' · '+techPriceLabel(plan.total))
+}
+techBatchButton.onclick=learnAllTech
 let cards=[]
 function remembered(d){return has(d.id)||archive().known.includes(discoveries.indexOf(d))}
 function nearby(i){
@@ -688,7 +739,9 @@ function explain(msg){
 }
 function relicEffect(i){return '+0,5 п. п. к общему бонусу производства и +1% к отрасли «'+branches[i%5]+'»'}
 function updateTech(){
- let todo=discoveries.filter(d=>unlocked(d)&&!has(d.id)),done=discoveries.filter(d=>has(d.id))
+ const batch=researchBatch()
+ let todo=batch.pending,done=discoveries.filter(d=>has(d.id))
+ if(!learned)paintTechBatch(batch)
  let visible=learned?done:todo
  let key=costTech({price:10000})+'|'+learned+'|'+s.l.join(',')+'|'+s.tech.join(',')
  if(key!==signature){
@@ -696,6 +749,7 @@ function updateTech(){
   pending.textContent='Доступно · '+todo.length;studied.textContent='Изучено · '+done.length
   pending.classList.toggle('sel',!learned);studied.classList.toggle('sel',learned)
   lab.replaceChildren()
+  if(!learned)lab.append(techBatch)
   cards=visible.sort((a,b)=>a.price-b.price).map(d=>{
    if(techCache.has(d.id)&&remembered(d)){let r=techCache.get(d.id);lab.append(r);return {r,d}}
    let r=entry(discoveries.indexOf(d),true)
@@ -1764,7 +1818,7 @@ if(typeof globalThis!=='undefined')globalThis.UrbanTraffic=UrbanTraffic;
 /* Right-hand lanes and full-width zebras based on known curb positions in the registered city plate. */
 const cityStreets={
  n:[[760,1120],[786,1024],[801,979],[831,930],[858,884],[883,834],[875,787],[855,746],[832,717],[807,686],[779,651],[773,627],[782,600],[795,572],[804,550],[799,521],[789,490],[775,464],[758,442],[736,414],[711,394],[695,377],[713,355],[730,327]],
- ew:[[-88,616],[58,616],[177,620],[297,621],[424,623],[536,625],[678,615],[780,607],[889,620],[995,625],[1096,626],[1198,625],[1318,616],[1468,607],[1623,605]]
+ ew:[[-88,599],[-12,596],[32,596],[65,597],[98,600],[124,602],[145,606],[172,614],[202,618],[238,620],[297,621],[424,623],[536,625],[678,615],[780,607],[889,620],[995,625],[1096,626],[1198,625],[1318,616],[1468,607],[1623,605]]
 }
 /* Each crosswalk is a four-corner curb-to-curb roadway quad, not a screen-space decal. */
 const cityZebra=[
@@ -2040,7 +2094,7 @@ function trainFromHistory(curve,head,lap,offsets){
  return result
 }
 /* Centre of the platform track, measured on the clean isometric plate. */
-const platformTrackRaw=[[-190,646],[-52,594],[0,570],[42,555],[95,538],[145,526],[205,512],[267,496],[326,485],[387,473],[453,459],[510,445],[568,433],[614,422],[650,412],[692,400],[750,389]]
+const platformTrackRaw=[[-190,593.8],[820,371.6]]
 const cityTrainRef=([x,y])=>[x*1536/W,y*1024/H]
 const cityTrainSample=(curve,d)=>UrbanMotion.sample(curve,Math.max(0,Math.min(curve.length,d)),true)
 function trainContactEnds(curve,p){
@@ -2050,7 +2104,7 @@ function trainContactEnds(curve,p){
 }
 function cityTrainAt(t){
  const curve=cityTrainCurve??=UrbanMotion.path(ulist(platformTrackRaw),{tension:.04})
- const stop=cityArc(curve,uxy([337,483])),away=-39,begin=curve.length+2
+ const stop=cityArc(curve,uxy([337,477.86])),away=-39,begin=curve.length+2
  const approach=2*(begin-stop)/15.4,dwell=6.2,departure=2*(stop-away)/14.7,offscreen=8.5
  const period=approach+dwell+departure+offscreen,phase=(t+6)%period,lap=Math.floor((t+6)/period)
  let distance,speed,state
@@ -2061,8 +2115,8 @@ function cityTrainAt(t){
   const u=(phase-approach-dwell)/departure;distance=stop-(stop-away)*u*u;speed=2*(stop-away)*u/departure;state='departure'
  }else return {state:'outside',speed:0,stationDistance:stop,cars:[]}
  const cars=trainFromHistory(curve,distance,lap,[0,16.85,33.7])
- .filter(p=>p.visible&&p.x>-26&&p.x<169)
- .map(p=>({...p,...trainContactEnds(curve,p),scale:1,alpha:Math.min(1,(169-p.x)/11),spriteType:'city-train',trainRow:p.index,speed,state}))
+ .filter(p=>p.visible&&p.x>-28&&p.x<185)
+ .map(p=>({...p,...trainContactEnds(curve,p),scale:1,alpha:Math.min(1,(185-p.x)/10),spriteType:'city-train',trainRow:p.index,speed,state}))
  return {state,speed,stationDistance:stop,cars}
 }
 function paintTrainCouplers(cars,flood=null){
@@ -2102,6 +2156,35 @@ const valleyAtlas=[[2,2,185,133],[194,2,182,167],[386,2,152,167],[578,2,182,167]
 /* Roads, terrain and building sprites share exact registration in source space. */
 const cityHouseImage=new Image();cityHouseImage.src='urban-buildings.webp'
 const cityRoadImage=new Image();cityRoadImage.src='urban-roads.webp'
+const cityStraightRail=new Image();cityStraightRail.src='urban-rail-straight.webp'
+/* Far parapet/deck below traffic and a separately registered near wall/iron railing. */
+const bridgeBackImage=new Image();bridgeBackImage.src='bridge-back.webp'
+const bridgeFrontImage=new Image();bridgeFrontImage.src='bridge-front.webp'
+const bridgeReady=()=>bridgeBackImage.naturalWidth&&bridgeFrontImage.naturalWidth
+const bridgeSource=[0,567,155,92]
+const bridgeNightCache=new WeakMap()
+function paintNearBridge(flood){
+ if(!bridgeReady()||!cityRoadExists('bridge'))return
+ const [x,y,w,h]=bridgeSource,p=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
+ const anchor=645*H/1024,cut=floodCutY(flood,anchor)
+ if(cut!==null&&cut<=p[1])return
+ ctx.save();clipFloodBuilding(flood,anchor)
+ ctx.drawImage(bridgeFrontImage,...p)
+ if(darkness>.015){
+  const scene=cityComposition()
+  let c=bridgeNightCache.get(scene)
+  if(!c){
+   c=document.createElement('canvas');c.width=w;c.height=h
+   const q=c.getContext('2d')
+   q.drawImage(nightCityPlate(scene),x,y,w,h,0,0,w,h)
+   q.globalCompositeOperation='destination-in';q.drawImage(bridgeFrontImage,0,0)
+   bridgeNightCache.set(scene,c)
+  }
+  ctx.globalAlpha*=darkness;ctx.drawImage(c,...p)
+ }
+ ctx.restore()
+}
+
 const cityHouseEpoch={'bus-depot':6,'control-tower':6,hangar:6,'skyline-powerworks':5,'skyline-logistics':6,'skyline-steam-pier':6,'skyline-glass-spire':7,'future-pavilion':8}
 const cityRoadEpoch={'bridge':5,rail:5,'airport-apron':6,'airport-runway':6,'bus-apron':6,sidewalk:5,'minor-asphalt':6,'main-asphalt':5,'cross-asphalt':5}
 const cityHouseOwner={campfire:0,furnace:3,utility:6,'solar-shop':8,'solar-array':9,observatory:11,greenhouse:15,'science-shop':17,'corner-shop':22,'upper-townhouse':28}
@@ -2114,7 +2197,7 @@ const cityRoadExists=(name,era=epoch)=>era>=(cityRoadEpoch[name]??5)
 function cityPlan(era=epoch,levels=s.l){
  return {roads:citySpriteManifest.roads.drawOrder.filter(n=>cityRoadExists(n,era)),houses:Object.keys(citySpriteManifest.houses.assets).filter(n=>cityHouseExists(n,era,levels))}
 }
-const cityLayersReady=()=>urbanPlate.naturalWidth&&cityHouseImage.naturalWidth&&cityRoadImage.naturalWidth
+const cityLayersReady=()=>urbanPlate.naturalWidth&&cityHouseImage.naturalWidth&&cityRoadImage.naturalWidth&&bridgeReady()&&cityStraightRail.naturalWidth
 const citySpriteByFeet=([a,b])=>a.source[1]+a.foot[1]-(b.source[1]+b.foot[1])
 function citySheetTile(q,im,a){
  q.drawImage(im,a.x,a.y,a.w,a.h,...a.source)
@@ -2125,7 +2208,11 @@ function cityComposition(){
  if(cityPaintedPlans.has(key))return cityPaintedPlans.get(key)
  const c=document.createElement('canvas');c.width=1536;c.height=1024
  const q=c.getContext('2d');q.drawImage(urbanPlate,0,0,c.width,c.height)
- for(const name of plan.roads)citySheetTile(q,cityRoadImage,citySpriteManifest.roads.assets[name])
+ for(const name of plan.roads){
+  if(name==='bridge'){q.drawImage(bridgeBackImage,...bridgeSource);q.drawImage(bridgeFrontImage,...bridgeSource)}
+  else if(name==='rail')q.drawImage(cityStraightRail,0,357,742,216)
+  else citySheetTile(q,cityRoadImage,citySpriteManifest.roads.assets[name])
+ }
  const objects=plan.houses.map(n=>citySpriteManifest.houses.assets[n])
  objects.sort((a,b)=>a.source[1]+a.foot[1]-b.source[1]-b.foot[1])
  for(const a of objects)citySheetTile(q,cityHouseImage,a)
@@ -2201,7 +2288,7 @@ function drawValleyApproaches(){
   for(let i=1;i<path.length-1;i++){
    const a=path[i],b=path[i+1];ctx.quadraticCurveTo(...a,(a[0]+b[0])/2,(a[1]+b[1])/2)
   }
-  ctx.lineTo(...path.at(-1));ctx.lineWidth=width;ctx.strokeStyle=epoch<3?'#ae925d96':'#aa92758f';ctx.stroke()
+  ctx.lineTo(...path.at(-1));ctx.lineWidth=width;ctx.strokeStyle=epoch<3?'#9d825e79':'#95817080';ctx.stroke()
  }
  ctx.restore()
 }
@@ -2474,6 +2561,7 @@ function drawUrban(t){
   const [x,y,baked]=urbanLots[i];people(t,y-.05,flood);urbanBuilding(i,x,y,baked&&(i===24?cityHouseExists('hangar'):cityHouseExists(cityOwnerHouse[i])),t,flood)
  }
  people(t,Infinity,flood)
+ paintNearBridge(flood)
  paintCityOcclusion(false,flood)
  if(darkness>.01){ctx.save();ctx.globalAlpha=darkness;paintCityOcclusion(true,flood);ctx.restore()}
  for(const [p,g] of cityLightPoles)paintSignalPole(p,g,flood)
@@ -2536,7 +2624,7 @@ function arrange(){
  plotKey=key;routes=[];streets=[];junctions=[];walkers=[]
  activeCount=s.l.filter(Boolean).length
  if(urban){arrangeUrban();return}
- if(activeCount===1&&epoch===0)return
+ if(activeCount===1&&epoch<=1)return
  // A single through road, with blocks behind parallel access streets. The last curve goes
  // around the hearth and opens toward the foreground, not through the square.
  const earlyGround=historicalEarth()
@@ -2545,12 +2633,13 @@ function arrange(){
   const a=anchors[j],b=anchors[j+1]
   parts.push(j!==3?roadLink(a,b,0,true):connectRoad(connectRoad(roadLink(a,[223,279],0,true),roadLink([223,279],[241,291],0,true)),connectRoad(roadLink([241,291],[240,309],0,true),roadLink([240,309],b,0,true))))
  }
- const spine=parts.reduce(connectRoad,[])
+ const first=earlyGround?neighborhoods.findIndex(row=>row.some(i=>s.l[i])):0
+ const spine=parts.slice(Math.max(0,first)).reduce(connectRoad,[])
  addStreet(connectRoad(spine,roadLink(spine.at(-1),[225,H+22],-.9,true)),'main')
  const main=roadSpec.main,branchSize=roadSpec.branch
  const sidewalk=(kind,side)=>side*(kind.lane+kind.curb+kind.walk*.57)
  for(let row=0;row<4;row++){
-  const anchor=anchors[row+1],prefix=parts.slice(0,row+1).reduce(connectRoad,[])
+  const anchor=anchors[row+1],prefix=parts.slice(Math.min(row,Math.max(0,first)),row+1).reduce(connectRoad,[])
   const previous=row===0?[]:parts.slice(0,row).reduce(connectRoad,[])
   let hasBranch=false
   for(const direction of [-1,1]){
@@ -2586,7 +2675,7 @@ function arrange(){
 }
 function road(t){
  if(!streets.length){citizens(t);return}
- const key=[plotKey,epoch,climate(),map.width,map.height].join('/')
+ const key=[plotKey,epoch,climate(),map.width,map.height,Number(!!earthRoadMaterials.naturalWidth)].join('/')
  if(key!==roadKey){
   roadKey=key;pavement=document.createElement('canvas')
   pavement.width=Math.min(1920,map.width);pavement.height=Math.min(1440,map.height)
@@ -2594,6 +2683,85 @@ function road(t){
  }
  ctx.drawImage(pavement,0,0,W,H);tracks(t);citizens(t)
 }
+/* A narrow dirt/gravel/cobble ribbon with shoulder erosion, not a bordered UI stroke. */
+const earthRoadMaterials=new Image();earthRoadMaterials.src='historical-road-materials.webp'
+const earthMaterialTiles=[]
+function earthRoadPattern(q,material){
+ if(!earthRoadMaterials.naturalWidth)return null
+ let tile=earthMaterialTiles[material]
+ if(!tile){
+  tile=document.createElement('canvas');tile.width=192;tile.height=192
+  const w=Math.floor(earthRoadMaterials.naturalWidth/3)
+  const src=[material*w+5,4,w-10,earthRoadMaterials.naturalHeight-8]
+  const g=tile.getContext('2d')
+  // Reflected repeats at the edges avoid hard material seams through the paths.
+  for(let i=0;i<4;i++){
+   const x=i%2,y=i>>1
+   g.save();g.translate((x?2:0)*96,(y?2:0)*96);g.scale(x?-1:1,y?-1:1)
+   g.drawImage(earthRoadMaterials,...src,0,0,96,96);g.restore()
+  }
+  earthMaterialTiles[material]=tile
+ }
+ const pattern=q.createPattern(tile,'repeat')
+ pattern.setTransform(new DOMMatrix().scale(material===2?.42:.58,material===2?.29:.48))
+ return pattern
+}
+function earthStreetRibbon(p,order){
+ const old=epoch<2,scale=[.7,.76,1,1.10,1.23][Math.max(0,epoch)]||1
+ const width=(p.kind==='main'?(old?2.45:3.36):p.kind==='branch'?(old?1.52:2.24):1.23)*scale
+ let dist=0
+ const rows=p.map((v,i)=>{
+  if(i)dist+=Math.hypot(v[0]-p[i-1][0],v[1]-p[i-1][1])
+  return {v,d:dist,n:roadNormal(p[Math.max(0,i-1)],p[Math.min(p.length-1,i+1)])}
+ })
+ return rows.map(({v,d,n})=>{
+  const q=d/Math.max(1,dist),phase=order*1.14
+  const start=p.kind==='main'?Math.min(1,d/12):.94
+  const end=p.kind==='main'?1:Math.min(1,(dist-d)/(p.kind==='path'?3.2:7))
+  const fade=.13+.87*Math.min(start,end)
+  const w=width*fade*(1+.11*Math.sin(d*.18+phase)+.055*Math.sin(d*.93-phase)+.07*Math.sin(q*5))
+  const jitter=.20*Math.sin(d*.41+phase)
+  return {v:roadShift(v,n,jitter),w,n,fade}
+ })
+}
+function drawEarthRoadNetwork(q){
+ const early=epoch<3,soil=Math.min(2,Math.max(0,epoch-2)),fallback=['#a78d64','#9b8467','#938270'][soil]
+ const ribbons=streets.filter(p=>p.length>1).map(earthStreetRibbon)
+ q.save()
+ function mask(spread,alpha){
+  q.beginPath()
+  for(const rows of ribbons){
+   for(const direction of [1,-1]){
+    const list=direction===1?rows:[...rows].reverse()
+    for(let i=0;i<list.length;i++){
+     const {v,w,n,fade}=list[i],pt=roadShift(v,n,direction*(w+spread*fade))
+     if(i===0&&direction===1)q.moveTo(...pt);else q.lineTo(...pt)
+    }
+   }
+   q.closePath()
+  }
+  q.globalAlpha=alpha;q.fillStyle='#fff';q.fill()
+ }
+ mask(1.20,.14);mask(.69,.31);mask(.19,.56);mask(-.20,.62)
+ q.globalAlpha=1;q.globalCompositeOperation='source-in';q.fillStyle=earthRoadPattern(q,soil)||fallback
+ q.fillRect(0,0,W,H)
+ q.globalCompositeOperation='source-atop'
+ q.fillStyle=climate()===3?'#bdcad54a':early?'#9a805439':'#917f6430'
+ q.fillRect(0,0,W,H)
+ // Weathered wheel ruts are short, broken bands; the road has no painted borders.
+ if(epoch>=2)for(let k=0;k<ribbons.length;k++){
+  if(streets[k]?.kind==='path')continue
+  const a=ribbons[k]
+  for(const side of [-1,1])for(let i=2;i<a.length;i++){
+   if((i+k*7)%13>=9||Math.sin(i*.39+k)<-.77)continue
+   const u=a[i-1],v=a[i],x=roadShift(u.v,u.n,side*u.w*.44),y=roadShift(v.v,v.n,side*v.w*.44)
+   q.lineCap='round';q.lineWidth=(early?.54:.38)*roadDepth(v.v[1])
+   q.strokeStyle=early?'#5c492849':'#53483831';q.beginPath();q.moveTo(...x);q.lineTo(...y);q.stroke()
+  }
+ }
+ q.restore()
+}
+
 function paintStreetNetwork(q){
  q.scale(pavement.width/W,pavement.height/H)
  const winter=climate()===3,era=epoch<2?0:epoch<5?1:epoch<8?2:3
@@ -2619,33 +2787,7 @@ function paintStreetNetwork(q){
   }
   q.fill()
  }
- if(historicalEarth()){
-  // Epoch materials grow from footworn earth to gravel and cobbles; retain a narrow scale at each lot.
-  const eraW=[.62,.73,1,1.08,1.18][Math.max(0,epoch)]||1
-  const lines=epoch>=3,foot=epoch<2
-  for(const p of streets){
-   const half=(p.kind==='main'?(lines?5.4:3.15):p.kind==='branch'?(lines?3.5:2):1.42)*eraW
-   const outer=epoch===4&&p.kind!=='path'?.72:.29
-   const bandHere=(color,r)=>band([p],color,()=>r,()=>-r)
-   bandHere('#4335212d',half+outer+1.35)
-   if(lines&&p.kind!=='path')bandHere(epoch===3?'#a79070ad':'#b3a38fa8',half+outer)
-   bandHere(foot?'#9b7952ac':epoch===2?'#b39a69be':epoch===3?'#958474da':'#82786def',half)
-   if(lines&&p.kind!=='path')bandHere(epoch===3?'#b49d7f58':'#9f92875d',half*.8)
-   for(let i=1;i<p.length;i++){
-    const a=p[i-1],b=p[i],n=roadNormal(a,b),z=roadDepth(b[1])
-    for(let j=0;j<(lines?7:4);j++){
-     const t=rand(),row=roadShift([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],n,(rand()-.5)*half*1.82)
-     q.fillStyle=j%3===0?'#523d2d62':j%3===1?'#ddc49269':'#b0a2906b'
-     const v=lines?.39:.28;q.fillRect(row[0],row[1],(v+rand()*.45)*z*aspect,(.17+rand()*.29)*z)
-    }
-    if(lines&&i%2===0&&p.kind!=='path')for(const side of [-1,1]){
-     const u=roadShift(b,n,side*(half+.08)),v=roadShift(b,n,side*(half+outer))
-     q.strokeStyle='#4b45394f';q.lineWidth=.27*z;q.beginPath();q.moveTo(...u);q.lineTo(...v);q.stroke()
-    }
-   }
-  }
-  return
- }
+ if(historicalEarth()){drawEarthRoadNetwork(q);return}
  const tracks=streets.filter(r=>r.kind!=='path'),walks=streets.filter(r=>r.kind==='path')
  const stroke=(paths,color,width)=>band(paths,color,s=>width(s),s=>-width(s))
  stroke(tracks,palette[0]+'85',s=>s.lane+s.curb+s.walk+1.25)
@@ -3317,8 +3459,8 @@ function progressTask(id,n=1){
   if(a.count>=goal){report(6,a.quest);offerDelay=0}
  }
 }
-function learnNews(d){
- s.tech.push(d.id);explain(d.label+' · '+infoEffect(d));let i=discoveries.indexOf(d)
+function learnNews(d,feedback=true){
+ s.tech.push(d.id);if(feedback)explain(d.label+' · '+infoEffect(d));let i=discoveries.indexOf(d)
  addUnique(archive().known,i);progressTask(4);progressTask(13);report(1,i)
 }
 let flashes=[],readyAt=[]
