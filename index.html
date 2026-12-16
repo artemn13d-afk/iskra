@@ -2169,7 +2169,8 @@ function paintNearBridge(flood){
  const anchor=645*H/1024,cut=floodCutY(flood,anchor)
  if(cut!==null&&cut<=p[1])return
  ctx.save();clipFloodBuilding(flood,anchor)
- ctx.drawImage(bridgeFrontImage,...p)
+ const front=activeEarthSet().front
+ ctx.drawImage(front,...p)
  if(darkness>.015){
   const scene=cityComposition()
   let c=bridgeNightCache.get(scene)
@@ -2177,7 +2178,7 @@ function paintNearBridge(flood){
    c=document.createElement('canvas');c.width=w;c.height=h
    const q=c.getContext('2d')
    q.drawImage(nightCityPlate(scene),x,y,w,h,0,0,w,h)
-   q.globalCompositeOperation='destination-in';q.drawImage(bridgeFrontImage,0,0)
+   q.globalCompositeOperation='destination-in';q.drawImage(front,0,0)
    bridgeNightCache.set(scene,c)
   }
   ctx.globalAlpha*=darkness;ctx.drawImage(c,...p)
@@ -2202,20 +2203,67 @@ const citySpriteByFeet=([a,b])=>a.source[1]+a.foot[1]-(b.source[1]+b.foot[1])
 function citySheetTile(q,im,a){
  q.drawImage(im,a.x,a.y,a.w,a.h,...a.source)
 }
+/* Season packs only replace art. Collision hulls, clicks, paths and sprite anchors stay canonical. */
+const earthSeasonNames=['spring','summer','autumn','winter']
+const earthSeasonFiles=[
+ ['terrain','valley-terrain.webp'],['houses','urban-buildings.webp'],['village','valley-architecture.webp'],
+ ['plant','city-plant.webp'],['roads','urban-roads.webp'],['back','bridge-back.webp'],
+ ['front','bridge-front.webp'],['rail','urban-rail-straight.webp'],['materials','historical-road-materials.webp']
+]
+const earthSeasonSets=new Map()
+let lastEarthSet=null
+function standardEarthSet(){
+ return {key:'autumn',terrain:urbanPlate,houses:cityHouseImage,village:villageImage,plant:cityPlantImage,
+         roads:cityRoadImage,back:bridgeBackImage,front:bridgeFrontImage,rail:cityStraightRail,materials:earthRoadMaterials,ready:true}
+}
+function preloadEarthSet(key){
+ if(key==='autumn')return standardEarthSet()
+ let art=earthSeasonSets.get(key)
+ if(art)return art
+ art={key,ready:false,pending:earthSeasonFiles.length,failed:false}
+ earthSeasonSets.set(key,art)
+ for(const [role,file] of earthSeasonFiles){
+  const im=new Image()
+  im.onload=()=>{
+   if(--art.pending===0&&!art.failed)art.ready=true
+  }
+  im.onerror=()=>{art.failed=true}
+  im.src='seasons-art/'+key+'/'+file
+  art[role]=im
+ }
+ return art
+}
+function activeEarthSet(){
+ if(s.c.world!==0)return standardEarthSet()
+ const time=seasonTime(),now=Math.floor(time),key=earthSeasonNames[now%4]
+ const wanted=preloadEarthSet(key)
+ if(wanted.ready)lastEarthSet=wanted
+ // Decode before the turn; keep the old complete pack on screen until all new parts are ready.
+ if(time-now>.83)preloadEarthSet(earthSeasonNames[(now+1)%4])
+ if(earthSeasonSets.size>2){
+  for(const [id,art] of earthSeasonSets){
+   if(art===wanted||art===lastEarthSet||id===earthSeasonNames[(now+1)%4]&&time-now>.83)continue
+   earthSeasonSets.delete(id)
+   if(earthSeasonSets.size<=2)break
+  }
+ }
+ return lastEarthSet??standardEarthSet()
+}
+
 const cityPaintedPlans=new Map()
 function cityComposition(){
- const plan=cityPlan(),key=plan.roads.join('/')+'|'+plan.houses.join('/')
+ const art=activeEarthSet(),plan=cityPlan(),key=art.key+'|'+plan.roads.join('/')+'|'+plan.houses.join('/')
  if(cityPaintedPlans.has(key))return cityPaintedPlans.get(key)
  const c=document.createElement('canvas');c.width=1536;c.height=1024
- const q=c.getContext('2d');q.drawImage(urbanPlate,0,0,c.width,c.height)
+ const q=c.getContext('2d');q.drawImage(art.terrain,0,0,c.width,c.height)
  for(const name of plan.roads){
-  if(name==='bridge'){q.drawImage(bridgeBackImage,...bridgeSource);q.drawImage(bridgeFrontImage,...bridgeSource)}
-  else if(name==='rail')q.drawImage(cityStraightRail,0,357,742,216)
-  else citySheetTile(q,cityRoadImage,citySpriteManifest.roads.assets[name])
+  if(name==='bridge'){q.drawImage(art.back,...bridgeSource);q.drawImage(art.front,...bridgeSource)}
+  else if(name==='rail')q.drawImage(art.rail,0,357,742,216)
+  else citySheetTile(q,art.roads,citySpriteManifest.roads.assets[name])
  }
  const objects=plan.houses.map(n=>citySpriteManifest.houses.assets[n])
  objects.sort((a,b)=>a.source[1]+a.foot[1]-b.source[1]-b.foot[1])
- for(const a of objects)citySheetTile(q,cityHouseImage,a)
+ for(const a of objects)citySheetTile(q,art.houses,a)
  cityPaintedPlans.set(key,c)
  if(cityPaintedPlans.size>3)cityPaintedPlans.delete(cityPaintedPlans.keys().next().value)
  return c
@@ -2224,7 +2272,7 @@ const cityOcclusionNames=['furnace','corner-shop','utility','control-tower','sol
 const cityFloodNames=Object.keys(citySpriteManifest.houses.assets)
 const cityNightTiles=new WeakMap()
 function paintCityOcclusion(night,flood=null,names=cityOcclusionNames){
- const composition=cityComposition()
+ const composition=cityComposition(),houses=activeEarthSet().houses
  const atlas=citySpriteManifest.houses.assets
  const source=night?nightCityPlate(composition):composition
  let tiles=cityNightTiles.get(source);if(!tiles){tiles=new Map();cityNightTiles.set(source,tiles)}
@@ -2235,7 +2283,7 @@ function paintCityOcclusion(night,flood=null,names=cityOcclusionNames){
   if(cut!==null&&cut<=top)continue
   const dest=[p.source[0]*W/1536,top,p.w*W/1536,p.h*H/1024]
   if(cut!==null){ctx.save();clipFloodBuilding(flood,baseY)}
-  if(!night)ctx.drawImage(cityHouseImage,p.x,p.y,p.w,p.h,...dest)
+  if(!night)ctx.drawImage(houses,p.x,p.y,p.w,p.h,...dest)
   else{
    let tile=tiles.get(name)
    if(!tile){
@@ -2243,7 +2291,7 @@ function paintCityOcclusion(night,flood=null,names=cityOcclusionNames){
     const q=tile.getContext('2d')
     q.drawImage(source,...p.source,0,0,p.w,p.h)
     q.globalCompositeOperation='destination-in'
-    q.drawImage(cityHouseImage,p.x,p.y,p.w,p.h,0,0,p.w,p.h)
+    q.drawImage(houses,p.x,p.y,p.w,p.h,0,0,p.w,p.h)
     tiles.set(name,tile)
    }
    ctx.drawImage(tile,...dest)
@@ -2256,11 +2304,11 @@ const villageImage=new Image();villageImage.src='valley-architecture.webp'
 const historicalEarth=()=>s.c.world===0&&epoch<5&&urbanPlate.naturalWidth>0
 const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
 function valleyBuilding(id,x,y,h,flood=null,widthFactor=1){
- const frame=valleyAtlas[id];if(!frame||!villageImage.naturalWidth)return false
+ const frame=valleyAtlas[id],im=activeEarthSet().village;if(!frame||!im.naturalWidth)return false
  const w=h*frame[2]/frame[3]*aspect*widthFactor
  ctx.save();clipFloodBuilding(flood,y)
  oval(x,y-1,w*.36,h*.105,'#352e1f37')
- ctx.drawImage(villageImage,...frame,x-w/2,y-h,w,h);ctx.restore();return true
+ ctx.drawImage(im,...frame,x-w/2,y-h,w,h);ctx.restore();return true
 }
 function valleyOwnedBuilding(i,a,x,y,w){
  if(!historicalEarth()||a!==0)return false
@@ -2301,10 +2349,7 @@ function drawValleySettlement(flood){
  }
 }
 function drawValleyTerrain(t){
- ctx.drawImage(urbanPlate,0,0,W,H)
- // Keep the landscape stable through the first epochs, but preserve seasonal and live weather.
- if(climate()!==2){ctx.save();ctx.fillStyle=seasonColors[climate()];ctx.fillRect(0,0,W,H);ctx.restore()}
- if(climate()===3){ctx.save();ctx.filter='saturate(.58) brightness(1.05)';ctx.globalAlpha=.27;ctx.drawImage(urbanPlate,0,0,W,H);ctx.restore()}
+ ctx.drawImage(activeEarthSet().terrain,0,0,W,H)
  darkness=urbanNightLevel();atmosphere(t)
 }
 function futureDistrict(flood){
@@ -2418,65 +2463,116 @@ function liveUrbanTraffic(t,flood=null){
 }
 /* Earth industrial district. Retain the same Reactor/AES building ID and game progression. */
 const cityPlantImage=new Image();cityPlantImage.src='city-plant.webp'
-const cityPlantAccess=[[733,431],[752,431],[777,436],[800,438],[827,429],[851,421],[875,416],[902,415],[924,407],[933,402]]
-let cityPlantRoad=null
-function makeCityPlantRoad(){
- if(cityPlantRoad)return cityPlantRoad
- const c=document.createElement('canvas');c.width=252;c.height=62
- const q=c.getContext('2d');q.translate(-724,-385)
- const path=UrbanMotion.path(cityPlantAccess,{tension:.17,samples:14}),sections=[]
- for(let d=0;d<=path.length+1;d+=2){
-  const v=UrbanMotion.sample(path,Math.min(d,path.length))
-  const width=6.9-1.6*(d/path.length)**.7,taper=.83+.17*Math.min(1,d/12)
-  sections.push({...v,width:width*taper})
+// The service spur meets the shoulder of main-asphalt-mask.png. All points below are source pixels.
+const cityPlantAccess={
+ origin:[789,384],size:[167,86],
+ path:[[804,453],[818,450],[837,445],[859,444],[881,437],[899,429],[912,419],[921,409],[926,402]],
+ // Half-alpha east boundary of the actual carriageway, not the traffic spline centre.
+ roadEdge:[[774.5,418],[777.5,420],[780.5,422],[782.5,424],[785.5,426],[788.5,428],[791.5,430],[794.5,432],[796.5,434],[798.5,436],[801.5,438],[803.5,440],[805.5,442],[807.5,444],[810.5,446],[812.5,448],[814.5,450],[816.5,452],[818.5,454],[820.5,456],[821.5,458],[823.5,460],[825.5,462],[827.5,464],[829.5,466],[830.5,468],[832.5,470]],
+}
+let cityPlantRoad=new Map()
+function makeCityPlantRoad(era=epoch,season=climate()){
+ const type=era<=5?0:era===6?1:2,key=type*4+season
+ if(cityPlantRoad.has(key))return cityPlantRoad.get(key)
+ const {origin:[ox,oy],size:[w,h],path:points,roadEdge}=cityPlantAccess
+ const c=document.createElement('canvas');c.width=w;c.height=h
+ const q=c.getContext('2d');q.translate(-ox,-oy)
+ const palettes=[
+  ['#866f56','#a6957d','#9d8b73','#76624b','#e2ceb0'],
+  ['#736659','#6f6866','#625d5e','#51484a','#c2ad92'],
+  ['#666d68','#70777d','#59616a','#48555d','#bec2bf']
+ ]
+ let [shoulder,light,dark,grain,stone]=palettes[type]
+ if(season===0)shoulder=['#7b735c','#706856','#69716c'][type]
+ if(season===1)light=['#aa9b80','#76706e','#767e83'][type]
+ if(season===3){
+  shoulder=['#b6b2ac','#a5aaab','#a8b7b9'][type]
+  light=['#ada49a','#77797d','#79858d'][type]
+  dark=['#8f857a','#676b72','#5a6975'][type]
+  grain='#465661';stone='#e5edf1'
  }
- function corridor(add){
-  q.beginPath()
-  for(let side of [-1,1]){
-   const rows=side===1?[...sections].reverse():sections
-   for(let j=0;j<rows.length;j++){
-    const v=rows[j],x=v.x-v.yDir*(v.width+add)*side,y=v.y+v.xDir*(v.width+add)*side
-    if(!j&&side===-1)q.moveTo(x,y);else q.lineTo(x,y)
-   }
+ const path=UrbanMotion.path(points,{tension:.13,samples:24}),sections=[]
+ const ease=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
+ const section=d=>{
+  const p=UrbanMotion.sample(path,d)
+  // Flared curb cut, smooth shoulders and a narrower last metre between the gate posts.
+  const gate=ease((path.length-d)/19),mouth=1-ease((d-8)/28)
+  return {...p,width:(3.75+(type===0?2.45:2.9)*gate+1.9*mouth)+.14*Math.sin(d*.31)}
+ }
+ for(let d=0;d<path.length;d+=1.35)sections.push(section(d))
+ sections.push(section(path.length))
+ const edge=(p,side,add)=>[p.x-p.yDir*(p.width+add)*side,p.y+p.xDir*(p.width+add)*side]
+ function shape(add){
+  const o=new Path2D(),body=sections
+  o.moveTo(...edge(body[0],-1,add))
+  for(let i=1;i<body.length;i++)o.lineTo(...edge(body[i],-1,add))
+  const end=body.at(-1),v=body[0],k=end.width+add
+  // Round the hidden end under the gate; avoid a square road tile at the end of the apron.
+  o.quadraticCurveTo(end.x+end.xDir*k,end.y+end.yDir*k,...edge(end,1,add))
+  for(let i=body.length-2;i>=0;i--)o.lineTo(...edge(body[i],1,add))
+  o.quadraticCurveTo(v.x-v.xDir*(v.width+add),v.y-v.yDir*(v.width+add),...edge(v,-1,add))
+  o.closePath();return o
+ }
+ // No paint at all left of the mask edge: the centre lane and its markings stay intact.
+ const right=new Path2D();right.moveTo(roadEdge[0][0],oy)
+ for(const p of roadEdge)right.lineTo(...p)
+ right.lineTo(roadEdge.at(-1)[0],oy+h);right.lineTo(ox+w,oy+h);right.lineTo(ox+w,oy);right.closePath()
+ q.clip(right)
+ for(const [extra,opacity] of [[2.10,.28],[1.45,.62],[.90,.92]]){
+  q.globalAlpha=opacity;q.fillStyle=shoulder;q.fill(shape(extra))
+ }
+ q.globalAlpha=1
+ const core=shape(0),gradient=q.createLinearGradient(0,391,0,466)
+ gradient.addColorStop(0,light);gradient.addColorStop(1,dark)
+ q.fillStyle=gradient;q.fill(core)
+ q.save();q.clip(core)
+ const join=q.createLinearGradient(801,447,840,444)
+ join.addColorStop(0,season===3?'#747f88b8':'#777071b8');join.addColorStop(1,'#71666f00')
+ q.fillStyle=join;q.fillRect(ox,oy,w,h)
+ let seed=910337
+ const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)|0;return (seed>>>0)/4294967296}
+ if(type===0){
+  // Two muted wheel tracks in compacted gravel, disappearing into the main road.
+  q.lineCap='round';q.lineWidth=.85;q.strokeStyle=grain+'48'
+  for(const side of [-.47,.47]){
+   q.beginPath()
+   for(let j=12;j<sections.length-4;j++){
+    const p=sections[j],x=p.x-p.yDir*p.width*side,y=p.y+p.xDir*p.width*side
+    if(j===12)q.moveTo(x,y);else q.lineTo(x,y)
+   }q.stroke()
   }
-  q.closePath()
  }
- corridor(2.4);q.fillStyle='#9f8c72';q.fill()
- corridor(.1);const gray=q.createLinearGradient(0,395,0,445);gray.addColorStop(0,'#706971');gray.addColorStop(1,'#6d666b');q.fillStyle=gray;q.fill()
- q.save();q.clip()
- let seed=910337;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)|0;return (seed>>>0)/4294967296}
- for(let i=0;i<2600;i++){
-  const x=735+rnd()*189,y=395+rnd()*52
-  q.fillStyle=i%3?'#d7cdb91e':'#271d1d25';q.fillRect(x,y,.5+rnd()*1.25,.4+rnd()*.65)
+ for(let i=0;i<800;i++){
+  const p=sections[9+Math.floor(rnd()*(sections.length-9))],dist=(rnd()*2-1)*p.width
+  const x=p.x-p.yDir*dist,y=p.y+p.xDir*dist
+  const z=type===0?.34+rnd()*1.14:.19+rnd()*.56
+  q.fillStyle=i%3?stone+(type===0?'3d':'2c'):grain+(type===0?'3e':'38')
+  q.fillRect(x,y,z,z*(type===0?.66:.55))
+ }
+ if(type>=2||season===3){
+  // A discreet edge seam on modern asphalt, and patchy snow just outside the tyre tracks.
+  q.strokeStyle=season===3?'#dae7ef72':'#8ba2ac72';q.lineWidth=season===3?1.12:.66;q.lineCap='round'
+  for(const side of [-1,1])for(let j=17;j<sections.length-9;j+=season===3?8:4){
+   const a=sections[j],b=sections[Math.min(j+(season===3?5:3),sections.length-8)]
+   q.beginPath();q.moveTo(...edge(a,side,-.85));q.lineTo(...edge(b,side,-.85));q.stroke()
+  }
  }
  q.restore()
- // Worn edge lines at the driveway entry, no highway center stripe.
- for(let side of [-1,1]){
-  q.beginPath()
-  for(let j=8;j<sections.length-4;j++){
-   const v=sections[j],x=v.x-v.yDir*(v.width-.55)*side,y=v.y+v.xDir*(v.width-.55)*side
-   if(j===8)q.moveTo(x,y);else q.lineTo(x,y)
-  }
-  q.strokeStyle='#c8ba9a5c';q.lineWidth=.85;q.stroke()
- }
- q.globalCompositeOperation='destination-in'
- const merge=q.createLinearGradient(733,0,752,0);merge.addColorStop(0,'#0000');merge.addColorStop(1,'#000')
- q.fillStyle=merge;q.fillRect(724,385,c.width,c.height)
- cityPlantRoad=c;return c
+ cityPlantRoad.set(key,c);return c
 }
 function drawCityPlantAccess(){
- if(!s.l[10])return
- const road=makeCityPlantRoad(),p=uxy([724,385])
+ if(s.c.world!==0||epoch<5||!s.l[10])return
+ const road=makeCityPlantRoad(epoch,earthSeasonNames.indexOf(activeEarthSet().key)),p=uxy(cityPlantAccess.origin)
  ctx.save();if(darkness>.04)ctx.filter='brightness('+(1-.46*darkness)+') saturate('+(1-.23*darkness)+')'
  ctx.drawImage(road,p[0],p[1],road.width*W/1536,road.height*H/1024);ctx.restore()
 }
 function drawCityPlant(x,y,t,flood){
- const a=stage(10),dims=a===0?[167,82]:[178,91]
+ const a=stage(10),dims=a===0?[167,82]:[178,91],plant=activeEarthSet().plant
  const w=dims[0]*W/1536,h=dims[1]*H/1024
  targets[10]=[x,y,w,h]
  ctx.save();clipFloodBuilding(flood,y)
  if(darkness>.08)ctx.filter='brightness('+(1-.45*darkness)+') saturate('+(1-.17*darkness)+')'
- if(a<=1&&cityPlantImage.naturalWidth){
+ if(a<=1&&plant.naturalWidth){
   if(a===1){
    // Compact satellite switchyard is visible only after the station upgrade.
    const [px,py]=uxy([1035,408])
@@ -2491,10 +2587,10 @@ function drawCityPlant(x,y,t,flood){
    ctx.restore()
   }
   oval(x,y-1,w*.46,h*.13,'#24241938')
-  ctx.drawImage(cityPlantImage,x-w*.5,y-h,w,h)
+  ctx.drawImage(plant,x-w*.5,y-h,w,h)
  }else{
   foundation(10,x,y,w*.95,t)
-  machine(10,buildingSlot(10,a,true).id,x,y,w,h,t)
+  machine(10,buildingSlot(10,a,true).id,x,y,w,h,t);frost(buildingArt(10),x,y,w,h)
  }
  ctx.filter='none'
  if(darkness>.3)glow(x-w*.17,y-h*.20,3.8,1.9,'#ffb96b4a')
@@ -2519,16 +2615,16 @@ function urbanBuilding(i,x,y,baked,t,flood=null){
  ctx.save();clipFloodBuilding(flood,y);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  if(darkness>.1)ctx.filter='brightness('+(1-.42*darkness)+') saturate('+(1-.12*darkness)+')'
  foundation(i,0,0,w,t)
- machine(i,buildingSlot(i,stage(i),true).id,0,0,w,h,t)
+ machine(i,buildingSlot(i,stage(i),true).id,0,0,w,h,t);frost(art,0,0,w,h)
  ctx.restore()
 }
 const districtBadgeKeys={3:'furnace',9:'solar-array',11:'observatory',15:'greenhouse',17:'science-shop',22:'corner-shop',24:'hangar'}
 function useDistrictBadge(q,i,a){
  if(!urbanEnabled()||a>2||!urbanDecorImage.naturalWidth)return false
- const p=urbanDecorManifest.assets[districtBadgeKeys[i]]
+ const p=citySpriteManifest.houses.assets[districtBadgeKeys[i]]
  if(!p)return false
  const z=126/Math.max(p.w,p.h)
- q.drawImage(urbanDecorImage,p.x,p.y,p.w,p.h,72-p.w*z/2,135-p.h*z,p.w*z,p.h*z)
+ q.drawImage(activeEarthSet().houses,p.x,p.y,p.w,p.h,72-p.w*z/2,135-p.h*z,p.w*z,p.h*z)
  return true
 }
 function drawDistrictDecor(name,sourceX,sourceY,ratio=1){
@@ -2675,7 +2771,7 @@ function arrange(){
 }
 function road(t){
  if(!streets.length){citizens(t);return}
- const key=[plotKey,epoch,climate(),map.width,map.height,Number(!!earthRoadMaterials.naturalWidth)].join('/')
+ const key=[plotKey,epoch,climate(),map.width,map.height,historicalEarth()?activeEarthSet().key:'',Number(!!earthRoadMaterials.naturalWidth)].join('/')
  if(key!==roadKey){
   roadKey=key;pavement=document.createElement('canvas')
   pavement.width=Math.min(1920,map.width);pavement.height=Math.min(1440,map.height)
@@ -2685,22 +2781,23 @@ function road(t){
 }
 /* A narrow dirt/gravel/cobble ribbon with shoulder erosion, not a bordered UI stroke. */
 const earthRoadMaterials=new Image();earthRoadMaterials.src='historical-road-materials.webp'
-const earthMaterialTiles=[]
+const earthMaterialTiles=new WeakMap()
 function earthRoadPattern(q,material){
- if(!earthRoadMaterials.naturalWidth)return null
- let tile=earthMaterialTiles[material]
+ const im=activeEarthSet().materials;if(!im.naturalWidth)return null
+ let cache=earthMaterialTiles.get(im);if(!cache){cache=[];earthMaterialTiles.set(im,cache)}
+ let tile=cache[material]
  if(!tile){
   tile=document.createElement('canvas');tile.width=192;tile.height=192
-  const w=Math.floor(earthRoadMaterials.naturalWidth/3)
-  const src=[material*w+5,4,w-10,earthRoadMaterials.naturalHeight-8]
+  const w=Math.floor(im.naturalWidth/3)
+  const src=[material*w+5,4,w-10,im.naturalHeight-8]
   const g=tile.getContext('2d')
   // Reflected repeats at the edges avoid hard material seams through the paths.
   for(let i=0;i<4;i++){
    const x=i%2,y=i>>1
    g.save();g.translate((x?2:0)*96,(y?2:0)*96);g.scale(x?-1:1,y?-1:1)
-   g.drawImage(earthRoadMaterials,...src,0,0,96,96);g.restore()
+   g.drawImage(im,...src,0,0,96,96);g.restore()
   }
-  earthMaterialTiles[material]=tile
+  cache[material]=tile
  }
  const pattern=q.createPattern(tile,'repeat')
  pattern.setTransform(new DOMMatrix().scale(material===2?.42:.58,material===2?.29:.48))
