@@ -1271,7 +1271,7 @@ function nordostArt(t,u,front){
  ctx.restore()
 }
 const ridgeCityCover=['skyline-mining-yard','skyline-foundry','skyline-powerworks','skyline-glass-spire','skyline-steam-pier','skyline-logistics']
-// ISKRA_RIDGE_ART_V2 — original, hand-authored jointed silhouette and stone plates.
+// ISKRA_RIDGE_ART_V4 — beveled relief, cast shadows, layered jaw and weathered sediment.
 function ridgeWalkerPose(u){
  u=clamp01(u);
  const reduced=calamityReduced(),k=reduced?.52:u,wave=k*2*Math.PI*4.4
@@ -1300,11 +1300,11 @@ function ridgeFill(path,paint){
 }
 function ridgeRock(path,x0,y0,x1,y1,palette,texture=.5){
  const stoneShade=(hex,m,blue)=>{
-  const n=Number.parseInt(hex.slice(1),16)
-  return 'rgb('+Math.round((n>>16)*m)+','+Math.round((n>>8&255)*m)+','+Math.round((n&255)*m+blue)+')'
+  const n=Number.parseInt(hex.slice(1),16),dark=typeof darkness==='number'?darkness:0
+  return 'rgb('+Math.round((n>>16)*m*(1-.45*dark))+','+Math.round((n>>8&255)*m*(1-.39*dark))+','+Math.round((n&255)*m*(1-.24*dark)+blue+6*dark)+')'
  }
  const g=ctx.createLinearGradient(x0,y0,x1,y1)
- g.addColorStop(0,palette[0]);g.addColorStop(.38,stoneShade(palette[1],.91,2));g.addColorStop(.75,stoneShade(palette[2],.88,3));g.addColorStop(1,stoneShade(palette[2],.77,3))
+ g.addColorStop(0,stoneShade(palette[0],1,0));g.addColorStop(.38,stoneShade(palette[1],.91,2));g.addColorStop(.75,stoneShade(palette[2],.88,3));g.addColorStop(1,stoneShade(palette[2],.77,3))
  const shape=ridgeFill(path,g);
  if(texture>0){
   ctx.save();ctx.clip(shape);ctx.globalAlpha*=texture;ctx.drawImage(ridgeTexture,-92,-99,202,153);ctx.restore()
@@ -1314,6 +1314,133 @@ function ridgeRock(path,x0,y0,x1,y1,palette,texture=.5){
 }
 function ridgeStroke(path,c,w=.42){
  ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke(new Path2D(path))
+}
+function ridgeCrevice(path,width=.9,highlight='#d5bd947e'){
+ // Two displaced edges: a sun-facing lip and a deep, narrow cut.
+ ctx.save();ctx.translate(-.25,-.58);ridgeStroke(path,highlight,width+.35);ctx.restore()
+ ridgeStroke(path,'#24333caa',width*.82)
+}
+const ridgeReliefPathCache=new Map()
+function ridgeReliefPath(key){
+ let p=ridgeReliefPathCache.get(key)
+ if(!p){p=new Path2D(key);ridgeReliefPathCache.set(key,p)}
+ return p
+}
+function ridgeReliefFill(path,paint){
+ ctx.fillStyle=paint;ctx.fill(ridgeReliefPath(path))
+}
+function ridgeReliefLine(path,paint,width){
+ ctx.strokeStyle=paint;ctx.lineWidth=width;ctx.lineJoin='round';ctx.lineCap='round'
+ ctx.stroke(ridgeReliefPath(path))
+}
+// Each exposed plane is bounded by an upper edge in the sunlight and its own
+// lower, recessed wall. Hand-painted cast shadows tie the cuts to the existing mass.
+const ridgeBodyRelief=[
+ ['M -60 -26 L -51 -35 -42 -36 -41 -32 -44 -28 -52 -27 Z',
+  'M -57 -28 L -51 -34 -44 -35 -47 -32 -52 -30 Z',
+  'M -61 -24 L -54 -26 -45 -27 -41 -31 -42 -28 -47 -24 -54 -22 -60 -22 Z',-57,-35,-48,-25],
+ ['M -42 -34 L -37 -39 -29 -41 -23 -40 -18 -37 -21 -33 -30 -30 -38 -29 -41 -31 Z',
+  'M -41 -34 L -37 -39 -29 -41 -23 -40 -21 -37 -29 -38 -36 -36 -38 -34 Z',
+  'M -42 -30 L -37 -29 -30 -30 -22 -33 -18 -37 -18 -33 -21 -29 -31 -27 -38 -27 -42 -28 Z',-37,-41,-30,-30],
+ ['M -25 -41 L -19 -46 -12 -46 -7 -53 3 -53 9 -49 5 -44 -2 -38 -7 -36 -15 -35 -19 -37 Z',
+  'M -24 -41 L -19 -46 -12 -46 -7 -53 3 -53 8 -49 2 -50 -5 -49 -10 -44 -17 -43 -20 -40 Z',
+  'M -19 -38 L -14 -35 -7 -36 -2 -38 6 -44 9 -49 10 -45 7 -39 1 -34 -6 -32 -14 -32 -20 -35 Z',-19,-49,-9,-35],
+ ['M -9 -34 L -4 -38 1 -43 6 -45 13 -45 19 -40 17 -35 11 -32 7 -26 0 -25 -6 -28 Z',
+  'M -7 -33 L -4 -38 1 -43 6 -45 13 -45 18 -41 12 -41 7 -42 1 -40 -1 -36 Z',
+  'M -6 -28 L 0 -25 7 -26 11 -32 17 -35 19 -40 21 -34 17 -30 11 -25 8 -22 1 -22 -5 -24 Z',-1,-44,8,-25],
+ ['M 16 -41 L 23 -45 29 -46 36 -42 37 -39 34 -35 27 -33 25 -29 20 -29 21 -34 Z',
+  'M 17 -41 L 23 -45 29 -46 34 -43 29 -43 24 -42 22 -39 Z',
+  'M 20 -29 L 25 -29 27 -33 34 -35 37 -39 37 -34 33 -31 29 -29 26 -26 21 -26 Z',22,-46,31,-31],
+ ['M -31 -24 L -26 -28 -18 -28 -13 -25 -15 -22 -23 -21 -28 -22 Z',
+  'M -31 -24 L -26 -28 -18 -28 -15 -25 -23 -26 -28 -24 Z',
+  'M -26 -22 L -24 -21 -16 -22 -13 -25 -14 -21 -20 -19 -25 -20 Z',-26,-28,-20,-22]
+]
+function ridgeSlabRelief(path,lip,wall,x,y,x1,y1,warm=true){
+ const night=typeof darkness==='number'?darkness:0;
+ const daylight=1-.73*night
+ const g=ctx.createLinearGradient(x,y,x1,y1)
+ g.addColorStop(0,'rgba(233,208,163,'+((warm?.68:.39)*daylight)+')')
+ g.addColorStop(.45,'rgba(175,168,132,'+(.34*daylight)+')')
+ g.addColorStop(1,'rgba(70,80,74,'+(.21+.08*night)+')')
+ // Split the face from the recess with a narrow reflected edge.
+ ridgeReliefFill(wall,night>.55?'#142038a6':'#27353e96')
+ ridgeReliefFill(path,g)
+ ridgeReliefFill(lip,'rgba(240,219,180,'+(.34*daylight)+')')
+}
+const ridgeRubs=[
+ ['M -53 -31 l 2 -.7 2 .1 4 -1 M -52 -30 l 2 -.65 2 .2 3 -.6',.72],
+ ['M -37 -34 l 4 -1.35 2 -.1 3 -1.15 2 .2 M -36 -33 l 3 -.8 2 -.3 3 -1',.58],
+ ['M -19 -40 l 3 -1 3 0 3 -1.5 2 .1 M -18 -39 l 2 -.55 1.5 .25 4 -.95',.76],
+ ['M -5 -47 l 2 -1.2 4 .3 M -3 -46 l 2 -.85 3 .55',.62],
+ ['M -3 -34 l 2 -1.2 3 -.1 5 -2 M -1 -32 l 4 -.8 4 -1.6',.75],
+ ['M 21 -40 l 3 -1 2 .3 3 -.6 M 22 -39 l 4 -.35 4 -1.15',.72],
+ ['M 29 -36 l 2 -.3 3 -1.2 M 32 -37 l 2 -.4 1 -.9',.48],
+ ['M -29 -24 l 3 -.8 3 .45 2 -.5 M -24 -23 l 3 .3 3 -.65',.56]
+]
+function ridgeDeepBody(){
+ for(const d of ridgeBodyRelief)ridgeSlabRelief(...d)
+ const dark=typeof darkness==='number'?darkness:0
+ ctx.save();ctx.globalAlpha*=1-.8*dark
+ // Direction follows sediment beds; do not scatter isotropic random dots.
+ for(const [path,w] of ridgeRubs){
+  ridgeReliefLine(path,'#33433da6',w)
+  ctx.save();ctx.translate(-.08,-.46);ridgeReliefLine(path,'#d7c8a07d',w*.79);ctx.restore()
+ }
+ for(const [path,tone] of [
+  ['M -55 -32 l 3 -1.5 2 .2 2 -1.2 1 .6 -3 1 -3 1.55 z','#7b895375'],
+  ['M -38 -36 l 3 -1.5 2 -.1 3 -.45 .2 .9 -3 .6 -1.8 .7 -2.3 .4 z','#87975484'],
+  ['M -20 -44 l 2 -1.2 3 .25 3 -.8 -1.05 1.05 -3 .4 -1.7 .6 z','#677d567f'],
+  ['M 1 -50 l 1.1 -1.3 1.6 -.1 1.8 .7 -.85 .5 -2 -.12 -.8 .38 z','#8a905871'],
+  ['M 22 -43 l 2 -1.4 2 .2 1.9 -.4 -.4 .9 -2.2 .1 -2.8 1.4 z','#788b5979']
+ ])ridgeReliefFill(path,tone)
+ ctx.restore()
+}
+function ridgeStrata(){
+ // These major fractures read on a phone, independently of the fine stone grain.
+ // Rust deposits, grey quartz bedding and fresh chipped faces each have distinct value.
+ const cuts=[
+  ['M -60 -26 L -51 -32 -46 -32 -42 -30 -40 -31 -39 -37 -34 -35 -32 -32 -30 -32',1.22],
+  ['M -41 -35 L -36 -33 -30 -31 -26 -32 -22 -35 -19 -36 -17 -34 -21 -33 -20 -32 -23 -29 -25 -29 -26 -26',1.36],
+  ['M -15 -44 L -12 -40 -13 -37 -9 -34 -10 -32 -14 -31 -16 -28 M -12 -39 L -8 -40 -5 -44 -4 -49',1.35],
+  ['M -6 -50 L -2 -47 1 -47 3 -44 6 -44 7 -39 3 -37 2 -33 -1 -31 -3 -28',1.48],
+  ['M 7 -52 L 9 -49 13 -46 15 -47 17 -43 14 -41 16 -38 13 -36 12 -33',1.3],
+  ['M 19 -43 L 21 -40 25 -40 25 -36 23 -34 26 -31 24 -26 25 -23',1.46],
+  ['M 28 -46 L 32 -43 33 -39 31 -35 34 -35 34 -32 30 -28',1.08],
+  ['M -35 -25 L -31 -26 -29 -24 -31 -23 M -7 -23 L -4 -22 .8 -23 2 -21 7 -20',.88]
+ ]
+ const shelves=[
+  ['M -57 -28 L -51 -34 -46 -34 -42 -35 -43 -32 -48 -31 Z','#c3ae846f'],
+  ['M -36 -37 L -30 -40 -23 -40 -18 -37 -21 -37 -27 -36 -32 -34 Z','#d8c29a6e'],
+  ['M -24 -35 L -21 -36 -17 -35 -21 -31 -24 -31 -27 -29 -29 -29 Z','#9c694a7d'],
+  ['M -20 -42 L -17 -46 -11 -46 -7 -51 -3 -53 -.5 -51 -5 -47 -8 -45 -11 -44 -16 -44 Z','#dbcca374'],
+  ['M -8 -33 L -4 -36 -1 -42 2 -43 4 -39 1 -37 0 -33 -4 -31 Z','#b3c2b974'],
+  ['M 1 -47 L 4 -48 5 -51 8 -52 10 -49 8 -47 10 -44 7 -44 4 -45 Z','#c8bc997b'],
+  ['M 5 -30 L 9 -34 13 -37 17 -34 15 -31 12 -30 11 -28 6 -26 Z','#9f6b515c'],
+  ['M 23 -44 L 29 -46 33 -43 31 -42 29 -42 27 -40 25 -40 Z','#e0cba37d'],
+  ['M 30 -37 L 32 -39 36 -42 38 -40 36 -37 36 -35 32 -33 Z','#b6c8b371'],
+  ['M -52 -27 L -48 -29 -44 -28 -41 -29 -39 -28 -42 -26 -44 -27 -49 -25 -53 -25 Z','#cfb39273'],
+  ['M 18 -26 L 21 -27 22 -24 20 -22 16 -22 16 -24 Z','#c1ab8370'],
+ ]
+ const night=typeof darkness==='number'?darkness:0
+ ctx.save();ctx.globalAlpha*=1-.56*night
+ for(const [path,c] of shelves)ridgeFill(path,c)
+ for(const [path,w] of cuts)ridgeCrevice(path,w)
+ for(const path of [
+  'M -55 -32 l 4 -.1 3 -1.6 3 .3','M -37 -36 l 3 -.6 4 -1.6 4 .3','M -35 -31 l 3 -.9 2 .3 3 -1.5',
+  'M -16 -44 l 3 -.7 3 .6 2 -2.4','M -6 -47 l 2 -1.6 1.1 -1.8','M 3 -47 l 2 -1.9 3 .3',
+  'M 7 -43 l 2 -.3 2 -1.5 2 .6','M 21 -43 l 4 -.4 3 -1.7','M 24 -34 l 4 -1.3 2 .3 3 -1.5',
+  'M 9 -27 l 3 -.2 4 -1.5','M -13 -30 l 2 -.7 2 .3','M -27 -28 l 3 -.1 3 -.6'
+ ])ridgeStroke(path,'#dccaa879',.67)
+ for(const path of [
+  'M -27 -34 l 2 -1 3 .3','M -11 -38 l 1.5 2 2 1.4 1 -.3','M 3 -42 l 1.7 2 .5 2','M 21 -35 l 1.3 1.1 .7 3'
+ ]){ridgeStroke(path,'#664933d2',1.65);ridgeStroke(path,'#f1ba756e',.67)}
+ ctx.restore()
+ // Amber mineral veins get a quiet afterglow, not a continuous neon outline.
+ if(night>.2){
+  ctx.save();ctx.globalAlpha*=night*.54
+  ridgeStroke('M -11 -38 l 1.5 2 2 1.4 1 -.3 M 3 -42 l 1.7 2 .5 2 M 21 -35 l 1.3 1.1 .7 3','#f7bd78',.62)
+  glow(-8,-36,3.8,1.9,'#ffb2773c');glow(23,-33,3,1.65,'#efaa6a36');ctx.restore()
+ }
 }
 function ridgeLeg(hipX,hipY,kneeX,kneeY,footX,footY,far,front){
  const dark=far?['#68716f','#505c61','#4c5051']:['#858674','#66716e','#3d4a54'];
@@ -1368,11 +1495,15 @@ function ridgeWalkerArt(u){
   const r=[p,-29+(far?-3:0)+slot*.8,knee,-4-(far?3:0)-lift*.58,foot,yf-lift,far,slot===2];
   if(far)ridgeLeg(...r);
   else{
-   if(slot===0)for(const d of body)ridgeRock(...d,.9)
+   if(slot===0){for(const d of body)ridgeRock(...d,.9);ridgeDeepBody();ridgeStrata()}
    ridgeLeg(...r);
    // Continuous overlapping caps hide and articulate both ends of each hip joint.
    const cap='M '+(p-8)+' -31 q 5 -6 13 -6 l 5 5 -2 9 -5 5 -7 -1 -4 -5 z'
    ridgeRock(cap,p-7,-39,p+2,-17,['#ada084','#828f81','#4e6469'],.87)
+   ctx.save();ctx.translate(p,-31)
+   ridgeRock(['M -7 0 L -5 -3 1 -4 5 -3 8 1 5 5 0 6 -4 3 Z','M -6 0 L -3 -3 2 -3 6 -1 8 4 4 5 1 8 -3 4 Z','M -6 -1 L -1 -4 4 -4 8 -.5 5 4 2 5 -3 4 Z'][slot],-4,-4,2,8,['#c2af8e','#8b9683','#4c6066'],.75)
+   ridgeCrevice(['M -4 -1 l 3 .6 1 2.4 3 .6 2 -1','M -1 -3 l .6 2.3 3 .8 -1 2.5 3 1.2','M -4 0 l 3 -1 1 1.4 -1 2.6 2 1.3 3 -1.4'][slot],1.0,'#e1c79a9b')
+   ctx.restore()
    if(lift<2)glow(foot+2,yf,12,2.8,'#ccc2a664')
   }
  }
@@ -1381,19 +1512,55 @@ function ridgeWalkerArt(u){
  ridgeRock('M -8 6 L -5 -9 2 -12 7 -19 15 -18 25 -11 25 -4 13 -2 10 5 2 9 Z',-3,-19,11,6,['#ad9c84','#829082','#4e6168'],.88)
  ridgeRock('M -3 -2 L 0 -10 8 -17 13 -18 13 -9 5 -3 0 3 Z',2,-16,4,0,['#b4a88b','#82917f','#586d70'],.95)
  ridgeRock('M 9 2 L 14 -5 20 -8 26 -6 24 1 14 7 9 7 Z',10,-8,17,7,['#a5987d','#788684','#576970'],.8)
+ ridgeSlabRelief('M -5 0 L -3 -6 3 -13 8 -17 13 -17 13 -10 8 -6 5 -3 2 3 -2 4 Z',
+  'M -4 0 L -3 -7 3 -13 8 -17 12 -17 9 -14 7 -13 3 -10 .2 -7 -1.9 -1 Z',
+  'M -4 3 L 2 3 5 -3 8 -6 13 -10 14 -14 15 -10 12 -6 8 -2 4 5 1 7 -4 6 Z',1,-15,6,3)
+ ridgeSlabRelief('M 9 1 l 3 -5 5 -3 7 -1 2 2 -2 5 -5 1 -3 4 -5 .6 z',
+  'M 9 1 l 2.7 -5 5 -3 7 -1 .9 .8 -6 .9 -5.2 2.9 z',
+  'M 9 4.5 l 4 -.7 4 -.7 2 -4.1 5 -1 2 -3 -1.2 5 -3.2 1.7 -3.4 3.4 -6.4 1.1 z',12,-5,19,3,false)
+ ridgeCrevice('M -4 -5 L -1 -4 3 -7 6 -8 6 -13 9 -16 M 13 -15 l 2 3 2 .1 2.5 2.2 4 .8 M 9 2 l 3 -.7 2 -2 4 -1.2',.83)
+ ridgeStroke('M -6 2 l 3 -.6 1 -1.5 3 -1 M 4 -9 l 3 -1.7 2 -3 M 12 -9 l 3 .7 2.4 -.8 M 16 -3 l 3 -1.1 3 .4','#d1c6a19b',.62)
  ctx.translate(22,-12);ctx.rotate(.064*Math.cos(wave*.7)*gait)
  const head=ridgeRock('M -10 0 L -11 -7 -6 -11 1 -14 11 -10 16 -7 25 -5 24 0 19 3 19 7 13 10 4 10 -2 5 -9 4 Z',-4,-14,8,9,['#b8aa89','#829188','#495b64'],.95)
  ridgeRock('M -7 -6 L -4 -11 1 -13 9 -11 12 -7 2 -7 -1 -3 -6 -3 Z',-4,-13,4,-3,['#ccba95','#a1977d','#5f7576'],.84)
  ridgeRock('M -6 -1 L -1 -1 3 1 9 3 15 2 15 7 10 9 3 8 -2 3 Z',-3,-2,7,9,['#a08f77','#6e7c77','#445763'],.72)
- ridgeFill('M 8 -6 L 15 -5 20 -4 20 -1 14 0 7 -2 Z','#37484c')
- glow(15,-3,6,3,'#f3bf7879')
- line(11,-3,17,-3.3,'#ffe6b4',.85)
- line(13,-3.05,15,-3.19,'#fff6d8',.59)
- ridgeStroke('M 8 6 l 5 .4 5 -2 M 4 2 l 1 2 6 1','#374d56',.63)
- ridgeStroke('M 15 -6 l 6 1 2 1 M -6 1 l -1 -2','#b0af95',.5)
+ // Asymmetric cheek and snout planes sit over the plain mask like armored zygoma.
+ ridgeSlabRelief('M -9 -1 L -9 -5 -5 -7 -2 -6 .3 -3 -1 -1 1.7 2 1.4 4.7 -2 5 -5 2.9 -8 1 Z',
+  'M -9 -1 L -9 -5 -5 -7 -2 -6 -2.6 -4.5 -4.8 -4.8 -6.8 -2.6 -7.2 -.1 Z',
+  'M -8 1 L -5 2.9 -2 5 1.4 4.7 2 2.7 3 3.6 2.1 6.1 -1 6.4 -4 4.7 -7 3.4 Z',-7,-6,-2,4)
+ ridgeSlabRelief('M 4.8 4.4 L 8.3 5.2 12.4 4.9 16.4 3.2 18.8 2.5 18.4 5.6 15.6 8.1 11.6 9.2 6.1 8.7 4.2 6.4 Z',
+  'M 5 5 L 8.4 5.8 12.7 5.4 16.5 3.7 18.1 3.1 17.4 4.9 14.4 5.8 12.1 6.7 7.7 6.8 Z',
+  'M 4.2 6.4 L 6.1 8.7 11.6 9.2 15.6 8.1 18.4 5.6 18.1 7.8 15.2 9.5 10 9.85 5.5 9 Z',8,3,13,9,false)
+ ridgeSlabRelief('M 13 -7.6 L 17 -7 24.7 -4.8 24.2 -1.8 21.3 -.35 17.2 -1 17 -3.8 Z',
+  'M 14.5 -7.3 L 18 -6.5 24.3 -4.8 23.3 -4 19.2 -4.7 17.8 -5.1 Z',
+  'M 20.8 -2.1 L 24.5 -3 24.2 -.8 22.1 1.2 17.8 2 19.1 -.7 Z',17,-7,22,-1)
+ ridgeReliefFill('M 21.7 -3.9 L 23.2 -3.65 23.7 -2.45 22 -2.2 20.9 -2.8 Z','#344349d1')
+ ridgeReliefLine('M 1.1 3.7 l 1.5 -.2 1 .6 M -6.7 -5.4 l 1.8 -.8 .8 .6 M 10.1 7.3 l 2.7 -.35 2.5 -1.15','#d8c49c8f',.75)
+
+ // Carved upper brow and back-set red eye; its sockets remain recessed.
+ ridgeRock('M 3 -9 L 9 -10 14 -8.7 17.7 -7 20.2 -5 17 -4.7 13 -5.7 9 -5.9 5 -4.7 Z',7,-11,11,-4,['#d6c1a0','#a2977b','#4a626b'],.5)
+ ridgeFill('M 4.8 -4.45 L 8.9 -6 15.7 -4.9 18.9 -4 16.8 -1.65 12.1 -.9 7.3 -2.35 Z','#263840')
+ glow(12.6,-3.3,6.6,3.4,'#fa25296f')
+ ridgeFill('M 8.1 -3.4 Q 11.6 -4.85 15.8 -3.45 L 16.2 -3.0 Q 13.2 -2.15 10.1 -2.5 Z','#ff3546')
+ oval(12.5,-3.28,1.3,.58,'#ff6c66')
+ line(12.8,-3.8,12.85,-2.62,'#4e171f',.46)
+ ridgeRock('M -4 0 L 1 -1 5 .8 10 1.1 15 .2 19.8 1.0 17 4 13 5 6 4 2 3 -1 2 Z',0,-2,6,4,['#b7ac8e','#839086','#4e6467'],.62)
+ ridgeCrevice('M -1 2.3 L 4 2.1 7 3.2 10.8 4 15 3.4 18.1 2.4 21.3 1.6',1.1,'#c9b894be')
+ ridgeCrevice('M -6 -7 l 2 1.4 1 -.4 1.3 2 -1 .8 2 1.8 M 16 -5 l 1.8 .4 1.8 1.4 1.8 -.1',.86)
+ ridgeStroke('M -9 -4 l 2 -1 2 .2 M 2 7 l 3 1.3 3 .2 M 11 8 l 2 -.5 2 -1.25','#cdbb979d',.54)
  // Ear-like antlers and damaged edges are rock strata, not a row of dorsal spikes.
  ridgeRock('M -3 -9 L -8 -19 -6 -23 -3 -21 -1 -16 3 -13 Z',-7,-23,0,-10,['#9f9982','#788783','#4c5c65'],.81)
  ridgeRock('M 1 -12 L 3 -21 7 -24 9 -21 7 -18 8 -12 Z',4,-24,5,-11,['#bdad8e','#8d9787','#4b5e66'],.84)
+ for(const d of [
+  ['M -7.5 -20 L -6 -22.6 -4.2 -21.4 -4.7 -19.2 -3 -17.9 -3.15 -15.6 -1.1 -14 -3.05 -13.1 -5 -15 -5.5 -17.8 Z',
+   'M -7.4 -20 L -6 -22.6 -5 -21.6 -5.35 -20.1 -4.75 -19.2 -6 -18.85 Z',
+   'M -6.2 -17.5 L -4.4 -17.6 -3.15 -15.6 -.85 -13.7 -1.2 -12.1 -3.45 -13.5 -5.2 -14.6 Z',-7.1,-22,-3.1,-15],
+  ['M 3.2 -20 L 6.6 -23.3 7.8 -22.6 6.8 -20 5.7 -18.6 6.45 -16.9 5.6 -14.9 6.55 -13.5 4.8 -12.5 3.5 -15 4.3 -18 Z',
+   'M 3.4 -20.2 L 6.6 -23.3 7.4 -22.6 5.4 -20.35 5.1 -19.1 4 -18.8 Z',
+   'M 5.7 -18.6 L 6.45 -16.9 5.6 -14.9 7.15 -13.1 6.6 -11.9 5.1 -13.4 4.3 -15.1 Z',4,-22,6,-14]
+ ])ridgeSlabRelief(...d)
+ ridgeCrevice('M -7 -20 l 2 .25 .2 2 .7 .8 -.1 1.6 M 5 -22 l 1 1.25 -.25 1.1 1.2 .9 M 3 -17 l 2 .9 .3 2',.7)
+ ridgeStroke('M -7 -20 l .8 -2 1.5 .4 M 4 -21 l 2.1 -1.8 1.45 .5','#e2cda5a2',.61)
  ctx.restore()
  for(const path of ['M -54 -29 l 6 -2 8 -.3','M -39 -34 l 4 -2 5 -.6 4 -2','M -16 -42 l 4 -2 3 .3 2 -2','M -2 -39 l 4 -3 4 -.1 3 -4','M 13 -42 l 4 1 2 2 5 .1','M -4 -24 l 4 -1 4 1.5','M 36 -39 l 3 -1 4 -5']){
   ridgeStroke(path,'#c9b6a075',.47);
@@ -2334,9 +2501,12 @@ const UrbanTraffic=(()=>{
   const x=q.x-p.x,y=q.y-p.y,n=x*x+y*y,dx=o.x-p.x,dy=o.y-p.y,k=n?clamp((dx*x+dy*y)/n,0,1):0;
   return (dx-x*k)**2+(dy-y*k)**2;
  }
+ function sameFollowLane(a,b,d=a.dist,e=b.dist){
+  return a.kind===b.kind&&a.route.lane===b.route.lane&&d<=(a.route.sharedLaneUntil??Infinity)&&e<=(b.route.sharedLaneUntil??Infinity)
+ }
  function stationaryLimit(s,a){
   let limit=a.route.path.length;
-  for(const b of s.actors)if(b!==a&&b.shown&&a.route.lane===b.route.lane&&a.kind===b.kind){
+  for(const b of s.actors)if(b!==a&&b.shown&&sameFollowLane(a,b)){
    const delta=b.dist+b.route.offset-a.route.offset-a.dist;
    if(delta<=eps)continue;
    const gap=(a.length+b.length)/2+Math.max(a.gap,b.gap);
@@ -2365,7 +2535,7 @@ const UrbanTraffic=(()=>{
   // A parked waiting entry cannot appear inside a reserved intersection.
   if(a.route.stops.some(stop=>dist>stop.stop+eps&&dist<stop.exit))return;
   if(!physicallyClear(s,a,p,p))return;
-  if(s.actors.some(b=>b!==a&&b.shown&&a.route.lane===b.route.lane&&a.kind===b.kind&&Math.abs(b.dist+b.route.offset-dist-a.route.offset)<(a.length+b.length)/2+Math.max(a.gap,b.gap)))return;
+  if(s.actors.some(b=>b!==a&&b.shown&&sameFollowLane(a,b,dist)&&Math.abs(b.dist+b.route.offset-dist-a.route.offset)<(a.length+b.length)/2+Math.max(a.gap,b.gap)))return;
   a.shown=true;a.dist=dist;a.v=0;a.phase='moving';a.p=p;a.wait=0;
   a.i=a.route.stops.findIndex(v=>dist<v.exit-eps);
   if(a.i<0)a.i=a.route.stops.length;
@@ -2429,9 +2599,9 @@ const cityStreets={
 }
 /* Each crosswalk is a four-corner curb-to-curb roadway quad, not a screen-space decal. */
 const cityZebra=[
- {id:'north',quad:[[765,513],[821,507],[835,527],[771,533]],left:[[752,505],[759,518]],right:[[844,515],[848,526]]},
- {id:'south',quad:[[788,727],[867,695],[887,714],[801,746]],left:[[775,717],[782,739]],right:[[897,702],[907,710]]},
- {id:'west',quad:[[662,595],[665,625],[686,628],[683,593]],left:[[671,578],[671,587]],right:[[676,641],[685,647]]}
+ {id:'north',quad:[[765,513],[821,507],[835,527],[771,533]],lanes:[[[750,510],[759,514],[858,512],[864,508]],[[754,531],[761,526],[861,523],[869,529]]]},
+ {id:'south',quad:[[788,727],[867,695],[887,714],[801,746]],lanes:[[[765,727],[775,731],[892,702],[898,700]],[[776,751],[786,742],[916,715],[921,721]]]},
+ {id:'west',quad:[[662,595],[665,625],[686,628],[683,593]],lanes:[[[664,581],[668,589],[670,637],[664,644]],[[684,580],[679,588],[683,637],[689,644]]]}
 ]
 const zebraLerp=([ax,ay],[bx,by],f)=>[ax+(bx-ax)*f,ay+(by-ay)*f]
 function zebraEdges(z,f=.5){
@@ -2439,8 +2609,11 @@ function zebraEdges(z,f=.5){
  return [zebraLerp(a,d,f),zebraLerp(b,c,f)]
 }
 function zebraWalk(z,rev){
- const [a,b]=zebraEdges(z,rev?.72:.28),p=[...z.left,a,b,...z.right]
- return {a:rev?b:a,b:rev?a:b,points:rev?p.reverse():p}
+ const [a,b]=zebraEdges(z,rev?.72:.28),[entry,near,far,out]=z.lanes[rev?1:0],
+  p=[entry,near,a,b,far,out];
+ // Wait on a sidewalk outside the driver's collision envelope, not at a painted line on the carriageway.
+ // The opposite pedestrian gets its own approach and exit, preventing a head-to-head queue.
+ return {a:rev?far:near,b:rev?near:far,points:rev?p.reverse():p}
 }
 const cityStopMarkers={
  southIn:[[891,759],[800,496]],northIn:[[773,497],[876,770]],
@@ -2495,7 +2668,7 @@ function createCityControl(t){
  busPoints.push(...ulist([[838,543],[857,533],[888,520],[911,513],[929,512]]))
  const busPath=UrbanMotion.path(busPoints,{tension:.20,samples:8})
  const bst=cityArc(busPath,uxy([891,759])),bexit=merge+3
- routes.push({id:'busIn',path:busPath,lane:'southIn',speed:8.7,length:19,radius:3.3,gap:3.8,rightHand:true,stops:[{zone:'plaza',stop:bst,exit:bexit,group:'vertical'}]})
+ routes.push({id:'busIn',path:busPath,lane:'southIn',sharedLaneUntil:merge,speed:8.7,length:19,radius:3.3,gap:3.8,rightHand:true,stops:[{zone:'plaza',stop:bst,exit:bexit,group:'vertical'}]})
  const crossings=[]
  for(const zebra of cityZebra)for(const rev of [false,true]){
   const trace=zebraWalk(zebra,rev)
@@ -2532,8 +2705,11 @@ function createCityControl(t){
 }
 function advanceCityControl(t){
  createCityControl(t)
- // Drop long inactive tab gaps rather than iterating unbounded simulation time.
- const next=Math.max(cityControl.time,Math.min(cityControl.time+.13,t-cityControlClock))
+ // A slow decode/composite can leave a low-end device below 8 FPS.
+ // Let the same fixed-step simulation follow wall time within bounded work.
+ // A real inactive-tab gap is discarded; no signals or routes are fast-forwarded at once.
+ const lag=t-cityControlClock-cityControl.time
+ const next=cityControl.time+Math.max(0,Math.min(.24,lag))
  if(t-cityControlClock>next+3)cityControlClock=t-next
  UrbanTraffic.advance(cityControl,next)
  const active=UrbanTraffic.snapshot(cityControl)
@@ -2584,10 +2760,27 @@ function paintSignalPole([px,py],group,flood=null){
  })
  ctx.restore()
 }
+// ISKRA_CITY_AMBIENT_MOTION_V1
+// These short excursions follow registered sidewalk paving, never a zebra or vehicle lane.
+// Path points refer to the unscaled 1536×1024 city illustration.
+const cityStrollerDesign=[
+ {id:6,speed:5.0,phase:.21,points:[[964,791],[966,820],[965,841],[960,864],[951,888],[941,910],[931,933]]},
+ {id:7,speed:4.7,phase:1.04,points:[[821,836],[817,847],[811,859],[803,871],[790,883],[771,902],[752,922],[733,940],[719,956],[712,966]]}
+]
+let cityStrollerPaths=null
+function cityAmbientWalkers(time){
+ if(!cityStrollerPaths)cityStrollerPaths=cityStrollerDesign.map(o=>({...o,path:UrbanMotion.path(ulist(o.points),{tension:.24,samples:12})}))
+ return cityStrollerPaths.map(o=>{
+  const L=o.path.length,travel=time*o.speed+L*o.phase,
+   cycle=travel%(L*2),reverse=cycle>=L,dist=reverse?2*L-cycle:cycle;
+  const p=UrbanMotion.sample(o.path,dist,reverse)
+  return {...p,id:o.id,visible:true,phase:'stroll',alpha:1,distance:travel,speed:o.speed}
+ })
+}
 function cityPedestrians(active){
  const prior=new Map(locals.map(o=>[o.j,o]))
  const shown=[]
- for(const s of active.pedestrians){
+ for(const s of active.pedestrians.concat(cityAmbientWalkers(active.signals.time))){
   if(!s.visible)continue
   const j=s.id,o=prior.get(j)||{j,walk:0,rest:0,phase:0,job:[0,1],social:0}
   if(o===offer?.who&&s.phase==='crossing'){offer=null;offerDelay=10}
@@ -2957,16 +3150,80 @@ function transitRepairPack(art=activeEarthSet()){
  if(!pack){const im=new Image();im.src='transport-art/'+m.file;pack={im,entries:m.entries};transitRepairImages.set(key,pack)}
  return pack.im.naturalWidth?pack:null
 }
+const cityHangarFallbackParts=new WeakMap()
+const cityHangarPackStatus=new WeakMap()
+function hangarTileIsPresent(im,box){
+ if(!im||!(im.naturalWidth??im.width)||!(im.naturalHeight??im.height))return false
+ const [x,y,w,h]=box
+ if(x+w>(im.naturalWidth??im.width)||y+h>(im.naturalHeight??im.height))return false
+ const c=document.createElement('canvas');c.width=12;c.height=8
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,x,y,w,h,0,0,12,8)
+ try{
+  const a=q.getImageData(0,0,12,8).data
+  let sum=0;for(let i=3;i<a.length;i+=4)sum+=a[i]
+  return sum>255*7
+ }catch{return true}
+}
+function hangarPackComplete(pack){
+ if(!pack||!pack.im.naturalWidth)return false
+ if(cityHangarPackStatus.has(pack.im))return cityHangarPackStatus.get(pack.im)
+ const ready=['hangar-back','hangar-front'].every(id=>{
+  const r=pack.entries[id]
+  return !!r&&hangarTileIsPresent(pack.im,[...r.atlas,...r.source.slice(2)])
+ })
+ cityHangarPackStatus.set(pack.im,ready)
+ return ready
+}
+function hangarDoorPath(q,mapPoint){
+ const polygon=transitRepairManifest.door.polygon
+ q.beginPath();q.moveTo(...mapPoint(polygon[0]))
+ for(const v of polygon.slice(1))q.lineTo(...mapPoint(v))
+ q.closePath()
+}
+function fallbackHangar(art,box){
+ const houseAtlas=art.houses?.naturalWidth?art.houses:cityHouseImage
+ if(cityHangarFallbackParts.has(houseAtlas))return cityHangarFallbackParts.get(houseAtlas)
+ const [X,Y,w,h]=box.source
+ let am=houseAtlas,t=box
+ if(!hangarTileIsPresent(am,[t.x,t.y,w,h])){
+  const d=urbanDecorManifest.assets.hangar
+  if(d&&d.w===w&&d.h===h&&hangarTileIsPresent(urbanDecorImage,[d.x,d.y,w,h])){am=urbanDecorImage;t=d}
+  else am=null
+ }
+ const shell=document.createElement('canvas');shell.width=w;shell.height=h
+ const q=shell.getContext('2d')
+ if(am)q.drawImage(am,t.x,t.y,w,h,0,0,w,h)
+ else{
+  // Last resort when both house sheets are missing this tile: airfield and gate
+  // remain physically legible, with the original opening and footprint.
+  q.beginPath();q.moveTo(2,56);q.lineTo(3,34);q.bezierCurveTo(25,1,86,-7,112,11)
+  q.quadraticCurveTo(128,18,135,51);q.lineTo(130,56);q.closePath()
+  q.fillStyle='#b9b1a1';q.fill();q.strokeStyle='#7d796f';q.lineWidth=2;q.stroke()
+  q.fillStyle='#292a27';q.fillRect(52,29,70,26)
+  q.fillStyle='#92683f';q.fillRect(56,43,63,12)
+  q.fillStyle='#e7ae60';q.fillRect(57,32,12,3);q.fillRect(101,35,10,3)
+ }
+ const parts=['hangar-back','hangar-front'].map((id,i)=>{
+  const im=document.createElement('canvas');im.width=w;im.height=h
+  const p=im.getContext('2d')
+  if(i===0){hangarDoorPath(p,([x,y])=>[x-X,y-Y]);p.clip();p.drawImage(shell,0,0)}
+  else{p.drawImage(shell,0,0);p.globalCompositeOperation='destination-out';hangarDoorPath(p,([x,y])=>[x-X,y-Y]);p.fill()}
+  return {id,x:0,y:0,w,h,source:box.source,foot:box.foot,im}
+ })
+ if(am||houseAtlas.complete&&urbanDecorImage.complete)cityHangarFallbackParts.set(houseAtlas,parts)
+ return parts
+}
 function cityStructureParts(name,art=activeEarthSet(),pack=transitRepairPack(art)){
  const a=citySpriteManifest.houses.assets[name]
  if(!a)return []
- if(pack){
+ if(pack&&(name!=='hangar'||hangarPackComplete(pack))){
   const keys=name==='hangar'?['hangar-back','hangar-front']:[name]
   if(keys.every(k=>pack.entries[k]))return keys.map(k=>{
    const r=pack.entries[k],w=r.source[2],h=r.source[3]
    return {id:k,x:r.atlas[0],y:r.atlas[1],w,h,source:r.source,foot:r.foot,im:pack.im}
   })
  }
+ if(name==='hangar')return fallbackHangar(art,a)
  return [{...a,im:art.houses,id:name}]
 }
 function paintHangarTransit(p,t,flood){
@@ -2987,7 +3244,7 @@ function paintHangarTransit(p,t,flood){
 
 const cityPaintedPlans=new Map()
 function cityComposition(art=activeEarthSet()){
- const repair=transitRepairPack(art),plan=cityPlan(),key=art.key+'|'+Number(!!repair)+'|'+plan.roads.join('/')+'|'+plan.houses.join('/')
+ const repair=transitRepairPack(art),plan=cityPlan(),key=art.key+'|'+Number(!!repair)+'|'+Number(hangarPackComplete(repair))+'|'+plan.roads.join('/')+'|'+plan.houses.join('/')
  if(cityPaintedPlans.has(key))return cityPaintedPlans.get(key)
  const c=document.createElement('canvas');c.width=1536;c.height=1024
  const q=c.getContext('2d');q.drawImage(art.terrain,0,0,c.width,c.height)
@@ -3016,7 +3273,7 @@ function cityNightSprite(p,source){
  q.drawImage(p.im,p.x,p.y,p.w,p.h,0,0,p.w,p.h)
  tiles.set(p.id,tile);return tile
 }
-function paintCityOcclusion(night,flood=null,names=cityOcclusionNames,visual=null){
+function paintCityOcclusion(night,flood=null,names=cityOcclusionNames,visual=null,onlyPart=null){
  const v=visual??earthVisual(),b=isEarthBlend(v)?v.b:null,repair=transitRepairPack(v.a),nextRepair=b?transitRepairPack(b):null
  const source=night?nightCityPlate(v.base??cityComposition(v.a)):null
  const next=night&&b?nightCityPlate(v.overlay??cityComposition(b)):null
@@ -3024,6 +3281,7 @@ function paintCityOcclusion(night,flood=null,names=cityOcclusionNames,visual=nul
   if(!cityHouseExists(name))continue
   const parts=cityStructureParts(name,v.a,repair),others=b?cityStructureParts(name,b,nextRepair):[]
   for(const p of parts){
+   if(onlyPart&&p.id!==onlyPart)continue
    const top=p.source[1]*H/1024,baseY=(p.source[1]+p.foot[1])*H/1024
    const cut=floodCutY(flood,baseY)
    if(cut!==null&&cut<=top)continue
@@ -3456,14 +3714,18 @@ function paintCityDepthProp(pack,prop,visual,flood){
  }
  ctx.restore()
 }
-const cityLayerRank={coupler:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,parapet:7,'hangar-plane':8}
+const cityLayerRank={coupler:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,parapet:7,'hangar-back':3,'hangar-plane':8,'hangar-front':9}
 function cityLayerQueue(aircraft=null){
  const q=[],add=(kind,y,id,data)=>q.push({kind,y,id,data,rank:cityLayerRank[kind]})
  for(const name of cityPlan().houses){
   const a=citySpriteManifest.houses.assets[name]
   // The long platform lies on the far side of the rails; its visible deck never covers the near train.
   const y=name==='station'?435:a.source[1]+a.foot[1]
-  add('house',y*H/1024,name)
+  if(name==='hangar'){
+   // An aircraft on the threshold is sandwiched between the interior and façade.
+   add('hangar-back',y*H/1024,name)
+   add('hangar-front',(y+.8)*H/1024,name)
+  }else add('house',y*H/1024,name)
  }
  const props=cityDepthProps()
  if(props?.im.naturalWidth)for(const obj of props.entries)if(epoch>=(obj.epoch??5))
@@ -3491,10 +3753,21 @@ function cityLayerQueue(aircraft=null){
 function paintCityDepth(t,flood,composition,aircraft){
  for(const a of cityLayerQueue(aircraft)){
   const {kind,y,id,data}=a
-  if(kind==='house'){
-   paintCityOcclusion(false,flood,[id],composition)
+  if(kind==='house'||kind==='hangar-back'||kind==='hangar-front'){
+   const part=kind==='house'?null:kind
+   paintCityOcclusion(false,flood,[id],composition,part)
    if(darkness>.01){
-    ctx.save();ctx.globalAlpha*=darkness;paintCityOcclusion(true,flood,[id],composition);ctx.restore()
+    ctx.save();ctx.globalAlpha*=darkness;paintCityOcclusion(true,flood,[id],composition,part);ctx.restore()
+   }
+   if(kind==='hangar-front'&&darkness>.25&&!flood){
+    // Guides mark the existing opening, never the runway. Warm roof light keeps the
+    // building distinct from an empty apron at full blue-hour exposure.
+    const [x,y]=uxy([1253,399]);ctx.save();ctx.globalAlpha*=darkness
+    glow(x,y,2.1*aspect,2.2,'#ffb95685');oval(x,y,.49*aspect,.47,'#ffd895')
+    for(const a of [1217,1291]){
+     const [u,v]=uxy([a,433]);glow(u,v,1.8*aspect,.89,'#ffbc6180');oval(u,v,.34*aspect,.26,'#ffd08a')
+    }
+    ctx.restore()
    }
   }else if(kind==='tree')paintCityDepthProp(...data,composition,flood)
   else if(kind==='building')urbanBuilding(id,data[0],y,data[1],t,flood)
@@ -6915,7 +7188,7 @@ function paintTimeline(){
  }else if(timelineMode==='shop'){
   h='<p>Баланс: <b>'+ru.format(m.earned)+' ◆</b>. Открытия и уровни 500 доступны без покупок.</p>'+
     adPassShopCard(now)+
-    card('Бонусы за добровольный просмотр','Один ролик на выбор раз в 4 часа. С пропуском каждый вид награды доступен раз в 4 часа. '+(!vkReady?'Награды за ролики доступны внутри ВКонтакте.':!clockTrusted?'Не удалось подтвердить время.':now<m.adAt&&!adPassActive(now)?'Следующий ролик через '+waitTime(m.adAt-now)+'.':''),
+    card('Награды за просмотр рекламы','Один ролик на выбор раз в 4 часа. С пропуском каждый вид награды доступен раз в 4 часа. '+(!vkReady?'Награды за ролики доступны внутри ВКонтакте.':!clockTrusted?'Не удалось подтвердить время.':now<m.adAt&&!adPassActive(now)?'Следующий ролик через '+waitTime(m.adAt-now)+'.':''),
      adShopButtons('Офлайн ×2 на 4 ч',0)+adShopButtons('+2 хронита',1))+
     card('Офлайн-автоактивация','Четыре часа в текущем мире. Запускаются все построенные способности, когда все готовы. Квесты за игрока не выполняются. '+(now<m.adAutoUntil&&m.adAutoWorld===s.c.world&&m.adAutoOwner===vkChargeUser?'Активно ещё '+waitTime(m.adAutoUntil-now)+'.':''),adShopButtons('Автоактивация на 4 ч',2))+
     skins.map(([v,p],i)=>{let own=i===0||m.clothes.includes(i);return card(v,i===2?'Открывается на 500-м уровне любого объекта.':p?'Косметика · '+p+' хронитов':'Базовый вид',timedButton(m.look===i?'Выбрано':own?'Применить':'Купить','look',i,m.look===i||(!own&&(!p||m.earned<p))))}).join('')+
@@ -7135,7 +7408,7 @@ function showOfflineWelcome(earned,away){
  if(!adOfferReady(4,true)){show('С возвращением!',basic);return}
  const receipt={amount:earned,world:s.c.world,owner:vkChargeUser,chronicle:s.c,done:false}
  offlineWelcomeReceipt=receipt
- show('С возвращением!',basic+'<p>Энергия выше уже зачислена. Можно забрать ещё <b>'+amount+'</b> за добровольный ролик или по пропуску.</p><p><button id="offlineRewardDouble" type="button">Удвоить офлайн-доход за ролик</button> <button id="offlineRewardPaid" type="button"></button> <button id="offlineRewardSkip" type="button">Забрать обычный доход</button></p>')
+ show('С возвращением!',basic+'<p>Энергия выше уже зачислена. Можно забрать ещё <b>'+amount+'</b> за просмотр ролика или по пропуску.</p><p><button id="offlineRewardDouble" type="button">Удвоить офлайн-доход за ролик</button> <button id="offlineRewardPaid" type="button"></button> <button id="offlineRewardSkip" type="button">Забрать обычный доход</button></p>')
  const watch=document.getElementById('offlineRewardDouble'),paid=document.getElementById('offlineRewardPaid'),skip=document.getElementById('offlineRewardSkip')
  const eligible=()=>offlineWelcomeReceipt===receipt&&!receipt.done&&modal.open&&s.c===receipt.chronicle&&s.c.world===receipt.world&&vkChargeUser===receipt.owner
  const repaint=()=>{watch.hidden=!adVideoReady(4,true);paid.hidden=!adPremiumReady(4);paid.textContent=premiumAdLabel('Удвоить без ролика')}
