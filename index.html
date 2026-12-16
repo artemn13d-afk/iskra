@@ -1279,165 +1279,425 @@ for(let j=0;j<4;j++)neighborhoods[j].forEach((i,k)=>{
 })
 order.sort((a,b)=>pts[a][1]-pts[b][1])
 const targets=[]
-let routes=[],streets=[],plotKey='',walkers=[],activeCount=0
+let routes=[],streets=[],junctions=[],plotKey='',walkers=[],roadActors=[],activeCount=0
 let pavement,roadKey='',aspect=1
-const CAMP_X=200,CAMP_ROAD_PAD_X=34,CAMP_ROAD_PAD_Y=13
+const CAMP_X=200,ROAD_SLOPE=.58
+const roadSpec={
+ main:{lane:9.6,curb:1.05,walk:4.15},
+ branch:{lane:7.6,curb:.85,walk:3.55},
+ path:{lane:2.6,curb:0,walk:0}
+}
 function hearthPlace(){return activeCount===1&&epoch===0?[CAMP_X,259]:pts[0]}
-function routeClearOfHearth(route){
- const [x,y]=hearthPlace(),cy=y+2
- return route.every(([px,py])=>((px-x)/CAMP_ROAD_PAD_X)**2+((py-cy)/CAMP_ROAD_PAD_Y)**2>=1)
+const roadDepth=y=>depthScale(y)
+function roadDistance(a,b){return Math.hypot((b[0]-a[0])/aspect,(b[1]-a[1])/ROAD_SLOPE)}
+function roadNormal(a,b){
+ const dx=(b[0]-a[0])/aspect,dy=(b[1]-a[1])/ROAD_SLOPE,d=Math.hypot(dx,dy)||1
+ return [-dy/d,dx/d]
+}
+function roadShift(p,n,width){const d=roadDepth(p[1])*width;return [p[0]+n[0]*d*aspect,p[1]+n[1]*d*ROAD_SLOPE]}
+function streetSide(points,width){
+ return points.map((p,i)=>{
+  const a=points[Math.max(0,i-1)],b=points[Math.min(points.length-1,i+1)]
+  return roadShift(p,roadNormal(a,b),width)
+ })
+}
+function roadLink(a,b,bend=0,easeX=false){
+ const n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/2.3))
+ return Array.from({length:n+1},(_,i)=>{
+  const p=i/n,f=easeX?p*p*(3-2*p):p
+  return [a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*p+bend*Math.sin(Math.PI*p)]
+ })
+}
+function connectRoad(a,b){
+ if(!a.length)return b.slice();if(!b.length)return a.slice()
+ const end=a.at(-1),start=b[0]
+ if(Math.hypot(end[0]-start[0],end[1]-start[1])<.04)return [...a,...b.slice(1)]
+ return [...a,...roadLink(end,start).slice(1),...b.slice(1)]
+}
+function addStreet(points,kind){
+ points.kind=kind;streets.push(points);return points
+}
+function roadToPlot(branch,x){
+ const direction=Math.sign(branch.at(-1)[0]-branch[0][0])
+ let k=1
+ while(k<branch.length-1&&(branch[k][0]-x)*direction<0)k++
+ const a=branch[k-1],b=branch[k],f=(x-a[0])/(b[0]-a[0]||1)
+ const end=[x,a[1]+(b[1]-a[1])*f]
+ return Math.hypot(end[0]-a[0],end[1]-a[1])<.04?branch.slice(0,k):[...branch.slice(0,k),end]
+}
+function trimRoad(path,len){
+ let keep=path.length-1
+ while(keep>2&&roadDistance(path[keep],path.at(-1))<len)keep--
+ return path.slice(0,keep+1)
 }
 function arrange(){
- let key=(epoch===0?'a':'b')+s.l.map(Boolean).join('')
+ const key=[epoch===0?'camp':'town',s.c.world,Math.round(aspect*30),s.l.map(Boolean).join('')].join('/')
  if(key===plotKey)return
- plotKey=key;routes=[];streets=[];walkers=[]
+ plotKey=key;routes=[];streets=[];junctions=[];walkers=[]
  activeCount=s.l.filter(Boolean).length
  if(activeCount===1&&epoch===0)return
- if(epoch===0){
-  let origin=[200,317]
-  for(let i of order)if(s.l[i]){
-   let endpoint=i===0?[pts[0][0],pts[0][1]+17]:pts[i]
-   let route=aroundHearth(origin,endpoint,i===0?0:4),lengths=[0]
-   for(let k=1;k<route.length;k++)lengths.push(lengths[k-1]+Math.hypot(route[k][0]-route[k-1][0],route[k][1]-route[k-1][1]))
-   routes.push({route,lengths,len:lengths.at(-1),i});streets.push(route)
-  }
-  return
- }
- let lanes=[184,209,239,272,315],hub=[197,202,198,200,224]
- let spine=[[hub[0],lanes[0]]],built=0
- function bend(a,b,amp){
-  let dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1
-  return Array.from({length:Math.ceil(len/2)+1},(_,k)=>{
-   let p=k/Math.ceil(len/2),r=amp*Math.sin(p*Math.PI)
-   return [a[0]+dx*p-dy*r/len,a[1]+dy*p+dx*r/len]
-  })
- }
- function aroundHearth(a,b,amp){
-  const direct=bend(a,b,amp)
-  if(routeClearOfHearth(direct))return direct
-  const [x,y]=hearthPlace(),cy=y+2
-  const down=b[1]>a[1]?1:-1
-  const candidates=[-1,1].map(side=>{
-   const u=[x+side*(CAMP_ROAD_PAD_X+9),cy-down*(CAMP_ROAD_PAD_Y+5)]
-   const v=[u[0],cy+down*(CAMP_ROAD_PAD_Y+5)]
-   return [...bend(a,u,0),...bend(u,v,0).slice(1),...bend(v,b,0).slice(1)]
-  }).filter(routeClearOfHearth).sort((a,b)=>a.length-b.length)
-  return candidates[0]||direct
- }
+ // A single through road, with blocks behind parallel access streets. The last curve goes
+ // around the hearth and opens toward the foreground, not through the square.
+ const anchors=[[199,187],[200,216],[196,241],[201,274],[220,323]],parts=[]
  for(let j=0;j<4;j++){
-  let start=[hub[j+1],lanes[j+1]]
-  spine.push(...aroundHearth(spine.at(-1),start,j===3?1.4:1.7).slice(1))
-  let ids=neighborhoods[j].filter(i=>s.l[i])
-  if(!ids.length)continue
-  built=spine.length
-  for(let side of [-1,1]){
-   let branch=[start]
-   for(let i of ids.filter(i=>Math.sign(pts[i][0]-start[0])===side).sort((a,b)=>side*(pts[a][0]-pts[b][0]))){
-    let [x,y]=pts[i],join=i===0?[x,y+18]:[x+side*(3+Math.sin(i)*2),y+[8,10,12,15][j]]
-    branch.push(...aroundHearth(branch.at(-1),join,Math.sin(i*7)*2.7).slice(1))
-    let entry=i===0?[join]:aroundHearth(join,[x,y-1],side*1.1)
-    if(i!==0)streets.push(entry)
-    let route=[...spine,...branch.slice(1),...entry.slice(1)],lengths=[0]
-    for(let k=1;k<route.length;k++)lengths.push(lengths[k-1]+Math.hypot(route[k][0]-route[k-1][0],route[k][1]-route[k-1][1]))
-    routes.push({route,lengths,len:lengths.at(-1),i})
-   }
-   if(branch.length>1)streets.push(branch)
-  }
+  const a=anchors[j],b=anchors[j+1]
+  parts.push(j!==3?roadLink(a,b,0,true):connectRoad(connectRoad(roadLink(a,[223,279],0,true),roadLink([223,279],[241,291],0,true)),connectRoad(roadLink([241,291],[240,309],0,true),roadLink([240,309],b,0,true))))
  }
- if(built)streets.push(spine.slice(0,built))
+ const spine=parts.reduce(connectRoad,[])
+ addStreet(spine,'main')
+ const main=roadSpec.main,branchSize=roadSpec.branch
+ const sidewalk=(kind,side)=>side*(kind.lane+kind.curb+kind.walk*.57)
+ for(let row=0;row<4;row++){
+  const anchor=anchors[row+1],prefix=parts.slice(0,row+1).reduce(connectRoad,[])
+  const previous=row===0?[]:parts.slice(0,row).reduce(connectRoad,[])
+  let hasBranch=false
+  for(const direction of [-1,1]){
+   const ids=neighborhoods[row].filter(i=>s.l[i]&&Math.sign(pts[i][0]-anchor[0])===direction)
+   if(!ids.length)continue
+   hasBranch=true
+   ids.sort((i,j)=>(pts[i][0]-pts[j][0])*direction)
+   const far=pts[ids.at(-1)][0]+direction*5
+   const branch=addStreet(roadLink(anchor,[far,anchor[1]+[2.2,-1.7,2.4,-1.4][row]],direction*[2.0,2.4,2.8,2.7][row]),'branch')
+   for(const i of ids){
+    const [x,y]=pts[i],run=roadToPlot(branch,x),join=run.at(-1)
+    const door=i===0?[x,y+11]:[x+Math.sin(i*2)*1.25,y+Math.max(4,sizes[i]*.15)]
+    const entry=addStreet(roadLink(join,door,Math.sign(x-205)*.6),'path')
+    const walkBySide=[-1,1].map(side=>{
+     const sideSpine=streetSide(prefix,sidewalk(main,side))
+     const branchWalk=streetSide(run,sidewalk(branchSize,-direction))
+     // Finish on the path side that faces the building; do not walk down the street centre.
+     const footBridge=roadLink(branchWalk.at(-1),door,direction*.35)
+     return connectRoad(connectRoad(sideSpine,branchWalk),footBridge)
+    })
+    const approach=run.length>9?trimRoad(prefix,5):prefix
+    const usable=run.length>9?connectRoad(approach,trimRoad(run.slice(Math.min(3,run.length-2)),5)):prefix
+    routes.push({i,route:connectRoad(connectRoad(prefix,run),entry),walkBySide,drive:streetSide(usable,-3.15),rail:streetSide(usable,3.8)})
+   }
+  }
+  if(hasBranch&&row<3)junctions.push({p:anchor,lower:previous.at(-1)||anchors[0]})
+ }
 }
 function road(t){
  if(!streets.length){citizens(t);return}
- let key=[plotKey,epoch,climate(),map.width,map.height].join('/')
+ const key=[plotKey,epoch,climate(),map.width,map.height].join('/')
  if(key!==roadKey){
   roadKey=key;pavement=document.createElement('canvas')
-  pavement.width=Math.min(2400,map.width);pavement.height=Math.min(1800,map.height)
-  let q=pavement.getContext('2d'),seed=27
-  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
-  q.scale(pavement.width/W,pavement.height/H);q.lineCap='round'
-  let palette=age<2?['#32231252','#80542d84','#b78954b0','#d3ac75a6']:['#21191466','#84663e9c','#766045b0','#a88e6f99']
-  if(epoch===2)palette=['#47342075','#906c4d','#bda27e','#c5af8a'];if(epoch>=3)palette=epoch<5?['#32251aaa','#57493b','#968574','#aa9988']:epoch<7?['#191d2488','#bdbebb','#39404a','#555860']:['#0b273799','#7cf2ff','#15536a','#235777']
-  if(climate()===3)palette[1]='#c5d3d8'
-  for(let pass=0;pass<5;pass++)for(let road of streets)for(let k=1;k<road.length;k++){
-   let [x,y]=road[k-1],[u,v]=road[k],z=depthScale((y+v)/2)
-   let size=z*(.72+Math.abs(v-y)*.12)
-   if(pass<4){
-    q.strokeStyle=palette[pass];q.lineWidth=size*([5.4,4.6,3.8,2.95][pass]+rand()*.32)
-    q.beginPath();q.moveTo(x,y);q.lineTo(u,v);q.stroke()
-   }else for(let j=0;j<17;j++){
-    let p=rand(),r=(rand()-.5)*size*2.7
-    q.fillStyle=['#311b0d49','#ffe2ab63','#47342247','#deb67566'][j%4]
-    q.fillRect(x+(u-x)*p-(v-y)*r,y+(v-y)*p+(u-x)*r,z*(.16+rand()*.61),z*.23)
+  pavement.width=Math.min(1920,map.width);pavement.height=Math.min(1440,map.height)
+  paintStreetNetwork(pavement.getContext('2d'))
+ }
+ ctx.drawImage(pavement,0,0,W,H);tracks(t);citizens(t)
+}
+function paintStreetNetwork(q){
+ q.scale(pavement.width/W,pavement.height/H)
+ const winter=climate()===3,era=epoch<2?0:epoch<5?1:epoch<8?2:3
+ const palette=[
+  ['#534429','#927b55','#8d795b','#765936','#ba9563','#d6ae78'],
+  ['#534a3b','#7e7261','#a28f77','#6c655d','#8b8172','#c6b6a1'],
+  ['#434a48','#687678','#a49a87','#444b4c','#575e60','#c1bba4'],
+  ['#395b60','#44676e','#729598','#324e57','#466771','#a1b9b8']
+ ][era]
+ if(winter){palette[0]='#8d9ea1';palette[1]='#9eafb7';palette[2]='#bcc9ca';palette[5]='#cbd4d2'}
+ let seed=381
+ const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+ function band(paths,color,left,right){
+  q.fillStyle=color;q.beginPath()
+  for(const path of paths){
+   const l=streetSide(path,left(roadSpec[path.kind])),r=streetSide(path,right(roadSpec[path.kind])).reverse()
+   q.moveTo(...l[0])
+   for(const p of [...l.slice(1),...r])q.lineTo(...p)
+   q.closePath()
+   const end=path.at(-1),spec=roadSpec[path.kind],hw=(left(spec)-right(spec))*.5
+   const x=end[0],y=end[1],z=roadDepth(y),rX=hw*z*aspect,rY=hw*z*ROAD_SLOPE
+   if(path.kind!=='main'&&hw>0){q.moveTo(x+rX,y);q.ellipse(x,y,rX,rY,0,0,Math.PI*2,true);q.closePath()}
+  }
+  q.fill()
+ }
+ const tracks=streets.filter(r=>r.kind!=='path'),walks=streets.filter(r=>r.kind==='path')
+ const stroke=(paths,color,width)=>band(paths,color,s=>width(s),s=>-width(s))
+ stroke(tracks,palette[0]+'85',s=>s.lane+s.curb+s.walk+1.25)
+ stroke(tracks,palette[1],s=>s.lane+s.curb+s.walk+.35)
+ stroke(tracks,palette[2],s=>s.lane+s.curb+s.walk)
+ stroke(walks,palette[0]+'90',s=>s.lane+.7)
+ stroke(walks,palette[2],s=>s.lane)
+ stroke(tracks,palette[3],s=>s.lane+.3)
+ stroke(tracks,palette[4],s=>s.lane-.28)
+ for(const p of streets){
+  const s=roadSpec[p.kind]
+  for(let i=1;i<p.length;i++){
+   const a=p[i-1],b=p[i],n=roadNormal(a,b),z=roadDepth(b[1])
+   if(i%3===0&&p.kind!=='path')for(const side of [-1,1]){
+    const inner=roadShift(b,n,side*(s.lane+s.curb+.4)),outer=roadShift(b,n,side*(s.lane+s.curb+s.walk-.3))
+    q.strokeStyle=palette[3]+'58';q.lineWidth=.49*z;q.beginPath();q.moveTo(...inner);q.lineTo(...outer);q.stroke()
+   }
+   for(let j=0;j<4;j++){
+    const u=rand(),v=roadShift([a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u],n,(rand()-.5)*s.lane*1.65)
+    q.fillStyle=j%2?palette[5]+'73':palette[3]+'80'
+    q.fillRect(v[0],v[1],(.27+rand()*.45)*z*aspect,(.20+rand()*.25)*z)
+   }
+   if((era>=2||p.kind==='main'&&era===1)&&p.kind!=='path'&&i%7<3){
+    q.strokeStyle=era>=2?palette[5]+'95':palette[3]+'75';q.lineWidth=.40*z;q.lineCap='butt'
+    q.beginPath();q.moveTo(...a);q.lineTo(...b);q.stroke()
    }
   }
-  if(epoch>=2)for(let r of streets){
-   q.beginPath();for(let [x,y] of r)q.lineTo(x,y)
-   q.lineWidth=epoch<5?1.9:.32;q.setLineDash(epoch<5?[.23,1]:epoch<7?[2,3]:[])
-   q.strokeStyle=epoch<5?'#4e413844':epoch<7?'#ffebc1':'#aafcff';q.stroke()
-   if(epoch>=8){q.lineWidth=2;q.strokeStyle='#b9feff66';q.stroke()}
-  }
-  // Reserve the hearth clearing even when a road has wide edging.
-  const [hx,hy]=hearthPlace()
-  q.save();q.globalCompositeOperation='destination-out'
-  q.fillStyle='#000';q.beginPath();q.ellipse(hx,hy+2,29,9,0,0,Math.PI*2);q.fill()
-  q.restore()
  }
- ctx.drawImage(pavement,0,0,W,H);tracks(t)
- citizens(t)
+ // Street corners have a visible marked pedestrian connection across the main road.
+ if(era>=1)for(const {p} of junctions){
+  const z=roadDepth(p[1])
+  q.fillStyle=palette[5]+(era>=2?'c4':'91')
+  for(let k=-3;k<=3;k++)q.fillRect(p[0]+k*2.35*z*aspect-.44*z,p[1]-2.45*z,1.12*z*aspect,2.3*z)
+ }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // Celestial sources are represented by their ground installations on the map.
 const terminal=[88,89,90,35,95,91,38,94,80,25,42,84,82,92,93,69,70,15,87,83,31,75,19,73,85,90,18,76,77,86]
+// The ground plane is shared by scenery, shadows and the traffic render queue.
+const buildingContactCache=new WeakMap()
+function buildingContact(im){
+ if(!im)return null
+ if(buildingContactCache.has(im))return buildingContactCache.get(im)
+ const {width:w,height:h}=im,data=im.getContext('2d').getImageData(0,0,w,h).data
+ let bottom=-1,minX=w,maxX=0
+ const span=(y,coverage)=>{
+  let n=0,lo=w,hi=-1
+  for(let x=Math.floor(w*.075);x<Math.ceil(w*.925);x++)if(data[(y*w+x)*4+3]>145){n++;lo=Math.min(lo,x);hi=x}
+  return n>=coverage?[lo,hi]:null
+ }
+ for(let y=h-1;y>=0;y--)if(span(y,Math.max(3,Math.floor(w*.068)))){bottom=y;break}
+ if(bottom<0)bottom=h-1
+ for(let y=bottom;y>=Math.max(0,bottom-Math.ceil(h*.095));y--){
+  const row=span(y,3);if(row){minX=Math.min(minX,row[0]);maxX=Math.max(maxX,row[1])}
+ }
+ const foot={y:bottom+1,x:minX<=maxX?(minX+maxX+1)/2:w/2,half:minX<=maxX?(maxX-minX+1)/2:w*.24}
+ buildingContactCache.set(im,foot);return foot
+}
+function seatGeometry(im,x,y,w,h=w){
+ const foot=buildingContact(im),z=Math.min(w/im.width,h/im.height)
+ return {x:x-foot.x*z,y:y-foot.y*z,w:im.width*z,h:im.height*z,z,half:foot.half*z}
+}
+function drawSeated(q,im,x,y,w,h=w){
+ if(!im)return
+ const g=seatGeometry(im,x,y,w,h);q.drawImage(im,g.x,g.y,g.w,g.h)
+}
+function lotSurface(x,y,half,w,i){
+ const ice=climate()===3&&!s.c.world,built=epoch>=3||s.c.world
+ const width=Math.max(w*.15,Math.min(w*.38,half+w*.038)),rim=Math.max(.85,w*.067)
+ // Soft perimeter meets the terrain, with a much narrower contact shadow beneath the walls.
+ glow(x+w*.025,y+.36,width*1.18,rim*1.45,ice?'#4b626384':'#28301aab')
+ oval(x,y+rim*.30,width*.98,rim*.79,ice?'#aab5ac':built?'#796d52':'#856940')
+ oval(x,y+rim*.16,width*.88,rim*.63,ice?'#c3cdbf':built?'#9c8b6a':'#a48b5a')
+ oval(x,y-.22,width*.89,rim*.39,'#25241a8b')
+ for(let j=0;j<6;j++){
+  const u=(j-2.5)*width*.295,v=y+rim*(.46+.2*Math.sin(j*2.7+i))
+  line(x+u,v,x+u+width*.065,v-.13,ice?'#e4e6d9a8':'#c6b2947e',Math.max(.16,w*.012))
+ }
+}
+
+const sceneryColors=[
+ ['#3d572d','#567538','#7c9a43','#b5bb58'],
+ ['#345832','#507d36','#81a54a','#c0c36b'],
+ ['#5b492d','#876833','#b4823b','#e2b360'],
+ ['#3d5a51','#5c786b','#8da398','#c9dddc']
+]
+let sceneryPlan=[],sceneryKey='',sceneryQueue=[]
+function sceneryRandom(seed,k){
+ let v=Math.imul(seed+k*17389+148219,1664525)>>>0
+ v=Math.imul(v^(v>>>15),2246822519)>>>0
+ return ((v^(v>>>13))>>>0)/4294967296
+}
+function sceneryPointSegment(x,y,a,b){
+ const dx=(b[0]-a[0])/aspect,dy=(b[1]-a[1])/ROAD_SLOPE
+ const ux=(x-a[0])/aspect,uy=(y-a[1])/ROAD_SLOPE
+ const u=Math.max(0,Math.min(1,(ux*dx+uy*dy)/(dx*dx+dy*dy||1)))
+ return Math.hypot(ux-u*dx,uy-u*dy)
+}
+function scenerySite(x,y,r,accepted=[]){
+ const terrain=roadDepth(y),[cx,cy]=hearthPlace()
+ if(x<49||x>378||y<198||y>314)return false
+ if(y<243&&!s.c.world&&x<80-(y-198)*.27)return false // brook and wet bank
+ if(((x-cx)/(28+terrain*r*.68))**2+((y-cy-1)/(10+terrain*r*.43))**2<1)return false
+ for(const i of order){
+  if(!s.l[i]||i===0)continue
+  const [px,py]=pts[i],w=sizes[i],snapX=Math.min(1,aspect)
+  if(((x-px)/(w*.37*snapX+terrain*r*aspect*.91+1))**2+((y-py+w*.11)/(w*.21*Math.min(1,1/aspect)+terrain*r*.51+1))**2<1)return false
+ }
+ for(const road of streets){
+  const spec=roadSpec[road.kind],min=(spec.lane+spec.curb+spec.walk+r+1.6)*terrain
+  for(let k=1;k<road.length;k++)if(sceneryPointSegment(x,y,road[k-1],road[k])<min)return false
+ }
+ for(const p of accepted)if(roadDistance([x,y],[p.x,p.y])<(r+p.r+4.4)*terrain)return false
+ return true
+}
+function sceneryAccess(x,y,r){
+ let best=Infinity,at=null
+ for(const street of streets)if(street.kind!=='path'){
+  for(let j=1;j<street.length;j++){
+   const a=street[j-1],b=street[j],dx=(b[0]-a[0])/aspect,dy=(b[1]-a[1])/ROAD_SLOPE
+   const fx=(x-a[0])/aspect,fy=(y-a[1])/ROAD_SLOPE
+   const f=Math.max(0,Math.min(1,(fx*dx+fy*dy)/(dx*dx+dy*dy||1)))
+   const q=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]
+   const n=roadNormal(a,b),side=Math.sign((x-q[0])/aspect*n[0]+(y-q[1])/ROAD_SLOPE*n[1])
+   const v=roadSpec[street.kind],edge=roadShift(q,n,side*(v.lane+v.curb+v.walk-.55))
+   const distance=roadDistance([x,y],edge)
+   if(distance<best){best=distance;at=edge}
+  }
+ }
+ if(!at||best>(r+10)*roadDepth(y))return null
+ const [u,v]=at
+ for(const i of order){
+  if(!s.l[i])continue
+  const p=pts[i],w=sizes[i]
+  if(sceneryPointSegment(p[0],p[1]-w*.06,[x,y],at)<w*.22)return null
+ }
+ return at
+}
+function planScenery(){
+ const seed=(story().seed||1)+(s.c.world+1)*15947,stage=Math.min(3,epoch<1?0:epoch<3?1:epoch<7?2:3),key=[plotKey,seed,stage].join('/')
+ if(key===sceneryKey)return sceneryPlan
+ sceneryKey=key;sceneryPlan=[]
+ const kindPools=stage===0?['green','green','park']:stage===1?['green','park','stall','rest']:stage===2?['park','stall','green','rest','shop']:['shop','green','park','rest','stall']
+ const candidates=[]
+ for(let j=0;j<13;j++)for(let k=0;k<23;k++){
+  const id=1+j*23+k,noise=n=>sceneryRandom(seed,id*7+n)
+  const x=52+k*14+(noise(0)-.5)*7.2,y=201+j*9+(noise(1)-.5)*5.5
+  const pick=Math.floor(noise(2)*kindPools.length),kind=kindPools[pick]
+  if(x<=378&&y<=314)candidates.push({id,x,y,kind,variant:noise(3),rank:noise(4)})
+ }
+ candidates.sort((a,b)=>a.rank-b.rank)
+ const limit=activeCount<=1?4:Math.min(17,5+Math.floor(activeCount*.57))
+ const radius={park:11.05,green:6.7,rest:7.0,stall:7.25,shop:8.0}
+ function tryAdd(p,kind){
+  const r=radius[kind]*(.92+p.variant*.17)
+  if(sceneryPlan.length>=limit||sceneryPlan.some(q=>q.id===p.id)||!scenerySite(p.x,p.y,r,sceneryPlan))return false
+  const approach=(kind==='shop'||kind==='stall'||kind==='park')?sceneryAccess(p.x,p.y,r):null
+  sceneryPlan.push({...p,kind,r,approach});return true
+ }
+ // Reserve one of each suitable type before filling remaining spaces with the seeded mix.
+ for(const kind of new Set(kindPools)){
+  for(const p of candidates)if(p.kind===kind&&tryAdd(p,kind))break
+ }
+ for(const p of candidates)tryAdd(p,p.kind)
+ return sceneryPlan
+}
+function sceneryShape(color,...points){
+ ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(...points[0]);for(const p of points.slice(1))ctx.lineTo(...p);ctx.closePath();ctx.fill()
+}
+function sceneryGround(){
+ const ice=climate()===3&&!s.c.world,colors=sceneryColors[climate()]
+ const plan=planScenery();sceneryQueue=plan.slice().sort((a,b)=>a.y-b.y)
+ for(const p of plan){
+  const z=roadDepth(p.y),xr=p.r*z*aspect,yr=p.r*z*ROAD_SLOPE,{x,y,kind}=p
+  if(p.approach){
+   const [u,v]=p.approach,dx=u-x,dy=v-y
+   for(let j=1;j<=6;j++){
+    const t=j/6
+    oval(x+t*dx,y+t*dy,z*(1.12-.25*t),z*.49,ice?'#cad2c8':'#9e8d6a')
+   }
+  }
+  if(kind==='green'||kind==='park'){
+   oval(x,y,xr,yr,ice?'#839d9c67':'#374b2a84')
+   oval(x,y-.15*yr,xr*.87,yr*.85,ice?'#d2dfd8':colors[1]+'d9')
+   if(kind==='park'){
+    line(x-xr*.76,y+yr*.44,x+xr*.72,y-yr*.36,ice?'#c5c4aa':'#bfa984',yr*.38)
+    oval(x+xr*.31,y+yr*.23,xr*.24,yr*.23,ice?'#81aeb6':'#769e83')
+   }
+   for(let j=0;j<8;j++){
+    const a=2.4*j+p.variant*2,b=.25+sceneryRandom(p.id,j)*.56
+    oval(x+Math.cos(a)*xr*b,y+Math.sin(a)*yr*b,.38*z*aspect,.27*z,ice?'#f0f3e7':colors[3]+'b5')
+   }
+  }else{
+   const edge=ice?'#829497':'#7a694f',top=ice?'#bac8c5':epoch<3?'#ac936b':'#b0a38b'
+   oval(x,y+.3*yr,xr,yr*.76,edge)
+   oval(x,y+.15*yr,xr*.94,yr*.70,top)
+   if(kind==='shop'||kind==='stall')for(const s of [-1,1])line(x+s*xr*.77,y-yr*.12,x+s*xr*.55,y+yr*.57,edge,.35*z)
+  }
+ }
+}
+function gardenTree(x,y,h,variant,ice,colors){
+ const w=h*(.83+variant*.2)
+ oval(x,y+.2,w*.52,h*.135,'#202a1d74')
+ line(x,y,x-w*.04,y-h*.74,ice?'#60594d':'#483924',h*.097)
+ line(x,y-h*.3,x+w*.17,y-h*.56,'#5d4b30',h*.045)
+ if(ice&&variant>.46){
+  for(let j=0;j<4;j++){
+   const Y=y-h*(.26+j*.165),wide=w*(.54-j*.075)
+   sceneryShape(j%2?'#59776a':'#415a54',[x-wide,Y],[x-w*.027,Y-h*.43],[x+wide,Y],[x+w*.05,Y+h*.07])
+   sceneryShape('#dde8e3',[x-wide*.85,Y-h*.02],[x-w*.027,Y-h*.40],[x+wide*.83,Y-h*.04],[x+w*.09,Y-h*.12])
+  }
+ }else{
+  // Overlapping irregular foliage clusters and layered light, rather than a flat disk.
+  const leaves=[[.02,.66,.48,.34],[-.26,.68,.32,.28],[.28,.63,.36,.29],[-.14,.86,.27,.25],[.19,.81,.27,.23],[.04,.90,.23,.22]]
+  for(let j=0;j<leaves.length;j++){
+   const [u,v,a,b]=leaves[j],X=x+w*u,Y=y-h*v
+   oval(X,Y,w*a,h*b,colors[Math.min(2,j<2?0:j<4?1:2)])
+   for(let k=0;k<4;k++){
+    const theta=k*1.73+j*.61+variant*3,rad=.46+((j+k)%3)*.10
+    oval(X+w*a*.63*Math.cos(theta),Y+h*b*.67*Math.sin(theta),w*a*(rad+.08),h*b*rad,colors[Math.min(3,j<2?k%2:1+k%2)])
+   }
+  }
+  for(let j=0;j<22;j++){
+   const a=1.79*j+variant*5,dist=.16+.55*((j%13)/13),u=Math.cos(a)*w*dist,v=Math.sin(a)*h*.31*dist
+   oval(x+u-w*.05,y-h*.81+v,w*(.044+j%3*.012),h*.029,ice?'#d3dcd4b9':colors[3]+(j%3?'68':'a4'))
+  }
+ }
+}
+function gardenBench(x,y,h,ice){
+ oval(x+.18*h,y+.14*h,.79*h,.24*h,'#2d29216f')
+ for(const d of [-1,1]){
+  line(x+d*.53*h,y,x+d*.53*h,y-.55*h,'#413e34',.13*h)
+  line(x+d*.49*h,y-.08*h,x+d*.63*h,y-.35*h,'#4e4b40',.09*h)
+ }
+ sceneryShape(ice?'#babcb3':'#936641',[x-.72*h,y-.29*h],[x-.58*h,y-.45*h],[x+.67*h,y-.45*h],[x+.77*h,y-.27*h])
+ line(x-.64*h,y-.54*h,x+.65*h,y-.54*h,ice?'#adb5b1':'#926344',.17*h)
+ line(x-.65*h,y-.63*h,x+.64*h,y-.63*h,ice?'#dfebe1':'#c19460',.07*h)
+}
+function gardenKiosk(kind,h,v,ice){
+ const wood=epoch<4?'#735237':epoch<7?'#6d6354':'#637371'
+ const light=epoch<4?'#b68b56':epoch<7?'#ac9b80':'#97a3a0',accent=['#aa493f','#7c843c','#755755','#437e82'][Math.floor(v*4)]
+ const edge=kind==='shop'?.72:.58
+ oval(0,0,h*.93,h*.21,'#2a2a236c')
+ sceneryShape(wood,[-edge*h,0],[edge*h,0],[edge*h,-h*.83],[-edge*h,-h*.83])
+ sceneryShape(light,[-edge*h,-h*.12],[edge*h,-h*.12],[edge*h,-h*.78],[-edge*h,-h*.78])
+ sceneryShape('#473a2d',[edge*h,0],[h*(edge+.24),-h*.21],[h*(edge+.24),-h*.94],[edge*h,-h*.79])
+ ctx.fillStyle='#50483d';ctx.fillRect(-h*.46,-h*.66,h*.91,h*.39)
+ for(let j=0;j<5;j++)oval(h*(j*.16-.34),-h*(.32+j%2*.04),h*.087,h*.10,j%2?'#acce66':'#eab66e')
+ if(darkness>.32)glow(0,-h*.44,h*.63,h*.29,'#ffc36a8a')
+ sceneryShape(ice?'#d9e3df':accent,[-h*(edge+.19),-h*.73],[h*(edge+.15),-h*.73],[h*(edge+.24),-h*.96],[h*.25,-h*1.09],[-h*.58,-h*1.04])
+ for(let j=0;j<4;j++){
+  const x=(j-1.6)*h*.33
+  sceneryShape(ice?'#a1aca2bb':'#eed6a7c7',[x-h*.11,-h*.76],[x+h*.04,-h*.76],[x+h*.1,-h*.99],[x-h*.056,-h*1.02])
+ }
+ line(-h*.56,-h*.212,h*.57,-h*.212,'#d7ad79',h*.057)
+ if(kind==='shop'){ctx.fillStyle='#9f8d63';ctx.fillRect(-h*.3,-h*1.26,h*.57,h*.20);line(-h*.25,-h*1.14,h*.21,-h*1.14,'#efe0ac',h*.04)}
+}
+function drawScenery(p){
+ const ice=climate()===3&&!s.c.world,land=sceneryColors[climate()]
+ const z=roadDepth(p.y),h=p.r*z
+ ctx.save();ctx.translate(p.x,p.y);ctx.scale(aspect,1)
+ if(p.kind==='park'||p.kind==='green'){
+  gardenTree(-h*.32,-h*.17,h*(1.55+p.variant*.31),p.variant,ice,land)
+  if(p.kind==='park'){
+   gardenTree(h*.43,-h*.19,h*(.78+p.variant*.45),1-p.variant,ice,land)
+   gardenBench(h*.35,h*.23,h*.45,ice)
+   for(let j=0;j<4;j++)oval(h*(.40+j*.14),h*.08,.32*h*.19,.28*h*.19,ice?'#b9cec0':j%2?'#b38b88':'#d5a77d')
+  }
+  else if(p.variant>.36)gardenTree(h*.43,-h*.03,h*.96,1-p.variant,ice,land)
+  for(const a of [-1,1])oval(a*h*.62,h*.14,h*.2,h*.16,ice?'#b3c7ba':land[a+1])
+ }else if(p.kind==='rest'){
+  gardenBench(0,0,h*.83,ice)
+  gardenTree(-h*.67,-h*.12,h*.8,p.variant,ice,land)
+  ctx.fillStyle=ice?'#9b9f99':'#825b45';ctx.fillRect(h*.72,-h*.43,h*.32,h*.37);oval(h*.88,-h*.48,h*.27,h*.17,land[1])
+ }else gardenKiosk(p.kind,h*.80,p.variant,ice)
+ ctx.restore()
+}
+
 function foundation(i,x,y,w,t){
- shade(buildingArt(i),x,y,w,w);ctx.save();ctx.globalAlpha*=1-darkness
- glow(x,y-w*.036,w*.55,w*.115,'#110b05e6');ctx.restore()
+ const im=buildingArt(i),g=im&&seatGeometry(im,x,y,w)
+ if(i===0&&stage(i)===0){glow(x,y-w*.028,w*.48,w*.098,'#201309bd');return}
+ if(!g)return
+ shade(im,x,y,w,w);lotSurface(x,y,g.half,w,i)
  if(stage(i)>=3&&i%3===0){
-  let side=i%2?1:-1
-  landmark(model,x+side*w*.32,y-w*.025,w*.38)
+  const u=x+(i%2?1:-1)*w*.32,v=y-w*.025
+  oval(u,v,w*.215,w*.052,'#37392b80');landmark(model,u,v,w*.38)
  }
 }
 function orbital(q,i,n,x,y,r,t){
@@ -1460,19 +1720,9 @@ function orbital(q,i,n,x,y,r,t){
 }
 function machine(i,id,x,y,w,h,t){
  const im=buildingArt(i);if(!im)return
- if(im.isBuildingVariant){drawBuildingSprite(ctx,im,x,y,w,h);if(stage(i)>=3)glow(x+w*.12,y-h*.33,w*.14,h*.11,tones[sector[i]]+'70');return}
- let z=Math.min(w/im.width,h/im.height)
- if(im.pad===undefined){
-  let q=im.getContext('2d'),px=q.getImageData(0,0,im.width,im.height).data
-  im.pad=0
-  for(let row=im.height-1;row>im.height*.78;row--){
-   let solid=0
-   for(let c=0;c<im.width;c++)if(px[(row*im.width+c)*4+3]>125)solid++
-   if(solid>im.width*.09)break
-   im.pad++
-  }
- }
- ctx.save();ctx.translate(x,y+z*im.pad);ctx.scale(z*im.width/310,z*im.height/310);ctx.translate(-155,-310)
+ if(im.isBuildingVariant){drawSeated(ctx,im,x,y,w,h);if(stage(i)>=3)glow(x+w*.12,y-h*.33,w*.14,h*.11,tones[sector[i]]+'70');return}
+ const seat=seatGeometry(im,x,y,w,h)
+ ctx.save();ctx.translate(seat.x,seat.y);ctx.scale(seat.w/310,seat.h/310)
  if(id===1){
  ctx.save();ctx.beginPath();ctx.moveTo(0,212);ctx.lineTo(70,212);ctx.lineTo(81,126);ctx.lineTo(146,81);ctx.lineTo(184,130);ctx.lineTo(210,210);ctx.lineTo(310,210);ctx.lineTo(310,310);ctx.lineTo(0,310);ctx.clip()
  ctx.drawImage(im,0,0,310,310);ctx.restore()
@@ -1488,9 +1738,7 @@ function machine(i,id,x,y,w,h,t){
  line(148,205,149,101,'#c7c6bb',8);ctx.translate(149,101);ctx.rotate(t*1.1)
  for(let j=0;j<3;j++){ctx.rotate(2*Math.PI/3);ctx.fillStyle='#e7e9ef';ctx.beginPath();ctx.moveTo(-2,0);ctx.lineTo(-7,-27);ctx.lineTo(2,-100);ctx.lineTo(4,-17);ctx.fill()}oval(0,0,8,8,'#777')
  }else{
- if([13,14,29,30,45,46].includes(id)){
- ctx.translate(155,155);ctx.rotate(t*.1);ctx.drawImage(im,-155,-155,310,310)
- }else ctx.drawImage(im,0,0,310,310)
+ ctx.drawImage(im,0,0,310,310)
  if(id===2||id===6||id===22){
  ctx.save();ctx.translate(id===2?104:213,id===2?217:172);ctx.scale(id===2?.73:1,1);ctx.rotate(t*(id===2?-flowSpeed():1.75))
  oval(0,0,54,54,'#2d180ee0');oval(0,0,56,56,'#ac6937',false,0,7)
@@ -1580,7 +1828,9 @@ function town(n,opacity,g){
   for(let side of [-1,1]){
    let i=built[side<0?0:1]??groups[g][side<0?1:3]
    const art=buildingArt(i,Math.min(4,Math.floor(n/2)))
-   drawBuildingSprite(ctx,art,200+side*w*.41,y,sz*.6,sz*.6)
+   const x=200+side*w*.41
+   if(art){const seat=seatGeometry(art,x,y,sz*.6);lotSurface(x,y,seat.half,sz*.6,i)}
+   drawSeated(ctx,art,x,y,sz*.6)
   }
   glow(200,y-3,w*.42,4,tones[g]+'33')
   landmark(model,200,y,Math.min(30,w*.14))
@@ -1599,25 +1849,35 @@ function fly(t,j,orbit){
  glow(-w*.45,0,w*.35,2.4,'#70bcff')
  ctx.drawImage(views[2],j%2*627,868,627,220,-w/2,-w*.17,w,w*.35);ctx.restore()
 }
+function orbitalRelay(x,y,size,angle,color){
+ ctx.save();ctx.translate(x,y);ctx.rotate(angle*.25-.45)
+ line(-size*.51,0,size*.51,0,'#a8b7c8',size*.06)
+ for(const dir of [-1,1]){
+  const X=dir*size*.48
+  ctx.fillStyle='#374d70';ctx.fillRect(X-size*.23,-size*.16,size*.46,size*.32)
+  for(const d of [-1,0,1])line(X+d*size*.12,-size*.14,X+d*size*.12,size*.14,'#7294ba',size*.026)
+ }
+ oval(0,0,size*.18,size*.12,'#bacad0')
+ line(0,0,size*.08,-size*.24,'#cbd7d1',size*.045)
+ glow(size*.08,-size*.24,size*.18,size*.17,color+'99')
+ ctx.restore()
+}
 function colonies(t){
  if(epoch<=10)return
- let n=epoch-10,col=tones[leader],art=[[69,74,36],[70,75,34],[71,76,37],[68,77,42],[73,78,44]][leader]
+ const n=epoch-10,col=tones[leader]||'#91dfff'
  for(let j=0;j<n;j++){
-  let p=j/10+t*.007,angle=p*Math.PI*2
-  let x=200+167*Math.cos(angle),y=55+37*Math.sin(angle)-27*Math.cos(angle)
-  let d=10+3*Math.sin(angle)
-  glow(x,y,d,d,col+'85')
-  picture(ctx,art[j%3],x,y+d*.5,d,d)
-  if(j>0)line(x,y,200+167*Math.cos(angle-.6283),55+37*Math.sin(angle-.6283)-27*Math.cos(angle-.6283),col+'88',.55)
+  const angle=(j/10+t*.007)*Math.PI*2
+  const x=200+165*Math.cos(angle),y=58+27*Math.sin(angle)-20*Math.cos(angle),d=6.8+1.6*Math.sin(angle)
+  orbitalRelay(x,y,d,angle,col)
  }
 }
-
 function skyline(t){
  let f=previous<0||previous>epoch?1:Math.min(1,Math.max(0,(performance.now()-changedAt)/1200))
  let im=views[2],ready=im.complete&&im.naturalWidth
- if(epoch>=10&&ready){
-  ctx.save();ctx.globalAlpha=f*.93
-  ctx.drawImage(im,0,100,1254,610,8,7,384,111)
+ if(epoch>=10){
+  ctx.save();ctx.globalAlpha=f*(.48+darkness*.25)
+  ctx.beginPath();ctx.ellipse(200,59,168,26,-.127,0,Math.PI*2)
+  ctx.strokeStyle='#b8d6e0bb';ctx.lineWidth=.65;ctx.stroke()
   ctx.restore()
  }
  colonies(t)
@@ -1635,7 +1895,7 @@ function draw(ms){
  ctx.setTransform(width/W,0,0,height/H,0,0);ctx.clearRect(0,0,W,H)
  aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high"
  ctx.save();if(lastEvent===2&&!matchMedia('(prefers-reduced-motion: reduce)').matches){let a=clamp01(Math.min(s.weatherEnd-clockNow(),clockNow()-s.weatherEnd+22000)/1700);ctx.translate(Math.sin(t*23)*.2*a,Math.cos(t*26)*.15*a)}
- landscape(t);mountScene(t);stream(t);weatherArt(t,false);drawLegacy(t);skyline(t);monuments(t);road(t);roadPlaza(t)
+ landscape(t);mountScene(t);stream(t);weatherArt(t,false);drawLegacy(t);skyline(t);monuments(t);roadActors=[];road(t);roadPlaza(t);sceneryGround();traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  for(let i of order){
   if(!s.l[i])continue
   let [x,y]=pts[i],a=stage(i),id=buildingSlot(i,a,true).id,w=sizes[i],h=w
@@ -1686,7 +1946,7 @@ function draw(ms){
   }
   ctx.restore()
  }
- people(t,Infinity);activity(t);renderOccasion(t);weatherArt(t,true);lighting(t);lamps();drawMystic(t);visitor(t);overlay(t);ctx.restore()
+ people(t,Infinity);renderOccasion(t);weatherArt(t,true);lighting(t);lamps();drawMystic(t);visitor(t);overlay(t);ctx.restore()
 }
 function pop(str,x,y){let area=document.getElementById('float')
  if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
@@ -2208,10 +2468,16 @@ function mountScene(t){
 }
 const deliveries=[[15,1],[1,17],[16,15],[4,3],[3,5],[5,6],[6,22],[22,8],[9,23],[19,24],[24,29]]
 function journey(p,from,to){
- let a=routes.find(v=>v.i===from)?.route||[routes[0].route[0]],b=routes.find(v=>v.i===to)?.route||[routes[0].route[0]]
+ const side=p.j%2
+ const ends=routes[0].walkBySide[side]
+ let a=routes.find(v=>v.i===from)?.walkBySide[side]||[ends[0]]
+ let b=routes.find(v=>v.i===to)?.walkBySide[side]||[ends[0]]
  let k=0
  while(a[k+1]&&b[k+1]&&Math.hypot(a[k+1][0]-b[k+1][0],a[k+1][1]-b[k+1][1])<.01)k++
- p.steps=[...a.slice(k).reverse(),...b.slice(k+1)]
+ const path=[...a.slice(k).reverse(),...b.slice(k+1)]
+ if(Math.hypot(p.x-path[0][0],p.y-path[0][1])>1.8)path.unshift([p.x,p.y])
+ p.steps=[path[0]]
+ for(let j=1;j<path.length;j++)p.steps.push(...roadLink(path[j-1],path[j]).slice(1))
  p.pos=1;p.dest=to
 }
 function citizens(t){
@@ -2222,11 +2488,15 @@ function citizens(t){
  if(reroute)citizenKey=key
  let pairs=deliveries.filter(([a,b])=>s.l[a]&&s.l[b])
  const jobFor=j=>pairs[j]||[routes[j]?.i??0,routes[(j+1)%count]?.i??-1]
- if(reroute)for(const p of locals){p.job=jobFor(p.j);if(!p.steps?.length)p.pos=0;p.rest=Math.max(p.rest,.12)}
+ if(reroute)for(const p of locals){
+  p.job=jobFor(p.j);p.steps=null;p.pos=0
+  if(routes.length&&routes.some(r=>r.i===p.dest))journey(p,p.dest,p.job[(p.phase+1)%2])
+  p.rest=Math.max(p.rest,.12)
+ }
  while(locals.length<count){
   let j=locals.length,job=jobFor(j)
   const [hx,hy]=hearthPlace()
-  let [x,y]=routes.find(r=>r.i===job[0])?.route.at(-1)||[hx-19,hy+15]
+  let [x,y]=routes.find(r=>r.i===job[0])?.walkBySide[j%2].at(-1)||[hx-19,hy+15]
   locals.push({x,y,j,job,dir:1,walk:0,rest:1+j*.31,dest:job[0],phase:0,say:'На работе',social:0})
  }
  walkers=[]
@@ -2249,8 +2519,9 @@ function citizens(t){
    if(dest){
     let dx=dest[0]-p.x,dy=dest[1]-p.y,len=Math.hypot(dx,dy),dir=Math.abs(dx)<.18?p.dir:Math.sign(dx)
     if(len>0){p.face=facing(p.face,dx,dy);p.dir=p.face==="left"?-1:1}
-    let speed=(lastEvent===0?19:epoch>=6&&p.j%2===0?16:8+p.j%4)
-    let step=Math.min(len,speed*dt)
+    const worldLen=Math.hypot(dx/aspect,dy/ROAD_SLOPE)
+    const speed=(lastEvent===0?16:7+p.j%4)*roadDepth(p.y)
+    let step=Math.min(len,speed*dt*len/(worldLen||1))
     if(len){p.x+=dx*step/len;p.y+=dy*step/len;p.walk+=Math.hypot(dx/aspect,dy)*step/len/(humanH(p.y)*.21);p.moving=true;p.poseUntil=t+.12}
     if(len<=step+.0001)p.pos++
    }
@@ -2258,7 +2529,7 @@ function citizens(t){
   }
   if(p.social<=0&&p.moving){
    let q=locals.find(v=>v!==p&&v!==offer?.who&&v.social<=0&&Math.hypot(p.x-v.x,p.y-v.y)<5)
-   if(q){p.dir=p.x<q.x?1:-1;q.dir=-p.dir;p.rest=q.rest=2;p.social=q.social=23;p.say=q.say='Разговаривают и обмениваются товарами';[p.cargo,q.cargo]=[q.cargo,p.cargo];p.moving=q.moving=false}
+   if(q){p.face=facing(null,q.x-p.x,q.y-p.y);q.face=facing(null,p.x-q.x,p.y-q.y);p.rest=q.rest=2;p.social=q.social=23;p.say=q.say='Разговаривают и обмениваются товарами';[p.cargo,q.cargo]=[q.cargo,p.cargo];p.moving=q.moving=false}
   }
  }
  for(let p of locals){
@@ -2378,14 +2649,16 @@ function graphClick(e){
   let [u,v,w,h]=targets[i],d=dist(u,v-h*.43)
   if(Math.abs(x-u)<=Math.max(.56*w,22*W/r.width)&&Math.abs(y-v+h*.43)<=Math.max(.6*h,22*H/r.height)&&d<best){best=d;found=i}
  }
- let human=locals.find(v=>dist(v.x,v.y-3)<Math.min(9,best*.55))
+ const human=locals.map(v=>({v,d:dist(v.x+(v.offset||0),v.y-humanH(v.y)*.52)})).filter(({v,d})=>
+  v!==offer?.who&&d<Math.min(Math.max(8,humanH(v.y)*r.height/H*.49),best*.63)
+ ).sort((a,b)=>a.d-b.d)[0]?.v
  if(human)return [x,y,'human',human]
  return found>=0?[x,y,'cast',found]:null
 }
 
 const strains=splitWords('Киборгизация|Генная эволюция|Цифровое бессмертие|Коллективный разум|Биосимбиоз|Чистая энергия|Божественность|Возврат к природе')
 const traits=splitWords('Нейроприводы|Живая ткань|Копирование памяти|Мысленная связь|Корневая сеть|Световая оболочка|Звёздная колыбель|Мудрость предков')
-const incidents=splitWords('Сбой имплантов|Новая мутация|Потерянный архив|Раскол сознания|Цветение леса|Световая буря|Рождение звезды|Возвращение зверей')
+const incidents=splitWords('Сбой имплантов|Новая мутация|Потерянный архив|Раскол сознания|Цветение леса|Световая буря|Рождение звезды|Возвращение леса')
 const pigments=['#75e0ff','#adf373','#91aaff','#ffb04a','#78eba1','#fffcc2','#ffd373','#dcc589']
 const strata=splitWords('Планета|Галактика|Вселенная|Реальность')
 const tokens=splitWords('Планетарная материя|Звёздная пыль|Частицы вечности|Очки творца')
@@ -2629,11 +2902,21 @@ function drawLegacy(t){
  }
  function grounded(id,x,y,w){
   ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
-  shade(tile(id),0,0,w,w);picture(ctx,id,0,1,w,w);ctx.restore()
+  const im=tile(id)
+  if(im){shade(im,0,0,w,w);if(id!==188)lotSurface(0,0,seatGeometry(im,0,0,w).half,w,-1);drawSeated(ctx,im,0,0,w)}
+  ctx.restore()
  }
- if(d<.8)for(let k=0;k<Math.round(9*(.8-d));k++){
-  let x=k%2?7+k*1.6:392-k*1.5
-  grounded(188,x,186+k%4*2,10+k%5)
+ // The atlas tree had a bright fringe that resembled an interactive highlight.
+ if(d<.8)for(let k=0;k<Math.round(8*(.8-d));k++){
+  const x=k%2?8+k*1.5:392-k*1.45,y=186+(k%4)*2
+  const color=climate()===2?['#3d4127','#51502d','#66603d']:['#283b26','#3c502a','#526334']
+  ctx.save();ctx.translate(x,y);ctx.scale(aspect,1)
+  oval(0,0,4.0,1.08,'#242b1a61')
+  for(let n=0;n<6;n++){
+   const h=1.5+((k+n*3)%5)*.24,u=(n-2.5)*1.10,v=-.5-Math.sin(n*.8+k)*.55
+   oval(u,v-h*.56,h*.98,h*.74,color[(n+k)%3])
+  }
+  ctx.restore()
  }
  if(!s.c.world&&d>.05){
   ctx.save();ctx.globalAlpha=.5*d;ctx.fillStyle='#6d5b55'
@@ -2987,17 +3270,15 @@ function monuments(t){
  let h=40,f=a?Math.max(.05,Math.min(1,(clockNow()-a.start)/(a.end-a.start))):1
  ctx.save();ctx.translate(70,187);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  ctx.save();ctx.globalAlpha*=1-darkness;glow(0,-1,24,3,'#20120aca');ctx.restore()
- ctx.save();ctx.beginPath();ctx.rect(-24,-h*f,48,h*f+2);ctx.clip();picture(ctx,id===48?94:id===49?92:128+id,0,0,h,h);ctx.restore()
+ const im=tile(id===48?94:id===49?92:128+id)
+ if(im)lotSurface(0,0,seatGeometry(im,0,0,h).half,h,-1)
+ ctx.save();ctx.beginPath();ctx.rect(-26,-h*f,52,h*f+3);ctx.clip();drawSeated(ctx,im,0,0,h);ctx.restore()
  if(a){
   for(let j=-18;j<=18;j+=9)line(j,0,j,-40,'#59422e',.58)
   for(let j=0;j<=40;j+=8)line(-19,-j,19,-j,'#bd9863',.76)
   picture(ctx,100+Math.floor(t*6)%4,15*Math.sin(t*.6),2,7,7)
  }
  ctx.restore()
-}
-function activity(t){
- transport(t)
-
 }
 function updateChronicle(){
  observe();observeTime();updateTimeBadge();economy();record();calendar.textContent=seasonWords[climate()]+' · '+clouds[air()];calendar.parentNode.parentNode.style.setProperty('--back',climate()%2*100+'% '+Math.floor(climate()/2)*100+'%')
@@ -3110,7 +3391,7 @@ const moonAge=()=>clockNow()/1920000%1
 const eraSkin=()=>[0,0,1,2,3,3,4,5,5,5,5][Math.min(epoch,10)]||0
 // Heights are world units; aspect converts screen pixels to world coordinates.
 function depthScale(y){return (.48+.0078*Math.max(0,Math.min(150,y-184)))*Math.min(1,1/aspect)}
-const humanH=y=>15.4*depthScale(y)
+const humanH=y=>10.15*roadDepth(y)
 function facing(old,dx,dy){
  const x=Math.abs(dx)/aspect,y=Math.abs(dy)
  if(x+y<1e-6)return old||'front'
@@ -3153,23 +3434,18 @@ function groundedFrame(im,x,y,h,dir=1,ratio=0){
 }
 function drawWalker(p,x,y,t){
  const v=p.face||'front',side=['left','right'].includes(v),female=resident(p.j).female
- const skin=eraSkin(),ride=epoch>=6&&p.j%2===0,h=humanH(y)
- const k=p.moving&&!ride?Math.floor(p.walk)%4:1
+ const skin=eraSkin(),h=humanH(y)
+ const k=p.moving?Math.floor(p.walk)%4:1
  let im=side?trimmed(2,k+(female?4:0),skin):trimmed(+female,k+(v==='back'?4:0),skin)
  if(!im)return
  let sign=v==='left'?-1:1
  ctx.save()
  if(climate()===3)ctx.filter='saturate(.6) brightness(.93)'
- groundedFrame(im,x,y-(ride?h*.065:0),h,sign)
+ groundedFrame(im,x,y,h,sign)
  ctx.restore()
  ctx.save();ctx.translate(x,y);ctx.scale(aspect*sign*h,h)
  if(climate()===3){oval(0,-.975,.093,.055,'#444151');line(-.09,-.81,.1,-.8,'#903e26',.054)}
- if(ride){
-  let r=side?.3:.095
-  line(-r,-.055,r,-.055,epoch>6?'#5effff':'#33323b',.044)
-  if(epoch===6)for(let k of [-1,1])oval(k*r,-.04,.04,.04,'#111422')
-  line(r,-.06,r*.8,-.67,'#334655',.036)
- }else if(epoch<2)line(.24,-.05,.29,-1.11,'#664328',.026)
+ if(epoch<2)line(.24,-.05,.29,-1.11,'#664328',.026)
  else if(epoch===6&&v!=='back')line(.2,-.68,.22,-.58,'#b3ecff',.06)
  else if(epoch>6)oval(.32,-.8+.05*Math.sin(t*4),.065,.044,'#85fff9')
  if(p.cargo)oval(.16,-.44,.115,.1,'#b07b47')
@@ -3177,8 +3453,13 @@ function drawWalker(p,x,y,t){
  ctx.restore()
 }
 function people(t,until){
- while(walkers.length&&walkers[0][1]<=until){
-  let [x,y,j,dir,p]=walkers.shift();drawWalker(p,x,y,t)
+ for(;;){
+  const human=walkers[0]?.[1]??Infinity,vehicle=roadActors[0]?.p.y??Infinity,prop=sceneryQueue[0]?.y??Infinity
+  const next=Math.min(human,vehicle,prop)
+  if(next>until||!Number.isFinite(next))break
+  if(prop===next)drawScenery(sceneryQueue.shift())
+  else if(human===next){const [x,y,j,dir,p]=walkers.shift();drawWalker(p,x,y,t)}
+  else{const {p,id}=roadActors.shift();carriage(p,id,t)}
  }
 }
 // Arc length lookup, shared by outward and return legs. Keep the last heading while parked.
@@ -3203,11 +3484,19 @@ function shuttle(r,t,seconds,state){
  state.moving=f<1
  return onRoute(r,r.len*(back?1-f:f),state.moving?(back?-1:1):0,state)
 }
+const vehicleProportions=[
+ [14.2,2.45,.76], // horse and wagon
+ [19.4,2.8,.72],  // steam locomotive
+ [12.5,2.55,.93], // pickup
+ [9.5,3.06,1.14], // sedan: roof lower than a standing resident
+ [16.4,3.55,.89], // rail shuttle
+ [10.5,3.12,1.06] // hover taxi
+]
+function vehicleSize(id,y,side){const [h,length,width]=vehicleProportions[id],scaled=h*roadDepth(y);return [scaled,scaled*(side?length:width)]}
 function carriage(p,id,t){
  let {x,y,face}=p,side=face==='right'||face==='left',sign=face==='left'?-1:1
- let im=trimmed(3,side?2:face==='back'?1:0,id),h=[13,14,10,8,9,8][id]*depthScale(y)
+ let im=trimmed(3,side?2:face==='back'?1:0,id),[h,w]=vehicleSize(id,y,side)
  if(!im)return
- let w=h*(side?[2.36,2.52,2.25,2.95,3.55,3.1][id]:[.86,.8,1.05,1.42,1.12,1.17][id])
  groundedFrame(im,x,y,h,sign,w/h)
  ctx.save();ctx.translate(x,y);ctx.scale(aspect*sign,1)
  if(side&&p.moving&&id<4){
@@ -3221,7 +3510,6 @@ function carriage(p,id,t){
  ctx.restore()
 }
 const truckState={},trainState={}
-function railPath(route){return route.map(([x,y])=>[x+4*depthScale(y)*aspect,y+3*depthScale(y)])}
 function rails(path){
  ctx.save();ctx.lineCap='round'
  for(let k=1;k<path.length;k++){
@@ -3238,17 +3526,18 @@ function tracks(t){
  if(!story().rail||!railReady())return
  let active=routes.filter(r=>industries.includes(r.i))
  if(!active.length)return
- let paths=active.map(({route})=>railPath(route))
- for(let path of paths)rails(path)
- let r=pathTable(paths[Math.floor(t/32)%paths.length])
- carriage(shuttle(r,t,14,trainState),epoch<6?1:4,t)
+ const path=active.at(-1).rail
+ if(path.length<3)return
+ rails(path)
+ let r=pathTable(path)
+ roadActors.push({p:shuttle(r,t,17,trainState),id:epoch<6?1:4})
  let [x,y]=r.path[Math.floor(r.path.length*.72)]
  line(x,y,x+(Math.hypot(x-trainState.x,y-trainState.y)<12?4:1),y-3,'#da6947',.65)
 }
 function traffic(t){
- if(epoch<2||!routes.length)return
- let r=pathTable(routes.at(-1).route)
- if(r.len>2)carriage(shuttle(r,t,12,truckState),epoch<5?0:epoch===5?2:epoch<8?3:5,t)
+ if(epoch<5||!routes.length)return
+ const r=pathTable(routes.at(-1).drive)
+ if(r.len>2)roadActors.push({p:shuttle(r,t,14,truckState),id:epoch===5?2:epoch<8?3:5})
 }
 
 const policies=[
@@ -3370,19 +3659,18 @@ function lunar(){
 }
 function lamps(){
  if(epoch<1)return
- for(let r of streets)if(r.length>12){
- let [x,y]=r[Math.floor(r.length*.57)],h=humanH(y)*1.12,c=epoch<7?'#ffb251':'#83f5ff'
- let k=Math.floor(r.length*.57),[u,v]=r[k-1],len=Math.hypot(x-u,y-v)||1
- let dx=(y-v)/len,dy=(u-x)/len
- x+=dx*4*depthScale(y);y+=dy*4*depthScale(y)
+ for(let r of streets)if(r.kind!=='path'&&r.length>14){
+ const k=Math.floor(r.length*.57),{lane,curb,walk}=roadSpec[r.kind]
+ const [x,y]=roadShift(r[k],roadNormal(r[k-1],r[k+1]),lane+curb+walk-.15)
+ const h=14.5*roadDepth(y),c=epoch<7?'#ffb251':'#83f5ff'
  if(order.some(i=>s.l[i]&&Math.hypot(x-pts[i][0],y-pts[i][1])<sizes[i]*.42))continue
  if(darkness){ctx.save();ctx.globalAlpha=darkness;ctx.globalCompositeOperation='screen';glow(x,y,10*aspect,3,c+'a0');glow(x,y-h*.78,8*aspect,9,c+'88');ctx.restore()}
  ctx.save();if(!darkness)ctx.filter="saturate(.35) brightness(.77)"
  sprite(actors,24+eraSkin(),x,y,h);ctx.restore()
  }
 }
-const tales=['Лесной дух','Ведьма','Белый олень','Призрачный всадник','Алхимик','Снежный человек','Призрак реки','Хранитель времени','Юнис в чёрном','Путешественник во времени','Двойник','Свет над перевалом']
-const secretsLore=['В тумане между соснами проступил хранитель леса.','При полной луне на лугу собирали травы.','На первом снегу остались серебряные следы.','Гром заглушил стук копыт.','На закате путник оставил золотую колбу.','Метель скрыла огромные следы.','На воде дрожал силуэт без отражения.','На границе лет остановились все часы.','После странного света пришёл незнакомец.','Гость назвал дату следующего открытия.','На дороге встретился знакомый из прошлой жизни.','Над перевалом беззвучно проплыл светящийся диск.']
+const tales=['Лесной дух','Ведьма','Серебряный след','Призрачный всадник','Алхимик','Снежный человек','Призрак реки','Хранитель времени','Юнис в чёрном','Путешественник во времени','Двойник','Свет над перевалом']
+const secretsLore=['В тумане между соснами проступил хранитель леса.','При полной луне на лугу собирали травы.','На первом снегу вспыхнул серебряный узор. У самой тропы он растаял.','Гром заглушил стук копыт.','На закате путник оставил золотую колбу.','Метель скрыла огромные следы.','На воде дрожал силуэт без отражения.','На границе лет остановились все часы.','После странного света пришёл незнакомец.','Гость назвал дату следующего открытия.','На дороге встретился знакомый из прошлой жизни.','Над перевалом беззвучно проплыл светящийся диск.']
 let apparition=null,visitDelay=40
 function secretsPanel(){
  let a=archive().mystic
@@ -3413,7 +3701,11 @@ function drawMystic(t){
   glow(x,y,22,10,'#72fffbbc');oval(x,y-2,5,3,'#bdd6d7');oval(x,y,12,2,'#303a54')
   for(let k=-3;k<=3;k++)oval(x+k*3,y+.5,.64,.64,'#acffff')
  }else{ctx.save();ctx.globalAlpha=.8;glow(x,y-8,11,16,'#c4fff873')
- if(i===2)sprite(symbols,35,x,y,23)
+ if(i===2){
+  const pulse=.78+.22*Math.sin(t*2.7),d=4.8*pulse
+  glow(x,y-5,8,7,'#acf1ffe0')
+  sceneryShape('#e5fbef',[x-d,y-4],[x,y-4-d],[x+d,y-4],[x,y-4+d])
+ }
  else sprite(actors,[32,33,32,33,3,35,32,31,34,5,eraSkin()][i],x,y,23)
  ctx.restore()}
 }
@@ -3425,7 +3717,7 @@ function revealSecret(){
  if(i===11){addUnique(s.c.techs,8);archive().after=180}
  save();show(tales[i],secretsLore[i]+'<p>Запись добавлена в Книгу тайн. '+(i===11?'Внеземной код · +12':' +2')+' ✧</p>')
 }
-const localEvents=['Миграция стада','Золотая жила','Ярмарка ремесленников','Чума','Забастовка','Авария сети','Зомби-эпидемия','Восстание машин','Сбой орбитальной связи','Разлом пространства','Пробуждение древних']
+const localEvents=['Цветение долины','Золотая жила','Ярмарка ремесленников','Чума','Забастовка','Авария сети','Зомби-эпидемия','Восстание машин','Сбой орбитальной связи','Разлом пространства','Пробуждение древних']
 localEvents.forEach((v,i)=>events.push([v,[3,4,5,6,7,8].includes(i)?'Выработка ×0,65 · клики ×4':'Выработка ×1,6', [3,4,5,6,7,8].includes(i)?.65:1.6,[3,4,5,6,7,8].includes(i)?4:1]))
 function rollEvent(){
  let pool=[0,1,2,4,6+Math.min(10,epoch)]
@@ -3455,7 +3747,7 @@ function frost(im,x,y,w,h){
  let g=c.getContext('2d');g.drawImage(im,0,0,90,90);g.globalCompositeOperation='source-in';g.fillStyle='#e7f5ff';g.fillRect(0,0,90,90);g.globalCompositeOperation='destination-out';g.drawImage(im,0,3,90,90)
  snowSprites.set(im,c)
  }
- ctx.save();ctx.globalAlpha=.78;ctx.drawImage(snowSprites.get(im),x-w/2,y-h,w,h);ctx.restore()
+ const g=seatGeometry(im,x,y,w,h);ctx.save();ctx.globalAlpha=.72;ctx.drawImage(snowSprites.get(im),g.x,g.y,g.w,g.h);ctx.restore()
 }
 function seasonBonus(dt){
  let x=story(),n=Math.floor(seasonTime())
@@ -3489,19 +3781,6 @@ function railPanel(){
 
 
 
-
-function transport(t){
- traffic(t)
-
-
-
-
-
- if(t%55<18||lastEvent===6){
- let i=lastEvent===6?34:30+Math.floor(t/55)%4
- sprite(symbols,i,355+Math.sin(t*.23)*21,199+Math.sin(t*7)*.4,i===34?26:15,Math.sign(Math.cos(t*.23)))
- }
-}
 
 /* Искра: Линии времени */
 const HOUR=3600000, DAY=24*HOUR
