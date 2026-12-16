@@ -1244,7 +1244,7 @@ function buildingThumb(canvas,i,a=stage(i),withOrbital=false){
  const paint=()=>{
   if(canvas.dataset.buildingArt!==key)return
   const q=canvas.getContext('2d');q.clearRect(0,0,144,144)
-  drawBuildingSprite(q,buildingArt(i,a,false),72,139,134,134)
+  if(!useDistrictBadge(q,i,a))drawBuildingSprite(q,buildingArt(i,a,false),72,139,134,134)
   if(withOrbital)orbital(q,i,tier(i)-4,72,72,54,0)
  }
  const im=sheets[buildingSlot(i,a,false).id>>4]
@@ -1282,6 +1282,353 @@ const targets=[]
 let routes=[],streets=[],junctions=[],plotKey='',walkers=[],roadActors=[],activeCount=0
 let pavement,roadKey='',aspect=1
 const CAMP_X=200,ROAD_SLOPE=.58
+/* Iskra urban transport motion. Canvas coordinates: +x right, +y down. */
+const UrbanMotion=(()=>{
+ const pi=Math.PI,tau=2*pi;
+ const clamp=(n,a=0,b=1)=>Math.min(b,Math.max(a,n));
+ const mix=(a,b,t)=>a+(b-a)*t;
+ const ease=t=>t*t*(3-2*t);
+ const speedEase=t=>6*t*(1-t);
+ const magnitude=(x,y)=>Math.hypot(x,y);
+ const finite=(v,label)=>{if(!Number.isFinite(v))throw Error(label+' must be finite');return v};
+ const positive=(v,label)=>{if(finite(v,label)<=0)throw Error(label+' must be positive');return v};
+ const names=['right','downRight','down','downLeft','left','upLeft','up','upRight'];
+ function headingIndex(heading){return (Math.round(heading/(pi/4))%8+8)%8}
+ function headingName(heading){return names[headingIndex(heading)]}
+ function orientation(x,y){
+  const angle=Math.atan2(y,x);
+  return {xDir:x,yDir:y,angle,heading:angle,dir:headingName(angle),dirIndex:headingIndex(angle)};
+ }
+ function path(points,{smooth=true,tension=0,samples=32}={}){
+  if(!Array.isArray(points))throw Error('points must be an array');
+  const a=[];
+  for(const p of points){
+   const q=[finite(p[0],'x'),finite(p[1],'y')];
+   if(!a.length||magnitude(q[0]-a.at(-1)[0],q[1]-a.at(-1)[1])>1e-8)a.push(q);
+  }
+  if(a.length<2)throw Error('a path needs two distinct points');
+  samples=clamp(Math.floor(finite(samples,'samples')),8,128);
+  const vectors=a.slice(1).map((b,i)=>{
+   const x=b[0]-a[i][0],y=b[1]-a[i][1],d=magnitude(x,y);
+   return [x/d,y/d,d];
+  });
+  const dir=a.map((_,i)=>{
+   const before=vectors[i-1]||vectors[0], after=vectors[i]||vectors.at(-1);
+   const x=(before[0]+after[0])*.5,y=(before[1]+after[1])*.5;
+   // Average unit vectors, not long adjoining chords; avoids loops on tight turns.
+   return [x*(1-clamp(tension)),y*(1-clamp(tension))];
+  });
+  const segments=vectors.map(([x,y,d],i)=>{
+   const [x0,y0]=a[i],[x1,y1]=a[i+1];
+   const tx0=(smooth?dir[i][0]:x)*d,ty0=(smooth?dir[i][1]:y)*d;
+   const tx1=(smooth?dir[i+1][0]:x)*d,ty1=(smooth?dir[i+1][1]:y)*d;
+   return {
+    x0,y0,
+    bx:tx0,by:ty0,
+    cx:3*(x1-x0)-2*tx0-tx1,cy:3*(y1-y0)-2*ty0-ty1,
+    dx:2*(x0-x1)+tx0+tx1,dy:2*(y0-y1)+ty0+ty1,x,y,
+   };
+  });
+  const at=(i,t)=>{
+   const s=segments[i];
+   return [s.x0+t*(s.bx+t*(s.cx+t*s.dx)),s.y0+t*(s.by+t*(s.cy+t*s.dy))];
+  };
+  const lookup=[{d:0,i:0,t:0}];let last=a[0],length=0;
+  segments.forEach((s,i)=>{
+   const count=smooth?samples:1;
+   for(let j=1;j<=count;j++){
+    const t=j/count,p=at(i,t);
+    length+=magnitude(p[0]-last[0],p[1]-last[1]);
+    lookup.push({d:length,i,t});last=p;
+   }
+  });
+  return {length,points:a,segments,lookup,at};
+ }
+ function sample(curve,distance,reverse=false){
+  const d=clamp(finite(distance,'distance'),0,curve.length),lut=curve.lookup;
+  let lo=0,hi=lut.length-1;
+  while(hi-lo>1){let mid=(lo+hi)>>1;if(lut[mid].d<d)lo=mid;else hi=mid;}
+  const a=lut[lo],b=lut[hi],i=b.i,t=mix(a.i===i?a.t:0,b.t,(d-a.d)/(b.d-a.d));
+  const [x,y]=curve.at(i,t),s=curve.segments[i];
+  let dx=s.bx+t*(2*s.cx+3*t*s.dx),dy=s.by+t*(2*s.cy+3*t*s.dy);
+  if(magnitude(dx,dy)<1e-7){dx=s.x;dy=s.y}
+  const n=magnitude(dx,dy)*(reverse?-1:1);
+  return {x,y,distance:d,...orientation(dx/n,dy/n)};
+ }
+ // Shared perspective: pass each model its own contact-point depth.
+ function depthScale(y,{farY=145,nearY=370,far=.50,near=1}={}){
+  return mix(far,near,ease(clamp((y-farY)/(nearY-farY))));
+ }
+ function train(curve,headDistance,carOffsets=[0,24,48],{reverse=false,scaleAt=()=>1}={}){
+  return carOffsets.map((offset,index)=>{
+   const d=headDistance+(reverse?1:-1)*offset;
+   if(d<0||d>curve.length)return {index,visible:false,distance:d};
+   const p=sample(curve,d,reverse);
+   return {...p,index,visible:true,scale:scaleAt(p.y,p.x)};
+  });
+ }
+ // At a given constant speed, delay a respawn until the rear wagon is off-track.
+ // Buy visibility margin by authoring endpoints beyond the canvas or occluders.
+ function trainPass(curve,elapsed,{speed=28,carOffsets=[0,24,48],pause=12,reverse=false,scaleAt=()=>1}={}){
+  positive(speed,'train speed');finite(elapsed,'elapsed');finite(pause,'pause');
+  const largest=Math.max(0,...carOffsets), moving=(curve.length+largest)/speed;
+  const period=moving+Math.max(0,pause);
+  if(elapsed<0||!period)return carOffsets.map((_,index)=>({index,visible:false}));
+  const t=elapsed%period;
+  if(t>moving)return carOffsets.map((_,index)=>({index,visible:false}));
+  const headDistance=reverse?curve.length-t*speed:t*speed;
+  return train(curve,headDistance,carOffsets,{reverse,scaleAt});
+ }
+ function checkJoin(a,b,label){
+  const end=a.points.at(-1),start=b.points[0];
+  if(magnitude(start[0]-end[0],start[1]-end[1])>.001)throw Error(label+' endpoints must meet');
+ }
+ // Optional lineup should be a rounded turn joining taxi to a straight runway.
+ function takeoff({taxi,lineup=null,runway,climb,taxiSec=null,holdSec=1.6,lineupSec=null,rollSec=null,climbSec=null,climbHeight=75}={}){
+  if(!taxi||!runway||!climb)throw Error('taxi, runway and climb paths are required');
+  if(lineup){checkJoin(taxi,lineup,'taxi / lineup');checkJoin(lineup,runway,'lineup / runway')}
+  else checkJoin(taxi,runway,'taxi / runway');
+  checkJoin(runway,climb,'runway / climb');
+  taxiSec=positive(taxiSec??Math.max(1.5,taxi.length/22),'taxiSec');
+  holdSec=Math.max(0,finite(holdSec,'holdSec'));
+  lineupSec=lineup?positive(lineupSec??Math.max(1.15,lineup.length/14),'lineupSec'):0;
+  rollSec=positive(rollSec??Math.max(2.5,runway.length/42),'rollSec');
+  const airspeed=2*runway.length/rollSec;
+  climbSec=positive(climbSec??Math.max(1.2,climb.length/airspeed),'climbSec');
+  climbHeight=Math.max(0,finite(climbHeight,'climbHeight'));
+  return {taxi,lineup,runway,climb,taxiSec,holdSec,lineupSec,rollSec,climbSec,climbHeight,airspeed,duration:taxiSec+holdSec+lineupSec+rollSec+climbSec};
+ }
+ function plane(flight,elapsed,{scaleAt=()=>1,airScale=.86}={}){
+  let t=finite(elapsed,'elapsed');
+  if(t<0||t>=flight.duration)return {visible:false,phase:t<0?'pending':'gone'};
+  const {taxi,lineup,runway,climb,taxiSec,holdSec,lineupSec,rollSec,climbSec,climbHeight,airspeed}=flight;
+  let p,phase,speed=0,altitude=0,vertical=0,gear=1,pitch=0;
+  if(t<taxiSec){
+   const u=t/taxiSec;p=sample(taxi,taxi.length*ease(u));phase='taxi';speed=taxi.length/taxiSec*speedEase(u);
+  }else if((t-=taxiSec)<holdSec){
+   p=sample(taxi,taxi.length);phase='hold';
+  }else if((t-=holdSec)<lineupSec){
+   const u=t/lineupSec;p=sample(lineup,lineup.length*ease(u));phase='lineup';speed=lineup.length/lineupSec*speedEase(u);
+  }else if((t-=lineupSec)<rollSec){
+   const u=t/rollSec;p=sample(runway,runway.length*u*u);phase='roll';speed=airspeed*u;pitch=.12*ease(clamp((u-.92)/.08));
+  }else{
+   const u=clamp((t-rollSec)/climbSec);
+   // Exact runway exit speed, monotonic distance even if the authored climb is short.
+   const ratio=airspeed*climbSec/climb.length,f=1+(ratio-1)*u;
+   p=sample(climb,climb.length*ratio*u/f);phase='climb';speed=airspeed/(f*f);
+   altitude=climbHeight*u*u;vertical=2*climbHeight*u/climbSec;
+   gear=1-ease(clamp((u-.12)/.40));pitch=.12+.14*ease(clamp(u*2));
+  }
+  const groundY=p.y,y=groundY-altitude;
+  const altitudeFraction=climbHeight?altitude/climbHeight:0;
+  const scale=scaleAt(groundY,p.x)*mix(1,clamp(airScale,.3,1),ease(altitudeFraction));
+  const travelHeading=speed>.001?Math.atan2(p.yDir*speed-vertical,p.xDir*speed):p.heading;
+  return {...p,y,groundY,phase,speed,altitude,gear,gearDown:gear>.5,pitch,travelHeading,scale,visible:true};
+ }
+ return Object.freeze({path,sample,train,trainPass,depthScale,takeoff,plane,headingIndex,headingName});
+})();
+if(typeof globalThis!=='undefined')globalThis.UrbanMotion=UrbanMotion;
+
+
+/* Approved city frame, with separate runtime people and transport passes.
+   Coordinates are marked directly on the 1536 × 1024 reference. */
+const urbanPlate=new Image();urbanPlate.src='urban-plate.webp'
+const urbanPeopleImage=new Image();urbanPeopleImage.src='urban-people.webp'
+const urbanVehiclesImage=new Image();urbanVehiclesImage.src='transport8.webp'
+const urbanDecorImage=new Image();urbanDecorImage.src='urban-decor.webp'
+const uxy=([x,y])=>[x*W/1536,y*H/1024]
+const ulist=a=>a.map(uxy)
+const urbanEnabled=()=>s.c.world===0&&epoch>=5&&urbanPlate.naturalWidth>0
+const angle8=(dx,dy)=>((Math.round(Math.atan2(dx/aspect,-dy/.61)/(Math.PI/4))%8)+8)%8
+function drawUrbanResident(p,x,y,h){
+ if(!urbanPeopleImage.naturalWidth)return false
+ const era=eraSkin(),f=Number(resident(p.j).female),face=p.dir8??({back:0,right:2,front:4,left:6}[p.face]??4)
+ const frame=p.moving?Math.floor(p.walk*1.35)%8:0
+ const idx=((((era*2+f)*8+face)*8)+frame),z=h/43
+ ctx.save();ctx.translate(x,y);ctx.scale(aspect,1)
+ oval(0,0,h*.23,h*.048,'#1c1c1277')
+ ctx.drawImage(urbanPeopleImage,(idx%16)*48,Math.floor(idx/16)*56,48,56,-24*z,-51*z,48*z,56*z)
+ ctx.restore();return true
+}
+const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1024],"atlas":"urban-decor.webp","atlasSize":[950,398],"appearanceSet":"industrial-to-near-future Earth (reference mask; not an era unlock)","assets":{"station":{"x":2,"y":2,"w":230,"h":110,"foot":[105,97],"source":[245,369,230,110]},"rail-shed":{"x":234,"y":2,"w":78,"h":54,"foot":[33,48],"source":[488,371,78,54]},"bus-depot":{"x":314,"y":2,"w":268,"h":97,"foot":[122,87],"source":[857,430,268,97]},"hangar":{"x":584,"y":2,"w":137,"h":61,"foot":[84,57],"source":[1167,378,137,61]},"control-tower":{"x":723,"y":2,"w":80,"h":91,"foot":[36,87],"source":[1104,371,80,91]},"utility":{"x":805,"y":2,"w":124,"h":77,"foot":[79,71],"source":[384,497,124,77]},"corner-shop":{"x":2,"y":114,"w":115,"h":87,"foot":[57,85],"source":[597,496,115,87]},"furnace":{"x":119,"y":114,"w":194,"h":158,"foot":[85,150],"source":[909,552,194,158]},"observatory":{"x":315,"y":114,"w":212,"h":144,"foot":[76,138],"source":[350,782,212,144]},"greenhouse":{"x":529,"y":114,"w":152,"h":138,"foot":[54,125],"source":[139,708,152,138]},"science-shop":{"x":683,"y":114,"w":172,"h":141,"foot":[111,141],"source":[355,626,172,141]},"solar-array":{"x":2,"y":274,"w":130,"h":101,"foot":[77,94],"source":[1217,677,130,101]},"solar-shop":{"x":134,"y":274,"w":166,"h":118,"foot":[90,112],"source":[1065,700,166,118]},"campfire":{"x":302,"y":274,"w":64,"h":52,"foot":[32,44],"source":[633,693,64,52]},"tree-autumn-a":{"x":368,"y":274,"w":117,"h":122,"foot":[52,119],"source":[523,619,117,122]},"tree-autumn-b":{"x":487,"y":274,"w":91,"h":100,"foot":[35,97],"source":[1377,647,91,100]},"bench":{"x":580,"y":274,"w":61,"h":28,"foot":[30,25],"source":[679,874,61,28]},"lamp":{"x":643,"y":274,"w":19,"h":65,"foot":[8,62],"source":[809,734,19,65]},"station-sign":{"x":664,"y":274,"w":37,"h":30,"foot":[19,25],"source":[646,649,37,30]}}};
+const urbanSourceLots=[
+ [663,724,1], [298,677,0], [157,678,0], [977,688,1], [358,945,0], [1065,541,0],
+ [530,538,1], [1127,574,0], [1154,813,1], [1274,754,1], [1213,867,0], [469,889,1],
+ [1341,849,0], [1010,920,0], [1432,873,0], [206,820,1], [228,944,0], [477,754,1],
+ [780,916,0], [550,916,0], [287,880,0], [655,846,0], [668,575,1], [1299,899,0],
+ [1195,467,1], [1117,891,0], [351,583,0], [569,540,0], [827,396,1], [1056,418,0]
+]
+const urbanLots=urbanSourceLots.map(([x,y,a])=>[...uxy([x,y]),a])
+const urbanSpineRaw=[[748,1090],[751,1000],[794,919],[873,863],[919,808],[900,752],[859,693],[817,653],[786,611],[785,589],[803,561],[810,532],[807,495],[780,444],[736,409],[697,380],[716,354]]
+const urbanCrossRaw=[[-70,620],[67,615],[184,618],[300,620],[442,625],[588,622],[697,612],[779,601],[884,622],[990,638],[1098,630],[1225,622],[1394,613],[1617,600]]
+const urbanRailRaw=[[-122,610],[-9,564],[63,539],[124,520],[190,503],[257,485],[327,469],[392,454],[463,438],[526,424],[591,413],[625,403],[648,385],[653,361]]
+const urbanBusRaw=[[969,511],[933,511],[902,522],[884,542],[858,556],[831,574],[803,592],[786,612],[819,655],[860,699],[902,754],[917,809],[878,862],[797,920],[751,1000],[729,1090]]
+const urbanForeLoop=[[870,806],[807,788],[725,781],[648,785],[575,788],[501,782],[431,774],[369,753],[330,727],[311,698],[319,673],[348,645]]
+let urbanShapes=null
+function getUrbanShapes(){
+ if(urbanShapes)return urbanShapes
+ const make=(a,o)=>UrbanMotion.path(ulist(a),o)
+ const taxi=make([[1204,437],[1242,440],[1304,442],[1341,454],[1382,454],[1424,449]])
+ const lineup=make([[1424,449],[1466,453],[1483,461],[1475,456],[1458,446]])
+ const runway=make([[1458,446],[1307,382]],{smooth:false})
+ const climb=make([[1307,382],[1244,355],[1182,328],[1070,283],[838,193],[569,77],[388,-57]])
+ return urbanShapes={
+  spine:make(urbanSpineRaw),cross:make(urbanCrossRaw),bus:make(urbanBusRaw),
+  rail:make(urbanRailRaw),side:make(urbanForeLoop),
+  plane:UrbanMotion.takeoff({taxi,lineup,runway,climb,taxiSec:7.8,holdSec:1.55,lineupSec:3.9,rollSec:4.7,climbSec:13.9,climbHeight:98})
+ }
+}
+function urbanLane(curve,step,offset){
+ const out=[]
+ for(let d=0;d<curve.length;d+=step){
+  const v=UrbanMotion.sample(curve,d),n=roadNormal([0,0],[v.xDir,v.yDir])
+  out.push(roadShift([v.x,v.y],n,offset))
+ }
+ const v=UrbanMotion.sample(curve,curve.length)
+ out.push(roadShift([v.x,v.y],roadNormal([0,0],[v.xDir,v.yDir]),offset))
+ return out
+}
+function urbanApproach(nodes,point){
+ let i=nodes.reduce((b,p,k)=>roadDistance(p,point)<roadDistance(nodes[b],point)?k:b,0)
+ return connectRoad(nodes.slice(0,i+1),[point])
+}
+function arrangeUrban(){
+ const {spine,cross,side}=getUrbanShapes(),sidewalk=10.6
+ const N=[-1,1].map(n=>urbanLane(spine,2.1,n*sidewalk).reverse().filter(p=>p[1]>=118&&p[1]<=333))
+ const X=[-1,1].map(n=>urbanLane(cross,2.1,n*sidewalk).filter(p=>p[0]>=6&&p[0]<=394))
+ const L=[-1,1].map(n=>urbanLane(side,2.1,n*4.8))
+ for(let i=0;i<urbanLots.length;i++){
+  if(!s.l[i])continue
+  const p=urbanLots[i].slice(0,2)
+  const walkBySide=N.map((walk,k)=>{
+   const paths=[walk]
+   for(const a of [X[k],X[1-k],L[k]]){
+    const mid=a.reduce((n,q,j)=>roadDistance(q,[205,202])<roadDistance(a[n],[205,202])?j:n,0)
+    const b=walk.reduce((n,q,j)=>roadDistance(q,a[mid])<roadDistance(walk[n],a[mid])?j:n,0)
+    paths.push(connectRoad(walk.slice(0,b+1),a.slice(mid)),connectRoad(walk.slice(0,b+1),a.slice(0,mid+1).reverse()))
+   }
+   let chosen=paths[0],cost=Infinity
+   for(const a of paths){
+    const d=a.reduce((best,q)=>Math.min(best,roadDistance(q,p)),Infinity)+a.length*.009
+    if(d<cost){cost=d;chosen=a}
+   }
+   return urbanApproach(chosen,p)
+  })
+  routes.push({i,walkBySide,route:walkBySide[0],drive:[],rail:[]})
+ }
+}
+const urbanTypeRow={sedan:0,truck:1,van:2,bus:3,train:4,coach:5,aircraft:6,aircraftAir:7,steam:8,hover:9,handcart:10,vintage:11,freight:12}
+const urbanVehicleWorld={sedan:21,truck:24,van:19,bus:26,train:25,coach:24,aircraft:25,aircraftAir:25,steam:25,hover:20,handcart:16,vintage:20,freight:24}
+function enroute(curve,t,speed,wait=0,reverse=false){
+ if(t<0)return null
+ const L=curve.length,d=(t%(L/speed+wait))*speed
+ if(d>L)return null
+ return UrbanMotion.sample(curve,reverse?L-d:d,reverse)
+}
+function roadLanePose(p,amount){
+ const n=roadNormal([0,0],[p.xDir,p.yDir]),z=UrbanMotion.depthScale(p.y,{farY:111,nearY:354,far:.52,near:1.20})
+ return {...p,x:p.x+n[0]*z*amount*aspect,y:p.y+n[1]*z*amount*ROAD_SLOPE}
+}
+function paintUrbanVehicle(p,t){
+ const {spriteType:type,x,y}=p,base=urbanVehicleWorld[type]||21,size=base*(p.scale??UrbanMotion.depthScale(y,{farY:118,nearY:345,far:.50,near:1.2}))
+ let face=angle8(p.xDir||0,p.yDir||0)
+ if((type==='train'||type==='coach')&&face===6&&p.yDir>0)face=5
+ if(!urbanVehiclesImage.naturalWidth){
+  if(type.startsWith('aircraft')){ctx.save();ctx.translate(x,y);ctx.rotate(p.heading);line(-size*.5,0,size*.48,0,'#e6eced',size*.13);line(-size*.06,-size*.34,size*.04,size*.34,'#c7dce5',size*.10);ctx.restore();return}
+  const id=type==='train'||type==='coach'?4:type==='steam'?1:type==='truck'||type==='van'||type==='bus'?2:type==='hover'?5:3
+  carriage({...p,face:face===0?'back':face===4?'front':face<=3?'right':'left'},id,t);return
+ }
+ const row=urbanTypeRow[type],cw=144,ch=112
+ if(row>=Math.round(urbanVehiclesImage.naturalHeight/ch))return
+ const z=size/[98,103,91,108,111,113,110,110,104,97,76,92,111][row]
+ ctx.save();ctx.globalAlpha*=p.alpha??1
+ if(p.altitude>0){
+  ctx.save();ctx.globalAlpha*=Math.max(0,.35-p.altitude*.003);oval(x,p.groundY,size*.41*aspect,size*.095,'#10151b8c');ctx.restore()
+ }else oval(x,y+size*.025,size*.37*aspect,size*.084,'#171b1e6e')
+ ctx.translate(x,y);ctx.scale(aspect,1)
+ if(p.pitch&&face!==0&&face!==4)ctx.rotate(-p.pitch*(face<4?1:-1)*.43)
+ ctx.drawImage(urbanVehiclesImage,face*cw,row*ch,cw,ch,-72*z,-81*z,cw*z,ch*z)
+ ctx.restore()
+}
+function liveUrbanTraffic(t){
+ const {spine,cross,bus,rail,plane}=getUrbanShapes()
+ const enqueue=(p,spriteType)=>{if(p)roadActors.push({p:{...p,spriteType},id:-1})}
+ const roadcar=(curve,speed,delay,type,reverse,wait)=>{
+  const p=enroute(curve,t+delay,speed,wait,reverse)
+  if(!p||curve===spine&&p.y<119)return
+  enqueue(roadLanePose(p,2.8),type)
+ }
+ const late=epoch>=9
+ roadcar(cross,11,5,late?'hover':'sedan',false,8)
+ roadcar(cross,9,24,'truck',true,13)
+ roadcar(spine,10,9,epoch===5?'van':late?'hover':'sedan',true,8)
+ roadcar(spine,7.8,18,'van',false,12)
+ const busPose=enroute(bus,t+7,7.8,19)
+ if(busPose)enqueue(busPose,'bus')
+ if(epoch>=5){
+  const scaleAt=y=>UrbanMotion.depthScale(y,{farY:98,nearY:280,far:.52,near:1.06})
+  for(const p of UrbanMotion.trainPass(rail,t+5,{speed:9.6,carOffsets:[0,13.3,26.6],pause:10,reverse:true,scaleAt}))
+   if(p.visible&&p.y>120&&p.x<160)enqueue({...p,alpha:Math.min(1,(160-p.x)/7)},p.index?'coach':epoch===5?'steam':'train')
+ }
+ let airborne=null
+ if(epoch>=6){
+  const f=UrbanMotion.plane(plane,(t+4.4)%(plane.duration+19),{scaleAt:y=>UrbanMotion.depthScale(y,{farY:95,nearY:345,far:.57,near:1.27})})
+  if(f.visible){
+   if(f.altitude>1)airborne=f
+   else enqueue(f,'aircraft')
+  }
+ }
+ roadActors.sort((a,b)=>a.p.y-b.p.y)
+ return airborne
+}
+function urbanBuilding(i,x,y,baked,t){
+ const w=17.5*UrbanMotion.depthScale(y,{farY:112,nearY:336,far:.67,near:1.53}),h=w
+ targets[i]=[x,y,Math.max(12,w*aspect),Math.max(13,h)]
+ if(i===0){
+  if(boostedBy(4))glow(x,y-1,w*.28,w*.19,'#ffb55c72')
+  return
+ }
+ if(baked){
+  if(story().active[i]>clockNow())glow(x,y-h*.20,w*.23,w*.15,tones[sector[i]]+'6a')
+  return
+ }
+ const art=buildingArt(i);if(!art)return
+ ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
+ foundation(i,0,0,w,t)
+ machine(i,buildingSlot(i,stage(i),true).id,0,0,w,h,t)
+ ctx.restore()
+}
+const districtBadgeKeys={3:'furnace',9:'solar-array',11:'observatory',15:'greenhouse',17:'science-shop',22:'corner-shop',24:'hangar'}
+function useDistrictBadge(q,i,a){
+ if(!urbanEnabled()||a>2||!urbanDecorImage.naturalWidth)return false
+ const p=urbanDecorManifest.assets[districtBadgeKeys[i]]
+ if(!p)return false
+ const z=126/Math.max(p.w,p.h)
+ q.drawImage(urbanDecorImage,p.x,p.y,p.w,p.h,72-p.w*z/2,135-p.h*z,p.w*z,p.h*z)
+ return true
+}
+function drawDistrictDecor(name,sourceX,sourceY,ratio=1){
+ const p=urbanDecorManifest.assets[name];if(!p||!urbanDecorImage.naturalWidth)return
+ const [x,y]=uxy([sourceX,sourceY]),sx=W/1536*ratio,sy=H/1024*ratio
+ ctx.drawImage(urbanDecorImage,p.x,p.y,p.w,p.h,x-p.foot[0]*sx,y-p.foot[1]*sy,p.w*sx,p.h*sy)
+}
+function drawUrban(t){
+ ctx.drawImage(urbanPlate,0,0,W,H)
+ drawDistrictDecor('bench',1080,751,.87);drawDistrictDecor('lamp',1004,745,.88)
+ darkness=dusk()
+ weatherArt(t,false)
+ roadActors=[];sceneryQueue=[];citizens(t)
+ const aircraft=liveUrbanTraffic(t)
+ const order=urbanLots.map(([x,y],i)=>i).filter(i=>s.l[i]).sort((a,b)=>urbanLots[a][1]-urbanLots[b][1])
+ for(const i of order){
+  const [x,y,baked]=urbanLots[i]
+  people(t,y-.05);urbanBuilding(i,x,y,baked,t)
+ }
+ people(t,Infinity)
+ if(aircraft)paintUrbanVehicle({...aircraft,spriteType:aircraft.gearDown?'aircraft':'aircraftAir'},t)
+ weatherArt(t,true);lighting(t);drawMystic(t);visitor(t);overlay(t)
+}
+
 const roadSpec={
  main:{lane:9.6,curb:1.05,walk:4.15},
  branch:{lane:7.6,curb:.85,walk:3.55},
@@ -1331,10 +1678,12 @@ function trimRoad(path,len){
  return path.slice(0,keep+1)
 }
 function arrange(){
- const key=[epoch===0?'camp':'town',s.c.world,Math.round(aspect*30),s.l.map(Boolean).join('')].join('/')
+ const urban=urbanEnabled()
+ const key=[urban?'city':epoch===0?'camp':'town',s.c.world,Math.round(aspect*30),s.l.map(Boolean).join('')].join('/')
  if(key===plotKey)return
  plotKey=key;routes=[];streets=[];junctions=[];walkers=[]
  activeCount=s.l.filter(Boolean).length
+ if(urban){arrangeUrban();return}
  if(activeCount===1&&epoch===0)return
  // A single through road, with blocks behind parallel access streets. The last curve goes
  // around the hearth and opens toward the foreground, not through the square.
@@ -1344,7 +1693,7 @@ function arrange(){
   parts.push(j!==3?roadLink(a,b,0,true):connectRoad(connectRoad(roadLink(a,[223,279],0,true),roadLink([223,279],[241,291],0,true)),connectRoad(roadLink([241,291],[240,309],0,true),roadLink([240,309],b,0,true))))
  }
  const spine=parts.reduce(connectRoad,[])
- addStreet(spine,'main')
+ addStreet(connectRoad(spine,roadLink(spine.at(-1),[225,H+22],-.9,true)),'main')
  const main=roadSpec.main,branchSize=roadSpec.branch
  const sidewalk=(kind,side)=>side*(kind.lane+kind.curb+kind.walk*.57)
  for(let row=0;row<4;row++){
@@ -1357,7 +1706,10 @@ function arrange(){
    hasBranch=true
    ids.sort((i,j)=>(pts[i][0]-pts[j][0])*direction)
    const far=pts[ids.at(-1)][0]+direction*5
-   const branch=addStreet(roadLink(anchor,[far,anchor[1]+[2.2,-1.7,2.4,-1.4][row]],direction*[2.0,2.4,2.8,2.7][row]),'branch')
+   const branch=roadLink(anchor,[far,anchor[1]+[2.2,-1.7,2.4,-1.4][row]],direction*[2.0,2.4,2.8,2.7][row])
+   // Through street at the edge instead of the former artificial rounded map-end.
+   const border=[direction<0?-24:W+24,anchor[1]+(direction<0?-6:4)]
+   addStreet(row===3?connectRoad(branch,roadLink(branch.at(-1),border,2.2)) : branch,'branch')
    for(const i of ids){
     const [x,y]=pts[i],run=roadToPlot(branch,x),join=run.at(-1)
     const door=i===0?[x,y+11]:[x+Math.sin(i*2)*1.25,y+Math.max(4,sizes[i]*.15)]
@@ -1895,6 +2247,7 @@ function draw(ms){
  ctx.setTransform(width/W,0,0,height/H,0,0);ctx.clearRect(0,0,W,H)
  aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high"
  ctx.save();if(lastEvent===2&&!matchMedia('(prefers-reduced-motion: reduce)').matches){let a=clamp01(Math.min(s.weatherEnd-clockNow(),clockNow()-s.weatherEnd+22000)/1700);ctx.translate(Math.sin(t*23)*.2*a,Math.cos(t*26)*.15*a)}
+ if(urbanEnabled()){arrange();drawUrban(t);ctx.restore();return}
  landscape(t);mountScene(t);stream(t);weatherArt(t,false);drawLegacy(t);skyline(t);monuments(t);roadActors=[];road(t);roadPlaza(t);sceneryGround();traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  for(let i of order){
   if(!s.l[i])continue
@@ -2518,7 +2871,7 @@ function citizens(t){
    let dest=p.steps[p.pos]
    if(dest){
     let dx=dest[0]-p.x,dy=dest[1]-p.y,len=Math.hypot(dx,dy),dir=Math.abs(dx)<.18?p.dir:Math.sign(dx)
-    if(len>0){p.face=facing(p.face,dx,dy);p.dir=p.face==="left"?-1:1}
+    if(len>0){p.face=facing(p.face,dx,dy);p.dir=p.face==="left"?-1:1;p.dir8=angle8(dx,dy)}
     const worldLen=Math.hypot(dx/aspect,dy/ROAD_SLOPE)
     const speed=(lastEvent===0?16:7+p.j%4)*roadDepth(p.y)
     let step=Math.min(len,speed*dt*len/(worldLen||1))
@@ -3434,7 +3787,8 @@ function groundedFrame(im,x,y,h,dir=1,ratio=0){
 }
 function drawWalker(p,x,y,t){
  const v=p.face||'front',side=['left','right'].includes(v),female=resident(p.j).female
- const skin=eraSkin(),h=humanH(y)
+ const skin=eraSkin(),h=urbanEnabled()?10.6*UrbanMotion.depthScale(y,{farY:110,nearY:340,far:.52,near:1.04}):humanH(y)
+ if(drawUrbanResident(p,x,y,h))return
  const k=p.moving?Math.floor(p.walk)%4:1
  let im=side?trimmed(2,k+(female?4:0),skin):trimmed(+female,k+(v==='back'?4:0),skin)
  if(!im)return
@@ -3459,7 +3813,7 @@ function people(t,until){
   if(next>until||!Number.isFinite(next))break
   if(prop===next)drawScenery(sceneryQueue.shift())
   else if(human===next){const [x,y,j,dir,p]=walkers.shift();drawWalker(p,x,y,t)}
-  else{const {p,id}=roadActors.shift();carriage(p,id,t)}
+  else{const {p,id}=roadActors.shift();if(p.spriteType)paintUrbanVehicle(p,t);else carriage(p,id,t)}
  }
 }
 // Arc length lookup, shared by outward and return legs. Keep the last heading while parked.
@@ -3474,7 +3828,7 @@ function onRoute(r,d,sign,state){
  let k=1
  while(k<path.length-1&&distances[k]<d)k++
  let [x,y]=path[k-1],[u,v]=path[k],f=(d-distances[k-1])/(distances[k]-distances[k-1]||1)
- state.face=facing(state.face,(u-x)*sign,(v-y)*sign)
+ if(sign){state.xDir=(u-x)*sign;state.yDir=(v-y)*sign;state.face=facing(state.face,state.xDir,state.yDir)}
  state.x=x+(u-x)*f;state.y=y+(v-y)*f;state.walk=d/Math.max(1,humanH(state.y)*.21)
  return state
 }
@@ -3530,14 +3884,20 @@ function tracks(t){
  if(path.length<3)return
  rails(path)
  let r=pathTable(path)
- roadActors.push({p:shuttle(r,t,17,trainState),id:epoch<6?1:4})
+ const raw=UrbanMotion.path(path,{samples:8})
+ for(const p of UrbanMotion.trainPass(raw,t,{speed:8,carOffsets:[0,14,27],pause:10,scaleAt:y=>roadDepth(y)*.73}))
+  if(p.visible&&p.y>184&&p.y<path.at(-1)[1]-2)roadActors.push({p:{...p,spriteType:p.index?'coach':epoch<6?'steam':'train'},id:-1})
  let [x,y]=r.path[Math.floor(r.path.length*.72)]
  line(x,y,x+(Math.hypot(x-trainState.x,y-trainState.y)<12?4:1),y-3,'#da6947',.65)
 }
 function traffic(t){
- if(epoch<5||!routes.length)return
+ if(epoch<2||!routes.length)return
  const r=pathTable(routes.at(-1).drive)
- if(r.len>2)roadActors.push({p:shuttle(r,t,14,truckState),id:epoch===5?2:epoch<8?3:5})
+ if(r.len>2){
+  const p=shuttle(r,t,14,truckState),type=epoch===2?'handcart':epoch<=4?'vintage':epoch===5?'truck':epoch<8?'sedan':'hover'
+  if(urbanVehiclesImage.naturalWidth)roadActors.push({p:{...p,spriteType:type},id:-1})
+  else if(epoch>=5)roadActors.push({p,id:epoch===5?2:epoch<8?3:5})
+ }
 }
 
 const policies=[
