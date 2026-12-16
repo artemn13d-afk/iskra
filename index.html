@@ -397,6 +397,12 @@ main{grid-template-rows:auto minmax(0,1fr) max-content auto}
 @media (max-width:380px) and (max-height:730px) and (orientation:portrait){body{grid-template-rows:minmax(0,63%) minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){#ticker #press.send-news #newsMedium{animation:none}}
 </style><style>
+.row[hidden],.unit[hidden]{display:none!important}
+.mystery{display:inline-grid;place-items:center;vertical-align:middle;position:relative;background:#35445d;border-radius:8px;margin-right:8px;overflow:hidden}
+.mystery canvas{width:42px;height:42px;filter:brightness(.13) grayscale(1)}
+.mystery b{position:absolute;font:bold 24px Georgia;color:#ffdd91;text-shadow:0 2px 3px #000}
+#feedback{position:fixed;top:10%;left:50%;transform:translateX(-50%);z-index:9999;max-width:min(440px,90vw);width:max-content;padding:12px 16px;border:1px solid #d5ab64;border-radius:12px;background:#102338fa;color:#ffe4ae;box-shadow:0 5px 16px #0007;font:600 14px/1.5 system-ui;pointer-events:none;white-space:pre-line;text-align:center}
+
 #guide{position:absolute;z-index:9;top:37%;left:50%;transform:translateX(-50%);white-space:nowrap;max-width:98%;padding:6px 12px;color:#ffe1a0;background:#11243af5;border:1px solid #dcb271;border-radius:20px;font:bold clamp(11px,1vw,14px) system-ui;box-shadow:0 2px 8px #0007}
 #guide[hidden]{display:none}
 #info .trail{display:block;width:100%;margin:10px 0;padding:13px;text-align:left;background:#1a3b47;color:#ffe1a0}
@@ -589,7 +595,7 @@ function cityInfo(){
  modelPanel()+'<p>Эпоха зависит от суммы уровней. Облик города задаёт отрасль с наибольшей суммой. При равенстве сохраняется текущий лидер.</p>'+
  groups.map((group,g)=>'<label style="color:'+tones[g]+'">'+(leader===g?'◆ ':'')+branches[g]+' · '+cityTitle(Math.max(1,epoch),g)+'<b>'+branchScores[g]+'</b></label><progress max="'+Math.max(1,...branchScores)+'" value="'+branchScores[g]+'"></progress>').join('')+
  '<p>Связи работают в обе стороны. Каждый уровень соседнего объекта даёт +1% выработки, для костра — +1% к силе клика. Бонусы двух соседей складываются.</p>'+
- groups.map((group,g)=>'<details><summary style="cursor:pointer;color:'+tones[g]+';padding:6px 0">'+branches[g]+' · цепочка</summary>'+group.map((i,k)=>'<label style="font-size:13px">'+nameOf(i)+' · '+s.l[i]+' ур.<b>+'+(s.l[links[i][0]]+s.l[links[i][1]])+'%</b></label>').join('')+'<p>Первый и последний объекты тоже связаны.</p></details>').join('')+
+ groups.map((group,g)=>'<details><summary style="cursor:pointer;color:'+tones[g]+';padding:6px 0">'+branches[g]+' · цепочка</summary>'+group.filter(nearby).map((i,k)=>'<label style="font-size:13px">'+nameOf(i)+' · '+s.l[i]+' ур.<b>+'+(s.l[links[i][0]]+s.l[links[i][1]])+'%</b></label>').join('')+'<p>Первый и последний объекты тоже связаны.</p></details>').join('')+
  '<br>'+epochs.map((v,i)=>'<label style="padding:3px 0;color:'+(i===epoch?'#ffcf83':i<epoch?'#e7eafa':'#939db3')+'">'+(i<epoch?'✓ ':i===epoch?'◆ ':'')+cityTitle(i,leader)+'<span>'+milestones[i]+' ур.</span></label>').join(''))
 }
 
@@ -652,6 +658,29 @@ function learn(d){
  s.e-=costTech(d);learnNews(d);beep(810);save();render();pop(d.label,65,155)
 }
 let cards=[]
+function remembered(d){return has(d.id)||archive().known.includes(discoveries.indexOf(d))}
+function nearby(i){
+ if(s.l[i]||archive().levels[i])return true
+ if(unlockAt[i]>score+Math.max(3,score*.15))return false
+ let g=sourceGates[i]
+ return !g||g[0]<=epoch+1&&g[1]<=studyHours()+.5
+}
+function glimpse(d){return remembered(d)||s.l[d.i]>0&&(unlocked(d)||d.level===marks.find(n=>n>s.l[d.i])&&d.level-s.l[d.i]<=25)}
+function techShadow(d){
+ let c=document.createElement('canvas');drawTech(c,d)
+ return '<span class="mystery"><img width="42" height="42" style="filter:brightness(.12) grayscale(1)" alt="" src="'+c.toDataURL()+'"><b>?</b></span>'
+}
+function nextLabel(d){return remembered(d)?d.label:'?'}
+let fadeMessage
+function explain(msg){
+ let box=document.getElementById('feedback')||document.createElement('div')
+ box.id='feedback';box.setAttribute('role','status')
+ let host=Array.from(document.querySelectorAll('dialog[open]')).at(-1)||document.body
+ if(box.parentNode!==host){box.textContent='';host.append(box)}
+ box.textContent=[...new Set([...box.textContent.split('\n'),msg].filter(Boolean))].slice(-3).join('\n')
+ clearTimeout(fadeMessage);fadeMessage=setTimeout(()=>box.remove(),4800)
+}
+function relicEffect(i){return '+0,5 п. п. к общему бонусу производства и +1% к отрасли «'+branches[i%5]+'»'}
 function updateTech(){
  let todo=discoveries.filter(d=>unlocked(d)&&!has(d.id)),done=discoveries.filter(d=>has(d.id))
  let visible=learned?done:todo
@@ -662,11 +691,12 @@ function updateTech(){
   pending.classList.toggle('sel',!learned);studied.classList.toggle('sel',learned)
   lab.replaceChildren()
   cards=visible.sort((a,b)=>a.price-b.price).map(d=>{
-   if(techCache.has(d.id)){let r=techCache.get(d.id);lab.append(r);return {r,d}}
+   if(techCache.has(d.id)&&remembered(d)){let r=techCache.get(d.id);lab.append(r);return {r,d}}
    let r=entry(discoveries.indexOf(d),true)
    let effect=d.old>=0?classic[d.old][2]:(d.i?'Выработка':'Клики')+' ×'+d.mult
-   r.children[1].innerHTML=d.label+'<span>'+names[d.i][0]+' · ур. '+d.level+'</span><span>'+effect+'</span>'
-   drawTech(r.firstChild,d);techCache.set(d.id,r);lab.append(r);return {r,d}
+   r.children[1].innerHTML=nextLabel(d)+'<span>'+names[d.i][0]+' · ур. '+d.level+'</span><span>'+effect+'</span>'
+   if(remembered(d)){drawTech(r.firstChild,d);techCache.set(d.id,r)}
+   else{r.firstChild.outerHTML=techShadow(d);r.querySelector('.about').ariaLabel='Неизвестное открытие'}lab.append(r);return {r,d}
   })
   if(!cards.length){
    let msg=document.createElement('p')
@@ -676,7 +706,7 @@ function updateTech(){
   if(!learned&&done.length+todo.length<300){
    let next=document.createElement('div')
    next.className='next'
-   next.innerHTML='<small>СЛЕДУЮЩИЕ РУБЕЖИ</small>'+s.l.map((l,i)=>({l,i,m:marks.find(v=>v>l)})).filter(a=>a.m&&a.l).sort((a,b)=>a.m-a.l-b.m+b.l).map(({i,l,m})=>'<label>'+nameOf(i)+'<b>'+l+' / '+m+'</b></label><progress value="'+l+'" max="'+m+'"></progress>').join('')+'<p>Уровни открытий<br>'+marks.join(' · ')+'</p>'
+   next.innerHTML='<small>СЛЕДУЮЩИЕ РУБЕЖИ</small>'+s.l.map((l,i)=>({l,i,m:marks.find(v=>v>l)})).filter(a=>a.m&&a.l&&a.m-a.l<=25).sort((a,b)=>a.m-a.l-b.m+b.l).map(({i,l,m})=>'<label>'+nameOf(i)+'<b>'+l+' / '+m+'</b></label><progress value="'+l+'" max="'+m+'"></progress>').join('')
    lab.append(next)
   }
  }
@@ -703,7 +733,7 @@ function checkStar(){
 }
 star.onclick=()=>{
  let now=clockNow();if(!s.appear||now>=s.appear+7000)return
- tick();s.appear=0;star.hidden=true;beep(1320)
+ tick();progressTask(10);s.appear=0;star.hidden=true;beep(1320)
  if(s.prize===0){let amount=Math.ceil(Math.max(60*income(),30*tap()));add(amount);pop('+'+fmt(amount)+' ϟ',W*.36,H*.44)}
  else {s.effect=s.prize;s.until=now+30000}
  save();checkStar();render()
@@ -971,8 +1001,8 @@ function deal(i){
  for(let k=0;k<n;k++)c+=cost(i,s.l[i]+k)*scaleCost(score+k)*latePrice(i,s.l[i]+k)
  return [n,Math.ceil(c*buildFactor[i]*(boostedBy(3)?.8:1)*(boostedBy(17)&&[3,17].includes(i)?.6:1)-1e-8)]
 }
-function buy(i){tick();let [n,c]=deal(i);if(!n||s.e<c||required(i))return;let old=stage(i),prior=s.l[i];s.e-=c;s.l[i]+=n;if(i===questSource(1))progressTask(1,n);if(i===questSource(3))progressTask(3,n);beep(630);let found=bySource[i].filter(d=>prior<d.level&&unlocked(d)&&!has(d.id))
-if(found.length){pop(found.length>1?'Новых открытий: '+found.length:'✦ '+found[0].label,70,153)}
+function buy(i){tick();let [n,c]=deal(i);if(!n||s.e<c||required(i))return;let old=stage(i),prior=s.l[i];s.e-=c;s.l[i]+=n;progressTask(8,n);if(!prior)progressTask(16);if(i===questSource(1))progressTask(1,n);if(i===questSource(3))progressTask(3,n);beep(630);let found=bySource[i].filter(d=>prior<d.level&&unlocked(d)&&!has(d.id))
+if(found.length){pop(found.length>1?'Новых открытий: '+found.length:'✦ '+nextLabel(found[0]),70,153)}
 if(tier(i)>Math.floor(prior/25))pop(stage(i)>old?nameOf(i)+' ×2,25':variants[tier(i)-4]+' ×1,22',W*.23,H*.57);save();render()}
 let rows=names.map((_,i)=>{let r=entry(i,false);list.append(r);return r})
 viewOrder.forEach(i=>list.append(rows[i]))
@@ -991,7 +1021,7 @@ function updateBoard(){
  Array.from(lots.children).forEach(b=>b.setAttribute('aria-pressed',+b.textContent.slice(1)===qty))
  const data=names.map((_,i)=>{
   let [n,c]=deal(i),l=s.l[i],lock=required(i),p=power(i),r=gridCards[i],ready=!!n&&!lock&&s.e>=c
-  const label=nameOf(i),costText=!n?'Максимум':(n>1?'×'+n+' · ':'')+'ϟ '+fmt(c)
+  r.hidden=!nearby(i);const label=nameOf(i),costText=!n?'Максимум':(n>1?'×'+n+' · ':'')+'ϟ '+fmt(c)
   let key=[l,label,lock,ready,fmt(p,true),costText].join('/')
   if(r.dataset.key!==key){
    r.dataset.key=key
@@ -1035,8 +1065,8 @@ trail.onclick=()=>{
  const m=timeline()
  if(m.origin)return
  if(m.finds.includes(0)){
- show('Семя под пеплом','Из леса принесли семя, пережившее пожар. Находка усилила природу на 6% и принесла 3 хронита. Выберите постоянный бонус для всех перерождений.<button class="trail" id="emberPath">Хранители огня · Костёр +60%<br>Сильнее клики и автоклики</button><button class="trail" id="windPath">Ловцы ветра · Мельница +60%<br>Больше пассивной энергии</button>')
- ;['emberPath','windPath'].forEach((id,j)=>document.getElementById(id).onclick=()=>{tick();m.origin=j+1;modal.close();render();save();pop(j?'Ловцы ветра':'Хранители огня',200,210)})
+ show('Семя под пеплом','Из леса принесли семя, пережившее пожар. Находка усилила природу на 6% и принесла 3 хронита. Выберите постоянный бонус для всех перерождений.'+(s.c.relic.length?'<p>'+relics[s.c.relic[0]]+' · '+relicEffect(s.c.relic[0])+'</p>':'')+'<button class="trail" id="emberPath">Хранители огня · Костёр +60%<br>Сильнее клики и автоклики</button><button class="trail" id="windPath">Ловцы ветра · Мельница +60%<br>Больше пассивной энергии</button>')
+ ;['emberPath','windPath'].forEach((id,j)=>document.getElementById(id).onclick=()=>{tick();m.origin=j+1;modal.close();render();save();explain(j?'Ловцы ветра · мельница +60% навсегда':'Хранители огня · костёр +60% навсегда')})
  }else if(s.c.trip){if(clockNow()>=s.c.trip.end){command('claim',0);trail.onclick()}else{pane=2;panel();atlas.showModal()}}
  else if(!s.l[1]){if(s.e<deal(1)[1])hit(200,218);else buy(1)}
  else command('send',0)
@@ -1044,11 +1074,11 @@ trail.onclick=()=>{
 function render(){advance();updateChronicle();guideUpdate();arrange();updateTech();let v=income();townUpdate();updateBoard()
 total.innerHTML='<em>ϟ</em> '+(s.e>=1e6?fmt(s.e).replace(' ',' <span>'):fmt(s.e))+(s.e>=1e6?'</span>':'');rate.innerHTML='<b>+'+fmt(v,true)+'</b> / сек　 ·　 <b>+'+fmt(tap())+'</b> / клик';mult.textContent='×'+ru.format(1+Math.log2(s.m))+(bonus()?' ✦':'');bulk.dataset.size='×'+qty;hint.hidden=true;hint.textContent=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии';bulk.textContent='Купить ×'+qty
 rows.forEach((r,i)=>{let [n,c]=deal(i),l=s.l[i],locked=required(i),a=stage(i),next=marks.find(v=>v>l)
-r.dataset.level=l;r.hidden=focusGroup!==-1&&sector[i]!==focusGroup
+r.dataset.level=l;r.hidden=!nearby(i)||focusGroup!==-1&&sector[i]!==focusGroup
 r.style.setProperty('--tone',tones[sector[i]])
 r.className='row'+(locked?' locked':n&&s.e>=c?' ready':'')
 let linked=links[i],gain=s.l[linked[0]]+s.l[linked[1]]
-r.children[1].innerHTML='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+(l===500?'★ ':'')+nameOf(i)+(life().rare[i]?'<span style="color:'+rarityColor[life().rare[i]]+'">'+rarity[life().rare[i]]+' ×'+rarityPower[life().rare[i]]+'</span>':'')+'<span>'+(l?'+'+(power(i)<10?+power(i).toFixed(1):fmt(power(i)))+(i?'/с':' за клик'):locked?(sourceWait(i)||'Ещё '+locked+' суммарных ур.'):'Построить')+'</span>'+(l&&n?'<span>✦ Облик '+(tier(i)+1)*25+(next?' · Открытие '+next:'')+'</span>':'')+'<span class="pair">+'+gain+'% · '+linked.map(p=>nameOf(p)).join(' + ')+'</span>';pay(r,n?(l?'Улучшить':'Построить'):l<500?'Предел':'Максимум',n?'ϟ '+fmt(c):l<500?'Предел эпохи':'500',!locked&&n&&s.e>=c)
+r.children[1].innerHTML='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+(l===500?'★ ':'')+nameOf(i)+(life().rare[i]?'<span style="color:'+rarityColor[life().rare[i]]+'">'+rarity[life().rare[i]]+' ×'+rarityPower[life().rare[i]]+'</span>':'')+'<span>'+(l?'+'+(power(i)<10?+power(i).toFixed(1):fmt(power(i)))+(i?'/с':' за клик'):locked?(sourceWait(i)||'Ещё '+locked+' суммарных ур.'):'Построить')+'</span>'+(l&&n?'<span>✦ Облик '+(tier(i)+1)*25+(next&&next-l<=25?' · Открытие '+next:'')+'</span>':'')+'<span class="pair">+'+gain+'% · '+linked.map(p=>nearby(p)?nameOf(p):'?').join(' + ')+'</span>';pay(r,n?(l?'Улучшить':'Построить'):l<500?'Предел':'Максимум',n?'ϟ '+fmt(c):l<500?'Предел эпохи':'500',!locked&&n&&s.e>=c)
 if(r.dataset.a!=tier(i)){thumb(r.firstChild,designs[a][i],i);r.dataset.a=tier(i)}})}
 const W=400,H=340,ctx=map.getContext('2d')
 const sheets=['base','industry','space','icons','works','facilities','citizens','costumes','wonders','heritage','frontier','legacy','encounters'].map(file=>{let im=new Image();im.src=file+'.webp';return im})
@@ -1572,7 +1602,7 @@ function draw(ms){
 function pop(str,x,y){let area=document.getElementById('float')
  if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
  let n=document.createElement('i');n.textContent=str;n.style.left=x/W*100+'%';n.style.top=y/H*100+'%';document.getElementById('float').append(n);setTimeout(()=>n.remove(),1000)}
-function hit(x,y){tick();if(specialDay())story().greeting=(story().greeting||0)+1;progressTask(0);let v=tap();add(v);beep(255+Math.random()*65);pop('+'+fmt(v),x,y);render()}
+function hit(x,y){tick();if(specialDay())story().greeting=(story().greeting||0)+1;progressTask(0);if(story().quest===14&&story().comboTap<20){story().comboTap++;progressTask(14)}let v=tap();add(v);beep(255+Math.random()*65);pop('+'+fmt(v),x,y);render()}
 function point(e){return graphClick(e)}
 collect.onclick=()=>hit(200,218)
 map.onmousemove=e=>{
@@ -1627,6 +1657,11 @@ function migrate(c,b,raw,local){
  for(let k of ['done','count','harvest','used'])x[k]=capNumber(l[k])
  if(Number.isInteger(l.quest)&&missions[l.quest])x.quest=l.quest
  if(Number.isInteger(l.target)&&l.target>=0&&l.target<30)x.target=l.target
+ let p=l.saga
+ if(p&&Number.isInteger(p.id)&&p.id>=0&&p.id<4&&[-1,0,1].includes(p.a)&&[-1,0,1].includes(p.b)&&(p.a>=0||p.b===-1))x.saga={id:p.id,a:p.a,b:p.b,n:Math.floor(capNumber(p.n,100))}
+ h.sagaEnds=[...new Set((Array.isArray(a.sagaEnds)?a.sagaEnds:[]).filter(k=>Number.isInteger(k)&&k>=0&&k<16))]
+ x.lastTask=l.lastTask;x.uniqueUses=Array.isArray(l.uniqueUses)?[...new Set(l.uniqueUses.filter(n=>Number.isInteger(n)&&n>0&&n<30))]:[]
+ x.comboTap=Math.min(20,capNumber(l.comboTap||0));x.comboUse=!!l.comboUse
  x.timelineDone=Math.min(x.done,capNumber(l.timelineDone??x.done))
  x.jokeAt=capNumber(l.jokeAt??clockNow()+8*60000)
  for(let k of ['active','ends','uses'])x[k]=x[k].map((_,i)=>capNumber(l[k]?.[i],k==='uses'?1e10:clockNow()+1000000))
@@ -1661,6 +1696,7 @@ function details(i){
 }
 function durationOf(i){return Math.round(spans[i]*(1+tier(i)*.025))}
 function progressTask(id,n=1){
+ sagaMark(id,n)
  let a=story()
  if(a.quest===id&&a.count<questGoal[id]){
   a.count=Math.min(questGoal[id],a.count+n)
@@ -1668,17 +1704,19 @@ function progressTask(id,n=1){
  }
 }
 function learnNews(d){
- s.tech.push(d.id);let i=discoveries.indexOf(d)
- addUnique(archive().known,i);progressTask(4);report(1,i)
+ s.tech.push(d.id);explain(d.label+' · '+infoEffect(d));let i=discoveries.indexOf(d)
+ addUnique(archive().known,i);progressTask(4);progressTask(13);report(1,i)
 }
 let flashes=[],readyAt=[]
 function trigger(i,x,y){
  if(!s.l[i])return
  if(!i){hit(x,y);return}
  let a=story(),now=clockNow()
- if(a.ends[i]>now){pop(Math.ceil((a.ends[i]-now)/1000)+' с',x,y);return}
- tick();let gain=0,amount=(1+tier(i)*.05)
- a.ends[i]=now+cooldown[i]*1000;a.uses[i]++
+ if(a.ends[i]>now){explain(abilities[i]+' · '+(a.active[i]>now?effects[i]+' ещё '+Math.ceil((a.active[i]-now)/1000)+' с · ':'')+'повтор через '+Math.ceil((a.ends[i]-now)/1000)+' с');pop(Math.ceil((a.ends[i]-now)/1000)+' с',x,y);return}
+ tick();let oreBefore=s.c.ore[s.c.world],xpBefore=s.c.xp,gain=0,amount=(1+tier(i)*.05)
+ a.ends[i]=now+cooldown[i]*1000;a.uses[i]++;sagaMark(18,1)
+ if(a.quest===9&&addUnique(a.uniqueUses,i))progressTask(9)
+ if(a.quest===14&&!a.comboUse){a.comboUse=true;progressTask(14)}
  if(spans[i])a.active[i]=Math.max(a.active[i],now+1000*durationOf(i))
  if(i===questSource(2))progressTask(2)
  if(i===questSource(7))progressTask(7)
@@ -1695,6 +1733,9 @@ function trigger(i,x,y){
  if(i===26)gain=sumOf(groups[1].map(k=>power(k)))*90
  gain+=({14:600,18:20,23:45,24:100,29:150}[i]||0)*steady()
  gain*=amount;if(gain)add(gain)
+ let oreDiff=s.c.ore[s.c.world]-oreBefore
+ if(oreDiff)progressTask(15)
+ if(i!==20&&(i!==11||s.c.xp>xpBefore))explain(abilities[i]+' · '+(i===11?'+1 эссенция':effects[i])+(spans[i]?' на '+durationOf(i)+' с':'')+(gain?' · +'+fmt(gain)+' ϟ':'')+(oreDiff?' · +'+oreDiff+' '+minerals[s.c.world]:'')+' · повтор через '+cooldown[i]+' с')
  flashes[i]=now;beep(260+i*26);pop(abilities[i]+(gain?' +'+fmt(gain):''),x,y)
  render();save()
 }
@@ -1729,9 +1770,10 @@ function report(type,id,extra=0){
  let a=story();a.news.unshift([type,id,Math.floor(life().year),extra]);a.news.length=Math.min(80,a.news.length)
 }
 function headline([type,id,year,extra]){
+ if(type===7)return 'Находка · '+relics[id]+' · '+relicEffect(id)
  if(type===13)return journalJokes[id]?.[1]||'Вести из соседней временной линии'
  if(type===14)return 'Прогноз · '+(clouds[id]||'Переменная погода')+' → '+(clouds[air(extra)]||'Переменная погода')
- if(type===15)return id===7?'Хронометры сбежали на обед. Подтверждённая офлайн-выработка −15% на 30 минут.':id===8?'Экспедиция вернулась из эха времени':id===9?(incidentsTime[extra]?.[0]||'Временная аномалия'):id===10?'Хранитель огня заступил на ночное дежурство. Костёр собирает энергию сам.':'Находка вне времени · '+(finds[id]?.[0]||'Неизвестный сигнал')
+ if(type===15)return id===7?'Хронометры сбежали на обед. Подтверждённая офлайн-выработка −15% на 30 минут.':id===8?'Экспедиция вернулась из эха времени':id===9?(incidentsTime[extra]?.[0]||'Временная аномалия'):id===10?'Хранитель огня заступил на ночное дежурство. Костёр собирает энергию сам.':'Находка вне времени · '+(finds[id]?finds[id][0]+' · '+finds[id][2]:'Неизвестный сигнал')
  let d=discoveries[id]
  return ['Горы · '+peaks[id], 'Открытие · '+d?.label,'Долина · '+events[id]?.[0],headlines[id],'Новая эпоха · '+epochs[id],'Достигнут тип '+(id+1),'Задание выполнено · '+jobs[id],'Находка · '+relics[id], 'Новый цикл · '+lineage(story()),'Построено · '+feats[id],'Река загрязнена. Жители просят развивать чистую энергию','Из руин извлекли послание предыдущей цивилизации',holidays[id]+' · 10 кликов по костру за 1 ✧'][type]||'Вести долины'
 }
@@ -1755,9 +1797,9 @@ function indexPanel(){
  let x=story(),a=archive(),h='<h3>'+lineage(x)+'</h3>'+climateNames[x.seed%4]+' · '+branches[civilization(x)]+' +25% · '+branches[(x.seed+2)%5]+' −10%. Соперник · '+peoples[(x.seed+5)%12]+'.<p>'
  let cats=splitWords('Источники|Открытия|Эпохи|Миры|События|Горы|Перерождения|Коллекции')
  h+=cats.map((v,i)=>button(v,'cat',i,pageType===i)).join(' ')+'</p>'
- if(inspect>=0){let d=discoveries[inspect];h+=card(d.label,names[d.i][0]+' · '+d.level+' ур. · '+infoEffect(d))}
- if(pageType===0)h+=viewOrder.map(i=>card((a.levels[i]?names[i][0]:'◈ ?')+' · '+a.levels[i]+'/500',names[i].map((v,n)=>a.levels[i]>=Math.max(1,n*25)?v:'? '+Math.max(1,n*25)+' ур.').join(' → ')+'<br>'+details(i)+(s.l[i]>100?'<br>'+variants.slice(1).map((v,n)=>a.levels[i]>=(n+5)*25?v:'?').join(' · '):''),button('ⓘ','item',i)+(s.l[i]?button('Применить','cast',i):''))).join('')
- if(pageType===1)h+=discoveries.map((d,i)=>card(a.known.includes(i)?d.label:'◈ ?',names[d.i][0]+' · '+d.level+' ур.'+(a.known.includes(i)?' · '+infoEffect(d):''),a.known.includes(i)?button('ⓘ','study',i):'')).join('')
+ if(inspect>=0&&discoveries[inspect]&&remembered(discoveries[inspect])){let d=discoveries[inspect];h+=card(d.label,names[d.i][0]+' · '+d.level+' ур. · '+infoEffect(d))}
+ if(pageType===0)h+=viewOrder.filter(nearby).map(i=>card((a.levels[i]?names[i][0]:'◈ ?')+' · '+a.levels[i]+'/500',names[i].map((v,n)=>a.levels[i]>=Math.max(1,n*25)?v:'? '+Math.max(1,n*25)+' ур.').join(' → ')+'<br>'+details(i)+(s.l[i]>100?'<br>'+variants.slice(1).map((v,n)=>a.levels[i]>=(n+5)*25?v:'?').join(' · '):''),button('ⓘ','item',i)+(s.l[i]?button('Применить','cast',i):''))).join('')
+ if(pageType===1)h+=discoveries.filter(glimpse).map(d=>card(remembered(d)?d.label:techShadow(d),names[d.i][0]+' · '+d.level+' ур.'+(remembered(d)?' · '+infoEffect(d):''),button('ⓘ','study',discoveries.indexOf(d)))).join('')
  if(pageType===2)h+=epochs.map((v,i)=>card(a.ages.includes(i)?v:'◈ ?',milestones[i]+' ур. · '+(a.ages.includes(i)?paths.map(row=>row[i]).join(' · '):'Достигните эпохи'))).join('')+pathsHidden.map((v,i)=>card(s.c.secrets.includes(i)?v:'◈ ?',hints[i])).join('')
  if(pageType===3)h+=worlds.map((v,i)=>card(canVisit(i)||s.c.world===i?terrainIcon(i)+v:'◈ ?',minerals[i]+' · '+fmt(planetReq(i))+' ϟ/с')).join('')
  if(pageType===4)h+=events.map((v,i)=>card(a.events.includes(i)?v[0]:'◈ ?',v[1])).join('')+hazards.map((v,i)=>card(heritage().solved.includes(i)?v:'◈ ?',hazardTech[i])).join('')
@@ -1768,27 +1810,125 @@ function indexPanel(){
 }
 let locals=[],citizenKey='',offer=null,offerDelay=22,frameNow=0,peek=-1,seasonClock=0,mountain=null,mountainWait=20,chatClock=50,watched=null
 const completed=()=>story().quest>=0&&story().count>=questGoal[story().quest]
+missions.push('Повысьте любые источники суммарно на 10 уровней','Активируйте два разных объекта, кроме костра','Поймайте светящийся бонус','Заберите награду любой экспедиции','Найдите новый артефакт','Изучите одно открытие','Сделайте 20 кликов и активируйте любой объект','Добудьте ресурс активацией объекта','Постройте новый источник','Завершите вылазку во времени')
+questGoal.push(10,2,1,1,1,1,21,1,1,1)
+jobs.push('строитель','смотрительница','ловец искр','следопыт','хранитель музея','изобретательница','староста','снабженец','зодчая','хронист')
+folk.push('Илья','Эва','Лин','Ян','Савва','Лея','Глеб','Тим','Софья','Олег')
+prizeNames[7]='5 эссенций'
+prizeNames.push('2 эссенции','2 ресурса мира','1 хронит','3 ресурса мира','2 хронита','2 эссенции','1 хронит','3 эссенции','2 ресурса мира','3 хронита')
 function canQuest(i){
+ if(i>=8)return [s.l.reduce((v,n)=>v+Math.max(0,getCap()-n),0)>=10,s.l.filter(Boolean).length>=3,true,score>=2,s.c.relic.length<150&&score>=2,discoveries.some(d=>unlocked(d)&&!has(d.id)),s.l.filter(Boolean).length>1,[5,12,29].some(k=>s.l[k]),s.l.some((n,k)=>!n&&!required(k)),score>=25&&timeline().finds.length>0][i-8]
+
  return [true,resolveQuestSource(1)>=0,resolveQuestSource(2)>=0,resolveQuestSource(3)>=0,s.tech.length<=297&&epoch>=3,life().artifact>=0&&!life().dug,tripOK(4)&&!s.c.trip,epoch>=8&&resolveQuestSource(7)>=0][i]
 }
 function meetQuest(dt){
- if(offer){if((offer.left-=dt)<=0){offer=null;offerDelay=50}return}
+ if(offer){if(atlas.open&&pane===12)return;if((offer.left-=dt)<=0){offer=null;offerDelay=50}return}
  if(!locals.length||story().quest>=0&&!completed())return
  if((offerDelay-=dt)>0)return
  let space=p=>Math.min(65,...order.filter(i=>s.l[i]&&targets[i]).map(i=>{let [x,y,w,h]=targets[i];return Math.hypot((x-p.x)/aspect,y-h*.45-p.y+15)-w*.42}))
  let who=locals.filter(p=>p.y>199).sort((a,b)=>space(b)-space(a))[0]
  if(!who)return
  let possible=missions.map((_,i)=>i).filter(canQuest)
- let task=completed()?story().quest:possible[story().used%possible.length]
+ let pool=possible.filter(n=>n!==story().lastTask)
+ let task=completed()?story().quest:pool.length?pool[Math.floor(Math.random()*pool.length)]:possible[0]
+ story().lastTask=task
  offer={who,task,left:14,target:resolveQuestSource(task)};story().used++
 }
+const sagas=[
+ [0,'Мира','Следы у мельницы','По утрам у двери лежит мука. Следы босых ног обрываются у реки.',[0,20],[
+ ['Осветить берег',[18,2],'В камышах прячется семья, потерявшая дом.',[
+ ['Отстроить им дом',[8,5],'Первый сосед','Под новой крышей открылась пекарня. Теперь по утрам у двери лежит хлеб.'],
+ ['Найти родных',[11,1],'Дым за рекой','Отряд встретил лодочника. Он узнал детей и забрал их домой.']]],
+ ['Пойти по следам',[11,1],'Следы привели к заброшенному зернохранилищу. Крыша вот-вот рухнет.',[
+ ['Вынести зерно',[0,40],'Хлеб на всех','Каждой семье достался мешок зерна. К утру амбар обрушился.'],
+ ['Укрепить крышу',[8,8],'Запас на зиму','Под старыми досками нашли сухое зерно и карту подземных кладовых.']]]]],
+ [3,'Тимур','Голос под горой','В шахте стучат три раза, хотя последняя смена уже вышла.',[18,3],[
+ ['Ответить стуком',[0,35],'Голос называет имена пропавших горняков.',[
+ ['Отправить спасателей',[11,1],'Последняя смена','Горняки вышли на рассвете. Для них прошло всего десять минут.'],
+ ['Расширить тоннель',[8,12],'Город под городом','За стеной оказалась улица с горящими окнами.']]],
+ ['Перекрыть шахту',[8,10],'Стук переместился в стены кузницы.',[
+ ['Вызвать разведчиков',[11,1],'Живая жила','Подземная река била камнем о породу. Теперь она вращает колесо.'],
+ ['Дождаться знака',[10,1],'Золотой отзвук','Вспышка осветила на стене силуэт горняка. С тех пор он оберегает смену.']]]]],
+ [6,'Ада','Передача в полночь','По радио звучат завтрашние новости. Диктор обещает исчезновение города.',[18,4],[
+ ['Предупредить жителей',[0,50],'На площади спорят, куда идти.',[
+ ['Разведать перевал',[11,1],'Второй дом','За перевалом основали новый посёлок. В эфире теперь называют два города.'],
+ ['Подготовить убежища',[8,20],'Тихая ночь','Город опустел на час и встретил рассвет в полном составе.']]],
+ ['Проверить частоту',[10,1],'Передатчик работает без электричества.',[
+ ['Запитать антенну',[18,6],'Голос потомков','На связь вышли правнуки Ады. Исчезло только старое название города.'],
+ ['Разобрать приёмник',[0,60],'Конец эфира','Внутри обнаружили плёнку с репетицией радиоспектакля.']]]]],
+ [9,'Ника','Корабль без вчера','На орбите появился двойник корабля Ники. Оба капитана знают секретный пароль.',[11,1],[
+ ['Принять двойника',[18,5],'Гостья привезла карту исчезнувшей Земли.',[
+ ['Проверить координаты',[17,1],'Две Земли','Разлом открыл путь к Земле, где корабль ещё только строят.'],
+ ['Подготовить порт',[8,25],'Два капитана','Обе Ники отправились искать остальные версии экипажа.']]],
+ ['Оставить на орбите',[0,60],'Вместо ответа корабль посылает световые импульсы.',[
+ ['Поймать импульс',[10,2],'Маяк','Двойник распался на тысячи огней. Они отмечают безопасный путь к звёздам.'],
+ ['Отправить команду',[11,2],'Пустая каюта','На борту нашли бортовой журнал с записью о спасении Ники через сто лет.']]]]]
+]
+const sagaNames={0:'Нажмите на костёр',8:'Повысьте суммарный уровень источников',10:'Поймайте бонус на поляне',11:'Заберите награду экспедиции',17:'Завершите вылазку во времени',18:'Активируйте любой объект кроме костра'}
+const sagaGifts=['3 эссенции','3 хронита','5 ресурсов мира','2 хронита и 2 эссенции']
+function sagaStages(p){
+ let a=sagas[p.id],b=a[5][p.a],c=b?.[3][p.b]
+ return [a.slice(2,5),b&&[b[0],b[2],b[1]],c&&[c[0],c[3],c[1]]].filter(Boolean)
+}
+function sagaReady(p){return !!p&&p.n>=sagaStages(p).at(-1)[2][1]}
+function sagaMark(k,n){
+ let p=story().saga
+ if(!p||sagaReady(p))return
+ let [id,count]=sagaStages(p).at(-1)[2]
+ if(k!==id)return
+ p.n=Math.min(count,p.n+n)
+ if(sagaReady(p)){explain(sagas[p.id][2]+' · Этап завершён. Откройте задания.');if(atlas.open&&pane===12)panel()}
+}
+function sagaEligible(i){return sagas[i]&&epoch>=sagas[i][0]&&s.l.some((n,k)=>k&&n)}
+function sagaPanel(){
+ const p=story().saga,ends=archive().sagaEnds||[]
+ let h='<h3>Истории жителей · '+ends.length+'/16 финалов</h3>'
+ if(!p){
+  let options=sagas.map(([e,who,title,desc],i)=>sagaEligible(i)?card(title+' · '+who,desc+'<br>3 этапа · '+ends.filter(k=>Math.floor(k/4)===i).length+'/4 финалов',button('Начать','taleStart',i)):'').join('')
+  h+=options||'Постройте мельницу, чтобы познакомиться с жителями.'
+ }else{
+  let a=sagas[p.id],stages=sagaStages(p),[title,desc,[k,n]]=stages.at(-1),fin=p.b>=0
+  h+=card(a[2]+' · '+a[1], 'Этап '+stages.length+'/3 · '+title+'<p>'+(!fin?desc:'Решение принято. Завершите последнее поручение.')+'</p>'+sagaNames[k]+' · '+p.n+' / '+n+'<br><progress max="'+n+'" value="'+p.n+'"></progress>')
+  if(sagaReady(p)){
+   if(fin){
+    let j=p.a*2+p.b
+    h+=card(a[5][p.a][3][p.b][2],desc+'<p>Награда · '+(ends.includes(4*p.id+j)?'1 эссенция за повтор':sagaGifts[j])+'</p>',button('Завершить','taleEnd'))
+   }else{
+    h+='<h3>Как поступить?</h3>'
+    let paths=p.a<0?a[5]:a[5][p.a][3]
+    h+=paths.map(([name,[type,goal]],i)=>card(name,sagaNames[type]+' ×'+goal,button('Выбрать',p.a<0?'taleA':'taleB',i))).join('')
+   }
+  }else h+='<details><summary>Прервать историю</summary>Прогресс этой истории будет потерян. '+button('Прервать','taleStop')+'</details>'
+ }
+ if(ends.length)h+='<details><summary>Открытые финалы · '+ends.length+'</summary>'+ends.map(k=>{let a=sagas[k>>2],f=a[5][(k>>1)%2][3][k%2];return card(f[2],a[2]+' · '+f[3])}).join('')+'</details>'
+ return h
+}
+function sagaAct(act,i){
+ let a=story(),p=a.saga
+ if(act==='taleStart'&&!p&&sagaEligible(i)){a.saga={id:i,a:-1,b:-1,n:0};notice='Начата история «'+sagas[i][2]+'»'}
+ if(!p)return
+ if(act==='taleStop'&&!sagaReady(p)){a.saga=null;return}
+ if(!sagaReady(p))return
+ if(act==='taleA'&&p.a<0&&[0,1].includes(i)){p.a=i;p.n=0}
+ else if(act==='taleB'&&p.a>=0&&p.b<0&&[0,1].includes(i)){p.b=i;p.n=0}
+ else if(act==='taleEnd'&&p.b>=0){
+  let j=p.a*2+p.b,k=4*p.id+j,first=addUnique(archive().sagaEnds??=[],k)
+  a.saga=null;a.done++
+  if(first){s.c.xp+=[3,0,0,2][j];timeline().earned+=[0,3,0,2][j];s.c.ore[s.c.world]+=[0,0,5,0][j]}
+  else s.c.xp++
+  notice=sagas[p.id][5][p.a][3][p.b][2]+' · '+(first?sagaGifts[j]:'1 эссенция за повтор')
+  if(a.done===5)findTimeline(1);if(a.done===12)findTimeline(5)
+  explain(notice)
+ }
+}
+
 function questPanel(){
  let a=story(),i=a.quest>=0?a.quest:offer?.task
  let text='<h3>Поручения · '+a.done+' выполнено</h3>'
  if(i==null)return text+'Если житель повернулся и машет, коснитесь золотого знака за 14 секунд.'
  if(a.replace)return text+card('Цель недоступна','Сменить поручение? Остальной прогресс сохранится.',button('Заменить','replaceTask'))
  let ready=completed()
- let portrait=badge(eraSkin()+([1,4,6].includes(i)?6:0),'actors',6)
+ let portrait=badge(eraSkin()+([1,4,6,9,13,16].includes(i)?6:0),'actors',6)
  return text+card(portrait+folk[i]+' · '+jobs[i],missionText(i)+'<br>Награда · '+prizeNames[i]+'<br>'+(a.quest<0?'':a.count+' / '+questGoal[i]))+
  (a.quest<0?button('Принять','take',i)+button('Отказаться','skip',i):ready?button('Получить награду','reward',i):button('Отказаться от задания','skip',i))
 }
@@ -1801,7 +1941,7 @@ function newCommand(act,i){
  if(act==='museum'){pane=6;museumTab=i}
  if(act==='reveal'){pane=11;pageType=1;inspect=i;atlasBody.scrollTop=0}
  if(act==='take'&&offer?.task===i&&a.quest===-1){
-  a.replace=false;a.quest=i;a.target=offer.target;a.count=0;offer=null;notice='Поручение принято';atlas.close()
+  a.uniqueUses=[];a.comboTap=0;a.comboUse=false;a.replace=false;a.quest=i;a.target=offer.target;a.count=0;offer=null;notice='Поручение принято';atlas.close();explain(missionText(i)+' · Награда — '+prizeNames[i])
  }
  if(act==='skip'){offer=null;offerDelay=55;a.quest=-1;a.count=0;atlas.close()}
  if(act==='reward'&&completed()&&a.quest===i){
@@ -1814,7 +1954,13 @@ function newCommand(act,i){
   if(i===5)findRelic()
   if(i===6)c.ore[c.world]+=5
   if(i===7){c.xp+=5}
-  notice='Получено · '+prizeNames[i]
+  if(i>=8){
+   c.xp+=({8:2,13:2,15:3}[i]||0)
+   c.ore[c.world]+=({9:2,11:3,16:2}[i]||0)
+   timeline().earned+=({10:1,12:2,14:1,17:3}[i]||0)
+  }
+  notice='Получено · '+(i===0?fmt(Math.max(25,steady()*35))+' ϟ':i===2?nameOf(target)+' · '+(spans[target]?effects[target]+' на 90 с':'снова доступно'):prizeNames[i])
+  explain(notice)
  }
 }
 function book(tab){
@@ -1829,7 +1975,7 @@ function townUpdate(){
  }
  addUnique(h.ages,epoch);s.l.forEach((v,i)=>h.levels[i]=Math.max(h.levels[i],v))
  scaleUI();headlinesUI()
- tasks.textContent=completed()?'✓ Награда':offer?'! Задание':a.quest>=0?'Задание '+a.count+'/'+questGoal[a.quest]:'Задания'
+ tasks.textContent=sagaReady(a.saga)?'◆ История':completed()?'✓ Награда':offer?'! Задание':a.quest>=0?'Задание '+a.count+'/'+questGoal[a.quest]:a.saga?'◆ История':'Задания'
 }
 function scheduleValley(dt){
  if(archive().after>0)archive().after-=dt;secretTick(dt);seasonBonus(dt)
@@ -2148,7 +2294,7 @@ function systems(act,i){
  if(act==='evolve'&&score>=125&&p.strain<0&&confirm('Выбрать «'+strains[i]+'» до перерождения?')){p.strain=i;logYear(3,i)}
  if(act==='mutate'&&p.strain>=0&&!p.mutated&&s.e>=costOfPeace()){s.e-=costOfPeace();p.mutated=true;logYear(10,p.strain)}
  if(act==='dig'&&p.artifact>=0&&!p.dug&&score>=10){
-  p.dug=true;progressTask(5);report(11,0);addUnique(m.relic,p.artifact);c.xp++;logYear(5,p.artifact);notice=relicFinds[p.artifact]+' · +1 ✧'
+  p.dug=true;progressTask(5);report(11,0);let freshDig=addUnique(m.relic,p.artifact);c.xp++;logYear(5,p.artifact);notice=relicFinds[p.artifact]+' · +1 ✧'+(freshDig?' · +5 п. п. к бонусу наследия':' · уже в коллекции');explain(notice)
  }
  if(act==='bot'&&(p.bots[i]||score>=robotReq[i])){
   if(i===6&&!p.bots[i]&&!confirm('После закрытия хроники мир автоматически переродится в течение 5 секунд. Текущие постройки будут сброшены. Включить один раз?'))return
@@ -2175,7 +2321,7 @@ function captureGuest(reward=2*costOfPeace()){
  let p=life();if(p.guest<0)return
  let i=p.guest;p.guest=-1;p.delay=70+Math.random()*65
  logYear(4,i);if(addUnique(heritage().visitors,i))s.c.xp++
- add(reward);visitorEffects[i][2]();pop(guests[i],145,135);save();render();if(!modal.open)show(guests[i],visitorEffects[i][1]+'<p>Гость также подарил запас энергии.</p>')
+ add(reward);visitorEffects[i][2]();explain(guests[i]+' · '+visitorEffects[i][1]+' · +'+fmt(reward)+' ϟ');pop(guests[i],145,135);save();render();if(!modal.open)show(guests[i],visitorEffects[i][1]+'<p>Гость также подарил запас энергии.</p>')
 }
 function automation(){
  let p=life(),allow=s.e*p.budget/100
@@ -2229,7 +2375,7 @@ function legacyPanel(){
   out+=card('Долина · '+(ecology()>.2?'смог':ecology()<-.2?'восстановление':'равновесие'),'Шахты, литейные, лесопилки и нефть загрязняют долину. Ветер, солнце, купола и оранжереи возвращают лес.')
   out+=card('Соседи · '+Math.floor(p.rival)+' ур. · '+branches[([0,2,3,4][Math.min(3,Math.floor(p.rival/200))]+c.world)%5],(score<25?'Откроется на 25 уровне':p.friend===3?'Союз · ×1,35':p.friend===2?'Сотрудничество · наука ×1,6':'Самостоятельное поселение')+'<br>'+(p.race===1?'Вы выиграли гонку · космос ×1,5':p.race===2?'Соседи первыми вышли в космос · без договора космос −10%':'Космическая гонка до 800 ур.')+(p.rival>score&&p.friend!==3?' · догоняющий бонус +8%':'')+
   (score>=25&&p.friend!==3?'<br>'+button('1 ресурс → '+fmt(costOfPeace()*4)+' ϟ','deal',1,!s.c.ore[s.c.world])+button('Научный договор · '+fmt(costOfPeace())+' ϟ','deal',2,p.friend===2||s.e<costOfPeace())+button('Открытие · 1 ✧','deal',4,p.friend<2||!s.c.xp||!discoveries.some(d=>unlocked(d)&&!has(d.id)))+button('Объединиться, догнав соседа','deal',3,p.friend<2||p.rival>score):''))
-  out+=card('Раскопки · '+m.relic.length+'/6',p.artifact<0?'После перерождения на месте города останутся руины.':p.dug?relicFinds[p.artifact]:'От 10 ур. · +1 ✧ и +5% за новую находку',p.artifact>=0&&!p.dug?button('Исследовать','dig',0,score<10):'')
+  out+=card('Раскопки · '+m.relic.length+'/6',p.artifact<0?'После перерождения на месте города останутся руины.':p.dug?relicFinds[p.artifact]+' · +5 п. п. к бонусу наследия':'От 10 ур. · +1 ✧ и +5% за новую находку',p.artifact>=0&&!p.dug?button('Исследовать','dig',0,score<10):'')
   out+='<h3>Эволюция человечества</h3>С 125 ур. Выбор сохраняется до перерождения этого мира.'
   strains.forEach((name,i)=>{
    let type=branches[[2,0,3,4,0,1,4,0][i]]
@@ -2243,7 +2389,7 @@ function legacyPanel(){
   out='<h3>Автоматизация</h3>Работает на открытой поляне. Каждые 5 секунд на покупки выделяется часть запаса. ИИ выбирает дешёвые уровни и отдаёт предпочтение цели. Автоперерождение срабатывает один раз при 1 500 ур., сбрасывая текущий мир.'
   out+='<p>'+[5,10,25,50].map(n=>button(n+'%','budget',n,p.budget===n)).join('')+'</p>'
   out+=robots.map((name,i)=>card(name,robotReq[i]+' ур.'+(i===0?' · +1 клик/с':''),button(p.bots[i]?'Выключить':'Включить','bot',i,score<robotReq[i]&&!p.bots[i]))).join('')
-  out+='<details><summary>Приоритет · '+nameOf(p.target)+'</summary>'+viewOrder.map(i=>button(nameOf(i),'target',i,p.target===i)).join('')+'</details>'
+  out+='<details><summary>Приоритет · '+nameOf(p.target)+'</summary>'+viewOrder.filter(nearby).map(i=>button(nameOf(i),'target',i,p.target===i)).join('')+'</details>'
  }
  if(pane===9){
   out='<h3>За пределами цикла</h3>Каждый следующий масштаб требует предыдущего. Сброс затрагивает только выбранный мир. Его множитель вернётся к ×1. Остальные планеты останутся доступны.'
@@ -2380,7 +2526,7 @@ function economy(){
  cycleBonus=(hasWonder(0)?1.5:1)*(a[0]===1?1.25:1)
  let [fav,weak]=climates[c.world]
  factors=l.map((_,i)=>{
-  let g=sector[i],f=i?cityFactor:cycleBonus
+  let g=sector[i],f=(i?cityFactor:cycleBonus)*(1+.01*c.relic.filter(k=>k%5===g).length)
   if(c.world){
    f*=g===fav?2:g===weak?.5:1
    let local=localChains[c.world]
@@ -2408,8 +2554,8 @@ const essence=()=>bonus()?(1+Math.floor(bonus()/3))*(hasWonder(7)?2:1)*(heritage
 const addUnique=(a,i)=>{if(!a.includes(i)){a.push(i);return true}}
 function findRelic(){
  let c=s.c
- if(c.relic.length<150){let pool=relics.map((_,i)=>i).filter(i=>!c.relic.includes(i));c.relic.push(pool[Math.floor(Math.random()*pool.length)])}
- else c.xp++
+ if(c.relic.length<150){let pool=relics.map((_,i)=>i).filter(i=>!c.relic.includes(i));let id=pool[Math.floor(Math.random()*pool.length)];c.relic.push(id);explain(relics[id]+' · '+relicEffect(id));progressTask(12)}
+ else {c.xp++;explain('Коллекция полна · +1 эссенция')}
 }
 const issue=()=>score>=[5,45,370,575][s.b.answers.length]&&epoch>=[1,2,6,7][s.b.answers.length]
 function record(){
@@ -2485,7 +2631,7 @@ function command(act,i){
  let c=s.c,b=s.b,now=clockNow();notice=''
  if(act==='ascend'){prepareReset(i);return}
  if(act==='cast'){atlas.close();trigger(i,...pts[i]);return}
- newCommand(act,i)
+ sagaAct(act,i);newCommand(act,i)
  systems(act,i)
  if(act==='tab'){pane=i;atlasBody.scrollTop=0}
  if(act==='collection'){museumTab=i;atlasBody.scrollTop=0}
@@ -2509,13 +2655,13 @@ function command(act,i){
  if(act==='send'&&tripOK(i)&&!c.trip&&score>=gates[i]&&i===4)progressTask(6)
  if(act==='send'&&tripOK(i)&&!c.trip&&score>=gates[i])c.trip={world:c.world,id:i,start:now,end:now+minutes[i]*60000*(1-.08*c.tree[4])}
  if(act==='claim'&&c.trip&&now>=c.trip.end){
-  let a=c.trip,id=a.id;logYear(13,id)
+  let firstIndex=c.relic.length,a=c.trip,id=a.id;logYear(13,id)
   let home=c.park[a.world]||s
   let reward=Math.ceil(Math.max(1,home===s?steady():home.flow)*minutes[id]*15)
-  home.sum+=reward;home.e+=reward;c.ore[a.world]+=id+1;c.trips++;if(id===4)findTimeline(4)
+  home.sum+=reward;home.e+=reward;c.ore[a.world]+=id+1;c.trips++;progressTask(11);if(id===4)findTimeline(4)
   for(let n=0;n<=Math.floor(id/2);n++)findRelic()
   addUnique(c.techs,id);delete c.trip
-  notice=worlds[a.world]+' · +'+fmt(reward)+' ϟ · '+minerals[a.world]+' +'+(id+1)+' · '+relics[c.relic.at(-1)]
+  notice=worlds[a.world]+' · +'+fmt(reward)+' ϟ · '+minerals[a.world]+' +'+(id+1)+' · '+(c.relic.slice(firstIndex).map(k=>relics[k]+' · '+relicEffect(k)).join(' / ')||'Коллекция полна · эссенция вместо артефакта')
  }
  if(act==='build'&&!c.build&&!hasWonder(i)&&score>=wonderReq(i)&&s.e>=wonderCost(i)){
   s.e-=wonderCost(i);c.build={id:i,world:c.world,start:now,end:now+1000*Math.min(3600,30+2*wonderReq(i))}
@@ -2541,12 +2687,13 @@ function panel(){
  atlasStatus.textContent=worlds[c.world]+'  ·  '+fmt(popCount)+' жителей  ·  '+joy+'% счастья  ·  '+c.xp+' ✧'
  if(!pane){
   html='<h3>'+cityTitle(epoch,leader)+' · '+score+' ур.</h3>'+card(['Весна','Лето','Осень','Зима'][climate()]+' · '+(night()?'Ночь':'День'),branches[climate()]+' +10% · население и счастье усиливают выработку')
-  html+=card('Потребности · '+demandLabels[n],demands[n].map(i=>names[i][0]+' '+s.l[i]+'/'+Math.max(1,Math.floor(score/45))).join(' · '))
+  html+=card('Счастье · '+joy+'%', 'Сейчас выработка источников выше на '+ru.format(joy/2)+'%, множитель населения ×'+ru.format(.5+joy/100)+'. Каждые 10 пунктов счастья дают +5 п. п. к выработке и +0,1 к множителю населения. Больше жителей дополнительно усиливают производство. Повышайте уровни источников из списка потребностей, активируйте колодец или постройте Колизей.')
+  html+=card('Потребности · '+demandLabels[n],demands[n].map(i=>!nearby(i)?'?':names[i][0]+' '+s.l[i]+'/'+Math.max(1,Math.floor(score/45))).join(' · '))
   if(!c.trips&&!c.trip)html+=card('Первая экспедиция','Постройте второй уровень цивилизации и отправьте группу в лес. Через минуту она принесёт первый артефакт.',button('К маршрутам','tab',2))
   if(issue())html+=card('Жители ждут решения',topics[a][0],button('К совету','tab',1))
-  if(c.world)html+=card(localNames[c.world],localChains[c.world].map(i=>names[i][0]+' '+s.l[i]+'/5').join(' · '),'×3')
+  if(c.world)html+=card(localNames[c.world],localChains[c.world].map(i=>!nearby(i)?'?':names[i][0]+' '+s.l[i]+'/5').join(' · '),'×3')
   html+='<h3>Связи производств</h3>Каждые 10 общих уровней тройки усиливают все три объекта.'
-  html+=chains.map(([label,m,...ids],j)=>card(label,ids.map(i=>names[i][0]+' '+s.l[i]).join(' · '),network[j]?'×'+ru.format(m*(1+.04*(network[j]-1))):'от 10 ур. · ×'+m)).join('')
+  html+=chains.map(([label,m,...ids],j)=>!ids.every(nearby)?'':card(label,ids.map(i=>names[i][0]+' '+s.l[i]).join(' · '),network[j]?'×'+ru.format(m*(1+.04*(network[j]-1))):'от 10 ур. · ×'+m)).join('')
   html+='<h3>Тайные пути</h3>С 125 суммарных уровней. Открытый путь можно выбрать в любом мире. '+button('Обычный путь','path',-1,b.path<0)
   html+=hints.map((h,i)=>card(c.secrets.includes(i)?pathsHidden[i]:'Неизвестный путь',h+' · '+branches[[1,2,0,1,3,3,2,4][i]]+' ×2',button(b.path===i?'Активен':'Выбрать','path',i,!c.secrets.includes(i)||b.path===i))).join('')
   html+='<h3>Финал · '+finalPaths[finale()]+'</h3>С 1 500 уровней можно записать исход и продолжить игру.'
@@ -2563,7 +2710,10 @@ function panel(){
   html='Одна группа на все миры. Время идёт и вне игры. Награда поступает в мир отправления.'
   if(c.trip)html+=card(voyages[c.trip.id]+' · '+worlds[c.trip.world],timer(c.trip),button('Забрать','claim',0,c.trip.end>now))
   html+=voyages.map((v,i)=>!tripOK(i)||c.trip?.id===i?"":card(v+' · '+ru.format(minutes[i]*(1-.08*c.tree[4]))+' мин',gates[i]+' ур. · '+(1+Math.floor(i/2))+' арт. · '+(i+1)+' ед. ресурса · энергия за '+minutes[i]*15+' с',button('Отправить','send',i,!!c.trip||score<gates[i]))).join('')
-  for(let i=3;i<7;i++)if(epoch>=[6,8,8,9][i-3]&&!tripOK(i))html+=card('Новый маршрут', 'Изучите «'+['Глубинный насос','Стартовый стол','Навигация','Дальний перелёт'][i-3]+'»')
+  for(let i=3;i<7;i++)if(epoch>=[6,8,8,9][i-3]&&!tripOK(i)){
+   let d=discoveries.find(v=>v.label===['Глубинный насос','Стартовый стол','Навигация','Дальний перелёт'][i-3])
+   if(d&&glimpse(d))html+=card('Новый маршрут','Изучите «'+nextLabel(d)+'» · '+nameOf(d.i)+' · ур. '+d.level)
+  }
   html+='<h3>Технологии · +8% за каждую</h3>'+splitWords('Травничество|Спелеология|Дешифровка|Батискаф|Селенография|Терраформирование|Звёздный мост|Коллективный разум|Внеземной код').map((v,i)=>!tripOK(i)&&!c.techs.includes(i)?"":(c.techs.includes(i)?'✓ ':'○ ')+v).join(' · ')
  }
  if(pane===3){
@@ -2584,15 +2734,16 @@ function panel(){
   }).join('')
  }
  if(pane===6){
-  html='Полный раздел даёт +25% к выработке. Артефакт +0,5%, достижение +0,2%, исход +8%.'
+  html='Полный раздел даёт +25% к выработке. Артефакт +0,5% и +1% к своей отрасли, достижение +0,2%, исход +8%.'
   let sections=[['Личности',c.heroes,pioneers],['Артефакты',c.relic,relics],['Чудеса',c.wonders,feats],['Достижения',c.wins,names.flatMap(a=>marks.map(m=>a[0]+' · '+m+' ур.'))],['Исходы',c.ends,Array.from({length:30},(_,i)=>finalName(i))]]
   html+='<p>'+sections.map(([v,list,all],i)=>button(v+' '+list.length+'/'+all.length,'collection',i,i===museumTab)).join(' ')+'</p>'
   let [,list,all]=sections[museumTab]
-  html+='<div class="exhibits">'+all.map((v,i)=>'<div class="'+(list.includes(i)?'found':'')+'">'+(list.includes(i)?'✓ ':'○ ')+v+'</div>').join('')+'</div>'
+  if(museumTab===1)html+=card('Постоянные бонусы · '+list.length+'/150','Общее производство +'+ru.format(list.length*.5)+' п. п. · '+branches.map((v,j)=>v+' +'+list.filter(i=>i%5===j).length+'%').join(' · '))
+  html+='<div class="exhibits">'+all.map((v,i)=>'<div class="'+(list.includes(i)?'found':'')+'">'+(list.includes(i)?'✓ '+v+(museumTab===1?'<br>'+relicEffect(i):''):'?')+'</div>').join('')+'</div>'
  }
  
  if(pane>=7)html=legacyPanel()
- if(pane===2)html=railPanel()+html;if(pane===6)html=secretsPanel()+html;if(pane===11)html=indexPanel();if(pane===12)html=questPanel();if(pane===13)html=historyPanel();if(pane===14)html=scalePanel()
+ if(pane===2)html=railPanel()+html;if(pane===6)html=secretsPanel()+html;if(pane===11)html=indexPanel();if(pane===12)html=offer&&!story().saga?questPanel()+sagaPanel():sagaPanel()+questPanel();if(pane===13)html=historyPanel();if(pane===14)html=scalePanel()
  atlasBody.innerHTML=(notice?'<p class="found">'+notice+'</p>':'')+html;filterItems()
 }
 atlas.onclick=e=>{let d=e.target.closest('button')?.dataset;if(d?.action)command(d.action,Number(d.id))}
@@ -2691,14 +2842,16 @@ function pay(r,v,c,on){
  if(b.dataset.price!==v+c){b.innerHTML=v+'<br>'+c;b.dataset.price=v+c}
 }
 function seeItem(i){
- let list=bySource[i].map(d=>'<button class="lineinfo" onclick="seeTech(discoveries['+discoveries.indexOf(d)+'])">'+(has(d.id)?'✓ ':d.level+' · ')+d.label+' ⓘ</button>').join('')
- show(nameOf(i),'<canvas id="portraitArt"></canvas><h3>'+branches[sector[i]]+' · '+s.l[i]+'/500</h3>'+fmt(power(i),true)+(i?' ϟ/сек':' ϟ за клик')+'<p>'+details(i)+'</p>Мастерство · 100 / 200 / 300 / 400 / 500 ур. дают 1 / 2 / 3 / 5 / 25 хронитов один раз. На 500-м уровне выработка ×3 и +1,5% всем объектам.<p>Связи · '+links[i].map(nameOf).join(' и ')+' (+'+Math.round((boost(i)-1)*100)+'%)<p>Каждый уровень усиливает направление «'+branches[sector[i]]+'» при выборе облика города.</p>'+names[i].map((v,n)=>(n*25||1)+' · '+v).join(' → ')+'<p>Облик меняется каждые 25 уровней.</p>'+list)
+ let list=bySource[i].filter(glimpse).map(d=>'<button class="lineinfo" onclick="seeTech(discoveries['+discoveries.indexOf(d)+'])">'+(has(d.id)?'✓ ':d.level+' · ')+(remembered(d)?d.label:techShadow(d))+' ⓘ</button>').join('')
+ show(nameOf(i),'<canvas id="portraitArt"></canvas><h3>'+branches[sector[i]]+' · '+s.l[i]+'/500</h3>'+fmt(power(i),true)+(i?' ϟ/сек':' ϟ за клик')+'<p>'+details(i)+'</p>Мастерство · 100 / 200 / 300 / 400 / 500 ур. дают 1 / 2 / 3 / 5 / 25 хронитов один раз. На 500-м уровне выработка ×3 и +1,5% всем объектам.<p>Связи · '+links[i].map(p=>nearby(p)?nameOf(p):'?').join(' и ')+' (+'+Math.round((boost(i)-1)*100)+'%)<p>Каждый уровень усиливает направление «'+branches[sector[i]]+'» при выборе облика города.</p>'+names[i].filter((v,n)=>n*25<=Math.max(archive().levels[i],s.l[i])+25).map((v,n)=>(n*25||1)+' · '+(n*25<=Math.max(s.l[i],archive().levels[i])?v:'?')).join(' → ')+'<p>Облик меняется каждые 25 уровней.</p>'+list)
  thumb(document.getElementById('portraitArt'),designs[stage(i)][i],i)
 }
 const lore={'Спектроскоп':'Спектроскопы XIX века позволили изучать состав звёзд. Призма или решётка разделяет свет по длинам волн, и тёмные линии выдают химические элементы.','Адаптивная оптика':'Во второй половине XX века астрономы научились компенсировать дрожание воздуха. Управляемое зеркало меняет форму, возвращая звёздам резкость.','Колесо':'В древности колёса помогали возить грузы. В мельнице вращение колеса передаётся по валу к жерновам.','Насос':'От древних водоподъёмников до современных насосов задача одна — переместить воду туда, где она нужна. Разность давлений создаёт поток.','Паровой двигатель':'Во время промышленной революции паровые машины освободили фабрики от привязки к рекам. Расширяющийся пар толкает поршень.','Интернет':'Объединение компьютерных сетей позволило передавать сведения по всему миру. Пакеты данных проходят через несколько узлов и собираются у получателя.'}
 function seeTech(d){
+ if(!glimpse(d))return
+ if(!remembered(d))return show('Неизвестное открытие',techShadow(d)+nameOf(d.i)+' · ур. '+d.level+'<p>'+infoEffect(d)+' · '+fmt(costTech(d))+' ϟ</p>Название появится после изучения.')
  let seq=bySource[d.i]
- show(d.label,'<canvas id=portraitArt></canvas><h3>'+names[d.i][0]+' · ур. '+d.level+'</h3>'+infoEffect(d)+'<p>'+(has(d.id)?'Изучено':fmt(costTech(d))+' ϟ')+'</p><p style="clear:both">'+(lore[d.label]||'В этой цивилизации '+(d.j?'после открытия «'+seq[d.j-1].label+'»':'в начале развития объекта')+' мастера внедряют технологию «'+d.label+'». Она усиливает '+(d.i?'постоянную выработку':'ручной сбор энергии')+' на всех последующих уровнях объекта.')+'</p>'+(seq[d.j+1]?'Далее · '+seq[d.j+1].label+' на уровне '+seq[d.j+1].level:'Последняя технология этой ветки'))
+ show(d.label,'<canvas id=portraitArt></canvas><h3>'+names[d.i][0]+' · ур. '+d.level+'</h3>'+infoEffect(d)+'<p>'+(has(d.id)?'Изучено':fmt(costTech(d))+' ϟ')+'</p><p style="clear:both">'+(lore[d.label]||'В этой цивилизации '+(d.j?'после открытия «'+nextLabel(seq[d.j-1])+'»':'в начале развития объекта')+' мастера внедряют технологию «'+d.label+'». Она усиливает '+(d.i?'постоянную выработку':'ручной сбор энергии')+' на всех последующих уровнях объекта.')+'</p>'+(seq[d.j+1]&&glimpse(seq[d.j+1])?'Далее · '+nextLabel(seq[d.j+1])+' на уровне '+seq[d.j+1].level:seq[d.j+1]?'':'Последняя технология этой ветки'))
  drawTech(document.getElementById('portraitArt'),d)
 }
 function badge(i,file='symbols',n=6){return '<i class="art" style="background-image:url('+file+'.webp);background-size:'+n*100+'% '+n*100+'%;background-position:'+i%n*100/(n-1)+'% '+Math.floor(i/n)*100/(n-1)+'%"></i>'}
@@ -3249,6 +3402,7 @@ function nextJoke(){
  return fresh[Math.floor(Math.random()*fresh.length)]
 }
 function newsKind([type,id]){
+ if(type===7)return 'Находка · '+relics[id]+' · '+relicEffect(id)
  if(type===13)return ['Развлечения','fun']
  if(type===14)return ['Погода','weather']
  if(type===15)return ['Линии времени','time']
@@ -3283,7 +3437,7 @@ function newTimeline(x={}){
  check:Math.floor(safe(x.check,300)),events:Math.floor(safe(x.events,1e5)),weather:safe(x.weather),eventAt:safe(x.eventAt),eventEnd:safe(x.eventEnd),eventId:Math.floor(safe(x.eventId,2))}
 }
 function timeline(){return s.c.timeline??=(newTimeline())}
-function findTimeline(i){let t=timeline();if(addUnique(t.finds,i)){t.earned+=3;report(15,i);return true}return false}
+function findTimeline(i){let t=timeline();if(addUnique(t.finds,i)){t.earned+=3;explain(finds[i][0]+' · '+finds[i][2]+' навсегда · +3 хронита');report(15,i);return true}return false}
 function studyHours(){return timeline().age/HOUR}
 function getCap(){
  let m=timeline()
@@ -3344,12 +3498,17 @@ function resolveQuestSource(q){
 function questSource(q){let a=story();return a.quest===q&&Number.isInteger(a.target)&&a.target>=0?a.target:resolveQuestSource(q)}
 function missionText(q){
  let i=story().quest<0&&offer?.task===q?offer.target:questSource(q)
+ if(q===14&&story().quest===14)return 'Клики по костру '+story().comboTap+'/20 · активация объекта '+Number(story().comboUse)+'/1'
  if(i<0)return missions[q]
  const count=questGoal[q],label='«'+nameOf(i)+'»'
  return q===1||q===3?'Улучшите '+label+' · '+count+' ур.':'Запустите «'+abilities[i]+'» у '+label+' · '+count+' раз(а)'
 }
 function validateQuest(){
  const a=story()
+ if(a.quest>=8&&!completed()){
+  if(a.quest===8?a.count+s.l.reduce((v,n)=>v+Math.max(0,getCap()-n),0)<10:!canQuest(a.quest))a.replace=true
+  return
+ }
  if(![1,2,3,7].includes(a.quest)||completed())return
  if(!Number.isInteger(a.target)||a.target<0)a.target=resolveQuestSource(a.quest)
  if(a.target<0||!s.l[a.target]||([1,3].includes(a.quest)&&getCap()<s.l[a.target]+questGoal[a.quest]-a.count)){a.replace=true}
@@ -3420,7 +3579,7 @@ function paintTimeline(){
     card('Эхо смены','По завершении вылазки жители привозят 2–10 минут базовой выработки текущего мира. Незавершённая вылазка не пропадает при закрытии игры.')
  }else if(timelineMode==='find'){
   h='<p>Эти технологии открываются за действия, а не за уровни конкретной постройки. Они сохраняются при перерождении.</p>'+
-    finds.map(([v,condition,b],i)=>card((m.finds.includes(i)?'✓ ':'◇ ')+v,condition+' · '+b)).join('')+
+    finds.map(([v,condition,b],i)=>card(m.finds.includes(i)?'✓ '+v:'◇ ?',condition+(m.finds.includes(i)?' · '+b:''))).join('')+
     visitorEffects.map(([v,desc])=>card(v,desc+' При самой первой встрече также +3% общей выработки и 1 ✧.')).join('')
  }else if(timelineMode==='shop'){
   h='<p>Хрониты: <b>'+m.earned+' заработано'+(player?' + '+wallet.paid+' куплено':'')+'</b>. Открытия и уровни 500 доступны без покупок.</p>'+
@@ -3542,7 +3701,7 @@ portalDialog.onclick=async e=>{
  }
  if(key==='takeTrip'&&m.trip&&now>=m.trip){
   let n=m.step%3
-  let risk=Math.random()<[.1,.2,.3][n];if(!risk&&n===1)s.c.ore[s.c.world]++;if(!risk&&n===2)s.c.xp+=2;m.trip=0;m.step++;m.earned+=2;add((risk?.5:1)*steady()*[120,300,600][n])
+  let risk=Math.random()<[.1,.2,.3][n];if(!risk&&n===1)s.c.ore[s.c.world]++;if(!risk&&n===2)s.c.xp+=2;m.trip=0;progressTask(17);m.step++;m.earned+=2;add((risk?.5:1)*steady()*[120,300,600][n])
   if(n===0)findTimeline(2);if(n===2)findTimeline(6)
   report(15,8,n);finishTimeline((risk?'Аномалия сократила доставку энергии вдвое. ':'')+'Экспедиция вернулась. +2 хронита и энергия.')
  }
