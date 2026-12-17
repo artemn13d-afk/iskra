@@ -5560,23 +5560,85 @@ function festiveElysiumArt(im,wonder){
  festiveElysiumCache.set(im,c);return c
 }
 
-const airportPhotoImage=new Image();airportPhotoImage.src='falcon.webp?v=taxi8'
-function airportPhotoPose(p,type){
- if(type==='aircraft'&&!(p.altitude>0)&&p.phase!=='climb'&&!(p.phase==='roll'&&p.pitch>.07))return [0,6]
- const down=p.gearDown??type==='aircraft',pitch=p.pitch||0
- const poses=down?[[0,0],[-.075,1],[.14,2]]:[[0,5],[.11,3],[.245,4]]
- return poses.reduce((a,b)=>Math.abs(pitch-b[0])<Math.abs(pitch-a[0])?b:a)
+const flightViews=new Image()
+flightViews.src='flight-yaw.webp'
+const flightLayer=document.createElement('canvas'),flightShadow=document.createElement('canvas')
+for(const layer of [flightLayer,flightShadow]){layer.width=96;layer.height=88}
+// Integrate heading across the wheelbase, including adjoining sections of the
+// pavement. Unwrap the angle first: a tight U-turn must not cancel itself.
+const flightHeadings=new WeakMap()
+function flightCourse(plan,arrival,p){
+ const sections=arrival?[plan.approach,plan.roll,plan.taxi]:[plan.taxi,plan.lineup,plan.runway,plan.climb]
+ const idx=arrival?(p.phase==='taxi-in'?2:p.phase==='landing-roll'?1:0):
+  (p.phase==='climb'?3:p.phase==='roll'?2:p.phase==='lineup'?1:0)
+ let profile=flightHeadings.get(plan)
+ if(!profile){
+  const starts=[],headings=[]
+  let length=0,previous=0
+  for(const path of sections){
+   starts.push(length)
+   for(let j=headings.length;j*.08<length+path.length;j++){
+    const a=UrbanMotion.sample(path,j*.08-length).heading
+    previous+=Math.atan2(Math.sin(a-previous),Math.cos(a-previous))
+    headings.push(previous)
+   }
+   length+=path.length
+  }
+  const angles=headings.map((_,j)=>{
+   let total=0,weight=0
+   const radius=arrival?48:48+60*clamp01((j*.08-starts[1])/8)
+   const span=Math.floor(radius)
+   for(let k=-span;k<=span;k++){
+    const w=1+Math.cos(Math.PI*k/radius)
+    total+=w*headings[Math.max(0,Math.min(headings.length-1,j+k))]
+    weight+=w
+   }
+   return total/weight
+  })
+  profile={angles,starts};flightHeadings.set(plan,profile)
+ }
+ const {angles,starts}=profile
+ const s=Math.min(angles.length-1,(starts[idx]+p.distance)/.08),i=Math.floor(s)
+ const a=angles[i]+((angles[i+1]??angles[i])-angles[i])*(s-i)
+ return {...p,xDir:Math.cos(a),yDir:Math.sin(a),heading:a,angle:a}
+}
+function flightRender(p,size){
+ const yaw=Math.atan2(-p.yDir*aspect/.61,p.xDir)
+ const slot=((Math.PI/2-yaw)*32/Math.PI+64)%64,first=Math.floor(slot),frac=slot-first
+ const gear=clamp01(p.gear??(p.gearDown?1:0)),pitch=Math.min(.26,Math.max(-.075,p.pitch||0))
+ const g=flightLayer.getContext('2d')
+ g.clearRect(0,0,96,88);g.globalCompositeOperation='lighter'
+ function frame(row,index,weight){
+  if(weight<.0001)return
+  const n=index%64
+  g.globalAlpha=weight
+  g.drawImage(flightViews,(n%16)*96,(row*4+(n>>4))*88,96,88,0,0,96,88)
+ }
+ function layer(weight,low,mid,high,top,knee){
+  if(weight<=0)return
+  const [a,b,t]=pitch<0?[low,mid,1+pitch/.075]:pitch<knee?[mid,high,pitch/knee]:[high,top,(pitch-knee)/(.26-knee)]
+  for(const [row,mix] of [[a,1-t],[b,t]]){
+   frame(row,first,weight*mix*(1-frac));frame(row,first+1,weight*mix*frac)
+  }
+ }
+ layer(gear,1,0,2,7,.14);layer(1-gear,6,5,3,4,.11)
+ g.globalAlpha=1;g.globalCompositeOperation='source-atop'
+ const night=clamp01(darkness)
+ g.fillStyle='rgba(16,32,63,'+(.105+night*.63)+')';g.fillRect(0,0,96,88)
+ g.globalCompositeOperation='source-over'
+ const z=size/138.4
+ if(!p.noGroundShadow&&!p.altitude){
+  const sh=flightShadow.getContext('2d')
+  sh.globalCompositeOperation='copy';sh.drawImage(flightLayer,0,0)
+  sh.globalCompositeOperation='source-in';sh.fillStyle='#10192b';sh.fillRect(0,0,96,88)
+  ctx.save();ctx.globalAlpha*=(.37-.19*night)*(1-p.altitude/26)
+  ctx.drawImage(flightShadow,-96*z,p.altitude-92*z,192*z,176*z);ctx.restore()
+ }
+ ctx.drawImage(flightLayer,-96*z,-111*z,192*z,176*z)
+ return {yaw,pitch,z}
 }
 function paintAirportPhoto(p,type,face,size,t,tone='none'){
- const [pitch,row]=airportPhotoPose(p,type),z=size/138.4,yaw=Math.PI/2-face*Math.PI/4
- const heading=Math.sin(face*Math.PI/4)
- if(!(p.altitude>0)){
-  const ground=row<3?row:0
-  if(!drawTransportArea('airport',transportAreaImage('airport'),face,ground,-96*z,-111*z,192*z,176*z))
-   oval(0,size*.025,size*.37,size*.084,'#171b1e6e')
- }
- if(row!==6)ctx.rotate(-((p.pitch||0)-pitch)*heading*.48)
- transitPaint(airportPhotoImage,face*192,row*176,192,176,-96*z,-111*z,192*z,176*z,p.altitude>0,tone)
+ const {yaw,pitch,z}=flightRender(p,size)
  if(darkness>.23){
   ctx.filter='none'
   // Light positions match model coordinates and yaw: port red, starboard green.
@@ -5586,7 +5648,7 @@ function paintAirportPhoto(p,type,face,size,t,tone='none'){
   }
   ctx.globalAlpha*=darkness
   for(const [side,color] of [[1,'#ff8368'],[-1,'#83ddbd']]){
-   const [x,y]=point(-1.35,side*14.1,5.25)
+   const [x,y]=point(-4.95,side*14.1,5.25)
    oval(x,y,Math.max(.32,size*.020),Math.max(.27,size*.016),color)
    if(p.altitude>1&&t%1.35<.11)oval(x,y,Math.max(.42,size*.025),Math.max(.34,size*.022),'#eef7fa')
   }
@@ -5628,7 +5690,7 @@ function paintUrbanVehicleArt(p,t){
  const service=p.cityRoad&&Number.isInteger(p.serviceRow)&&p.serviceRow>=0&&p.serviceRow<cityServiceLengths.length&&cityServiceImage.naturalWidth
  const {spriteType:type,x,y}=p,base=(service?cityServiceSizes[p.serviceRow]:urbanVehicleWorld[type])||21,size=base*(p.cityRoad?cityRoadVisualScale:1)*(p.scale??UrbanMotion.depthScale(y,{farY:118,nearY:345,far:.50,near:1.2}))
  if(paintPhotorealBranchTrain(p,size,t))return
- const airportPhoto=(type==='aircraft'||type==='aircraftAir')&&airportPhotoImage.naturalWidth===1536&&airportPhotoImage.naturalHeight===1232
+ const airportPhoto=(type==='aircraft'||type==='aircraftAir')&&flightViews.naturalWidth===1536&&flightViews.naturalHeight===2816
  const roadFace=ROAD_ATLAS_TYPES.has(type)?urbanRoadFacing(p.xDir||0,p.yDir||0,aspect):null
  const face=roadFace?.face??angle8(p.xDir||0,p.yDir||0)
  const fleetRow=p.cityRoad&&Number.isInteger(p.fleetRow)&&p.fleetRow>=0?p.fleetRow:cityRoadDefaultFleetRows[type]
@@ -8825,7 +8887,7 @@ function cityAirportAt(t){
  const C=airportSchedule
  let u=((t+2.6)%C.total+C.total)%C.total
  if(u<C.takeoff.duration){
-  const p=departureClearance(UrbanMotion.plane(C.takeoff,u,{scaleAt:airportScale}))
+  const p=flightCourse(C.takeoff,false,departureClearance(UrbanMotion.plane(C.takeoff,u,{scaleAt:airportScale})))
   const local=p.phase==='taxi'?cityHangarPose(p,'hangar-moving-out'):p
   return {...local,leg:'departure',runway:local.phase==='roll'||local.phase==='lineup'}
  }
@@ -8833,7 +8895,7 @@ function cityAirportAt(t){
  if(u<C.clear)return {visible:false,phase:'runway-clear',runway:false}
  u-=C.clear
  if(u<C.landing.total){
-  const p=landingPose(C.landing,u)
+  const p=flightCourse(C.landing,true,landingPose(C.landing,u))
   return {...(p.phase==='taxi-in'?cityHangarPose(p,'hangar-moving-in'):p),leg:'arrival'}
  }
  // Same parking anchor as arrival and departure. The plane changes heading
