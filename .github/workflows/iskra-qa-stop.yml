@@ -1,0 +1,56 @@
+name: Stop Iskra QA
+run-name: Stop Iskra QA · run ${{ inputs.run_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Номер прогона Iskra game QA из его URL (/actions/runs/номер)"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate the target and prepare the stop marker
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_RUN: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          if ! [[ "$QA_RUN" =~ ^[1-9][0-9]{0,20}$ ]]; then
+            echo 'Введите только номер прогона из URL.' >&2
+            exit 2
+          fi
+          data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QA_RUN")
+          path=$(jq -er '.path' <<<"$data")
+          if [[ "${path%@*}" != ".github/workflows/iskra-qa.yml" ]]; then
+            echo 'Этот номер не относится к Iskra game QA.' >&2
+            exit 2
+          fi
+          if [[ $(jq -er '.status' <<<"$data") == "completed" ]]; then
+            printf '%s\n' "Прогон уже завершён. Откройте его [отчёт]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$QA_RUN)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          attempt=$(jq -er '.run_attempt' <<<"$data")
+          if ! [[ "$attempt" =~ ^[1-9][0-9]{0,9}$ ]]; then exit 2; fi
+          printf 'marker=iskra-stop-%s-%s\n' "$QA_RUN" "$attempt" >> "$GITHUB_OUTPUT"
+          printf '%s\n' stop > "$RUNNER_TEMP/iskra-stop.txt"
+      - uses: actions/upload-artifact@v6
+        if: steps.target.outputs.marker != ''
+        with:
+          name: ${{ steps.target.outputs.marker }}
+          path: ${{ runner.temp }}/iskra-stop.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Link to the finished report
+        if: steps.target.outputs.marker != ''
+        env:
+          QA_RUN: ${{ inputs.run_id }}
+        run: |
+          printf '%s\n' "Сигнал Stop отправлен. Подождите, пока [исходный прогон]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$QA_RUN) сохранит отчёт в Summary и Artifacts." >> "$GITHUB_STEP_SUMMARY"

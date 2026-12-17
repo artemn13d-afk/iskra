@@ -1,5 +1,5 @@
 name: Iskra game QA
-run-name: Iskra QA · ${{ inputs.target || 'pages' }} · ${{ inputs.minutes || '0' }} min
+run-name: Iskra QA · ${{ inputs.target }} · ручной прогон
 on:
   workflow_dispatch:
     inputs:
@@ -8,11 +8,6 @@ on:
         type: choice
         options: [pages, commit]
         default: pages
-      minutes:
-        description: "Длительный прогон (минут на профиль). 0 = быстрые проверки"
-        type: choice
-        options: ['0', '15', '60', '300']
-        default: '15'
       profiles:
         description: "Профили браузера"
         type: choice
@@ -22,12 +17,9 @@ on:
         description: "Остановить тест, если GitHub Pages ещё отдаёт HTML другого коммита"
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths: ['.github/workflows/iskra-qa.yml']
-
 permissions:
   contents: read
+  actions: read
 
 jobs:
   browser:
@@ -50,11 +42,11 @@ jobs:
           python -m pip install -r tools/qa/requirements.txt
           python -m playwright install --with-deps chromium
       - name: Check scoring rules
-        run: python -m unittest discover -s tools/qa -p test_review.py
+        run: python -m unittest discover -s tools/qa
       - name: Play Iskra
         env:
           QA_TARGET: ${{ inputs.target || 'pages' }}
-          QA_MINUTES: ${{ inputs.minutes || '0' }}
+          QA_GITHUB_TOKEN: ${{ github.token }}
           QA_PROFILE: ${{ matrix.profile }}
           QA_EXACT: ${{ inputs.exact_pages }}
         run: |
@@ -69,7 +61,8 @@ jobs:
             commit) ;;
             *) exit 2 ;;
           esac
-          python tools/qa/test_iskra.py "${source_args[@]}" --profile "$QA_PROFILE" --minutes "$QA_MINUTES"
+          printf 'Ручная остановка: Actions → Stop Iskra QA, run_id = **%s**.\n' "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          python tools/qa/test_iskra.py "${source_args[@]}" --profile "$QA_PROFILE" --minutes 300 --github-stop
       - name: Add report to the run summary
         if: always()
         run: |

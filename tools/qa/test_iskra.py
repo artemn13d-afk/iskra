@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as BrowserError, sync_playwright
 
 from qa_review import ALL_ACTIONS, markdown, review
+from qa_stop import StopControl, StopRequested
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -78,7 +79,7 @@ STATE = """()=>({epoch, era:epochs[epoch], energy:s.e, generated:s.sum,
 
 
 class Runner:
-    def __init__(self, browser, args, url, out, report, profile):
+    def __init__(self, browser, args, url, out, report, profile, stop):
         mobile = profile == "mobile"
         self.context = browser.new_context(
             viewport=dict(width=390, height=844) if mobile else dict(width=1440, height=900),
@@ -86,6 +87,7 @@ class Runner:
         )
         self.args, self.url, self.out, self.profile = args, url, out, profile
         self.report = report
+        self.stop = stop
         self.observed = report.setdefault("observed",{}).setdefault(profile,{"graphics":[]})
         self.page = self.context.new_page()
         self.page.set_default_timeout(12000)
@@ -116,12 +118,16 @@ class Runner:
         except BrowserError:
             return None
 
-    def case(self, label, action):
+    def case(self, label, action, *, always=False):
+        if not always:
+            self.stop.check()
         started = monotonic()
         result = {"профиль": self.profile, "проверка": label}
         try:
             detail = action()
             result.update(ok=True, detail=detail)
+        except StopRequested:
+            raise
         except Exception as exc:
             result.update(ok=False, detail=str(exc).strip()[:2500],
                           screenshot=self.picture(f"error-{len(self.report['checks'])+1:02d}"))
@@ -157,6 +163,7 @@ class Runner:
         clicks = 0
         start_guide = monotonic()
         for _ in range(50):
+            self.stop.check()
             step = p.locator("#firstGuide").get_attribute("data-step")
             if step == "build":
                 break
@@ -238,6 +245,7 @@ class Runner:
             ("#eventTrayToggle", "#eventTray"),
         ]
         for trigger, dialog in opened:
+            self.stop.check()
             p.locator(trigger).click()
             p.locator(dialog).wait_for(state="visible")
             close_top(p, dialog)
@@ -300,8 +308,10 @@ class Runner:
         data = self.observed["soak"] = {"elapsed":0,"counts":{k:0 for k in ALL_ACTIONS},
                                         "longest_choice_gap":0,"gap_context":None,"first_three_at":None}
         last_action, gap_context = 0, None
-        while monotonic() < deadline:
+        while monotonic() < deadline and not self.stop.requested.is_set():
             p.wait_for_timeout(min(1200, max(1, (deadline-monotonic())*1000)))
+            if self.stop.requested.is_set():
+                break
             turn = p.evaluate("""()=>{
               const actions=[];
               if(!booted||document.hidden||document.querySelector('dialog[open]'))return {actions,paused:true};
@@ -368,27 +378,38 @@ class Runner:
                 self.graphics(f"soak-{pic_number:02d}")
                 pic = elapsed+self.args.screenshot_minutes*60
             require(not self.issues, "В длительном прогоне появились ошибки браузера")
-        return {"реальные_минуты": round((monotonic()-start)/60, 2), **last}
+        # Keep the last actually measured state, even when Stop comes between checkpoints.
+        self.report["samples"].append({"профиль":self.profile,"секунд":round(data["elapsed"],1),**last})
+        return {"реальные_минуты": round(data["elapsed"]/60, 2),
+                "завершение":"команда Stop" if self.stop.requested.is_set() else "предел времени", **last}
 
     def run(self):
-        if self.case("Загрузка и отрисовка", self.boot):
-            built = self.case("Клики, первая мельница и пассивная выработка", self.fresh_start)
-            if built:
-                self.case("Отправка первой экспедиции", self.expedition)
-                self.case("Графические замеры первого поселения",lambda:self.graphics("early"))
-            # Era requirements must remain locked for this basic fresh-profile scenario.
-            self.case("Кнопки закрытия меню", self.menus)
-            self.case("Цены и пороги эпох", self.rules)
-            self.case("Включение звука и декодирование эффекта", self.audio)
-            if built:
-                self.case("Перезагрузка и сохранение", self.save_reload)
-                if self.args.minutes:
-                    self.case("Длительный прогон в реальном времени", self.soak)
-        self.case("Ошибки JS и загрузки ресурсов", lambda: require(not self.issues,
-                                                                  json.dumps(self.issues, ensure_ascii=False)))
-        self.report["browser"][self.profile] = self.issues
-        self.context.close()
-
+        try:
+            if self.case("Загрузка и отрисовка", self.boot):
+                built = self.case("Клики, первая мельница и пассивная выработка", self.fresh_start)
+                if built:
+                    self.case("Отправка первой экспедиции", self.expedition)
+                    self.case("Графические замеры первого поселения",lambda:self.graphics("early"))
+                # Era requirements must remain locked for this basic fresh-profile scenario.
+                self.case("Кнопки закрытия меню", self.menus)
+                self.case("Цены и пороги эпох", self.rules)
+                self.case("Включение звука и декодирование эффекта", self.audio)
+                if built:
+                    self.case("Перезагрузка и сохранение", self.save_reload)
+                    if self.args.minutes:
+                        self.case("Длительный прогон в реальном времени", self.soak)
+        except StopRequested:
+            pass
+        finally:
+            if self.stop.requested.is_set():
+                self.report.setdefault("stopped", {})[self.profile] = self.picture("stop-final")
+                print(f"[{self.profile}] Получен Stop: сохраняю результат и оценку.", flush=True)
+            try:
+                self.case("Ошибки JS и загрузки ресурсов", lambda: require(not self.issues,
+                          json.dumps(self.issues, ensure_ascii=False)), always=True)
+            finally:
+                self.report["browser"][self.profile] = self.issues
+                self.context.close()
 
 def write_report(folder, report):
     def write(name, data):
@@ -402,6 +423,9 @@ def write_report(folder, report):
     write("report.json", json.dumps(report, ensure_ascii=False, indent=2))
     lines = ["# Отчёт автотестёра «Искры»", "", f"Запуск: {report['started']}",
              f"Сборка: {report['target']}", ""]
+    for profile, screenshot in report.get("stopped",{}).items():
+        lines.append(f"- **{profile}:** остановлено вручную. Результат по собранным данным."+
+                     (f" [Последний кадр]({screenshot})" if screenshot else ""))
     if report.get("revision"):
         lines += [f"Коммит тестёра: {report['revision']}", ""]
     for k,data in report.get("observed",{}).items():
@@ -452,6 +476,8 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("qa-reports"))
     parser.add_argument("--browser-executable", default=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
     parser.add_argument("--headed", action="store_true")
+    parser.add_argument("--github-stop", action="store_true", help="Принимать мягкую остановку из GitHub Actions")
+    parser.add_argument("--stop-file", type=Path, help="Остановить прогон, если появляется указанный локальный файл")
     args = parser.parse_args()
     if not math.isfinite(args.minutes) or args.minutes<0 or not math.isfinite(args.screenshot_minutes) or args.screenshot_minutes<=0:
         parser.error("Длительности должны быть числовыми, интервал скриншотов больше нуля")
@@ -465,20 +491,23 @@ def main():
               "checks":[], "browser":{}, "samples":[], "revision":os.environ.get("GITHUB_SHA")}
     profiles = ["desktop","mobile"] if args.profile=="all" else [args.profile]
     try:
-        with (nullcontext(args.url) if args.url else local_site(home)) as url, sync_playwright() as pw:
+        control = StopControl(path=args.stop_file,github=args.github_stop)
+        with control.watch() as stop, (nullcontext(args.url) if args.url else local_site(home)) as url, sync_playwright() as pw:
             options = {"headless":not args.headed}
             if args.browser_executable:
                 options["executable_path"] = args.browser_executable
             browser = pw.chromium.launch(**options)
             try:
                 for profile in profiles:
-                    Runner(browser,args,url,folder,report,profile).run()
+                    Runner(browser,args,url,folder,report,profile,stop).run()
+                    if stop.requested.is_set():
+                        break
             finally:
                 browser.close()
     except KeyboardInterrupt:
         report["checks"].append({"профиль":args.profile,"проверка":"Прогон остановлен пользователем",
                                  "секунд":0,"ok":False,"detail":"Сохранены собранные результаты.","screenshot":None})
-    except BrowserError as exc:
+    except (BrowserError, ValueError) as exc:
         report["checks"].append({"профиль":args.profile,"проверка":"Запуск браузера или сеанса",
                                  "секунд":0,"ok":False,"detail":str(exc),"screenshot":None})
     finally:
