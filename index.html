@@ -4277,8 +4277,42 @@ function finishRegisteredModel(q){
  }
  q.putImageData(a,0,0)
 }
+/* ISKRA_NIGHT_SPRITE_CACHE: filters stay on small, reusable sprite surfaces,
+   never on the main city canvas. Twenty light bands preserve the dusk ramp.
+   A shared area limit bounds repeated direction/season/era changes. */
+const sceneToneSources=new WeakMap(),sceneToneTiles=new Map(),sceneToneLimit=8000000
+let sceneToneNext=0,sceneTonePixels=0
+const sceneNightBand=()=>Math.round(darkness*20)/20
+const sceneBrightness=k=>k===1?'none':'brightness('+k+')'
+function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalHeight??im.height){
+ const width=Math.ceil(w),height=Math.ceil(h),area=width*height
+ if(!(area>0)||area>sceneToneLimit)return null
+ let id=sceneToneSources.get(im)
+ if(!id){id=++sceneToneNext;sceneToneSources.set(im,id)}
+ const key=[id,sx,sy,w,h,filter].join('/')
+ const hit=sceneToneTiles.get(key)
+ if(hit){sceneToneTiles.delete(key);sceneToneTiles.set(key,hit);return hit}
+ while(sceneTonePixels+area>sceneToneLimit&&sceneToneTiles.size){
+  const first=sceneToneTiles.keys().next().value,drop=sceneToneTiles.get(first)
+  sceneTonePixels-=drop.width*drop.height;sceneToneTiles.delete(first)
+ }
+ const c=document.createElement('canvas');c.width=width;c.height=height
+ const q=c.getContext('2d');q.filter=filter;q.drawImage(im,sx,sy,w,h,0,0,width,height)
+ sceneToneTiles.set(key,c);sceneTonePixels+=area
+ return c
+}
+function drawTonedCrop(q,im,sx,sy,w,h,x,y,dw,dh,tone='none'){
+ const c=tone==='none'?null:sceneTone(im,tone,sx,sy,w,h)
+ if(c)q.drawImage(c,x,y,dw,dh)
+ else q.drawImage(im,sx,sy,w,h,x,y,dw,dh)
+}
+function drawTonedSprite(q,im,x,y,w,h,tone='none'){
+ if(!im)return
+ const c=tone==='none'?null:sceneTone(im,tone)
+ q.drawImage(c||im,x,y,w,h)
+}
 const bodyFinishes=new WeakMap()
-function transitPaint(im,sx,sy,w,h,dx,dy,dw,dh,airborne=false){
+function transitPaint(im,sx,sy,w,h,dx,dy,dw,dh,airborne=false,tone='none'){
  const season=climate(),cold=!airborne&&season===3
  let cache=bodyFinishes.get(im)
  if(!cache){cache=new Map();bodyFinishes.set(im,cache)}
@@ -4301,7 +4335,7 @@ function transitPaint(im,sx,sy,w,h,dx,dy,dw,dh,airborne=false){
   if(cache.size>=256)cache.delete(cache.keys().next().value)
   cache.set(key,part)
  }
- ctx.drawImage(part,dx,dy,dw,dh)
+ drawTonedSprite(ctx,part,dx,dy,dw,dh,tone)
 }
 function aqueductSprite(a){
  if(aqueductTiles.has(a))return aqueductTiles.get(a)
@@ -5152,9 +5186,10 @@ function drawUrbanResident(p,x,y,h){
  const frame=p.moving?Math.floor(p.walk*1.35)%8:0
  const idx=((((era*2+f)*8+face)*8)+frame),z=h/43
  ctx.save();ctx.globalAlpha*=p.alpha??1;ctx.translate(x,y);ctx.scale(aspect,1)
- if(urbanEnabled()&&darkness>.16)ctx.filter='brightness('+(1-.27*darkness)+')'
- oval(0,0,h*.23,h*.048,'#1c1c1277')
- ctx.drawImage(urbanPeopleImage,(idx%16)*48,Math.floor(idx/16)*56,48,56,-24*z,-51*z,48*z,56*z)
+ const dark=urbanEnabled()&&darkness>.16?sceneNightBand():0
+ if(dark)ctx.filter='none'
+ oval(0,0,h*.23,h*.048,dark?'#17170f77':'#1c1c1277')
+ drawTonedCrop(ctx,urbanPeopleImage,(idx%16)*48,Math.floor(idx/16)*56,48,56,-24*z,-51*z,48*z,56*z,sceneBrightness(1-.27*dark))
  if(festiveMovingActive()&&!festiveMovingTile('walkers',(idx%16)*48,Math.floor(idx/16)*56,48,56,-24*z,-51*z,48*z,56*z)){
   ctx.save();ctx.scale(h,h);festiveMovingResidentMark(era,p.j,face%4===2,face===0);ctx.restore()
  }
@@ -5388,7 +5423,7 @@ function airportPhotoPose(p,type){
  const poses=down?[[0,0],[-.075,1],[.14,2]]:[[0,5],[.11,3],[.245,4]]
  return poses.reduce((a,b)=>Math.abs(pitch-b[0])<Math.abs(pitch-a[0])?b:a)
 }
-function paintAirportPhoto(p,type,face,size,t){
+function paintAirportPhoto(p,type,face,size,t,tone='none'){
  const [pitch,row]=airportPhotoPose(p,type),z=size/138.4,yaw=Math.PI/2-face*Math.PI/4
  const heading=Math.sin(face*Math.PI/4)
  if(!(p.altitude>0)){
@@ -5397,7 +5432,7 @@ function paintAirportPhoto(p,type,face,size,t){
    oval(0,size*.025,size*.37,size*.084,'#171b1e6e')
  }
  if(row!==6)ctx.rotate(-((p.pitch||0)-pitch)*heading*.48)
- transitPaint(airportPhotoImage,face*192,row*176,192,176,-96*z,-111*z,192*z,176*z,p.altitude>0)
+ transitPaint(airportPhotoImage,face*192,row*176,192,176,-96*z,-111*z,192*z,176*z,p.altitude>0,tone)
  if(darkness>.23){
   ctx.filter='none'
   // Light positions match model coordinates and yaw: port red, starboard green.
@@ -5445,9 +5480,9 @@ function paintUrbanVehicleArt(p,t){
  if(roadFace)ctx.transform(roadFace.c,roadFace.d,roadFace.e,roadFace.f,0,0)
  else if(!airportPhoto&&p.pitch&&face!==0&&face!==4)ctx.rotate(-p.pitch*(face<4?1:-1)*.43)
  if(area)drawTransportArea(areaKey,area,face,row,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z)
- if(urbanEnabled()&&darkness>.16)ctx.filter='brightness('+(1-.36*darkness)+')'
- if(airportPhoto){paintAirportPhoto(p,type,face,size,t);ctx.restore();return}
- transitPaint(im,face*cw,row*ch,cw,ch,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z)
+ const tone=sceneBrightness(urbanEnabled()&&darkness>.16?1-.36*sceneNightBand():1)
+ if(airportPhoto){paintAirportPhoto(p,type,face,size,t,tone);ctx.restore();return}
+ transitPaint(im,face*cw,row*ch,cw,ch,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z,false,tone)
  if(festiveMovingActive()&&ROAD_ATLAS_TYPES.has(type)){
   const festRow=service?row+12:fleet?row:special?row+18:-1
   if(festRow<0||!festiveMovingTile('road',face*192,festRow*144,192,144,-96*z,-109*z,192*z,144*z)){
@@ -7492,14 +7527,14 @@ function cityGeneratorWeatherSheet(effect){
  cityGeneratorWeatherSheets.set(effect,im)
  return im
 }
-function cityGeneratorWeatherTile(art,effect,g,amount){
+function cityGeneratorWeatherTile(art,effect,g,amount,tone='none'){
  if(amount<=.006)return false
  const im=cityGeneratorWeatherSheet(effect),d=cityGeneratorTile
  if(im.naturalWidth!==cityGeneratorColumns*d||im.naturalHeight!==cityGeneratorRows*d)return false
  const k=art.cityGeneratorSlot
  ctx.save();ctx.globalAlpha*=amount
  if(effect==='window'){ctx.filter='none';ctx.globalCompositeOperation='screen'}
- ctx.drawImage(im,(k%cityGeneratorColumns)*d,Math.floor(k/cityGeneratorColumns)*d,d,d,g.x,g.y,g.w,g.h)
+ drawTonedCrop(ctx,im,(k%cityGeneratorColumns)*d,Math.floor(k/cityGeneratorColumns)*d,d,d,g.x,g.y,g.w,g.h,tone)
  ctx.restore()
  return true
 }
@@ -7708,11 +7743,19 @@ function cityMiniGravel(q,i,season){
 }
 function cityMiniFront(q,i,bed,season,dark){
  const sites=cityMiniPlanting[i];if(!sites)return
- const k=Math.max(0,earthSeasonNames.indexOf(season)),palette=cityMiniVerge[k],snow=k===3,seed=i*329+897
+ const k=Math.max(0,earthSeasonNames.indexOf(season)),snow=k===3,seed=i*329+897
+ // Color the paint, not each path drawn to the entire destination canvas.
+ const shade=dark>.1?1-.47*sceneNightBand():1
+ const tint=color=>{
+  if(shade===1)return color
+  const rgb=Number.parseInt(color.slice(1),16)
+  return '#'+[rgb>>16,(rgb>>8)&255,rgb&255].map(n=>Math.round(n*shade).toString(16).padStart(2,'0')).join('')
+ }
+ const palette=cityMiniVerge[k].map(tint),soil=tint(snow?'#465963':'#362e21')
  const [half,deep]=bed,rnd=n=>sceneryRandom(seed,n)
  for(const [j,side] of sites.entries()){
   const x=half*side,y=deep*(.38+.16*j)+1.4
-  q.fillStyle=(snow?'#465963':'#362e21')+'60'
+  q.fillStyle=soil+'60'
   q.beginPath();q.ellipse(x,y,5.9,1.58,0,0,Math.PI*2);q.fill()
   for(let n=0;n<19;n++){
    const px=x+(rnd(j*79+n)-.5)*12,py=y+(rnd(j*122+n+6)-.5)*2.7
@@ -8438,8 +8481,8 @@ function futureDistrict(flood){
   if(epoch<when)continue
   const p=uxy([x,y]),im=tile(id);if(!im)continue
   ctx.save();clipFloodBuilding(flood,p[1])
-  if(darkness>.1)ctx.filter='brightness('+(1-.42*darkness)+')'
-  drawSeated(ctx,im,p[0],p[1],h,h);ctx.restore()
+  const tone=sceneBrightness(darkness>.1?1-.42*sceneNightBand():1)
+  drawSeated(ctx,im,p[0],p[1],h,h,'normal',1,tone);ctx.restore()
  }
 }
 
@@ -8725,29 +8768,27 @@ function urbanBuilding(i,x,y,baked,t,flood=null){
  }
  const active=story().active[i]>clockNow(),quiet=!!mini&&!active&&darkness>.52
  ctx.save();clipFloodBuilding(flood,y);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
- if(mini){
-  // ISKRA_CITY_GENERATOR_PALETTE_V2 — preserve warm paint and windows in daylight.
-  const fitted=!!art.cityGeneratorFoot,tone=1-(quiet?.32:.30)*darkness,sat=(fitted?1.09:1.03)*(1-.11*darkness)
-  ctx.filter='saturate('+sat+') sepia('+((fitted?.035:.13)*(1-winterBlend()))+') brightness('+tone+')'
- }else if(darkness>.1)ctx.filter='brightness('+(1-.42*darkness)+') saturate('+(1-.12*darkness)+')'
+ const lightBand=sceneNightBand()
  if(!mini)foundation(i,0,0,w,t)
  if(art.atelier!=null){placeHouse(i,0,0,side,t)}else if(art.cityGeneratorSlot!==undefined){
   const frame=cityGeneratorMotionArt(i,stage(i),t,art)||art,g=seatGeometry(art,0,0,side,side)
   // Keep the new daytime material albedo at noon; fade in the physically lit evening render once loaded.
   const blend=clamp01((darkness-.08)/.76),nightMotion=Number.isInteger(frame.cityGeneratorMotionSlot)
   const haveNativeNight=blend>.004&&!!cityGeneratorNightPass(nightMotion)
-  ctx.filter=haveNativeNight||blend<=.004?'none':'brightness('+(1-.43*darkness)+') saturate('+(1-.17*darkness)+')'
-  ctx.drawImage(frame,g.x,g.y,g.w,g.h)
+  const palette=haveNativeNight||blend<=.004?'none':'brightness('+(1-.43*lightBand)+') saturate('+(1-.17*lightBand)+')'
+  drawTonedSprite(ctx,frame,g.x,g.y,g.w,g.h,palette)
   cityGeneratorNightTile(art,frame,g)
-  const snow=winterBlend()
-  ctx.filter='brightness('+(1-.53*darkness)+')'
-  if(snow>.006&&!cityGeneratorWeatherTile(art,'snow',g,.82*snow))frost(frame,0,0,side,side,g)
+  const snow=winterBlend(),snowTone=sceneBrightness(1-.53*lightBand)
+  if(snow>.006&&!cityGeneratorWeatherTile(art,'snow',g,.82*snow,snowTone))frost(frame,0,0,side,side,g,snowTone)
   cityGeneratorWeatherTile(art,'window',g,.86*clamp01((darkness-.18)/.57))
   ctx.filter='none'
   festiveSeated(art,g,i%3===0?'normal':'work',i+20)
  }else{
-  machine(i,buildingSlot(i,stage(i),true).id,0,0,side,side,t,quiet)
-  frost(art,0,0,side,side)
+  const fitted=!!art.cityGeneratorFoot,snow=Math.round(winterBlend()*20)/20
+  const sat=(fitted?1.09:1.03)*(1-.11*lightBand),tone=1-(quiet?.32:.30)*lightBand
+  const palette='saturate('+sat+') sepia('+((fitted?.035:.13)*(1-snow))+') brightness('+tone+')'
+  machine(i,buildingSlot(i,stage(i),true).id,0,0,side,side,t,quiet,palette)
+  frost(art,0,0,side,side,null,palette)
  }
  sourceMechanism(i,stage(i),art,0,0,side,side,t)
  ctx.restore()
@@ -8755,7 +8796,6 @@ function urbanBuilding(i,x,y,baked,t,flood=null){
   // A thin foreground strip slides over the foot, but obeys normal depth and flood.
   const v=earthVisual(),bed=cityMiniBed(i,art,side),blend=isEarthBlend(v)
   ctx.save();clipFloodBuilding(flood,y);ctx.translate(x,y);ctx.scale(W/1536,H/1024)
-  if(darkness>.1)ctx.filter='brightness('+(1-.47*darkness)+')'
   const alpha=ctx.globalAlpha
   ctx.globalAlpha=alpha*(blend?1-v.t:1)
   cityMiniFront(ctx,i,bed,v.a.key,darkness)
@@ -9624,9 +9664,9 @@ function seatGeometry(im,x,y,w,h=w){
  const foot=buildingContact(im),z=Math.min(w/im.width,h/im.height)
  return {x:x-foot.x*z,y:y-foot.y*z,w:im.width*z,h:im.height*z,z,half:foot.half*z}
 }
-function drawSeated(q,im,x,y,w,h=w,kind='normal',seed=1){
+function drawSeated(q,im,x,y,w,h=w,kind='normal',seed=1,tone='none'){
  if(!im)return
- const g=seatGeometry(im,x,y,w,h);q.drawImage(im,g.x,g.y,g.w,g.h);if(q===ctx)festiveSeated(im,g,kind,seed)
+ const g=seatGeometry(im,x,y,w,h);drawTonedSprite(q,im,g.x,g.y,g.w,g.h,tone);if(q===ctx)festiveSeated(im,g,kind,seed)
 }
 function lotSurface(x,y,half,w,i){
  const ice=s.c.world===1||climate()===3&&!s.c.world,built=epoch>=3||s.c.world
@@ -10040,15 +10080,15 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
  q.restore()
 }
 
-function machine(i,id,x,y,w,h,t,quiet=false){
+function machine(i,id,x,y,w,h,t,quiet=false,tone='none'){
  const im=buildingArt(i);if(!im)return
  if(im.atelier!=null){placeHouse(i,x,y,w,t);return}
- if(im.isBuildingVariant){drawSeated(ctx,im,x,y,w,h,i===0?'hearth':'work',i+11);if(darkness>.23&&stage(i)<3&&i!==1&&i!==2)glow(x,y-h*.28,w*.21,w*.13,"rgba(255,176,77,"+darkness*(.32+.045*Math.sin(t*2+i))+")");if(!quiet&&stage(i)>=3)glow(x+w*.12,y-h*.33,w*.14,h*.11,tones[sector[i]]+'70');return}
+ if(im.isBuildingVariant){drawSeated(ctx,im,x,y,w,h,i===0?'hearth':'work',i+11,tone);if(darkness>.23&&stage(i)<3&&i!==1&&i!==2)glow(x,y-h*.28,w*.21,w*.13,"rgba(255,176,77,"+darkness*(.32+.045*Math.sin(t*2+i))+")");if(!quiet&&stage(i)>=3)glow(x+w*.12,y-h*.33,w*.14,h*.11,tones[sector[i]]+'70');return}
  const seat=seatGeometry(im,x,y,w,h)
  ctx.save();ctx.translate(seat.x,seat.y);ctx.scale(seat.w/310,seat.h/310)
  if(id===1){
  ctx.save();ctx.beginPath();ctx.moveTo(0,212);ctx.lineTo(70,212);ctx.lineTo(81,126);ctx.lineTo(146,81);ctx.lineTo(184,130);ctx.lineTo(210,210);ctx.lineTo(310,210);ctx.lineTo(310,310);ctx.lineTo(0,310);ctx.clip()
- ctx.drawImage(im,0,0,310,310);ctx.restore()
+ drawTonedSprite(ctx,im,0,0,310,310,tone);ctx.restore()
  ctx.fillStyle='#774728';ctx.beginPath();ctx.moveTo(79,208);ctx.lineTo(102,131);ctx.lineTo(168,130);ctx.lineTo(192,208);ctx.fill()
  for(let k=0;k<8;k++)line(104-k*3,135+k*10,170+k*3,135+k*10,'#4e311e',2)
  ctx.translate(150,106);ctx.rotate(t*(boostedBy(1)?2.7:.74))
@@ -10057,11 +10097,11 @@ function machine(i,id,x,y,w,h,t,quiet=false){
  line(31,-144,31,-34,'#59301d',4)}
  oval(0,0,13,13,'#423028');oval(0,0,6,6,'#cc9d56')
  }else if(id===17){
- ctx.drawImage(im,0,im.height*.62,im.width,im.height*.38,0,192,310,118)
+ drawTonedCrop(ctx,im,0,im.height*.62,im.width,im.height*.38,0,192,310,118,tone)
  line(148,205,149,101,'#c7c6bb',8);ctx.translate(149,101);ctx.rotate(t*1.1)
  for(let j=0;j<3;j++){ctx.rotate(2*Math.PI/3);ctx.fillStyle='#e7e9ef';ctx.beginPath();ctx.moveTo(-2,0);ctx.lineTo(-7,-27);ctx.lineTo(2,-100);ctx.lineTo(4,-17);ctx.fill()}oval(0,0,8,8,'#777')
  }else{
- ctx.drawImage(im,0,0,310,310)
+ drawTonedSprite(ctx,im,0,0,310,310,tone)
  if(id===2||id===6||id===22){
  ctx.save();ctx.translate(id===2?104:213,id===2?217:172);ctx.scale(id===2?.73:1,1);ctx.rotate(t*(id===2?-flowSpeed():1.75))
  oval(0,0,54,54,'#2d180ee0');oval(0,0,56,56,'#ac6937',false,0,7)
@@ -13378,7 +13418,7 @@ function carriage(p,id,t){
   drawTransportArea('carriage',area,heading,id,-96*z,-109*z,192*z,144*z)
   ctx.restore()
  }
- ctx.save();ctx.filter="brightness("+(1-.46*darkness)+")";ctx.translate(x,y);ctx.scale(aspect*sign,1);if(!area)oval(0,0,w*.45,h*.054,'#10100c52');transitPaint(im,0,0,im.width,im.height,-w/2,-h,w,h);ctx.restore()
+ ctx.save();ctx.translate(x,y);ctx.scale(aspect*sign,1);if(!area)oval(0,0,w*.45,h*.054,'#10100c52');transitPaint(im,0,0,im.width,im.height,-w/2,-h,w,h,false,sceneBrightness(1-.46*sceneNightBand()));ctx.restore()
  ctx.save();ctx.translate(x,y);ctx.scale(aspect*sign,1)
  festiveMovingVehicleSmall(w,h,side,id)
  if(side&&p.moving&&id<4){
@@ -14192,14 +14232,14 @@ function renderOccasion(t){
  }else glow(177,151,72,33,id>7?'#8d8affa0':'#ffce6199')
 }
 const snowSprites=new Map()
-function frost(im,x,y,w,h,canonicalSeat=null){
+function frost(im,x,y,w,h,canonicalSeat=null,tone='none'){
  const snow=winterBlend();if(!im||snow<=0)return
  if(!snowSprites.has(im)){
  let c=document.createElement('canvas');c.width=c.height=90
  let g=c.getContext('2d');g.drawImage(im,0,0,90,90);g.globalCompositeOperation='source-in';g.fillStyle='#e7f5ff';g.fillRect(0,0,90,90);g.globalCompositeOperation='destination-out';g.drawImage(im,0,3,90,90)
  snowSprites.set(im,c)
  }
- const g=canonicalSeat??seatGeometry(im,x,y,w,h);ctx.save();ctx.globalAlpha*=.72*snow;ctx.drawImage(snowSprites.get(im),g.x,g.y,g.w,g.h);ctx.restore()
+ const g=canonicalSeat??seatGeometry(im,x,y,w,h);ctx.save();ctx.globalAlpha*=.72*snow;drawTonedSprite(ctx,snowSprites.get(im),g.x,g.y,g.w,g.h,tone);ctx.restore()
 }
 function seasonBonus(dt){
  let x=story(),n=Math.floor(seasonTime())
