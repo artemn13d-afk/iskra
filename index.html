@@ -4725,10 +4725,13 @@ const cityRoadSpecialWidths=[160,66.11,36.98,68.83]
 // Short passenger cars, vans and service vehicles keep their own traffic clearances.
 const cityFleetBuckets={sedan:[0,1,2,3,4,6,7],van:[8,9,10,4],truck:[11,10,5]}
 const cityFleetWidth=[132,132,112.62,134.53,129.75,138.46,123.01,126.38,133.12,137.9,151.10,148.01]
+function cityTrafficSeed(id){
+ return Array.from(String(id)).reduce((h,k)=>(Math.imul(h,31)+k.charCodeAt(0))>>>0,173)
+}
 function cityFleetChoice(a){
- const bucket=cityFleetBuckets[a.definition.sprite]
- if(!bucket||!cityFleetImage.naturalWidth)return -1
- const hash=Array.from(String(a.id)).reduce((h,k)=>(Math.imul(h,31)+k.charCodeAt(0))>>>0,173)
+ const bucket=cityFleetBuckets[a.tripSprite??a.definition.sprite]
+ if(!bucket)return -1
+ const hash=a.trafficSeed??cityTrafficSeed(a.id)
  const trip=a.fleetTrip=(a.fleetTrip??-1)+1
  return bucket[(hash+trip*((bucket.length%2)?2:3))%bucket.length]
 }
@@ -4957,7 +4960,8 @@ const UrbanTraffic=(()=>{
    if(a.kind==='vehicle'&&[...active].some(other=>other.kind!=='vehicle'||other.token?.group!==stop.group))return false;
    if(a.kind==='pedestrian'&&[...active].some(other=>other.kind!=='pedestrian'))return false;
   }
-  if(stop.group==='rail-crossing')return a.kind==='vehicle'&&!s.railClosed;
+  if(stop.group==='rail-crossing')return a.kind==='vehicle'&&!s.railClosed&&
+   stationaryLimit(s,a)>Math.min(a.route.path.length,stop.exit+a.length*.5+.2);
   if(a.kind==='pedestrian')return s.lights.walk;
   if(s.yieldToAllPedestrians&&s.actors.some(b=>b.kind==='pedestrian'&&b.token))return false;
   return !s.lights.walk&&s.lights.groups[stop.group]==='green';
@@ -5012,6 +5016,16 @@ const UrbanTraffic=(()=>{
   for(const b of s.actors)if(b!==a&&b.shown&&b.p){
    const clearance=ra+rAt(s,b,b.p)+.18;
    if(sweptDistanceSquared(from,to,b.p)<clearance**2){
+    // A road vehicle is narrower than its round turning envelope. Two
+    // nearly parallel, opposing vehicles can pass when their lateral
+    // footprints do not touch; right turns and same-lane checks stay strict.
+    if(a.kind==='vehicle'&&b.kind==='vehicle'&&followingLane(a)!==followingLane(b)){
+     const u=to.xDir*b.p.xDir+to.yDir*b.p.yDir;
+     const lateral=(p,dir)=>((b.p.x-p.x)*dir.yDir-(b.p.y-p.y)*dir.xDir);
+     const side0=lateral(from,to),side1=lateral(to,to),opposing=lateral(to,b.p);
+     const width=clearance*.72;
+     if(u<-.90&&side0*side1>0&&Math.min(Math.abs(side0),Math.abs(side1),Math.abs(opposing))>width)continue;
+    }
     // If a visibility/scale transition increased bubbles, permit only movement away.
     const old=(from.x-b.p.x)**2+(from.y-b.p.y)**2,fresh=(to.x-b.p.x)**2+(to.y-b.p.y)**2;
     if(fresh<=old+eps)return false;
@@ -5031,7 +5045,14 @@ const UrbanTraffic=(()=>{
    return d!==null&&Math.abs(d)<(a.length+b.length)/2+Math.max(a.gap,b.gap);
   }))return;
   a.shown=true;a.dist=dist;a.v=0;a.phase='moving';a.p=p;a.wait=0;
-  a.fleetRow=a.kind==='vehicle'?cityFleetChoice(a):-1;a.dwellDone=false;a.dwellUntil=0;
+  if(a.kind==='vehicle'){
+   const mix=a.definition.tripSprites;
+   a.trafficSeed??=cityTrafficSeed(a.id);
+   a.tripIndex=(a.tripIndex??-1)+1;
+   a.tripSprite=mix?.length?mix[(a.trafficSeed+a.tripIndex)%mix.length]:a.definition.sprite;
+   a.fleetRow=cityFleetChoice(a);
+  }
+  a.dwellDone=false;a.dwellUntil=0;
   if(Number.isInteger(a.definition.serviceRow)){
    a.serviceTrip=(a.serviceTrip??-1)+1;a.serviceSpawnAt=s.time
   }
@@ -5064,7 +5085,10 @@ const UrbanTraffic=(()=>{
   if(d>=a.route.path.length-eps){
    release(s,a);
    a.shown=false;a.phase='exited';a.p=null;a.v=0;
-   a.next=a.loop?s.time+a.pause:Infinity;
+   // Stagger recurrent trips instead of restarting in lockstep. Spawn still
+   // waits for a clear right-hand lane and follows the same signals.
+   const wobble=a.definition.jitter>0?(((a.trafficSeed??0)+57*(a.tripIndex??0))%101)/100*a.definition.jitter:0;
+   a.next=a.loop?s.time+a.pause+wobble:Infinity;
   }
  }
  function advance(s,seconds){
@@ -5085,7 +5109,7 @@ const UrbanTraffic=(()=>{
    const serviceRow=a.definition.serviceRow??-1,serviceAge=s.time-(a.serviceSpawnAt??s.time),serviceTrip=a.serviceTrip??0
    const serviceAlert=serviceRow>=3&&(serviceTrip+serviceRow)%3===0&&serviceAge>=7.5&&serviceAge<12.1
    const serviceHorn=serviceAlert&&(Math.floor((serviceTrip+serviceRow)/3)+serviceRow)%2===(serviceRow===5?1:0)
-   const common={id:a.id,route:a.route.id,lane:a.route.lane,sprite:a.definition.sprite??a.route.sprite,fleetRow:a.fleetRow??-1,serviceRow,serviceAge,serviceTrip,serviceAlert,serviceHorn,visible:a.shown,phase:a.phase,distance:a.dist,speed:a.v,zone:a.token?.zone??null};
+   const common={id:a.id,route:a.route.id,lane:a.route.lane,sprite:a.tripSprite??a.definition.sprite??a.route.sprite,fleetRow:a.fleetRow??-1,serviceRow,serviceAge,serviceTrip,serviceAlert,serviceHorn,visible:a.shown,phase:a.phase,distance:a.dist,speed:a.v,zone:a.token?.zone??null};
    const alpha=a.shown?(a.fadeDistance?clamp(Math.min(a.dist-a.initialDistance,a.route.path.length-a.dist)/a.fadeDistance,0,1):1):0;
    const p=a.p&&a.shown?{...a.p,...common,alpha,scale:scale(s,a,a.p),radius:rAt(s,a,a.p)}:{...common,alpha};
    (a.kind==='vehicle'?out.vehicles:out.pedestrians).push(p);
@@ -5255,7 +5279,7 @@ function createCityControl(t){
  const bst=cityArc(busPath,uxy(cityStopMarkers.busIn[0])),bexit=cityArc(busPath,uxy([888,512]))
  // Return joins the right-hand northbound lane north of the zebra.
  // Reserve the crossing on the apron before crossing the pedestrian corridor.
- const returnStop=cityArc(busPath,uxy([860,519])),returnExit=busAfter
+ const returnStop=cityArc(busPath,uxy([894,534])),returnExit=busAfter
  const busStops=[{zone:'plaza',stop:bst,exit:bexit,group:'vertical'},
   {zone:'plaza',stop:returnStop,exit:returnExit,group:'vertical'}]
  const busRail=railRoadStop(busPath,19)
@@ -5273,29 +5297,39 @@ function createCityControl(t){
   {id:'horizontal',duration:10.4,green:['horizontal']},{id:'horizontal-amber',duration:1.55},{id:'all-red',duration:2.5},
   {id:'walk',duration:11,walk:true},{id:'all-red',duration:3.1}
  ]}
+ // Era-appropriate traffic feeds the existing right-hand lane network.
+ // A mixed pool rotates compatible sizes at the next trip, never mid-route.
+ const heritage=epoch===5,future=epoch>=7,spaceTraffic=epoch>=9
+ const personal=heritage?['sedan','vintage','sedan']:spaceTraffic?['hover','sedan','hover']:future?['sedan','sedan','hover','van']:['sedan','sedan','van']
+ const lightWork=heritage?['van','vintage','van']:spaceTraffic?['van','hover','van']:['van','van','sedan']
+ const light=(id,route,start,pause,speed,tripSprites=personal)=>({
+  id,route,sprite:tripSprites[0],tripSprites,start,pause,jitter:8,speed,length:13,radius:2.9,gap:3.25
+ })
+ const cargo=(id,route,start,pause,speed,serviceRow,length=21,radius=3.55,gap=5.1)=>({
+  id,route,serviceRow,sprite:'truck',start,pause,jitter:18,speed,length,radius,gap,brake:14,accel:5.7
+ })
  const vehicles=[
-  {id:'blue1',route:'westIn',sprite:epoch>=9?'hover':'sedan',start:0,pause:18,speed:14},
-  {id:'red1',route:'eastIn',sprite:'truck',start:5,pause:16,length:16,speed:12},
-  {id:'white1',route:'southIn',sprite:'van',start:2,pause:14,speed:12},
-  {id:'blue2',route:'northIn',sprite:epoch>=9?'hover':'sedan',start:7,pause:17,speed:12},
-  {id:'yellow-bus',route:'busIn',sprite:'bus',start:10,pause:23,dwellAt:busPark,dwellSec:23,speed:10.5,length:19},
-  {id:'red2',route:'westIn',sprite:'van',start:18,pause:21,speed:13}
+  light('blue1','westIn',0,10,14),light('white1','southIn',2,14,12,lightWork),
+  light('east-sedan','eastIn',5,9,12),light('blue2','northIn',7,12,12),
+  light('red2','westIn',18,12,13,lightWork),light('east-van','eastIn',23,16,11,lightWork),
+  light('vertical-commute','southIn',29,13,11.4),light('north-commute','northIn',38,16,12.5),
+  {...light('turn-south','westToSouth',.25,28,10.1),startDistance:17},
+  {...light('turn-north','eastToNorth',1.9,27,10.2,lightWork),startDistance:17},
+  light('turn-west','northToWest',14.5,32,10.4),light('turn-east','southToEast',23.2,33,10.7),
+  cargo('service-box','westIn',33,64,10.4,0),
+  cargo('service-lorry','eastIn',58,83,9.4,1,25,3.68,5.8),
+  cargo('service-tipper','westIn',88,91,9.8,2,22,3.58,5.2)
  ]
- vehicles.push(
-  {id:'turn-south',route:'westToSouth',sprite:'sedan',start:.25,startDistance:17,pause:32.7,speed:10.1},
-  {id:'turn-north',route:'eastToNorth',sprite:'van',start:1.9,startDistance:17,pause:35.4,speed:10.2},
-  {id:'turn-west',route:'northToWest',sprite:epoch>=9?'hover':'sedan',start:14.5,pause:49.2,speed:10.4},
-  {id:'turn-east',route:'southToEast',sprite:epoch>=9?'hover':'sedan',start:23.2,pause:54.1,speed:10.7}
+ if(epoch>=6)vehicles.push(
+  {id:'yellow-bus',route:'busIn',sprite:'bus',start:10,pause:23,jitter:7,dwellAt:busPark,dwellSec:23,speed:10.5,length:19},
+  {id:'crosstown-bus',route:'westIn',sprite:'bus',start:45,pause:47,jitter:14,speed:10.7,length:19,radius:3.23,gap:4.2,accel:6.2},
+  light('night-shift','eastIn',67,22,12.7),light('north-shuttle','northIn',53,24,11.5,lightWork)
  )
- // Long rigs use the wide straight east/west thoroughfare, not turning alleys
- // or the depot. Emergency vehicles receive the same reserve/stop rules.
- if(epoch>=5)vehicles.push(
-  {id:'service-box',serviceRow:0,route:'westIn',sprite:'truck',start:42,pause:197,speed:9.6,length:21,radius:3.58,gap:5.2},
-  {id:'service-lorry',serviceRow:1,route:'eastIn',sprite:'truck',start:103,pause:249,speed:9.2,length:25,radius:3.78,gap:5.8},
-  {id:'service-tipper',serviceRow:2,route:'westIn',sprite:'truck',start:164,pause:287,speed:9.4,length:22,radius:3.59,gap:5.0},
-  {id:'service-police',serviceRow:3,route:'eastIn',sprite:'sedan',start:72,pause:289,speed:11.5,length:15,radius:2.9,gap:3.8},
-  {id:'service-medic',serviceRow:4,route:'westIn',sprite:'van',start:217,pause:328,speed:10.7,length:16,radius:3.0,gap:4.2},
-  {id:'service-fire',serviceRow:5,route:'eastIn',sprite:'truck',start:278,pause:369,speed:9.8,length:21,radius:3.55,gap:5.4}
+ // Keep emergency vehicles rare and subject to the same rules as everyone.
+ vehicles.push(
+  {id:'service-police',serviceRow:3,route:'eastIn',sprite:'sedan',start:72,pause:262,jitter:40,speed:11.5,length:15,radius:2.9,gap:3.8},
+  {id:'service-medic',serviceRow:4,route:'westIn',sprite:'van',start:159,pause:296,jitter:55,speed:10.7,length:16,radius:3.0,gap:4.2},
+  {id:'service-fire',serviceRow:5,route:'eastIn',sprite:'truck',start:228,pause:334,jitter:52,speed:9.8,length:21,radius:3.55,gap:5.4}
  )
  const pedestrians=[
   {id:0,crossing:'north-out',start:1,pause:9,speed:5.5},
@@ -5307,7 +5341,6 @@ function createCityControl(t){
   {id:8,crossing:'east-out',start:18,pause:23,speed:5.6}
  ]
  // Railway and apron have separate trajectories. Public road admissions use this one controller.
- if(epoch<6)vehicles.splice(vehicles.findIndex(a=>a.id==='yellow-bus'),1)
  const obstacles=cityObstructionShapes.filter((_,i)=>i!==2) // the bus depot driveway itself is open
  cityControl=UrbanTraffic.create({motion:UrbanMotion,routes,crossings,vehicles,pedestrians,signal,scaleAt:cityDepth,step:1/45,yieldToAllPedestrians:true,obstacles})
  cityControl.lanes={N,S,E,Q}
