@@ -369,7 +369,7 @@ header strong{font:700 clamp(12px,1.3vw,19px)/1.12 Georgia;letter-spacing:1px;co
 #list .row::after{pointer-events:none}
 #list .row:not(.ready){cursor:default}
 #list .row.ready:hover,.unit.ready:hover{border-color:#9eeacf;background:#204451}
-#board{inset:0;width:100%;height:100dvh;max-width:none;max-height:none;margin:0;background:radial-gradient(ellipse at top,#1c304a,#091424 75%);padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));border:0;border-radius:0}
+#board{inset:0;width:calc(100% - clamp(16px,4vw,36px));height:calc(100dvh - clamp(16px,4dvh,36px));max-width:none;max-height:none;margin:auto;background:radial-gradient(ellipse at top,#1c304a,#091424 75%);padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));border:0;border-radius:0}
 #board[open]{display:flex;flex-direction:column;gap:10px}
 #boardTop,#barTools,#lots{display:flex;align-items:center;gap:8px}
 #boardTop h2{margin:0;color:#ffdf9b;font:bold clamp(17px,2vw,26px) Georgia;white-space:nowrap}
@@ -1428,9 +1428,10 @@ discoveries.push(...highSourceDiscoveries)
 const has=n=>typeof n==='string'&&n.startsWith('hi-')?highSourceBoost().owned.has(n):s.tech.includes(n)
 const unlocked=(d,levels)=>d.high?highSourceAvailable(d,levels):s.l[d.i]>=d.level
 const bySource=names.map((_,i)=>discoveries.filter(d=>d.i===i))
+// The catalogue price is fixed by the project's tier, not by the player's era.
 function researchCostScale(d){
- if(d.high)return d.level<=75?3.5:d.level<=300?5:d.level<=700?6.5:8
- return d.j===0?2.4:d.j===1?3.5:d.j<=4?4.5:6
+ if(d.high)return d.level<=75?10:d.level<=300?17:d.level<=700?27:42
+ return d.j===0?5.8:d.j===1?10:d.j<=4?16:30
 }
 function regularResearchMultiplier(d){return d.old<0?1+(d.mult-1)*1.8:classicResearchEffects[d.old][0]}
 const classicResearchEffects=[
@@ -1906,7 +1907,7 @@ const epicOpenings=[
  ,...epicExpanded
 ]
 const epicById=new Map(epicOpenings.map(x=>[x.id,x]))
-const epicPrice=d=>Math.ceil(d.price*7)
+const epicPrice=d=>Math.ceil(d.price*(d.price<1e6?24:d.price<1e9?32:44))
 const epicLegacy=Object.freeze({
  storm:{water:2.8},camp:{click:3.7},chorus:{industry:2.8},clock:{science:1.63,offline:2.8},heart:{global:1.9}
 })
@@ -9901,7 +9902,9 @@ function glow(x,y,w,h,color){
 const epochs=['Первая искра','Стойбище','Деревня','Средневековый город','Промышленный город','Электрический век','Мегаполис','Город будущего','Космопорт','Межзвёздные полёты','Элизиум']
 // Output progression: the legacy level curve is used exclusively to migrate old saves.
 const milestones=[0,5,25,100,210,355,520,710,920,1160,1500,1950,2500,3200,4100,5200,6600,8300,10300,12500,15000]
-const eraOutputTargets=Object.freeze([0,5,30,400,2500,25000,125000,900000,4e6,18e6,140e6,2.5e9,3e10,4e11,6e12,1.3e14,2.3e15,2.3e16,2e17,2.3e18,1e21])
+// Fast opening into the Village, then substantially wider output milestones.
+// These are production goals, not timers; accepted eras are never recalculated.
+const eraOutputTargets=Object.freeze([0,18,360,40000,1500000,28000000,450000000,4e9,3e10,2e11,1.4e12,1e13,1e14,8e14,6e15,4e16,2e17,2e18,2e19,2e20,1e22])
 const eraOutputLabel=n=>fmt(n,true)+' ϟ/с'
 let civilOutput=0
 function levelAgeForMigration(n){return ageNumber(milestones.filter(v=>n>=v).length-1)}
@@ -15068,6 +15071,33 @@ function toggleEventDock(open){
 }
 eventButton.addEventListener('click',()=>toggleEventDock(eventDock.hidden))
 eventClose.addEventListener('click',()=>toggleEventDock(false))
+
+// The native dialog backdrop retargets pointer events to the dialog itself.
+// Only a click wholly outside its box dismisses it; never dismiss on a drag
+// from the content (or a keyboard-activated button). This also covers menus
+// such as the dynamically created Timeline.
+let backdropPress=null
+function outsideDialog(d,e){
+ const r=d.getBoundingClientRect()
+ return e.clientX<r.left||e.clientX>=r.right||e.clientY<r.top||e.clientY>=r.bottom
+}
+document.addEventListener('pointerdown',e=>{
+ const d=e.target
+ backdropPress=e.button===0&&d instanceof HTMLDialogElement&&d.open&&outsideDialog(d,e)?d:null
+},true)
+document.addEventListener('pointercancel',()=>{backdropPress=null},true)
+document.addEventListener('click',e=>{
+ const d=backdropPress
+ backdropPress=null
+ if(d?.open&&e.target===d&&e.detail>0&&outsideDialog(d,e)){
+  e.preventDefault();e.stopImmediatePropagation();d.close();return
+ }
+ if(!eventDock.hidden&&e.detail>0&&!document.querySelector('dialog[open]')&&
+    !e.composedPath().some(el=>el===eventButton||el===eventDock)){
+  eventDock.hidden=true;eventButton.setAttribute('aria-expanded','false')
+ }
+},true)
+
 eventDock.addEventListener('click',e=>{
  if(e.target.closest('#storyWatch,#villageMood,#nextGoalHud'))toggleEventDock(false)
 },true)
