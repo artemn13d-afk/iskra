@@ -3968,9 +3968,52 @@ function waterTowerSprite(a){
  c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
  towerTiles.set(a,c);return c
 }
+// The river source and moving wheel share the same reference camera and ground pin.
+const waterMillFrames=[{"flow":[[0.26016,0.82353],[0.33461,0.8125]],"half":82.51,"bounds":[28,68,251,252],"roi":[40,155,85,86]},{"flow":[[0.29823,0.77043],[0.5205,0.70848],[0.74277,0.64654]],"half":82.51,"bounds":[18,86,241,251]},{"flow":[[0.37119,0.77321],[0.5387,0.72653],[0.71646,0.67699]],"half":82.14,"bounds":[27,92,249,251]},{"flow":[[0.30175,0.73547],[0.7185,0.61933]],"half":82.51,"bounds":[29,122,252,252]},{"flow":[[0.2988,0.76259],[0.7436,0.63863]],"half":82.51,"bounds":[30,138,253,252]}]
+const waterMillTiles=new Map(),waterMillMotionTiles=new Map()
+const waterMillImage=new Image(),waterMillWheelImage=new Image()
+function preloadWaterMill(){
+ if(!waterMillImage.getAttribute('src'))waterMillImage.src='source-art/watermill-cube.webp?v=cube1'
+ return waterMillImage
+}
+function preloadWaterMillWheel(){
+ if(!waterMillWheelImage.getAttribute('src'))waterMillWheelImage.src='source-art/watermill-wheel.webp?v=cube1'
+ return waterMillWheelImage
+}
+waterMillImage.addEventListener('load',()=>{
+ for(const r of rows)delete r.dataset.a
+ for(const r of gridCards){delete r.dataset.era;delete r.dataset.key}
+ for(const c of document.querySelectorAll('canvas[data-building-art^="2:"]')){
+  const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);buildingThumb(c,i,a,!!b)
+ }
+})
+function waterMillSprite(a){
+ if(waterMillTiles.has(a))return waterMillTiles.get(a)
+ const im=preloadWaterMill(),m=waterMillFrames[a]
+ if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
+ const c=document.createElement('canvas');c.width=c.height=288
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ c.isBuildingVariant=true;c.atelier=120+a;c.waterMillFlow=m.flow
+ c.cityGeneratorFoot={x:155,y:246,half:m.half};c.bottom=42
+ waterMillTiles.set(a,c);return c
+}
+function waterMillPose(base,t){
+ if(cityGeneratorMotionPreference.matches)return base
+ const im=preloadWaterMillWheel(),[x,y,w,h]=waterMillFrames[0].roi
+ if(im.naturalWidth!==w*8||im.naturalHeight!==h)return base
+ const d=(Math.floor(t*13*flowSpeed())%8+8)%8
+ if(!d)return base
+ if(waterMillMotionTiles.has(d))return waterMillMotionTiles.get(d)
+ const c=document.createElement('canvas');c.width=c.height=288
+ const q=c.getContext('2d',{willReadFrequently:true})
+ q.drawImage(base,0,0);q.clearRect(x,y,w,h);q.drawImage(im,d*w,0,w,h,x,y,w,h)
+ Object.assign(c,{isBuildingVariant:true,atelier:base.atelier,waterMillFlow:base.waterMillFlow,cityGeneratorFoot:base.cityGeneratorFoot,bottom:base.bottom})
+ waterMillMotionTiles.set(d,c);return c
+}
 function atelierArt(i,a){
  if(+i===21)return aqueductSprite(a)
  if(+i===16)return waterTowerSprite(a)
+ if(+i===2)return waterMillSprite(a)
  const bank=({4:0,18:2,20:3})[i]??-1
  if(bank>=0)return atelierTile(3,bank*5+a)
  const row=[5,7,12,13,14,19,23,25,29,27].indexOf(+i)
@@ -4001,15 +4044,15 @@ function litHouse(im){
  q.putImageData(data,0,0);cache.set(key,c);lightingCache.set(im,cache);return c
 }
 function placeHouse(i,x,y,side,t){
- const im=buildingArt(i);if(!im)return
+ let im=buildingArt(i);if(!im)return
+ if(i===2&&!stage(i))im=waterMillPose(im,t)
  const g=seatGeometry(im,x,y,side)
  ctx.save();ctx.filter='none'
  ctx.drawImage(litHouse(im),g.x,g.y,g.w,g.h)
- if((i===2||i===6)&&!stage(i)&&!cityGeneratorMotionPreference.matches){
-  const water=i===2
-  ctx.save();ctx.translate(g.x+g.w*(water?.215:.735),g.y+g.h*(water?.705:.696))
-  ctx.scale(g.w*(water?.152:.121),g.h*(water?.23:.132));ctx.rotate(t*(water?-flowSpeed():1.75))
-  for(let n=0;n<10;n++){ctx.rotate(Math.PI/5);line(.12,0,.91,0,water?'#c19862b0':'#df573acc',.078)}
+ if(i===6&&!stage(i)&&!cityGeneratorMotionPreference.matches){
+  ctx.save();ctx.translate(g.x+g.w*.735,g.y+g.h*.696)
+  ctx.scale(g.w*.121,g.h*.132);ctx.rotate(t*1.75)
+  for(let n=0;n<10;n++){ctx.rotate(Math.PI/5);line(.12,0,.91,0,'#df573acc',.078)}
   ctx.restore()
  }
  const ice=winterBlend()>.5
@@ -4023,6 +4066,7 @@ function placeHouse(i,x,y,side,t){
 }
 
 function buildingArt(i,a=stage(i),ground=true){
+ if(+i===2)return waterMillSprite(a)
  if(+i===21)return aqueductSprite(a)
  if(+i===16)return waterTowerSprite(a)
  const special=atelierArt(i,a);if(special)return special
@@ -9037,11 +9081,15 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
   if(a<3)rotor(.50,.37,.135,-1.8,4,a?steel:'#cfa87a',.017)
   else {let u=bp(.32);stroke(.43,.64,.59+u*.14,.38-u*.11,cold,.5);dot(.59+u*.14,.38-u*.11,.013,white,.71)}
   break
- case 2:
-  if(a===0&&art.atelier!=null){jets(.26,.75,cold,-1);break}
-  if(a<2)rotor(.26,.66,.095,-2.25,8,'#c49c71')
-  for(let j=0;j<5;j++){let f=mod(j*.23+p*.71);stroke(.30+f*.43,.78+j*.018,.34+f*.43,.78+j*.018,cold,(1-f)*.67)}
+ case 2: {
+  const flow=art.waterMillFlow;if(!flow)break
+  for(let j=0;j<flow.length;j++){
+   const [u,v]=flow[j],f=mod(j*.33+p*.98),w=a===0?.025:.014
+   const dy=a<3?.049:.013
+   stroke(u-w*f,v+dy*f,u-w*f-.013,v+dy*f+.006,cold,.55*Math.sin(f*Math.PI),.004)
+  }
   break
+ }
  case 3: {
   const f=bp(.96),strike=f<.37
   if(a<2){const u=.55+.018*sw(1.3);stroke(u,.41,u-.02,.53+.14*Math.min(1,f*3),steel,.67,.013)}
@@ -14008,6 +14056,7 @@ function firstScene(){
  for(const im of atelierSheets)add('Архитектура',im,true)
  if(s.l[21])add('Облики акведука',preloadAqueduct())
  if(s.l[16])add('Облики водонапорной башни',preloadWaterTower())
+ if(s.l[2])add('Облики водяной мельницы',preloadWaterMill())
  if(!city){add('жители долины',actors);add('анимации жителей',eraWomen)}
  else if(s.l[0])add('огонь и дым',sheets[0])
  for(let i=0;i<s.l.length;i++)if(s.l[i]>0)add(i===0?'костёр':'постройки действующих источников',sheets[buildingSlot(i,stage(i),true).id>>4])
