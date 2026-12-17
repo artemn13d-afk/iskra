@@ -43,10 +43,20 @@ def review(data):
         meaningful = sum(count[k] for k in MILESTONES)
         categories = sum(bool(count[k]) for k in ALL_ACTIONS)
         rate = meaningful*60/max(1, elapsed)
+        total = sum(count.values())
+        routine_share = count["улучшение"]/max(1,total)
+        two_at = soak.get("first_two_at", math.inf)
         if elapsed>=MIN_SCORE_SECONDS:
-            axes["Темп"] = round(clamp(10-(max(0,wait-15)/9)), 1)
-            axes["Разнообразие"] = round(clamp(2+1.6*categories), 1)
+            fast = 2 if two_at<240 else 1 if two_at<360 else 0
+            axes["Темп"] = round(clamp(10-max(0,wait-15)/9-fast), 1)
+            axes["Разнообразие"] = round(clamp(2+1.6*categories-max(0,routine_share-.6)*12), 1)
             axes["Вехи"] = round(clamp(3+min(7,rate*2)), 1)
+        if two_at<360:
+            tip("Баланс", "проверить", f"Автопокупки довели до второй смены эпохи за {two_at/60:.1f} мин после обучения.",
+                "Сравнить с ручным маршрутом на 10 минут. Если новичок тоже переходит настолько быстро, найти перевыгодную связку, а не повышать цены всей эпохи.")
+        if total>=20 and routine_share>=.75:
+            tip("Геймплей", "важно", f"{routine_share:.0%} действий — повторные покупки уровней.",
+                "Между сериями улучшений давать иной выбор: новая постройка, развилка в экспедиции или открытие с видимым изменением поляны.")
         if wait>=40:
             ctx = soak.get("gap_context") or {}
             target = ctx.get("epoch_goal") or 0

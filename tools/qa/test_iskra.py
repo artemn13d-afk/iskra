@@ -350,6 +350,8 @@ class Runner:
                 actions = turn["actions"]
                 for key in actions:
                     data["counts"][key] += 1
+                if data["counts"]["эпоха"]==2 and "first_two_at" not in data:
+                    data["first_two_at"] = round(elapsed,1)
                 if data["counts"]["эпоха"]==3 and data["first_three_at"] is None:
                     data["first_three_at"] = elapsed
                 if actions:

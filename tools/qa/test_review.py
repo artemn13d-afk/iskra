@@ -32,6 +32,13 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(len(finding),3)
         self.assertTrue(any("390×844" in t["evidence"] and "Погода" in t["evidence"] for t in finding))
 
+    def test_fast_repetitive_start_does_not_get_a_perfect_score(self):
+        d=observations(counts={**dict.fromkeys(ALL_ACTIONS,3),"улучшение":90})
+        d["soak"]["first_two_at"]=92
+        r=review(d)
+        self.assertLessEqual(r["score"],9)
+        self.assertTrue(any("Автопокупки" in t["evidence"] for t in r["suggestions"]))
+
     def test_paused_time_does_not_satisfy_minimum(self):
         d=observations(elapsed=130)
         d["soak"]["paused_seconds"]=25
