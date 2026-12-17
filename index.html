@@ -4455,8 +4455,40 @@ windmillImage.addEventListener('load',()=>{
   const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);buildingThumb(c,i,a,!!b)
  }
 })
+const fieldTurbine=new Image()
+fieldTurbine.onload=()=>{
+ windmillTiles.delete(2)
+ for(const r of rows)delete r.dataset.a
+ for(const c of document.querySelectorAll('canvas[data-building-art^="1:2:"]'))buildingThumb(c,1,2,!!+c.dataset.buildingArt.split(':')[2])
+}
+fieldTurbine.src='source-art/turbine-field.webp'
+function fieldRotor(q,angle,dark,snow){
+ q.save();q.translate(137,93);q.transform(.72,.25,0,.98,0,0);q.rotate(angle)
+ const tint=dark*.68
+ for(let j=0;j<3;j++){
+  q.rotate(Math.PI*2/3)
+  const g=q.createLinearGradient(-7,0,7,0)
+  for(const [u,v] of [[0,128],[.45,204],[1,163]]){
+   const b=v+snow*15
+   g.addColorStop(u,'rgb('+[b*(1-tint),(b-3)*(1-tint*.92),(b-19+snow*18)*(1-tint*.74)].join(',')+')')
+  }
+  q.fillStyle=g;q.beginPath();q.moveTo(-2,0);q.lineTo(-7,-22);q.lineTo(-3,-74);q.lineTo(1,-75);q.lineTo(6,-24);q.lineTo(3,0);q.fill()
+ }
+ q.fillStyle=dark>.6?'#323948':'#685947';q.beginPath();q.arc(0,0,8,0,Math.PI*2);q.fill()
+ q.restore()
+}
 function windmillSprite(a){
  if(windmillTiles.has(a))return windmillTiles.get(a)
+ if(a===2&&fieldTurbine.naturalWidth){
+  const body=document.createElement('canvas');body.width=body.height=288
+  body.getContext('2d').drawImage(fieldTurbine,21,39,230.4,230.4)
+  const icon=document.createElement('canvas');icon.width=icon.height=288
+  const q=icon.getContext('2d');q.drawImage(body,0,0);fieldRotor(q,.32,0,0)
+  const foot={x:148,y:239,half:68}
+  Object.assign(body,{cityGeneratorFoot:foot,bottom:49,fieldTower:true})
+  Object.assign(icon,{cityGeneratorFoot:foot,bottom:49,atelier:152,isBuildingVariant:true,fieldBody:body})
+  windmillTiles.set(a,icon);return icon
+ }
  const im=preloadWindmill(),m=windmillFrames[a]
  if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
  const c=document.createElement('canvas');c.width=c.height=288
@@ -4538,44 +4570,143 @@ function atelierArt(i,a){
  return slot==null?null:atelierTile(2,slot)
 }
 const lightingCache=new WeakMap()
-function litHouse(im){
- const night=Math.round(clamp01(darkness)*6),snow=Math.round(winterBlend()*3)
- const cache=lightingCache.get(im)||new Map(),key=night*4+snow
+// Match the generators to the ground plane without changing the icon or the hit box.
+const vergeAtlas=new Image()
+vergeAtlas.src='source-art/season-verge.webp'
+const plotSurfaces=[
+ 'fire','wood','water','fire','wood','rock','metal','metal','metal','glass',
+ 'concrete','metal','rock','energy','energy','garden','water','fire','metal','glass',
+ 'garden','water','fire','energy','concrete','garden','water','rock','energy','metal'
+]
+const plotPalettes={wood:[.75,.9,1],garden:[.82,.94,.87],rock:[.62,.78,.85],
+ metal:[.68,.7,.96],concrete:[.59,.77,1],glass:[.75,.58,.65],water:[.74,.61,.8],
+ fire:[.72,.76,.58],energy:[.79,.58,.42]}
+function placeVerge(q,i,f,p,season,night,amount){
+ if(!vergeAtlas.naturalWidth||i===0&&q.canvas.width<160)return
+ const w=q.canvas.width,h=q.canvas.height
+ const natural=['wood','water','garden'].includes(plotSurfaces[i])
+ const sy=[58,181,300,419]
+ const half=Math.min(f.half,w*.4)
+ q.save()
+ for(let n=-1;n<=1;n++){
+  const x=Math.round(f.x+half*(n*.55+.07*Math.sin(i*15+n)))
+  if(x<=4||x>=w-4)continue
+  let y=Math.min(h-1,Math.floor(f.y+h*.056))
+  const min=Math.floor(f.y-h*.16)
+  for(;y>min;y--){
+   const j=(y*w+x)*4
+   if(p[j+3]>175&&p[j-12+3]>150&&p[j+12+3]>150)break
+  }
+  if(y<=min)continue
+  const col=(natural?0:2)+((i+n+1)&1)
+  const span=half*(.56+.12*Math.cos(23*i+7*n)),rise=span*(natural?.24:.185)
+  q.globalAlpha=amount*(n===0?.73:.9)
+  q.drawImage(vergeAtlas,col*256,sy[season],256,65,x-span/2,y-rise*.76,span,rise)
+ }
+ q.restore()
+}
+function litHouse(im,i){
+ const v=earthVisual(),cycle=mapDayCycle(),season=Math.max(0,earthSeasonNames.indexOf(v.a.key))
+ const shift=Math.round(v.t*4)/4,next=Math.max(0,earthSeasonNames.indexOf(v.b.key))
+ const snow=Math.round(winterBlend(v)*4)/4
+ const night=Math.round(clamp01(darkness)*8)/8
+ const sun=Math.round((cycle.morning*.68-cycle.evening)*3)/3
+ const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth].join('/')
+ const cache=lightingCache.get(im)||new Map()
  if(cache.has(key))return cache.get(key)
  const c=document.createElement('canvas');c.width=im.width;c.height=im.height
- const q=c.getContext('2d'),f=buildingContact(im)
- if(night<5){
-  q.save();q.translate(f.x,f.y-3);q.scale(f.half,Math.max(3,im.height*.065))
-  const g=q.createRadialGradient(0,0,0,0,0,1.3);g.addColorStop(0,'rgba(24,16,10,'+(.6-night*.12)+')');g.addColorStop(1,'#291d1000')
-  q.fillStyle=g;q.fillRect(-1.4,-1.4,2.8,2.8);q.restore()
- }
+ const q=c.getContext('2d',{willReadFrequently:true}),f=buildingContact(im),w=c.width,h=c.height
  q.drawImage(im,0,0)
- const data=q.getImageData(0,0,c.width,c.height),p=data.data
- for(let j=p.length-4;j>=0;j-=4){
-  if(p[j+3]<40)continue
-  const edge=8+Math.round(3*Math.sin((j/4%c.width)*.13)),roof=snow&&j>c.width*edge*4&&p[j-c.width*edge*4+3]<50&&j<p.length*.76?snow*.27:0
-  const lit=p[j]>212&&p[j+1]>105&&p[j+2]<148||p[j+2]>210&&p[j+1]>130
-  for(let k=0;k<3;k++)p[j+k]=(p[j+k]*(1-roof)+[227,239,250][k]*roof)*(lit?1:1-night*[.112,.097,.068][k])
+ const data=q.getImageData(0,0,w,h),p=data.data
+ const mat=plotSurfaces[i],hot=mat==='fire',hearth=i===0&&im.atelier===300
+ const [sat,soil,hold]=plotPalettes[mat]
+ const palette=[[8,15,4],[12,13,2],[23,11,2],[7,13,23]]
+ const tint=palette[season].map((a,k)=>a+(palette[next][k]-a)*shift)
+ const sky=[202,216,230],fall=[.755,.648,.49],warm=[11,2,-9]
+ // Sample the upper silhouette in three columns. Narrow antennae and
+ // transparent smoke must not turn into tall white streaks.
+ const cap=new Int16Array(w).fill(h)
+ if(snow&&!hearth){
+  for(let x=0;x<w;x++)for(let y=0;y<h*.86;y++){
+   if(p[4*(y*w+x)+3]>204){cap[x]=y;break}
+  }
  }
- q.putImageData(data,0,0);cache.set(key,c);lightingCache.set(im,cache);return c
+ for(let y=0;y<h;y++){
+  const ground=clamp01((y/h-.52)*2.5),seat=clamp01((y-f.y+h*.12)/(h*.14))
+  for(let x=0;x<w;x++){
+   const j=4*(y*w+x)
+   if(p[j+3]<12)continue
+   const r=p[j],g=p[j+1],b=p[j+2],Y=.26*r+.63*g+.11*b
+   const lamp=clamp01((r-163)/75)*clamp01((g-69)/60)*clamp01((g-b-12)/67)
+   const cool=clamp01((b-r-58)/102)*clamp01((b-135)/110)
+   const fire=hot?clamp01((r-b-53)/104)*clamp01((r-135)/93):0
+   const emission=Math.max(lamp,fire,cool*(mat==='energy'?1:.48))
+   const facing=(x/w-.5)*sun
+   const light=1+.22*facing-.13*seat
+   let cover=0
+   if(snow&&!hearth&&x>4&&x<w-5&&y>=cap[x]&&y<h*.8){
+    const support=clamp01((y+6-Math.max(cap[x-4],cap[x+4]))*.22)
+    const thickness=h*(.063+.009*Math.sin(x*.17)+.016*Math.cos(x*.069+i))*hold
+    cover=snow*support*clamp01(1-(y-cap[x])/thickness)*(.91-emission*.81)
+   }
+   for(let k=0;k<3;k++){
+    const base=Y+(p[j+k]-Y)*sat
+    let a=(base*.84+12)*light*(1-lamp*(hot?.11:.32))
+    a+=tint[k]*soil*(.38+ground*.77)*(1-Y/300)+warm[k]*Math.abs(sun)
+    a+=(sky[k]-a)*cover
+    a*=1-night*fall[k]
+    const lit=emission*(night*.92+(1-night)*(hearth?.96:hot?.47:.05))
+    p[j+k]=a+(p[j+k]-a)*lit
+   }
+  }
+ }
+ q.putImageData(data,0,0)
+ if(night<1){
+  q.save();q.globalCompositeOperation='destination-over'
+  q.translate(f.x-f.half*sun*.21,f.y-3);q.scale(f.half*(1+.17*Math.abs(sun)),h*.064)
+  const g=q.createRadialGradient(0,0,0,0,0,1.21)
+  g.addColorStop(0,'rgba(24,22,14,'+(.60*(1-night))+')');g.addColorStop(1,'#211d1000')
+  q.fillStyle=g;q.fillRect(-1.3,-1.3,2.6,2.6);q.restore()
+ }
+ if(!im.fieldTower&&vergeAtlas.naturalWidth){
+  q.save();q.filter='brightness('+(1-.72*night)+') saturate(.76)'
+  placeVerge(q,i,f,p,season,night,1-shift)
+  if(shift)placeVerge(q,i,f,p,next,night,shift)
+  q.restore()
+ }
+ if(im.fieldTower&&snow){
+  q.save();q.globalAlpha=.81*snow
+  q.fillStyle='rgb('+[208-156*night,220-144*night,232-120*night].join(',')+')'
+  q.beginPath();q.moveTo(126,161);q.lineTo(187,143);q.lineTo(217,173);q.lineTo(154,190);q.closePath();q.fill()
+  q.restore()
+ }
+ if(im.fieldTower&&night){
+  q.save();q.globalAlpha=night;q.fillStyle='#edb060'
+  for(const [x,y] of [[160,201],[190,196],[138,200]]){
+   for(let j=0;j<2;j++)for(let k=0;k<2;k++)q.fillRect(x+j*7,y+10*k-j,5,8)
+  }
+  q.restore()
+ }
+ if(cache.size>=2)cache.delete(cache.keys().next().value)
+ cache.set(key,c);lightingCache.set(im,cache);return c
 }
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
- if(i===1)im=windmillPose(im,stage(i),t)
+ if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
  if(i===2&&!stage(i))im=waterMillPose(im,t)
  const g=seatGeometry(im,x,y,side)
  ctx.save();ctx.filter='none'
- ctx.drawImage(litHouse(im),g.x,g.y,g.w,g.h)
+ ctx.drawImage(litHouse(im,i),g.x,g.y,g.w,g.h)
+ if(im.fieldTower){
+  ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/288,g.h/288)
+  fieldRotor(ctx,cityGeneratorMotionPreference.matches?.32:t*1.65,darkness,winterBlend())
+  ctx.restore()
+ }
  if(i===6&&!stage(i)&&!cityGeneratorMotionPreference.matches){
   ctx.save();ctx.translate(g.x+g.w*(im.valley?.738:.735),g.y+g.h*(im.valley?.58:.696))
   ctx.scale(g.w*.121,g.h*.132);ctx.rotate(t*1.75)
   for(let n=0;n<10;n++){ctx.rotate(Math.PI/5);line(.12,0,.91,0,'#df573acc',.078)}
   ctx.restore()
- }
- const ice=winterBlend()>.5
- for(let j=-4;j<=4;j++){
-  const u=x+j*side*.077,v=y-Math.abs(j)*.009*side
-  oval(u,v,side*.037,side*(.011+.008*Math.cos(i+j)),darkness>.55?'#354159':ice?'#dce8f6':j%2?'#7b803e':'#928065')
  }
  if(story().active[i]>clockNow())glow(x,y-g.h*.28,g.w*.34,g.h*.34,tones[sector[i]]+'57')
  ctx.restore()
@@ -10139,7 +10270,8 @@ function draw(ms,animate=true){
    glow(x,y-8,w*.89,w*.33,'rgba(255,113,6,'+flicker*.72+')')
    glow(x,y-h*.38,w*.62,h*.64,'rgba(255,105,6,'+flicker*.65+')')
    ctx.globalCompositeOperation='source-over'
-   let im=buildingArt(0,0)||tile(0)
+   const hearthArt=buildingArt(0,0)
+   let im=hearthArt?litHouse(hearthArt,0):tile(0)
    if(im){
     let split=Math.floor(im.height*.7)
     ctx.drawImage(im,0,split,im.width,im.height-split,x-w/2,y-.3*h,w,.3*h)
@@ -10157,11 +10289,8 @@ function draw(ms,animate=true){
     ctx.beginPath();ctx.ellipse(x+Math.sin(j*95)*w*.14+Math.sin(j+t*4)*f*6+f*7,y-h*.23-f*h*.95,.36,.78,-.2,0,7);ctx.fill()
    }
    if(iskraFestiveArtActive())festiveStaticPaint(ctx,'hearth',x-w*.45,y-h,w*.90,h,festiveStaticMode(),darkness>.32,7)
-  }else {const art=buildingArt(i);machine(i,id,x,y,w,h,t);if(i)frost(art,x,y,w,h);sourceMechanism(i,a,art,x,y,w,h,t)}
+  }else {const art=buildingArt(i);machine(i,id,x,y,w,h,t);if(i&&art?.atelier==null)frost(art,x,y,w,h);sourceMechanism(i,a,art,x,y,w,h,t)}
   raiseDust(i,x,y,w);if(i===2&&climate()!==3)for(let n=0;n<18;n++)oval(x-w*.2+Math.sin(n*3+t)*3,y-w*.09+Math.cos(n+t*flowSpeed()*3)*.65,.43,.21,'#cde9ffff')
-  if(i&&s.c.world===0)for(let n=0;n<9;n++){
-   let u=x+w*.42*Math.sin(i+3*n);line(u,y,u+.23,y-.3-.65*Math.abs(Math.sin(n*41)),'#71732eb0',.32)
-  }
   ctx.restore()
  }
  people(t,Infinity,flood);campKeepers(t);renderOccasion(t);weatherArt(t,true);lighting(t);lamps();drawFestiveGrove(t,flood);drawMystic(t);visitor(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);ctx.restore();return true
@@ -14924,8 +15053,11 @@ function firstScene(){
  if(s.l[17])add('Облики плавильных печей',preloadKiln())
  if(s.l[8])add('Облики динамо',preloadDynamo())
  if(!cityGeneratorMotionPreference.matches)preloadWindmillRotor()
- if(s.l[1])add('Облики мельницы',preloadWindmill())
- else preloadWindmill()
+ add('Сезонные основания источников',vergeAtlas)
+ if(s.l[1]){
+  add('Облики мельницы',preloadWindmill())
+  if(stage(1,artEpoch)===2)add('Корпус ветровой мельницы',fieldTurbine)
+ }else preloadWindmill()
  if(!city){add('жители долины',actors);add('анимации жителей',eraWomen)}
  else if(s.l[0])add('огонь и дым',sheets[0])
  for(let i=0;i<s.l.length;i++)if(s.l[i]>0)add(i===0?'костёр':'постройки действующих источников',sheets[buildingSlot(i,stage(i),true).id>>4])
