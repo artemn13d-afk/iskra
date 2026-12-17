@@ -3899,8 +3899,34 @@ function atelierTile(page,k){
  c.isBuildingVariant=true;c.atelier=key;c.bottom=c.height-buildingContact(c).y
  atelierCache.set(key,c);return c
 }
+// Source 21: all five models share the surveyed box camera and one lot anchor.
+const aqueductFrames=[{"flow":[[0.12558,0.55],[0.77891,0.33223]],"half":103.32,"bounds":[17,80,263,256]},{"flow":[[0.42382,0.44798],[0.49144,0.58563],[0.56528,0.7401]],"half":103.32,"bounds":[13,77,259,262]},{"flow":[[0.34519,0.79592],[0.55243,0.74767],[0.75014,0.66093]],"half":103.74,"bounds":[10,87,257,259]},{"flow":[[0.32075,0.76519],[0.73945,0.62562]],"half":102.9,"bounds":[20,104,265,263]},{"flow":[[0.28968,0.59236],[0.67296,0.46461]],"half":103.74,"bounds":[21,80,268,262]}]
+const aqueductTiles=new Map()
+const aqueductImage=new Image()
+function preloadAqueduct(){
+ if(!aqueductImage.getAttribute('src'))aqueductImage.src='source-art/aqueduct-cube.webp?v=cube1'
+ return aqueductImage
+}
+aqueductImage.addEventListener('load',()=>{
+ for(const r of rows)delete r.dataset.a
+ for(const r of gridCards){delete r.dataset.era;delete r.dataset.key}
+ for(const c of document.querySelectorAll('canvas[data-building-art^="21:"]')){
+  const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);buildingThumb(c,i,a,!!b)
+ }
+})
+function aqueductSprite(a){
+ if(aqueductTiles.has(a))return aqueductTiles.get(a)
+ const im=preloadAqueduct(),m=aqueductFrames[a]
+ if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
+ const c=document.createElement('canvas');c.width=c.height=288
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ c.isBuildingVariant=true;c.atelier=100+a;c.aqueductFlow=m.flow
+ c.cityGeneratorFoot={x:157,y:224,half:m.half};c.bottom=64
+ aqueductTiles.set(a,c);return c
+}
 function atelierArt(i,a){
- const bank=[4,16,18,20,21].indexOf(+i)
+ if(+i===21)return aqueductSprite(a)
+ const bank=[4,16,18,20].indexOf(+i)
  if(bank>=0)return atelierTile(3,bank*5+a)
  const row=[5,7,12,13,14,19,23,25,29,27].indexOf(+i)
  if(row>=0&&!(a===0&&[5,7,19,23].includes(+i)&&epoch<5&&!s.c.world))return atelierTile(+(row>=5),row%5*5+a)
@@ -3952,6 +3978,7 @@ function placeHouse(i,x,y,side,t){
 }
 
 function buildingArt(i,a=stage(i),ground=true){
+ if(+i===21)return aqueductSprite(a)
  const special=atelierArt(i,a);if(special)return special
  ground=true
  const registered=cityGeneratorSprite(i,a);if(registered)return registered
@@ -6760,7 +6787,7 @@ function cityReadableSide(i,y,art){
  const nativeY=y*1024/H,sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
  const ratio=Math.max(.68,Math.min(1.13,1+(nativeY-732)*.00074))
  const wanted=i===3?132:132*ratio
- const native=Math.min(wanted,cityMaxVisible[i]??145)
+ const native=i===21?160:Math.min(wanted,cityMaxVisible[i]??145)
  const fill=art?Math.max(.49,cityVisibleSpan(art)):.86
  return native*Math.min(W/1536/sx,H/1024/sy)/fill
 }
@@ -7144,6 +7171,7 @@ const historicalEarth=()=>s.c.world===0&&epoch<5&&urbanPlate.naturalWidth>0
 // The rendered foot and hitbox can move independently of the surveyed trail.
 const earlyVisualFoot=earthSourceFoot
 function earlyVisualSide(i){
+ if(i===21)return cityReadableSide(i,earthSourceAnchors[i][1]*H/1024,buildingArt(i))
  if(i===0)return Math.min(sizes[i]*(activeCount<=5?1.12:1.03),[20,21,20,25][depth[i]]*Math.max(1,aspect))
  const art=buildingArt(i),fill=art?Math.max(.63,cityVisibleSpan(art)):.88
  // Historic distant buildings stay smaller; the two foreground sources are
@@ -9042,9 +9070,22 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
   for(let j=0;j<4;j++){const f=mod(p*.48+j*.225)
    stroke(.40+j*.055,.44+f*.21,.40+j*.055,.46+f*.21,cold,(1-f)*.48)}
   dot(.55,.67,.02,green,.26+.11*sw(.9));break
- case 21:
-  for(let j=0;j<5;j++){const f=mod(p*.89+j*.19);stroke(.31+f*.42,.63+f*.11,.36+f*.42,.64+f*.11,cold,(1-f)*.81,.012)}
+ case 21:{
+  const points=art.aqueductFlow;if(!points)break
+  if(a===1||a===2){
+   for(let j=0;j<points.length;j++){
+    const [u,v]=points[j],f=mod(j*.24+p*.84)
+    stroke(u+f*.017,v+f*.046,u+f*.017+.006,v+f*.046+.012,cold,(1-f)*.56,.0045)
+   }
+  }else if(a!==3){
+   const [u,v]=points[0],[s,z]=points[1]
+   for(let j=0;j<5;j++){
+    const f=mod(p*.72+j*.21),tail=Math.min(1,f+.041)
+    stroke(u+(s-u)*f,v+(z-v)*f,u+(s-u)*tail,v+(z-v)*tail,cold,.55*Math.sin(f*Math.PI),.0045)
+   }
+  }
   break
+ }
  case 22:
   ctx.save();ctx.translate(.49,.49);ctx.rotate(.31+.14*sw(.67));rect(-.024,-.012,.09,.04,steel,.70);ctx.restore()
   for(let j=0;j<3;j++){const f=mod(j/3+p*.79);stroke(.54+f*.042,.54+f*.19,.55+f*.042,.57+f*.19,j?hot:warm,(1-f)*.92,.012)}
@@ -12784,67 +12825,57 @@ function paintMovingClouds(t,code,night,q=ctx){
  q.restore()
 }
 
-// ISKRA_BLIZZARD_V2: cached low-altitude spindrift, with three depths of wind-driven snow.
-let blizzardDriftTile=null
-function snowDriftTexture(){
- if(blizzardDriftTile)return blizzardDriftTile
- const cv=document.createElement('canvas');cv.width=256;cv.height=44
- const q=cv.getContext('2d')
- for(let j=0;j<20;j++){
-  const x=125+71*Math.sin(j*4.43),y=23+7*Math.sin(j*2.7),w=35+j%5*7,h=2.2+j%3*1.7
-  q.save();q.translate(x,y);q.rotate(-.07);q.scale(w,h)
-  const g=q.createRadialGradient(0,0,0,0,0,1)
-  g.addColorStop(0,'rgba(215,232,248,.26)');g.addColorStop(.42,'rgba(215,232,248,.17)');g.addColorStop(1,'rgba(215,232,248,0)')
-  q.fillStyle=g;q.fillRect(-1,-1,2,2);q.restore()
- }
- return blizzardDriftTile=cv
-}
+// ISKRA_BLIZZARD_WHITEOUT_V1. Drifting powder masks build one continuous field;
+ // no closed circles or rows of bright "comets" are stamped onto the map.
 const blizzardWrap=(x,m)=>((x%m)+m)%m
-// ISKRA_SNOW_INTENSITIES_V1. Profiles are kept separate from hail and the winter disaster.
+const blowingSnowTextures=[]
+function powderNoise(x,y,k){
+ const u=Math.floor(x),v=Math.floor(y),fx=x-u,fy=y-v
+ const m=fx*fx*(3-2*fx),n=fy*fy*(3-2*fy),hash=(X,Y)=>{
+  let z=Math.imul(X+484,k*187+87061)^Math.imul(Y+131,0x846ca68b)
+  z=Math.imul(z^(z>>>16),0x7feb352d);return ((z^(z>>>15))>>>0)/4294967295
+ }
+ const a=hash(u,v),b=hash(u+1,v),c=hash(u,v+1),d=hash(u+1,v+1)
+ return (a+(b-a)*m)*(1-n)+(c+(d-c)*m)*n
+}
+function blowingSnowTile(id){
+ if(blowingSnowTextures[id])return blowingSnowTextures[id]
+ const cv=document.createElement('canvas'),w=cv.width=320,h=cv.height=84
+ const q=cv.getContext('2d'),im=q.createImageData(w,h)
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const u=x/(w-1),v=y/(h-1),wave=.46+(powderNoise(u*4.9,1.9,id+3)-.5)*.24
+  const spread=.20+.105*powderNoise(u*7.2,.9,id+12)
+  const c=Math.max(0,1-Math.abs(v-wave+Math.sin(u*11+id)*.045)/spread)
+  const sheet=Math.pow(c,1.65)*Math.pow(Math.sin(Math.PI*u),1.2)
+  const bend=powderNoise(u*6.4,v*3.1,id+25)*.46+powderNoise(u*15,v*7,id+30)*.32+powderNoise(u*57,v*17,id+40)*.22
+  const a=(y*w+x)*4
+  im.data[a]=211;im.data[a+1]=226;im.data[a+2]=244
+  im.data[a+3]=Math.min(255,255*sheet*(.17+.91*bend))
+ }
+ q.putImageData(im,0,0);return blowingSnowTextures[id]=cv
+}
+function paintSnowDrift(t,night,q,gust,quiet){
+ const distant=q.createLinearGradient(0,0,0,H),m=1-.39*night
+ distant.addColorStop(0,'rgba(177,197,225,'+.13*m+')')
+ distant.addColorStop(.26,'rgba(202,219,239,'+(.34+.10*gust)*m+')')
+ distant.addColorStop(.46,'rgba(197,215,236,'+(.40+.09*gust)*m+')')
+ distant.addColorStop(.65,'rgba(188,210,233,'+(.16+.075*gust)*m+')')
+ distant.addColorStop(1,'rgba(171,201,232,'+.045*m+')')
+ q.fillStyle=distant;q.globalAlpha=1;q.fillRect(0,0,W,H)
+ for(let j=0;j<(quiet?5:12);j++){
+  const depth=(j+.6)/12,w=W*(.64+.47*depth+(j%3)*.10),h=H*(.11+.045*depth+(j%3)*.019)
+  const phase=quiet?.19+j*.115:blizzardWrap(j*.147+t*(.082+.06*depth),1)
+  const x=-w+(W+w)*phase,y=H*(.19+j*.066)+(quiet?0:Math.sin(t*.85+j*2)*4.5)
+  q.globalAlpha=(.57+.20*gust)*(.87-.15*night)*Math.min(1,phase*9,(1-phase)*9)
+  q.save();q.translate(x,y);q.transform(1,-.034+.079*Math.sin(j*2.1),-.23-depth*.61,1,0,0)
+  q.drawImage(blowingSnowTile(j%4),0,0,w,h);q.restore()
+ }
+}
 const snowProfiles={
  [lightSnowCode]:{counts:[20,26,12],wind:6,fall:9,size:.78,veil:.26,eddies:0},
  8:{counts:[59,74,32],wind:13,fall:13,size:1.04,veil:.58,eddies:0},
  [heavySnowCode]:{counts:[118,168,88],wind:23,fall:20,size:1.18,veil:.81,eddies:0},
- 9:{counts:[195,260,137],wind:86,fall:22,size:1.20,veil:1,eddies:3}
-}
-function paintSnowDrift(t,night,q,gust,quiet){
- const tile=snowDriftTexture(),horizon=q.createLinearGradient(0,H*.23,0,H*.74)
- horizon.addColorStop(0,'rgba(174,199,225,0)')
- horizon.addColorStop(.33,'rgba(174,199,225,'+(.105+.105*gust)*(1-.18*night)+')')
- horizon.addColorStop(1,'rgba(174,199,225,0)')
- q.fillStyle=horizon;q.fillRect(0,H*.23,W,H*.51)
- for(let j=0;j<(quiet?3:7);j++){
-  const fw=W*(.64+j%3*.15),fh=16+j%3*8
-  const p=quiet?.15+j*.24:blizzardWrap(j*.181+t*(.065+j%3*.014),1)
-  const x=-fw+(W+fw)*p,y=H*(.51+j*.063)+(quiet?0:Math.sin(t*.8+j)*3.2)
-  q.globalAlpha=(.28+.28*gust)*(1-.20*night)*(j%2?.66:1)*Math.min(1,p*9,(1-p)*9)
-  q.drawImage(tile,x,y,fw,fh)
- }
-}
-function snowEddyPoint(j,k,t,gust){
- const travel=blizzardWrap(.18+k*.36+t*(.054+k*.006),1)
- const cx=-75+(W+150)*travel,cy=H*(.43+.195*k)+Math.sin(t*.8+k*2)*8
- const fade=Math.min(1,travel*9,(1-travel)*9)
- const grain=((j*29+17)%103)/103
- const radius=(18+grain*(41+k*7))*(.87+.34*gust)
- const phase=j*2.399963+t*(1.60+grain*1.6+k*.25)+(k===1?-grain:grain)*4.8
- const u=Math.cos(phase)*radius,v=Math.sin(phase)*radius*(.37+k*.027)
- const shear=.15+Math.sin(k*2)*.08
- return [cx+u+v*.45,cy+v-u*shear,fade]
-}
-function paintSnowEddies(t,night,q,gust,narrow){
- for(let k=0;k<3;k++){
-  const count=(narrow?33:61)+k*5
-  const [,,fade]=snowEddyPoint(0,k,t,gust)
-  if(fade<.03)continue
-  q.globalAlpha=fade*(.43+.31*gust)*(1-.13*night)
-  q.strokeStyle=k?'#f0f7ff':'#d9ebff';q.lineWidth=.48+k*.27;q.beginPath()
-  for(let j=0;j<count;j++){
-   const [x,y]=snowEddyPoint(j,k,t,gust),[u,v]=snowEddyPoint(j,k,t-.020-k*.009,gust)
-   q.moveTo(x,y);q.quadraticCurveTo((x+u)*.5+(y-v)*.20,(y+v)*.5,u,v)
-  }
-  q.stroke()
- }
+ 9:{counts:[195,260,137],wind:83,fall:21,size:.72,veil:.85,eddies:3}
 }
 // Draw in three batches by depth (two paths per batch), with stable seeds and no per-frame images.
 function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
@@ -12857,9 +12888,9 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
  const ratio=quiet?.19:narrow?.80:1
  for(let k=0;k<3;k++){
   const n=Math.max(2,Math.round(spec.counts[k]*ratio)),speed=spec.wind*(.62+k*.29),fall=spec.fall*(.7+k*.27)
-  const depth=.52+k*.23,flakeSize=spec.size*depth,trail=blizzard?(.9+k*1.12)*(1+gust):.28+k*.18
+  const depth=.52+k*.23,flakeSize=spec.size*depth,trail=blizzard?(.75+k*.63)*(1+.40*gust):.28+k*.18
   q.strokeStyle=['#d9ebff','#e7f2ff','#ffffff'][k]
-  q.globalAlpha=(.53+.16*k)*(1-.10*night)
+  q.globalAlpha=(blizzard?.38+.12*k:.53+.16*k)*(1-.10*night)
   q.lineCap='round';q.lineWidth=(.66+trail*.13)*flakeSize;q.beginPath()
   const keep=[]
   for(let j=0;j<n;j++){
@@ -12868,7 +12899,7 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
    const p=mix*6.283+j*.21+time*(.69+k*.17)
    let x=blizzardWrap(((b>>>10)&1023)*(W+38)/1024+windTime*speed*z+Math.sin(p)*(blizzard?10+k*6:3+k*2),W+38)-19
    const y=blizzardWrap(((b>>>20)&1023)*(H+32)/1024+time*fall*z+Math.cos(p+x*.024)*(blizzard?5+k*3:1.8),H+32)-16
-   const streak=trail*z
+   const streak=trail*z*(blizzard?.24+.88*((b>>>13)&31)/31:1)
    if(!quiet){
     q.moveTo(x,y)
     q.lineTo(x-(blizzard?streak:streak*.32),y-(blizzard?streak*.22+Math.sin(p)*streak*.21:streak*1.34))
@@ -12881,7 +12912,6 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
   for(let j=0;j<keep.length;j+=2){q.moveTo(keep[j],keep[j+1]);q.lineTo(keep[j]+.015,keep[j+1])}
   q.stroke()
  }
- if(blizzard&&!quiet)paintSnowEddies(t,night,q,gust,narrow)
  q.restore()
 }
 function weatherVeil(t){
@@ -13920,6 +13950,7 @@ function firstScene(){
  }
  for(let k=0;k<3;k++)loadPortraitBook(k)
  for(const im of atelierSheets)add('Архитектура',im,true)
+ if(s.l[21])add('Облики акведука',preloadAqueduct())
  if(!city){add('жители долины',actors);add('анимации жителей',eraWomen)}
  else if(s.l[0])add('огонь и дым',sheets[0])
  for(let i=0;i<s.l.length;i++)if(s.l[i]>0)add(i===0?'костёр':'постройки действующих источников',sheets[buildingSlot(i,stage(i),true).id>>4])
