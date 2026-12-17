@@ -828,6 +828,31 @@ main.introVisible{grid-template-rows:auto 60px minmax(0,1fr) var(--guide-track,6
 #readouts #calendar #hudMoon:focus-visible{outline:2px solid #ffd783;outline-offset:-2px}
 @media(max-width:470px){#readouts #calendar{gap:2px}#readouts #calendar #hudMoon{gap:1px}#readouts #calendar #hudMoon canvas{width:12px;height:12px}#readouts #calendar #hudMoon small{font-size:8px;letter-spacing:-.24px}}
 .lunarQuestPoint{position:absolute;z-index:7;transform:translate(-50%,-50%);width:44px;height:44px;border:0!important;padding:0!important;border-radius:8px;background:transparent!important;box-shadow:none!important;touch-action:manipulation}.lunarQuestPoint[hidden]{display:none!important}.lunarQuestPoint:focus-visible{outline:2px solid #fff4d8;outline-offset:1px}
+ /* Reward feedback is local to the collected bonus and never covers the map with a full-screen flash. */
+ .bonus-burst{position:absolute;width:0;height:0;z-index:10;pointer-events:none;--bonus-color:#ffd173;--bonus-pale:#fff2be;--bonus-trail:#db963d}
+ .bonus-burst[data-tone="click"]{--bonus-color:#ff9bd0;--bonus-pale:#ffe3f2;--bonus-trail:#da66c0}
+ .bonus-burst[data-tone="production"]{--bonus-color:#6ce3ff;--bonus-pale:#dffaff;--bonus-trail:#379ecb}
+ .bonus-burst[data-tone="rare"]{--bonus-color:#bca2ff;--bonus-pale:#efe4ff;--bonus-trail:#8c62e3}
+ .bonus-burst>i,.bonus-burst>b{position:absolute;display:block}
+ .bonus-burst .bonus-halo,.bonus-burst .bonus-wave{top:0;left:0;transform:translate(-50%,-50%);border-radius:100%}
+ .bonus-burst .bonus-halo{width:91px;height:91px;background:radial-gradient(circle,var(--bonus-pale),transparent 66%);opacity:0;animation:bonusHalo .48s ease-out both}
+ .bonus-burst .bonus-wave{width:56px;height:56px;border:1px solid var(--bonus-color);box-shadow:0 0 11px var(--bonus-trail),inset 0 0 6px var(--bonus-trail);animation:bonusWave .63s cubic-bezier(.15,.55,.31,1) both}
+ .bonus-burst .bonus-wave.echo{animation-delay:.11s;width:42px;height:42px;box-shadow:none;border-color:var(--bonus-pale)}
+ .bonus-burst .bonus-spark{width:var(--spark-size);height:var(--spark-size);background:var(--bonus-pale);transform:translate(-50%,-50%);border-radius:50%;box-shadow:0 0 6px var(--bonus-trail);animation:bonusSpark var(--spark-time) cubic-bezier(.12,.59,.27,1) var(--spark-delay) both}
+ .bonus-burst .bonus-spark.diamond{border-radius:1px}
+ .bonus-burst>b{top:0;left:0;width:max-content;max-width:min(160px,54vw);text-align:center;line-height:1.15;white-space:normal;padding:5px 9px;border:1px solid var(--bonus-color);border-radius:9px;background:#172335f0;color:var(--bonus-pale);font-size:clamp(12px,1.3vw,16px);text-shadow:0 1px 5px #07111b;box-shadow:0 0 11px #0f17267a;animation:bonusCaption 1.28s ease-out both}
+ @keyframes bonusHalo{0%{opacity:.63;transform:translate(-50%,-50%) scale(.66)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.34)}}
+ @keyframes bonusWave{0%{opacity:.88;transform:translate(-50%,-50%) scale(.55)}100%{opacity:0;transform:translate(-50%,-50%) scale(2.4)}}
+ @keyframes bonusSpark{0%{opacity:0;transform:translate(-50%,-50%) scale(.5)}13%{opacity:1}78%{opacity:.65}100%{opacity:0;transform:translate(calc(-50% + var(--sx)),calc(-50% + var(--sy))) rotate(var(--angle)) scale(.32)}}
+ @keyframes bonusCaption{0%{opacity:0;transform:translate(-50%,-125%) scale(.94)}14%{opacity:1}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-270%) scale(1)}}
+ @keyframes bonusRareBorder{0%{box-shadow:0 0 0 0 #c6a9ff88,0 0 20px #996bf889}100%{box-shadow:0 0 0 12px #c6a9ff00,0 0 20px #996bf800}}
+ #rareStarDialog[data-bonus-hit] #rareStarHeadline{border-radius:9px;animation:bonusRareBorder .75s ease-out both}
+ @media(prefers-reduced-motion:reduce){
+  .bonus-burst .bonus-halo,.bonus-burst .bonus-wave,.bonus-burst .bonus-spark,.bonus-burst>b,#rareStarDialog[data-bonus-hit] #rareStarHeadline{animation:none}
+  .bonus-burst .bonus-halo,.bonus-burst .bonus-spark,.bonus-burst .bonus-wave.echo{display:none}
+  .bonus-burst .bonus-wave{opacity:.75}
+  .bonus-burst>b{transform:translate(-50%,-162%)}
+ }
  #board .unit.locked .gain{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.26;overflow-wrap:anywhere}
  #board.compact .unit.locked{grid-template-rows:minmax(30px,auto) auto auto;align-content:start}
  #board.compact .unit.locked .gain{display:block;font-size:10px}
@@ -2236,12 +2261,53 @@ function checkStar(){
  effectBox.hidden=!(seconds>0)
  if(seconds>0){const bonusLabel=s.effect===1?'Клики ×4':'Выработка ×2';effectBox.textContent=bonusLabel+' · '+seconds+' с';rememberHudOnce('effect',s.effect+':'+s.until,'Бонус: '+bonusLabel)}
 }
+let activeBonusBurst=null,bonusBurstCleanup=0,rareBonusCleanup=0
+function bonusBurst(x,y,tone,label){
+ activeBonusBurst?.remove();clearTimeout(bonusBurstCleanup)
+ const root=document.createElement('div')
+ root.className='bonus-burst';root.dataset.tone=tone;root.setAttribute('aria-hidden','true')
+ root.style.left=clamp01(x/100)*100+'%';root.style.top=clamp01(y/100)*100+'%'
+ const layer=className=>{const el=document.createElement('i');el.className=className;root.append(el);return el}
+ layer('bonus-halo');layer('bonus-wave');layer('bonus-wave echo')
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
+ if(!reduce)for(let i=0;i<16;i++){
+  const el=layer('bonus-spark'+(i%4===0?' diamond':''))
+  const a=i/16*Math.PI*2+.18,d=26+(i*29%43),speed=420+(i*39%260)
+  el.style.setProperty('--sx',Math.round(Math.cos(a)*d)+'px')
+  el.style.setProperty('--sy',Math.round(Math.sin(a)*d*.76-10)+'px')
+  el.style.setProperty('--angle',((i*71)%195)+'deg')
+  el.style.setProperty('--spark-size',(i%4===0?5:3+i%2)+'px')
+  el.style.setProperty('--spark-time',speed+'ms')
+  el.style.setProperty('--spark-delay',(i%5*18)+'ms')
+ }
+ const text=document.createElement('b');text.textContent=label;root.append(text)
+ star.parentElement.append(root);activeBonusBurst=root
+ bonusBurstCleanup=setTimeout(()=>{if(activeBonusBurst===root)activeBonusBurst=null;root.remove()},reduce?1000:1300)
+}
+function bonusRareCelebration(){
+ clearTimeout(rareBonusCleanup)
+ rareStarDialog.setAttribute('data-bonus-hit','')
+ rareBonusCleanup=setTimeout(()=>rareStarDialog.removeAttribute('data-bonus-hit'),820)
+}
 star.onclick=ev=>{
  let now=clockNow();if(star.hidden||starRewardBlocked()||!s.appear||now>=s.appear+rareStarLifetime()||rareStarTypes[s.prize]&&!ev?.isTrusted)return
+ const x=s.x,y=s.y,manual=ev?.isTrusted===true
  tick();progressTask(10);s.appear=0;star.hidden=true;beep(1320)
- if(rareStarTypes[s.prize]){showRareStar(s.prize,now);save();render();return}
- if(s.prize===0){let amount=Math.ceil(Math.max(60*income(),30*tap()));add(amount);pop('+'+fmt(amount)+' ϟ',W*.36,H*.44);if(ev?.isTrusted)offerStarAd({amount},now)}
- else {s.effect=s.prize;s.until=now+30000;if(ev?.isTrusted)offerStarAd({effect:s.effect,originalUntil:s.until},now)}
+ if(rareStarTypes[s.prize]){
+  if(showRareStar(s.prize,now)){bonusBurst(x,y,'rare',rareStarTypes[s.prize].name);bonusRareCelebration()}
+  save();render();return
+ }
+ if(s.prize===0){
+  const amount=Math.ceil(Math.max(60*income(),30*tap())),label='+'+fmt(amount)+' ϟ'
+  add(amount)
+  if(manual){bonusBurst(x,y,'energy',label);offerStarAd({amount},now)}else pop(label,W*.36,H*.44)
+ }else{
+  s.effect=s.prize;s.until=now+30000
+  if(manual){
+   bonusBurst(x,y,s.effect===1?'click':'production',s.effect===1?'Клики ×4':'Выработка ×2')
+   offerStarAd({effect:s.effect,originalUntil:s.until},now)
+  }
+ }
  save();checkStar();render()
 }
 
