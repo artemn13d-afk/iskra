@@ -64,13 +64,16 @@ const questWorldResidents=[1,3,4,6,9,14,15,11,1,16]
 const questWorldReduced=matchMedia('(prefers-reduced-motion: reduce)')
 const questWorldButtons=new Map(),questWorldSites=new Map()
 let questWorldLayoutKey='',questWorldDrawn=[]
+function questPlaceHint(place){
+ return place==='mill'&&s.l[1]?'у мельницы, со стороны костра':questWorldPlaces[place][2]
+}
 function questTaleClue(p){return questWorldTales[p.id]?.[p.a<0?0:p.b<0?1+p.a:3+p.a*2+p.b]}
 function questTaleHint(p){
  const a=questTaleClue(p),req=sagaStages(p).at(-1)?.[2]
- return a?'На поляне осмотрите '+a[2]+' '+questWorldPlaces[a[1]][2]+sagaConditionText(req):''
+ return a?'На поляне осмотрите '+a[2]+' '+questPlaceHint(a[1])+sagaConditionText(req):''
 }
 function questErrandHint(id){
- const a=questErrandProp(id);return a?'Осмотрите '+a[2]+' '+questWorldPlaces[a[1]][2]+' на поляне':''
+ const a=questErrandProp(id);return a?'Осмотрите '+a[2]+' '+questPlaceHint(a[1])+' на поляне':''
 }
 function questWorldCatalogue(){
  const a=story(),rows=[],q=a.quest
@@ -111,7 +114,11 @@ function questWorldLayout(rows){
  for(const r of [...rows].sort((a,b)=>Number(b.kind==='taskItem')-Number(a.kind==='taskItem'))){
   if(r.live)continue
   let [x0,y0]=questWorldPlaces[r.prop?.[1]]||questWorldPlaces.camp
-  if(r.prop?.[1]==='mill'&&s.l[1]&&targets[1]){x0=targets[1][0]-20;y0=Math.min(319,targets[1][1]+7)}
+  if(r.prop?.[1]==='mill'&&s.l[1]&&targets[1]){
+   const [mx,my]=targets[1],[cx,cy]=hearthPlace(),dx=cx-mx,dy=cy-my
+   const gap=Math.max(1,Math.hypot(dx,dy)),offset=Math.max(23,targets[1][2]*.59)
+   x0=mx+dx/gap*offset;y0=Math.min(318,my+dy/gap*offset+4)
+  }
   let best=-Infinity,site=null
   for(let y=178;y<=318;y+=9)for(let x=45;x<=369;x+=9){
    if(used.some(([u,v])=>Math.hypot(u-x,(v-y)*1.18)<25))continue
@@ -183,7 +190,8 @@ function questWorldFoot(rows,t){
  const keys=new Set()
  for(const {row,x,y} of questWorldDrawn){
   const motion=questWorldReduced.matches?0:t, type=row.kind, actor=row.resident!=null
-  const personH=actor?walkerSceneH(y):0,propH=Math.max(7.5,Math.min(13,7.5+(y-180)*.031))
+  const personH=actor?walkerSceneH(y):0
+  const propH=Math.max(7.5,Math.min(13,7.5+(y-180)*.031))*(row.prop?.[0]==='tracks'?1.12:1)
   let px=x, py=y, clickWidth=Math.max(9,personH*.6)
   if(row.live){
    const p=row.live
@@ -208,7 +216,7 @@ function questWorldFoot(rows,t){
  for(const [k,b] of questWorldButtons)if(!keys.has(k)){b.remove();questWorldButtons.delete(k)}
 }
 function questWorldPaintProp(kind,x,y,h,t){
- const darker=1-.31*darkness
+ const darker=1-.18*darkness
  const q=ctx; q.save();q.translate(x,y);q.scale(Math.min(1.35,Math.max(.7,aspect))*h,h)
  oval(.03,-.01,.63,.14,'#17151063')
  q.filter='brightness('+darker+')'
@@ -234,8 +242,12 @@ function questWorldPaintProp(kind,x,y,h,t){
   for(let j=0;j<7;j++){
    const u=.65-j*.205,v=-.035-j*.12,dir=(j%2?1:-1)
    q.save();q.translate(u,v+dir*.08);q.rotate(.8+dir*.12)
-   patch(0,.1,.07,.14,'#54402f');patch(0,-.045,.106,.12,'#74593d')
-   for(let k=0;k<4;k++)patch((k-1.6)*.051,-.13-.018*k,.028,.043,'#786849')
+   // Exposed soil / compressed snow on the rim, not an emissive badge.
+   const snow=climate()===3,edge=snow?'#bac7c7':darkness>.52?'#c2a887':'#ac8964'
+   patch(.018,.11,.086,.155,edge);patch(.018,-.033,.125,.141,edge)
+   patch(-.013,.11,.062,.131,snow?'#51606a':'#493624')
+   patch(-.012,-.041,.103,.119,snow?'#637889':'#59422e')
+   for(let k=0;k<4;k++)patch((k-1.6)*.055,-.150-.018*k,.035,.047,snow?'#708499':(k%2?edge:'#85694c'))
    q.restore()
   }break
  case 'lantern':
