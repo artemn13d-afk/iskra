@@ -8941,10 +8941,10 @@ function rainPoolSprite(variant){
 }
 function wetCityAsphalt(t,art){
  const weight=weatherMixAt(),light=weight[3],heavy=weight[4]+weight[5],fall=light+heavy
- const isRain=fall>.009,target=heavy+.48*light
+ const hail=weight[hailWeatherCode],isRain=fall+.55*hail>.009,target=heavy+.48*light+.67*hail
  const r=rainGround,dt=r.last===null?0:Math.min(.25,Math.max(0,t-r.last));r.last=t
  if(dt===0&&isRain&&r.film===0&&r.pools===0){r.film=target*.32;r.pools=target*.13}
- const toPool=heavy+.34*light
+ const toPool=heavy+.34*light+.28*hail
  r.film+=(target-r.film)*(1-Math.exp(-dt/(isRain?1.55:9.5)))
  r.pools+=(toPool-r.pools)*(1-Math.exp(-dt/(heavy>.1?4.7:isRain?7.3:13)))
  if(r.film<.008&&r.pools<.008)return
@@ -8994,6 +8994,7 @@ function drawUrban(t){
  if(lastEvent===RIDGE_WALKER)paintStrategySkyline(composition)
  const flood=activeFlood()
  if(flood)paintFloodSurface(t,flood)
+ paintGroundHail(t,darkness)
  paintHyperloop(t,flood)
  futureDistrict(flood)
  roadActors=[];sceneryQueue=[]
@@ -9934,7 +9935,7 @@ function draw(ms,animate=true){
  weatherArt(t,false);drawLegacy(t)
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
  paintSkyElysium(t);monuments(t);roadActors=[];road(t);roadPlaza(t);sceneryGround();traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
- const flood=activeFlood();paintFloodSurface(t,flood)
+ const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  if(historic){homestead(t);queueValleySettlement(flood);queueValleyLeaves(flood)}
  const renderOrder=s.c.world===0?order.slice().sort((i,j)=>earthSourceAnchors[i][1]-earthSourceAnchors[j][1]):order
  for(let i of renderOrder){
@@ -13718,6 +13719,83 @@ function paintRain(t,night,w,q=ctx,quiet=calamityReduced()){
  }
  q.restore()
 }
+// Hail hits a fixed ground point, rebounds twice and settles. Render impacts
+// beneath scenery/traffic, and falling ice in the weather layer above it.
+const hailWeatherCode=10
+const hailBands=[45,58,51]
+const hailSeeds=hailBands.map((count,k)=>Array.from({length:count},(_,i)=>{
+ const rnd=salt=>{
+  let h=Math.imul(i+1+197*k+541*salt,0x9e3779b1)
+  h=Math.imul(h^(h>>>16),0x85ebca6b)
+  return ((h^(h>>>13))>>>0)/4294967296
+ }
+ return {seed:rnd(0),phase:rnd(1),y:rnd(2),x:rnd(3),size:rnd(4),angle:rnd(5),kick:rnd(6),chip:rnd(7)}
+}))
+function hailGrain(q,x,y,r,slope){
+ q.moveTo(x-r,y-r*.15)
+ q.lineTo(x-r*.44+slope,y-r*.79)
+ q.lineTo(x+r*.51+slope,y-r*.69)
+ q.lineTo(x+r,y+r*.25)
+ q.lineTo(x+r*.31,y+r*.79)
+ q.lineTo(x-r*.62,y+r*.61);q.closePath()
+}
+function paintHail(t,night,amount,impacts,q=ctx,quiet=calamityReduced()){
+ if(amount<=.004||quiet&&!impacts)return
+ q.save()
+ const alpha=q.globalAlpha*amount,narrow=map.clientWidth<500
+ for(let k=0;k<hailBands.length;k++){
+  const n=Math.ceil(hailBands[k]*(quiet?.30:narrow?.68:1)),stones=new Path2D(),glints=new Path2D(),taps=new Path2D(),trails=new Path2D()
+  for(let i=0;i<n;i++){
+   const p=hailSeeds[k][i],cycle=1.48+p.seed*.74
+   const age=t+p.phase*cycle,lap=quiet?0:Math.floor(age/cycle),u=quiet?.52:age/cycle-lap
+   // First position is the landing point. After each cycle the next stone
+   // enters high in the frame, never teleporting halfway down its fall.
+   const y=H*(.46+k*.164+p.y*.193)
+   const x=blizzardWrap(p.x*(W+18)+lap*(37.83+p.seed*67),W+18)-9
+   const r=(.44+.27*k)*(.78+.51*p.size)
+   let px=x,py=y,a=(u-.56)*cycle
+   if(!impacts){
+    if(u>=.56||u<.025)continue
+    const f=u/.56,drop=(96+k*18+p.seed*91)*(1-f)*(.87+.22*f)
+    const wind=.14+.16*p.kick+.065*Math.sin(t*.92)
+    px-=drop*wind;py-=drop
+    const tail=r*(1.9+.9*k)*(.6+.4*f)
+    trails.moveTo(px-wind*tail,py-tail);trails.lineTo(px,py)
+   }else if(!quiet){
+    if(a<0||a>(k===2?.32:.27))continue
+    const d=p.angle<.28?-1:1,first=.15+.035*p.kick,span=(k*.6+1.15)*(1+p.kick*.87)
+    px+=d*span*a*8.6
+    const f=a<first?a/first:Math.min(1,(a-first)/(.07+.018*p.kick))
+    py-=Math.max(0,4*f*(1-f))*span*(a<first?1.12:.22)
+    if(a<.064&&p.chip>.34){
+     const n=a/.064,rad=r*(1.05+1.1*n)
+     taps.moveTo(x-rad,y-.2);taps.lineTo(x-rad*.56,y-.37-r*.45*n)
+     taps.moveTo(x+rad*.49,y-.42);taps.lineTo(x+rad,y-.1-r*.45*n)
+    }
+   }
+   const size=impacts?r*(quiet?.66:Math.max(.49,1.02-a*1.6)):r
+   hailGrain(stones,px,py,size,Math.sin(p.angle*6.28+a*12)*size*.32)
+   if(!quiet&&k&&p.size>.23){
+    glints.moveTo(px-size*.52,py-size*.26)
+    glints.lineTo(px-size*.12,py-size*.59)
+    glints.lineTo(px+size*.39,py-size*.43)
+   }
+  }
+  q.globalAlpha=alpha*(.53+k*.16)*(1-.18*night)*(quiet?.78:1)
+  q.fillStyle=night>.53?'#9dbbd1':'#c3dce8';q.fill(stones)
+  q.lineCap='round';q.lineJoin='round'
+  if(!impacts){q.globalAlpha=alpha*(.18+.065*k)*(1-.21*night);q.strokeStyle='#c2dcec';q.lineWidth=.25+.07*k;q.stroke(trails)}
+  if(!quiet){
+   q.globalAlpha=alpha*(.45+.12*k)*(1-.16*night);q.strokeStyle='#f0f9ff';q.lineWidth=.21+k*.08;q.stroke(glints)
+   if(impacts){q.globalAlpha*=.78;q.lineWidth=.22+k*.07;q.stroke(taps)}
+  }
+ }
+ q.restore()
+}
+function paintGroundHail(t,night){
+ const amount=weatherMixAt()[hailWeatherCode]
+ if(amount>.004)paintHail(t,night,amount,true)
+}
 function paintWeatherParticles(t,w,night,amount){
  const snow=snowProfiles[w]
  ctx.save();ctx.globalAlpha*=amount
@@ -13728,12 +13806,12 @@ function paintWeatherParticles(t,w,night,amount){
  if(w===RAINBOW_WEATHER)paintDistantRainbow()
  if(snow)paintSnow(t,night,w)
  else if(rainProfiles[w])paintRain(t,night,w)
- else if(w===10||w===6||climate()===2&&w!==12){
-  const leaf=w!==10,dx=w===6?80:leaf?6:26,n=leaf?32:360
-  if(!calamityReduced())for(let j=0;j<n;j++){
-   const z=.4+(j%17)/17,x=blizzardWrap(j*173+t*dx*z+Math.sin(t+j)*2,410)-5,y=(j*91+t*z*(leaf?9:138))%350-5
-   if(leaf)oval(x,y,1,.43,climate()===2?'#ec983eaa':'#afbc5477',true,j+t)
-   else oval(x,y,.58*z,.62*z,'#ccffff')
+ else if(w===hailWeatherCode)paintHail(t,night,1,false)
+ else if(w===6||climate()===2&&w!==12){
+  const dx=w===6?80:6
+  if(!calamityReduced())for(let j=0;j<32;j++){
+   const z=.4+(j%17)/17,x=blizzardWrap(j*173+t*dx*z+Math.sin(t+j)*2,410)-5,y=(j*91+t*z*9)%350-5
+   oval(x,y,1,.43,climate()===2?'#ec983eaa':'#afbc5477',true,j+t)
   }
  }
  ctx.restore()
