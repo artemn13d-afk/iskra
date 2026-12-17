@@ -3105,7 +3105,25 @@ function heirYield(i){
  const k=heirSources.indexOf(i)
  return k>=0&&archive().sagaEnds?.includes(k)?1.05:1
 }
-const power=(i,at=clockNow(),permanent=false,f=factors,era=epoch)=>heirYield(i)*(permanent?1:civicPower(i))*timeFactor(i,at,permanent,era)*(permanent?1:skillFactor(i,at))*f[i]*boost(i)*techFactor(i)*epicPowerFactor(i)*(1+Math.log2(s.m))*s.l[i]*2.25**stage(i)*1.22**Math.max(0,tier(i)-4)*(i?base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2):1),steady=(at=clockNow())=>s.l.reduce((v,l,i)=>v+(i?power(i,at):0),0),income=()=>ridgeBonusFactor()*(steady()*(boosted(2)?2:1)*(eventAt(clockNow())?.[2]??1)+power(0)*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))),tap=()=>epicClickFactor()*(power(0)+steady()*(boosted(2)?2:1)*.04*Math.min(4,Math.sqrt(techFactor(0)))*Math.min(3,skillFactor(0,clockNow())))*(boosted(1)?4:1)*(eventAt(clockNow())?.[3]??1)
+// The reset multiplier, completed runs and prestige rank are distinct values.
+const prestigeMultiplier=(m=s.m)=>1+Math.log2(m)
+const prestigeLabel=(m=s.m)=>'×'+ru.format(prestigeMultiplier(m))
+const clickLabel=n=>n<1e6?ru.format(n):fmt(n,true)
+function clickBreakdown(at=clockNow()){
+ const hearth=power(0,at)
+ const linked=steady(at)*(boosted(2,at)?2:1)*.04*Math.min(4,Math.sqrt(techFactor(0)))*Math.min(3,skillFactor(0,at))
+ const epic=epicClickFactor(),burst=boosted(1,at)?4:1,event=(eventAt(at)?.[3]??1)
+ const scale=n=>epic*n*burst*event
+ return {total:scale(hearth+linked),hearth:scale(hearth),linked:scale(linked)}
+}
+function prestigeSummary(){
+ return '<p class="prestige-stats"><b>Множитель перерождения: '+prestigeLabel()+'</b><br>Перерождений всего: '+fmt(s.c.runs)+' · Ранг престижа: '+fmt(heritage().depth)+'</p>'
+}
+function hearthBreakdown(){
+ const d=clickBreakdown()
+ return '<p><b>Костёр: +'+clickLabel(d.hearth)+' ϟ</b>'+(d.linked>0?' · вклад источников: +'+clickLabel(d.linked)+' ϟ':'')+'<br>Итого за клик с действующими бонусами: <b>+'+clickLabel(d.total)+' ϟ</b>.</p>'+prestigeSummary()
+}
+const power=(i,at=clockNow(),permanent=false,f=factors,era=epoch)=>heirYield(i)*(permanent?1:civicPower(i))*timeFactor(i,at,permanent,era)*(permanent?1:skillFactor(i,at))*f[i]*boost(i)*techFactor(i)*epicPowerFactor(i)*prestigeMultiplier()*s.l[i]*2.25**stage(i)*1.22**Math.max(0,tier(i)-4)*(i?base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2):1),steady=(at=clockNow())=>s.l.reduce((v,l,i)=>v+(i?power(i,at):0),0),income=()=>ridgeBonusFactor()*(steady()*(boosted(2)?2:1)*(eventAt(clockNow())?.[2]??1)+power(0)*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))),tap=()=>clickBreakdown().total
 function add(x){s.e+=x;s.sum+=x}
 function tick(){
  if(!booted)return
@@ -3186,7 +3204,7 @@ onstorage=e=>{if(e.key==='iskraReset'){s={...fresh(),c:blankChronicle(),b:blankL
 function show(t,p,y=false){yes.textContent='Переродиться';modal.scrollTop=0;transfer.hidden=t!=='От искры до звёзд';title.textContent=t;info.innerHTML=p;yes.hidden=!y;modal.showModal()}
 help.onclick=()=>show('От искры до звёзд','<b>Знакомьтесь, юнисы!</b> У них есть поляна, один костёр и большие планы на Вселенную. Помогите им добыть первые 12 единиц энергии. Нажимайте на костёр, кнопку «Собрать» или пробел.<p><b>Первый путь</b><br>Постройте мельницу и отправьте юнисов в лес. Через минуту заберите находку и решите, что важнее для поселения — сильнее разжечь огонь или научиться ловить ветер.</p><p><b>Истории юнисов</b><br>Обычные прохожие не интерактивны. Если на поляне появился особый гость или знак события, его можно осмотреть. В «Заданиях» можно взять поручение, продолжить историю и перечитать её финалы. При повторном прохождении попробуйте выбрать другой путь.</p><p><b>На поляне</b><br>Костёр даёт энергию за клик. С 10-го уровня хранитель поддерживает огонь сам. Нажимайте на здания, чтобы включать их способности. Каждые 1–3 минуты на поляне появляется бонус. За 7 секунд успейте нажать на него, чтобы получить энергию или на 30 секунд усилить клики вчетверо либо выработку вдвое.</p><p><b>Развитие</b><br>Эпохи открывает устойчивая выработка в секунду. Для Стойбища нужно 5 энергии/с, для Деревни 30 энергии/с. Серой кнопкой «Новая эпоха» проверьте условия. Когда они выполнены, нажмите «Начать эпоху». Новые источники открываются по цепочкам построек: например, водяной мельнице нужны мельница 4-го и костёр 3-го уровней. Требования видны на карточках. Временные усиления не считаются, а достигнутая эпоха сохраняется до перерождения. Каждый уровень связанного объекта добавляет 1% к выработке его партнёра. Нажмите на название города, чтобы увидеть связи и выбрать модель развития. Этапы смены облика указаны на карточке объекта. Условия эпохи можно закрепить через «Новая эпоха»; цель будет видна в «Событиях».</p><p><b>Открытия</b><br>Первое открытие доступно на 10-м уровне источника. Изучите его за энергию, чтобы узнать название. Обычные открытия действуют до перерождения. Доступный предел уровней и условия его повышения смотрите в разделе «Время».</p><p><b>Хроника юнисов</b><br>Откройте «Цивилизацию» над поляной. В обзоре видно, что нужно юнисам и как их счастье влияет на выработку. В «Долине» вас ждут соседи, раскопки и эволюция. В «Автоматике» настройте расходы. Знак ✶ подскажет, когда пора принять решение или забрать награду.</p><p><b>Будущее юнисов</b><br>Нажмите на шкалу Кардашёва, чтобы увидеть цели и мегапроекты. За цикл нужно накопить 10 000 энергии, чтобы открыть перерождение. В новом мире юнисы снова соберутся у костра.</p>'+(saveOK?'Игра сохраняется в этом браузере. Энергия за время отсутствия начисляется только при подтверждённом времени.':'Сохранение недоступно в этом браузере.'))
 const bonus=()=>Math.max(0,Math.floor(Math.log10(s.sum/1000)))
-reset.onclick=()=>{tick();let n=bonus();show('Перерождение','Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Советники, экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Энергия, постройки, открытия и временные бонусы обнулятся. Постоянный множитель кликов и выработки вырастет с <b>×'+ru.format(1+Math.log2(s.m))+' до ×'+ru.format(1+Math.log2(s.m+n))+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.':'Наберите 10 000 энергии за цикл, чтобы получить постоянный бонус +1 к множителю.'),!!n);yes.onclick=()=>cycleReset()}
+reset.onclick=()=>{tick();let n=bonus();show('Перерождение',prestigeSummary()+'Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Советники, экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Энергия, постройки, открытия и временные бонусы обнулятся. Постоянный множитель кликов и выработки вырастет с <b>'+prestigeLabel()+' до '+prestigeLabel(s.m+n)+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.':'Наберите 10 000 энергии за цикл, чтобы поднять множитель до '+prestigeLabel(s.m+1)+'.'),!!n);yes.onclick=()=>cycleReset()}
 const nextUpgradeLot='next',purchaseLots=[1,10,25,100,nextUpgradeLot]
 function sourceNextDiscovery(i,level){
  return (bySource[i]??[]).reduce((best,d)=>d.level>level&&d.level<best?d.level:best,Infinity)
@@ -3312,7 +3330,7 @@ function homestead(t){
   ctx.restore()
  }
  if(epoch===0){
-  place(0,151,247,45)
+  place(0,171,224,45)
   for(let n=0;n<5;n++){
    const x=225+n%3*3,y=258-Math.floor(n/3)*1.6
    line(x,y,x+5,y-2,'#55321f',1.9);oval(x,y,.76,.95,'#d7a065')
@@ -3389,8 +3407,9 @@ const gridCards=names.map((_,i)=>{
  unitGrid.append(r)
  return r
 })
-function updateBoard(){
+function updateBoard(clickNow){
  if(!board.open)return
+ const hearthGain=clickNow??clickLabel(tap())
  cash.textContent='ϟ '+fmt(s.e)
  board.dataset.purchaseMode=String(qty)
  Array.from(lots.children).forEach(b=>b.setAttribute('aria-pressed',b.dataset.qty===String(qty)))
@@ -3400,14 +3419,14 @@ function updateBoard(){
   const target=qty===nextUpgradeLot&&n&&l?l+n:null
   const costText=!n?(limit?(l>=500?'Предел мастерства':'Предел эпохи'):'Максимум'):target!==null?bulkPrice(n,c,target):(n>1?'×'+n+' · ':'')+'ϟ '+fmt(c)
   const wait=lock?(sourceWait(i)||'Ещё '+lock+' ур.'):''
-  let key=[epoch,l,label,lock,wait,ready,fmt(p,true),costText,discount].join('/')
+  let key=[epoch,l,label,lock,wait,ready,i?fmt(p,true):hearthGain,costText,discount].join('/')
   if(r.dataset.key!==key){
    r.dataset.key=key
    r.className='unit'+(ready?' ready':lock?' locked':'')
    if(r.dataset.tier!=tier(i)||r.dataset.era!=epoch||r.dataset.land!=s.c.world){r.dataset.era=epoch;buildingThumb(r.firstChild,i,stage(i),true);r.dataset.tier=tier(i);r.dataset.land=s.c.world}
    r.querySelector('b').textContent=l===500||l===ISKRA_MAX_SOURCE_LEVEL?'★'+l:l
    r.querySelector('strong').textContent=label
-   r.querySelector('.gain').textContent=lock?wait:l?'+'+fmt(p,true)+(i?' / с':' за клик'):'Построить'
+   r.querySelector('.gain').textContent=lock?wait:l?'+'+(i?fmt(p,true):hearthGain)+(i?' / с':' за клик'):'Построить'
    r.querySelector('.price').textContent=s.l[i]>=getCap()&&s.l[i]<ISKRA_MAX_SOURCE_LEVEL?(s.l[i]>=500?'Предел мастерства':'Предел эпохи'):costText+(discount?' · −25% на 1-й':'')
    r.lastChild.disabled=!ready
    r.lastChild.setAttribute('aria-label',label+' · ур. '+l+' · '+(lock?'Закрыто: '+wait:costText+(discount?' · скидка 25% на первый уровень':'')))
@@ -3597,7 +3616,7 @@ function guideUpdate(){
  const [title,hint]=introGuideContent[step]
  const price=deal(1)[1]
  const text={
-  collect:'Собрать +'+fmt(tap())+' ϟ',
+  collect:'Собрать +'+clickLabel(tap())+' ϟ',
   build:'Построить · '+fmt(price)+' ϟ',
   send:'Отправить отряд',
   wait:'К источникам',
@@ -3773,15 +3792,15 @@ nextGoalHud.onclick=()=>{
  else if(nextGoalRoute==='epics'){switchTab(true);selectMode('epic')}
 }
 
-function render(){advance();updateEraChoice();clockLabels();paintWallet();syncFestive();updateChronicle();guideUpdate();updateNextGoal();arrange();updateTech();paintChargeControls();let v=income();townUpdate();updateBoard()
-total.innerHTML='<em>ϟ</em> '+(s.e>=1e6?fmt(s.e).replace(' ',' <span>'):fmt(s.e))+(s.e>=1e6?'</span>':'');rate.innerHTML='<b>+'+fmt(v,true)+'</b> / сек　 ·　 <b>+'+fmt(tap())+'</b> / клик';mult.textContent='×'+ru.format(1+Math.log2(s.m));bulk.dataset.size=qty===nextUpgradeLot?'До апгр.':'×'+qty;hint.hidden=true;hint.textContent=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии';bulk.textContent=qty===nextUpgradeLot?'До апгр.':'Купить ×'+qty
+function render(){advance();updateEraChoice();clockLabels();paintWallet();syncFestive();updateChronicle();guideUpdate();updateNextGoal();arrange();updateTech();paintChargeControls();let v=income(),hearthGain=clickLabel(tap());townUpdate();updateBoard(hearthGain)
+total.innerHTML='<em>ϟ</em> '+(s.e>=1e6?fmt(s.e).replace(' ',' <span>'):fmt(s.e))+(s.e>=1e6?'</span>':'');rate.innerHTML='<b>+'+fmt(v,true)+'</b> / сек　 ·　 <b>+'+hearthGain+'</b> / клик';mult.textContent=prestigeLabel();reset.title='Множитель перерождения: '+prestigeLabel()+' · Перерождений: '+fmt(s.c.runs)+' · Ранг: '+fmt(heritage().depth);reset.setAttribute('aria-label',reset.title);bulk.dataset.size=qty===nextUpgradeLot?'До апгр.':'×'+qty;hint.hidden=true;hint.textContent=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии';bulk.textContent=qty===nextUpgradeLot?'До апгр.':'Купить ×'+qty
 bulk.title=qty===nextUpgradeLot?'До следующего улучшения · сменить режим покупки':'Сменить режим покупки'
 rows.forEach((r,i)=>{let [n,c,discount]=deal(i),l=s.l[i],locked=required(i),a=stage(i),next=sourceNextDiscovery(i,l)
 r.dataset.level=l;r.hidden=!nearby(i)||focusGroup!==-1&&sector[i]!==focusGroup
 r.style.setProperty('--tone',tones[sector[i]])
 r.className='row'+(locked?' locked':n&&s.e>=c?' ready':'')
 let linked=links[i],gain=s.l[linked[0]]+s.l[linked[1]]
-r.children[1].innerHTML='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+((l===500||l===ISKRA_MAX_SOURCE_LEVEL)?'★ ':'')+nameOf(i)+(life().rare[i]?'<span style="color:'+rarityColor[life().rare[i]]+'">'+rarity[life().rare[i]]+' ×'+rarityPower[life().rare[i]]+'</span>':'')+'<span>'+(l?'+'+(power(i)<10?+power(i).toFixed(1):fmt(power(i)))+(i?'/с':' за клик'):locked?(sourceWait(i)||'Ещё '+locked+' суммарных ур.'):'Построить')+'</span>'+(discount?'<span style="color:#ffdc91">Последняя партия · −25% на 1-й уровень</span>':'')+(l&&n?'<span>✶ '+(l<500?'Облик '+(tier(i)+1)*25:'Мастерство '+(highSourceMilestones.find(m=>m>l)??ISKRA_MAX_SOURCE_LEVEL))+(Number.isFinite(next)&&next-l<=25?' · Открытие '+next:'')+'</span>':'')+'<span class="pair">+'+gain+'% · '+linked.map(p=>nearby(p)?nameOf(p):'?').join(' + ')+'</span>';pay(r,n?(l?'Улучшить':'Построить'):l<ISKRA_MAX_SOURCE_LEVEL?'Предел':'Максимум',n?bulkPrice(n,c,qty===nextUpgradeLot&&l?l+n:null):l<ISKRA_MAX_SOURCE_LEVEL?(l>=500?'Предел мастерства':'Предел эпохи'):String(ISKRA_MAX_SOURCE_LEVEL),!locked&&n&&s.e>=c)
+r.children[1].innerHTML='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+((l===500||l===ISKRA_MAX_SOURCE_LEVEL)?'★ ':'')+nameOf(i)+(life().rare[i]?'<span style="color:'+rarityColor[life().rare[i]]+'">'+rarity[life().rare[i]]+' ×'+rarityPower[life().rare[i]]+'</span>':'')+'<span>'+(l?'+'+(i?(power(i)<10?+power(i).toFixed(1):fmt(power(i))):hearthGain)+(i?'/с':' за клик'):locked?(sourceWait(i)||'Ещё '+locked+' суммарных ур.'):'Построить')+'</span>'+(discount?'<span style="color:#ffdc91">Последняя партия · −25% на 1-й уровень</span>':'')+(l&&n?'<span>✶ '+(l<500?'Облик '+(tier(i)+1)*25:'Мастерство '+(highSourceMilestones.find(m=>m>l)??ISKRA_MAX_SOURCE_LEVEL))+(Number.isFinite(next)&&next-l<=25?' · Открытие '+next:'')+'</span>':'')+'<span class="pair">+'+gain+'% · '+linked.map(p=>nearby(p)?nameOf(p):'?').join(' + ')+'</span>';pay(r,n?(l?'Улучшить':'Построить'):l<ISKRA_MAX_SOURCE_LEVEL?'Предел':'Максимум',n?bulkPrice(n,c,qty===nextUpgradeLot&&l?l+n:null):l<ISKRA_MAX_SOURCE_LEVEL?(l>=500?'Предел мастерства':'Предел эпохи'):String(ISKRA_MAX_SOURCE_LEVEL),!locked&&n&&s.e>=c)
 if(r.dataset.a!=tier(i)||r.dataset.era!=epoch||r.dataset.land!=s.c.world){buildingThumb(r.firstChild,i,a,true);r.dataset.a=tier(i);r.dataset.era=epoch;r.dataset.land=s.c.world}})}
 const W=400,H=340,ctx=map.getContext('2d')
 const sheets=['base','industry','space','icons','works','facilities','citizens','costumes','wonders','heritage','frontier','legacy','encounters'].map(file=>{let im=new Image();im.src=file+'.webp';return im})
@@ -9386,7 +9405,7 @@ function draw(ms,animate=true){
 function pop(str,x,y){let area=document.getElementById('float')
  if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
  let n=document.createElement('i');n.textContent=str;n.style.left=x/W*100+'%';n.style.top=y/H*100+'%';document.getElementById('float').append(n);setTimeout(()=>n.remove(),1000)}
-function hit(x,y){tick();if(specialDay())story().greeting=(story().greeting||0)+1;progressTask(0);if(story().quest===14&&story().comboTap<20){story().comboTap++;progressTask(14)}let v=tap();add(v);beep(255+Math.random()*65);pop('+'+fmt(v),x,y);render()}
+function hit(x,y){tick();if(specialDay())story().greeting=(story().greeting||0)+1;progressTask(0);if(story().quest===14&&story().comboTap<20){story().comboTap++;progressTask(14)}let v=tap();add(v);beep(255+Math.random()*65);pop('+'+clickLabel(v),x,y);render();return v}
 function point(e){return graphClick(e)}
 collect.onclick=()=>hit(200,218)
 let hoveredLot=-1
@@ -9757,7 +9776,7 @@ function activateAllCharges(){
 }
 function trigger(i,x,y){
  if(!s.l[i])return
- if(!i){hit(x,y);explain(nameOf(0)+' · ур. '+s.l[0]+' · Перерождений '+s.c.runs+' · Ранг '+heritage().depth);return}
+ if(!i){const v=hit(x,y);explain(nameOf(0)+' · ур. '+s.l[0]+' · +'+clickLabel(v)+' ϟ за клик · множитель перерождения '+prestigeLabel());return}
  let a=story(),now=clockNow()
  if(a.ends[i]>now){explain(abilities[i]+' · '+(a.active[i]>now?effects[i]+' ещё '+Math.ceil((a.active[i]-now)/1000)+' с · ':'')+'повтор через '+Math.ceil((a.ends[i]-now)/1000)+' с');pop(Math.ceil((a.ends[i]-now)/1000)+' с',x,y);return}
  tick();now=clockNow()
@@ -11440,7 +11459,7 @@ function legacyPanel(){
   out+='<details><summary>Приоритет · '+nameOf(p.target)+'</summary>'+viewOrder.filter(nearby).map(i=>button(nameOf(i),'target',i,p.target===i)).join('')+'</details>'
  }
  if(pane===9){
-  out='<h3>За пределами цикла</h3>Каждый следующий масштаб требует предыдущего. Сброс затрагивает только выбранный мир. Его множитель вернётся к ×1. Остальные планеты останутся доступны.'
+  out='<h3>За пределами цикла</h3>'+prestigeSummary()+'Каждый следующий масштаб требует предыдущего. Сброс затрагивает только выбранный мир. Его множитель вернётся к ×1. Остальные планеты останутся доступны.'
   strata.forEach((name,i)=>{
    out+=card(name+' · '+tokens[i]+' ×'+m.cash[i],tierGates[i]+' ур. · +1 за каждые '+tierGates[i]+' ур.',button('Сброс…','ascend',i,!mayReset(i)))
    out+=['Мощность +12%','Клики +25%',branches[i+1]+' +20%'].map((a,j)=>{let k=i*3+j,n=m.levels[k];return button(a+' · '+n+'/10 · цена '+(n+1),'legacy',k,n>=10||m.cash[i]<=n)}).join('')
@@ -12223,7 +12242,7 @@ function pay(r,v,c,on){
 }
 function seeItem(i){
  let list=bySource[i].filter(glimpse).map(d=>'<button class="lineinfo" onclick="seeTech(discoveries['+discoveries.indexOf(d)+'])">'+(has(d.id)?'✓ ':d.level+' · ')+(remembered(d)?d.label:techShadow(d))+' ⓘ</button>').join('')
- show(nameOf(i),'<canvas id="portraitArt"></canvas><h3>'+branches[sector[i]]+' · '+s.l[i]+'/'+ISKRA_MAX_SOURCE_LEVEL+'</h3>'+fmt(power(i),true)+(i?' ϟ/сек':' ϟ за клик')+sourceRequirementsHtml(i)+'<p>'+details(i)+'</p>'+(i===0?'Перерождений '+s.c.runs+' · Ранг престижа '+heritage().depth+'<br>':i===3?'Башня кузницы — вытяжная труба горна. При активации кузницы строительство временно дешевеет.<br>':i===24?'Стартовая башня обслуживает ракету. Соседняя диспетчерская вышка управляет полётами аэропорта.<br>':i===16?'Башня создаёт напор и хранит запас воды.<br>':i===18?'Мачта отводит разряд в накопитель.<br>':'')+'Мастерство · 100 / 200 / 300 / 400 / 500 ур. дают 1 / 2 / 3 / 5 / 25 хронитов один раз. На 500-м уровне выработка ×3 и +1,5% всем объектам.<br>После 500: мастерство 550 / 600 / 700 / 800 / 900 / 975 / 1000 усиливает выработку этого источника без новых платных наград.<p>Связи · '+links[i].map(p=>nearby(p)?nameOf(p):'?').join(' и ')+' (+'+Math.round((boost(i)-1)*100)+'%)<p>Каждый уровень усиливает направление «'+branches[sector[i]]+'» при выборе облика города.</p>'+names[i].filter((v,n)=>n*25<=Math.max(archive().levels[i],s.l[i])+25).map((v,n)=>(n*25||1)+' · '+(n*25<=Math.max(s.l[i],archive().levels[i])?v:'?')).join(' → ')+'<p>Облики и орбитальный декор развиваются до 500-го уровня. Дальше растёт мощность.</p>'+list)
+ show(nameOf(i),'<canvas id="portraitArt"></canvas><h3>'+branches[sector[i]]+' · '+s.l[i]+'/'+ISKRA_MAX_SOURCE_LEVEL+'</h3>'+(i?fmt(power(i),true)+' ϟ/сек':hearthBreakdown())+sourceRequirementsHtml(i)+'<p>'+details(i)+'</p>'+(i===3?'Башня кузницы — вытяжная труба горна. При активации кузницы строительство временно дешевеет.<br>':i===24?'Стартовая башня обслуживает ракету. Соседняя диспетчерская вышка управляет полётами аэропорта.<br>':i===16?'Башня создаёт напор и хранит запас воды.<br>':i===18?'Мачта отводит разряд в накопитель.<br>':'')+'Мастерство · 100 / 200 / 300 / 400 / 500 ур. дают 1 / 2 / 3 / 5 / 25 хронитов один раз. На 500-м уровне выработка ×3 и +1,5% всем объектам.<br>После 500: мастерство 550 / 600 / 700 / 800 / 900 / 975 / 1000 усиливает выработку этого источника без новых платных наград.<p>Связи · '+links[i].map(p=>nearby(p)?nameOf(p):'?').join(' и ')+' (+'+Math.round((boost(i)-1)*100)+'%)<p>Каждый уровень усиливает направление «'+branches[sector[i]]+'» при выборе облика города.</p>'+names[i].filter((v,n)=>n*25<=Math.max(archive().levels[i],s.l[i])+25).map((v,n)=>(n*25||1)+' · '+(n*25<=Math.max(s.l[i],archive().levels[i])?v:'?')).join(' → ')+'<p>Облики и орбитальный декор развиваются до 500-го уровня. Дальше растёт мощность.</p>'+list)
  buildingThumb(document.getElementById('portraitArt'),i,stage(i),true)
 }
 const lore={'Спектроскоп':'Спектроскопы XIX века позволили изучать состав звёзд. Призма или решётка разделяет свет по длинам волн, и тёмные линии выдают химические элементы.','Адаптивная оптика':'Во второй половине XX века астрономы научились компенсировать дрожание воздуха. Управляемое зеркало меняет форму, возвращая звёздам резкость.','Колесо':'В древности колёса помогали возить грузы. В мельнице вращение колеса передаётся по валу к жерновам.','Насос':'От древних водоподъёмников до современных насосов задача одна — переместить воду туда, где она нужна. Разность давлений создаёт поток.','Паровой двигатель':'Во время промышленной революции паровые машины освободили фабрики от привязки к рекам. Расширяющийся пар толкает поршень.','Интернет':'Объединение компьютерных сетей позволило передавать сведения по всему миру. Пакеты данных проходят через несколько узлов и собираются у получателя.'}
