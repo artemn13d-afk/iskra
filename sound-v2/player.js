@@ -1,6 +1,6 @@
-/* Iskra Sound v1: lazy sound banks, one shared effects bus, two ambience slots. */
+/* Iskra Sound v2: lazy sound banks, one shared effects bus, two ambience slots. */
 window.createIskraSound=function(index,allowed){
- const root=new URL('.',document.currentScript?.src||new URL('sound-v1/player.js',document.baseURI))
+ const root=new URL('.',document.currentScript?.src||new URL('sound-v2/player.js',document.baseURI))
  const banks=new Map(),buffers=new Map(),last=new Map(),variants=new Map(),shots=new Set(),slots=new Map(),loops=new Set(),retry=new Map()
  let ctx,bus,level=0,version=0,rng=0x9e3779b9,queued=null,timer=0
  const audioTime=()=>ctx.currentTime

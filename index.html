@@ -938,8 +938,8 @@ main.introVisible{grid-template-rows:auto 60px minmax(0,1fr) var(--guide-track,6
 <div class="rareStarActions"><button type="button" id="rareStarAccept">Получить</button><button type="button" id="rareStarClue" hidden>Узнать подсказку</button><button type="button" id="rareStarClose">Закрыть</button></div>
 </dialog>
 <script src="./vk-bridge.min.js"></script>
-<script src="./sound-v1/index.js"></script>
-<script src="./sound-v1/player.js"></script>
+<script src="./sound-v2/index.js"></script>
+<script src="./sound-v2/player.js"></script>
 <script>
 let sourceSave=null
 try{sourceSave=JSON.parse(localStorage.iskra3||'null')}catch{}
@@ -4394,6 +4394,10 @@ function kilnSprite(a){
 const windmillFrames=[{"half":63.8,"bounds":[19,50,239,249],"flow":[[0.27177,0.27421],[0.45281,0.30046]],"roi":[43,54,230,230]},{"half":58.29,"bounds":[41,48,242,251],"flow":[[0.23656,0.28344],[0.44298,0.31338]],"roi":[30,14,230,230]},{"half":46.98,"bounds":[52,51,214,248],"flow":[[0.31778,0.36551],[0.46844,0.38736]],"roi":[22,4,230,230]},{"half":60.32,"bounds":[16,29,224,249],"flow":[[0.26907,0.31679],[0.45136,0.34322]]},{"half":55.1,"bounds":[24,28,214,249],"flow":[[0.3057,0.34374],[0.46301,0.36655]]}],windmillCell=230
 const windmillTiles=new Map(),windmillMotionTiles=new Map()
 const windmillImage=new Image(),windmillRotorImage=new Image()
+function preloadWindmillRotor(){
+ if(!windmillRotorImage.getAttribute('src'))windmillRotorImage.src='source-art/windmill-rotors.webp?v=alpine2'
+ return windmillRotorImage
+}
 function preloadWindmill(){
  if(!windmillImage.getAttribute('src'))windmillImage.src='source-art/windmill-cube.webp?v=alpine2'
  return windmillImage
@@ -4419,15 +4423,30 @@ function windmillSprite(a){
 function windmillPose(base,a,t){
  const roi=windmillFrames[a]?.roi
  if(!roi||cityGeneratorMotionPreference.matches)return base
- const im=windmillRotorImage,c=windmillCell
- if(!im.getAttribute('src'))im.src='source-art/windmill-rotors.webp?v=alpine2'
+ const im=preloadWindmillRotor(),c=windmillCell
  if(im.naturalWidth!==8*c||im.naturalHeight!==3*c)return base
  const d=(Math.floor(t*(a===2?18:12))%8+8)%8,key=a*8+d
  if(!d)return base
  if(windmillMotionTiles.has(key))return windmillMotionTiles.get(key)
  const v=document.createElement('canvas');v.width=v.height=288
  const q=v.getContext('2d',{willReadFrequently:true}),[x,y,w,h]=roi
- q.drawImage(windmillImage,a*288,0,288,288,0,0,288,288);q.clearRect(x,y,w,h);q.drawImage(im,d*c,a*c,w,h,x,y,w,h)
+ q.drawImage(windmillImage,a*288,0,288,288,0,0,288,288)
+ if(a===0){
+  // The atlas stores whole-house crops. Keep the walls, roof and seat on the
+  // same base pixels; only the area swept by the blades uses the moving crop.
+  const part=document.createElement('canvas');part.width=w;part.height=h
+  const p=part.getContext('2d',{willReadFrequently:true})
+  p.drawImage(im,d*c,0,w,h,0,0,w,h)
+  const moving=p.getImageData(0,0,w,h).data,frame=q.getImageData(x,y,w,h),still=frame.data
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+   const u=(x+i-183)/62,z=(y+j-165)/79,weight=1-clamp01((Math.hypot(u,z)-.95)/.19)
+   if(!weight)continue
+   const k=(j*w+i)*4,fg=moving[k+3]*weight,bg=still[k+3]*(1-weight),alpha=fg+bg
+   for(let c=0;c<3;c++)still[k+c]=alpha?(moving[k+c]*fg+still[k+c]*bg)/alpha:0
+   still[k+3]=alpha
+  }
+  q.putImageData(frame,x,y)
+ }else{q.clearRect(x,y,w,h);q.drawImage(im,d*c,a*c,w,h,x,y,w,h)}
  finishRegisteredModel(q)
  Object.assign(v,{isBuildingVariant:true,atelier:base.atelier,windmillFlow:base.windmillFlow,cityGeneratorFoot:base.cityGeneratorFoot,bottom:base.bottom})
  windmillMotionTiles.set(key,v);return v
@@ -11009,8 +11028,8 @@ function townUpdate(){
 const airFlybys=[
  ['meteor','Болид',0,20,'dark','streak',10,23,'Над хребтом пролетел Болид: белая черта погасла, не долетев до леса.',1,[1,2,3,4,5,6,7,8]],
  ['signal','Дымовой знак',0,3,'any','signal',24,28,'Над дальним склоном заметили Дымовой знак. Соседи ответили двумя кольцами дыма.'],
- ['kite','Бумажный змей',1,5,'light','kite',24,36,'Бумажный змей поднялся над долиной. Его хозяина выдал длинный хвост из лент.'],
- ['icarus','Икар',1,3,'light','icarus',22,38,'Юнисы назвали Икаром смельчака с крыльями. На этот раз он снизился вовремя.',1],
+ ['kite','Бумажный змей',2,5,'light','kite',24,36,'Бумажный змей поднялся над долиной. Его хозяина выдал длинный хвост из лент.'],
+ ['icarus','Икар',2,3,'light','icarus',22,38,'Юнисы назвали Икаром смельчака с крыльями. На этот раз он снизился вовремя.',1],
  ['lantern','Небесный фонарь',2,7,'dark','lantern',25,30,'Небесный фонарь унесло за хребет. Кто его запустил, так и не выяснили.'],
  ['ornithopter','Орнитоптер',3,5,'light','flap',22,41,'Орнитоптер хлопал крыльями неровно, но инженеры клянутся, что так и задумано.',1],
  ['fireworks','Праздничный салют',3,20,'dark','burst',16,40,'Праздничный салют осветил облака. Последняя искра напоминала перевёрнутую корону.'],
@@ -11039,7 +11058,8 @@ const airFlybySaved=(raw={})=>({
  season:Number.isFinite(raw?.season)?Math.max(-1,Math.min(10000000,Math.floor(raw.season))):-1,
  last:Number.isInteger(raw?.last)&&airFlybys[raw.last]?raw.last:-1
 })
-const airFlybyEligible=(r,e,w,dark)=>!!r&&e>=r[2]&&e<=r[3]&&(!w||r[10]?.includes(w))&&(r[4]==='any'||(r[4]==='dark')===dark)&&(r[11]==null||lunarPhase()===r[11])
+const airFlybyEraEligible=(r,e,w)=>!!r&&e>=r[2]&&e<=r[3]&&(!w||r[10]?.includes(w))
+const airFlybyEligible=(r,e,w,dark)=>airFlybyEraEligible(r,e,w)&&(r[4]==='any'||(r[4]==='dark')===dark)&&(r[11]==null||lunarPhase()===r[11])
 function airFlybySelect(e,w,dark,last,rng=Math.random){
  const pool=airFlybys.map((r,i)=>airFlybyEligible(r,e,w,dark)?i:-1).filter(i=>i>=0)
  // A natural meteor occasionally breaks through, but never crowds out an era's recognizable art.
@@ -11097,7 +11117,8 @@ function skyHolidaySync(a,net=skyCivilNow()){
  return iskraFestiveArtActive(net)||specialDay()
 }
 function holidayFlyby(era,dark,last,rng=Math.random){
- const festive=dark?(era>=3?[6,4]:[4]):[2,1],p=festive.filter(id=>id!==last)
+ const candidates=dark?[6,4]:[2,1]
+ const p=candidates.filter(id=>id!==last&&airFlybyEligible(airFlybys[id],era,0,dark))
  return p.length?p[Math.min(p.length-1,Math.floor(rng()*p.length))]:-1
 }
 let airFlybyAtlas=null,airFlybyLive=null,airFlybyUi=[]
@@ -11129,7 +11150,7 @@ function skyAirTick(dt){
  if(a.wait<48000)skyAirImage()
  if(airFlybyLive){
   const v=airFlybyLive,r=airFlybys[v.id]
-  if(v.world!==s.c.world||!v.festival&&(epoch<r[2]||epoch>r[3])||skyAirBadWeather()){airFlybyLive=null;return}
+  if(v.world!==s.c.world||!airFlybyEraEligible(r,epoch,s.c.world)||skyAirBadWeather()){airFlybyLive=null;return}
   v.elapsed+=ms;v.frame=performance.now()
   if(v.elapsed>=r[6]*1000){airFlybyLive=null;return}
   airFlybyUi=skyAirViewport()
@@ -11137,7 +11158,7 @@ function skyAirTick(dt){
  }
  if(a.wait)return
  if(skyAirBadWeather()||!airFlybyAtlas?.complete||airFlybyAtlas.naturalWidth!==1280||airFlybyAtlas.naturalHeight!==768){a.wait=14000;return}
- const festivalPick=festive&&Math.random()<.77?holidayFlyby(epoch,night(),a.last):-1
+ const festivalPick=festive&&!s.c.world&&Math.random()<.77?holidayFlyby(epoch,night(),a.last):-1
  const id=festivalPick>=0?festivalPick:airFlybySelect(epoch,s.c.world,night(),a.last)
  if(id<0){a.wait=9000;return}
  const r=airFlybys[id]
@@ -11272,7 +11293,7 @@ function paintSeasonalFlocks(){
 function paintSkyAirFlyby(t){
  paintSeasonalFlocks()
  const v=airFlybyLive,r=airFlybys[v?.id]
- if(!r||v.world!==s.c.world||!airFlybyAtlas?.naturalWidth||document.hidden||vkHidden||overlayPause)return
+ if(!airFlybyEraEligible(r,epoch,s.c.world)||v.world!==s.c.world||!airFlybyAtlas?.naturalWidth||document.hidden||vkHidden||overlayPause)return
  const city=urbanEnabled()||!!elysiumSkyState(),quiet=matchMedia('(prefers-reduced-motion: reduce)').matches
  let u=Math.min(1,(v.elapsed+Math.min(320,Math.max(0,performance.now()-v.frame)))/(r[6]*1000))
  const p=airFlybyPose(r,quiet?(r[5]==='rocket'?.34:.46):u,v.dir,city,v.seed)
@@ -14953,7 +14974,9 @@ function firstScene(){
  if(s.l[20])add('Облики оранжереи',preloadGreenhouse())
  if(s.l[17])add('Облики плавильных печей',preloadKiln())
  if(s.l[8])add('Облики динамо',preloadDynamo())
+ if(!cityGeneratorMotionPreference.matches)preloadWindmillRotor()
  if(s.l[1])add('Облики мельницы',preloadWindmill())
+ else preloadWindmill()
  if(!city){add('жители долины',actors);add('анимации жителей',eraWomen)}
  else if(s.l[0])add('огонь и дым',sheets[0])
  for(let i=0;i<s.l.length;i++)if(s.l[i]>0)add(i===0?'костёр':'постройки действующих источников',sheets[buildingSlot(i,stage(i),true).id>>4])
