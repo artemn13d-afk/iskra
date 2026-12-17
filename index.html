@@ -2875,11 +2875,7 @@ function weatherArt(t,front,visual=null){
  }
  let elapsed=22-(s.weatherEnd-clockNow())/1000
  ctx.save();ctx.globalAlpha=Math.max(0,Math.min(1,elapsed*2,22-elapsed))
- if(m===0){
- if(!front){
-  ctx.fillStyle='#2639544a';ctx.fillRect(0,0,W,H)
- }else for(let j=0;j<145;j++){let x=(j*103+500-t*36%440)%440,y=(j*57+t*168)%350;line(x,y,x-1.6,y+7,'#c6ebff85',.42)}
- }else if(m===1&&!front){
+ if(m===1&&!front){
   vent(t)
  }else if(m===2&&!front){
   for(let i of order)if(s.l[i]){const [x,y]=worldSourceFoot(i);glow(x+Math.sin(t*2+i)*3,y-1,10,3,'#e7ce9944')}
@@ -4035,7 +4031,33 @@ function greenhouseSprite(a){
  c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
  greenhouseTiles.set(a,c);return c
 }
+// The five stages of source 17 share the reference camera, not a new lot.
+const kilnFrames=[{"flow":[[0.56586,0.63804]],"stacks":[[0.4105,0.23352]],"half":83.25,"bounds":[43,54,268,258]},{"flow":[[0.37261,0.77948],[0.55797,0.71263],[0.73627,0.64832]],"stacks":[[0.247,0.46074],[0.61046,0.32792]],"half":83.25,"bounds":[26,91,251,255]},{"flow":[[0.75639,0.64171]],"stacks":[[0.2069,0.38881],[0.30488,0.33217],[0.41667,0.27055]],"half":82.88,"bounds":[27,67,251,256]},{"flow":[[0.52975,0.64517]],"stacks":[[0.13024,0.40623],[0.6625,0.21427]],"half":83.62,"bounds":[28,55,254,257]},{"flow":[[0.5005,0.55471]],"stacks":[],"half":83.62,"bounds":[27,66,253,256]}]
+const kilnTiles=new Map()
+const kilnImage=new Image()
+function preloadKiln(){
+ if(!kilnImage.getAttribute('src'))kilnImage.src='source-art/kiln-cube.webp?v=cube1'
+ return kilnImage
+}
+kilnImage.addEventListener('load',()=>{
+ for(const r of rows)delete r.dataset.a
+ for(const r of gridCards){delete r.dataset.era;delete r.dataset.key}
+ for(const c of document.querySelectorAll('canvas[data-building-art^="17:"]')){
+  const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);buildingThumb(c,i,a,!!b)
+ }
+})
+function kilnSprite(a){
+ if(kilnTiles.has(a))return kilnTiles.get(a)
+ const im=preloadKiln(),m=kilnFrames[a]
+ if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
+ const c=document.createElement('canvas');c.width=c.height=288
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ c.isBuildingVariant=true;c.atelier=140+a;c.kilnMotion=m
+ c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
+ kilnTiles.set(a,c);return c
+}
 function atelierArt(i,a){
+ if(+i===17)return kilnSprite(a)
  if(+i===21)return aqueductSprite(a)
  if(+i===16)return waterTowerSprite(a)
  if(+i===2)return waterMillSprite(a)
@@ -4092,6 +4114,7 @@ function placeHouse(i,x,y,side,t){
 }
 
 function buildingArt(i,a=stage(i),ground=true){
+ if(+i===17)return kilnSprite(a)
  if(+i===20)return greenhouseSprite(a)
  if(+i===2)return waterMillSprite(a)
  if(+i===21)return aqueductSprite(a)
@@ -8484,14 +8507,13 @@ function rainPoolSprite(variant){
  q.restore();tiles[variant]=c;return c
 }
 function wetCityAsphalt(t,art){
- const code=visibleAir()
- const isRain=code===3||code===4||code===5,heavy=code===4||code===5
- const target=heavy?1:isRain?.48:0
+ const weight=weatherMixAt(),light=weight[3],heavy=weight[4]+weight[5],fall=light+heavy
+ const isRain=fall>.009,target=heavy+.48*light
  const r=rainGround,dt=r.last===null?0:Math.min(.25,Math.max(0,t-r.last));r.last=t
  if(dt===0&&isRain&&r.film===0&&r.pools===0){r.film=target*.32;r.pools=target*.13}
- const toPool=heavy?1:isRain?.34:0
+ const toPool=heavy+.34*light
  r.film+=(target-r.film)*(1-Math.exp(-dt/(isRain?1.55:9.5)))
- r.pools+=(toPool-r.pools)*(1-Math.exp(-dt/(heavy?4.7:isRain?7.3:13)))
+ r.pools+=(toPool-r.pools)*(1-Math.exp(-dt/(heavy>.1?4.7:isRain?7.3:13)))
  if(r.film<.008&&r.pools<.008)return
  const mask=rainGroundMask(art,cityPlan());if(!mask)return
  ctx.save();ctx.scale(W/1536,H/1024);ctx.globalAlpha*=r.film*(.35-.13*darkness);ctx.drawImage(mask,0,0);ctx.restore()
@@ -8507,12 +8529,19 @@ function wetCityAsphalt(t,art){
   const spread=.55+.49*strength
   q.save();q.translate(x,y);q.rotate(ang);q.globalAlpha=Math.min(.91,strength*(1.07-.43*darkness))
   q.drawImage(rainPoolSprite(i%4),-w*spread*.5,-h*spread*.5,w*spread,h*spread)
-  if(heavy&&!quiet&&strength>.16){
+  if(fall>.011&&!quiet&&strength>.052){
    q.lineWidth=.85;q.strokeStyle='#d2e5f1'
-   for(let j=0;j<2;j++){
-    const u=(t*(1.42+.1*j)+i*.413+j*.53)%1
-    q.globalAlpha=strength*(1-u)*(.55-.18*darkness)
-    q.beginPath();q.ellipse(w*(j?-.16:.18),j?-h*.11:h*.09,1+u*w*.16,.45+u*h*.19,0,0,Math.PI*2);q.stroke()
+   for(let j=0;j<4;j++){
+    const u=(t*(1.12+.14*j)+i*.413+j*.53)%1
+    const px=w*(.12+.16*Math.sin(i*3+j*2.39)),py=.18*h*Math.cos(i+j*3.2)
+    const a=fall*strength*(1-u)*(.83-.23*darkness)
+    q.globalAlpha=a
+    q.beginPath();q.ellipse(px,py,1+u*w*.208,.45+u*h*.27,0,0,Math.PI*2);q.stroke()
+    if(u<.23){
+     q.globalAlpha=a*(1-u/.28)
+     q.beginPath();q.moveTo(px-.9,py-.11);q.quadraticCurveTo(px-1.6,py-u*10,px-2.1,py-u*6)
+     q.moveTo(px+.8,py-.12);q.quadraticCurveTo(px+1.6,py-u*10,px+2.3,py-u*5);q.stroke()
+    }
    }
   }
   q.restore()
@@ -9186,9 +9215,15 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
   }
   break
  }
- case 17:
-  for(let j=0;j<3;j++)dot(.44+j*.055,.65,.014+(j%2)*.004,j===1?warm:hot,.32+.44*Math.abs(sw(2+j*.37)))
-  smoke(.61,.43,a<3?'#dec9b5':warm,.82);break
+ case 17:{
+  const m=art.kilnMotion;if(!m)break
+  for(const [j,[u,v]] of m.flow.entries()){
+   const flick=.32+.32*Math.abs(sw(2+j*.37))
+   dot(u,v,.013,a===3?cold:warm,flick)
+  }
+  for(const [u,v] of m.stacks)smoke(u,v,a<3?'#dec9b5':white,.64)
+  break
+ }
  case 18: {
   const k=Math.pow(Math.max(0,sw(2.36)),8);dot(.52,.28,.012,blue,.37)
   stroke(.52,.29,.45,.39,cold,k);stroke(.45,.39,.50,.40,cold,k);stroke(.50,.40,.43,.51,white,k);break
@@ -11075,7 +11110,7 @@ const celestialSkyCoverage=[1,.72,.44,.53,.27,.15,.78,1,.59,.22,.33,.79,.34,.72,
 function paintCelestialSky(){
  const sky=s.c.world===0?rainbowSkyPath():starfallSkyPath()
  if(!sky)return
- const {sun,moon,phase}=skyObjectPose(),veil=celestialSkyCoverage[visibleAir()]??1
+ const {sun,moon,phase}=skyObjectPose(),veil=skyWeatherVisibility()
  ctx.save();ctx.clip(sky)
  if(darkness>.30){
   ctx.save();ctx.globalAlpha=(darkness-.30)*.53*veil
@@ -12991,18 +13026,19 @@ function blowingSnowTile(id){
  q.putImageData(im,0,0);return blowingSnowTextures[id]=cv
 }
 function paintSnowDrift(t,night,q,gust,quiet){
+ const opacity=q.globalAlpha
  const distant=q.createLinearGradient(0,0,0,H),m=1-.39*night
  distant.addColorStop(0,'rgba(177,197,225,'+.13*m+')')
  distant.addColorStop(.26,'rgba(202,219,239,'+(.34+.10*gust)*m+')')
  distant.addColorStop(.46,'rgba(197,215,236,'+(.40+.09*gust)*m+')')
  distant.addColorStop(.65,'rgba(188,210,233,'+(.16+.075*gust)*m+')')
  distant.addColorStop(1,'rgba(171,201,232,'+.045*m+')')
- q.fillStyle=distant;q.globalAlpha=1;q.fillRect(0,0,W,H)
+ q.fillStyle=distant;q.globalAlpha=opacity;q.fillRect(0,0,W,H)
  for(let j=0;j<(quiet?5:12);j++){
   const depth=(j+.6)/12,w=W*(.64+.47*depth+(j%3)*.10),h=H*(.11+.045*depth+(j%3)*.019)
   const phase=quiet?.19+j*.115:blizzardWrap(j*.147+t*(.082+.06*depth),1)
   const x=-w+(W+w)*phase,y=H*(.19+j*.066)+(quiet?0:Math.sin(t*.85+j*2)*4.5)
-  q.globalAlpha=(.57+.20*gust)*(.87-.15*night)*Math.min(1,phase*9,(1-phase)*9)
+  q.globalAlpha=opacity*(.57+.20*gust)*(.87-.15*night)*Math.min(1,phase*9,(1-phase)*9)
   q.save();q.translate(x,y);q.transform(1,-.034+.079*Math.sin(j*2.1),-.23-depth*.61,1,0,0)
   q.drawImage(blowingSnowTile(j%4),0,0,w,h);q.restore()
  }
@@ -13015,7 +13051,7 @@ const snowProfiles={
 }
 // Draw in three batches by depth (two paths per batch), with stable seeds and no per-frame images.
 function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
- const spec=snowProfiles[mode],blizzard=!!spec?.eddies,narrow=map.clientWidth<500
+ const spec=snowProfiles[mode],blizzard=!!spec?.eddies,narrow=map.clientWidth<500,opacity=q.globalAlpha
  if(!spec)return
  const gust=blizzard?(quiet?.42:clamp01(.52+.28*Math.sin(t*.83)+.19*Math.sin(t*1.69+1.6)+.11*Math.sin(t*3.1))):0
  q.save()
@@ -13026,7 +13062,7 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
   const n=Math.max(2,Math.round(spec.counts[k]*ratio)),speed=spec.wind*(.62+k*.29),fall=spec.fall*(.7+k*.27)
   const depth=.52+k*.23,flakeSize=spec.size*depth,trail=blizzard?(.75+k*.63)*(1+.40*gust):.28+k*.18
   q.strokeStyle=['#d9ebff','#e7f2ff','#ffffff'][k]
-  q.globalAlpha=(blizzard?.38+.12*k:.53+.16*k)*(1-.10*night)
+  q.globalAlpha=opacity*(blizzard?.38+.12*k:.53+.16*k)*(1-.10*night)
   q.lineCap='round';q.lineWidth=(.66+trail*.13)*flakeSize;q.beginPath()
   const keep=[]
   for(let j=0;j<n;j++){
@@ -13050,9 +13086,33 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
  }
  q.restore()
 }
-function weatherVeil(t){
- const w=visibleAir(),night=clamp01(darkness),storm=[4,5,9,10].includes(w),fog=w===2,snow=snowProfiles[w]
- ctx.save()
+// Smooth visual transitions over five seconds. The authoritative gameplay weather and its rewards do not change.
+const weatherVisual={target:-1,start:0,weights:new Float32Array(15),from:new Float32Array(15)}
+const weatherBlendDuration=5.0
+const visualWeatherTarget=()=>lastEvent===NORDOST?12:visibleAir()
+function weatherMixAt(now=performance.now()/1000,target=visualWeatherTarget(),state=weatherVisual){
+ if(state.target<0){state.target=target;state.start=now-weatherBlendDuration;state.from[target]=1}
+ const k=clamp01((now-state.start)/weatherBlendDuration),smooth=k*k*(3-2*k)
+ for(let i=0;i<state.weights.length;i++)state.weights[i]=state.from[i]*(1-smooth)+(i===state.target?smooth:0)
+ if(target!==state.target){
+  state.from.set(state.weights);state.target=target;state.start=now
+ }
+ return state.weights
+}
+function dominantWeatherVisual(){
+ const weights=weatherMixAt()
+ let show=weatherVisual.target
+ for(let i=0;i<weights.length;i++)if(weights[i]>weights[show])show=i
+ return show
+}
+function skyWeatherVisibility(){
+ const weights=weatherMixAt()
+ return weights.reduce((v,k,i)=>v+k*(celestialSkyCoverage[i]??1),0)
+}
+function paintWeatherAtmosphere(t,w,night,amount){
+ const storm=[4,5,9,10].includes(w),fog=w===2,snow=snowProfiles[w]
+ ctx.save();ctx.globalAlpha*=amount
+ const opacity=ctx.globalAlpha
  if(w===7){ctx.fillStyle='#ffae372a';ctx.fillRect(0,0,W,H)}
  if(storm||snow||[1,2,3].includes(w)){
   const g=ctx.createLinearGradient(0,0,0,H),tone=snow?'185,204,217':fog?'198,207,212':w===5?'24,40,67':'74,94,119'
@@ -13060,33 +13120,65 @@ function weatherVeil(t){
   band(0,storm?.92:.6);band(.35,fog?.73:storm?.63:.26);band(.64,fog?.42:storm?.31:.1);band(1,fog?.14:storm?.2:.04)
   ctx.fillStyle=g;ctx.fillRect(0,0,W,H)
   if(fog){
-   ctx.globalAlpha=1-night*.8
+   ctx.globalAlpha=opacity*(1-night*.8)
    for(let j=0;j<20;j++){
     const x=(t*2+j*83)%650-125
     glow(x,128+j*10+Math.sin(j+t*.25)*7,120,21,'#e1ebf36a')
    }
-   ctx.globalAlpha=1
+   ctx.globalAlpha=opacity
   }
  }
- paintMovingClouds(t,w,night)
+ ctx.restore()
+}
+// Separate near, middle and distant rain. Paths are batched by depth, not drawn drop by drop.
+const rainProfiles={3:[42,53,22,82],4:[99,128,62,149],5:[107,143,69,169]}
+function paintRain(t,night,w,q=ctx,quiet=calamityReduced()){
+ if(quiet)return
+ const p=rainProfiles[w],narrow=map.clientWidth<500,alpha=q.globalAlpha
+ const gust=.57+.28*Math.sin(t*.72)+.15*Math.sin(t*1.93+.4)
+ const wind=t*.62-.30*Math.cos(t*.72)-.09*Math.cos(t*1.93+.4)
+ q.save()
+ for(let k=0;k<3;k++){
+  const n=Math.round(p[k]*(narrow?.72:1)),depth=.58+.31*k
+  q.globalAlpha=alpha*(.25+.13*k)*(1-.18*night)
+  q.strokeStyle=k?'#dceefa':'#c6daea';q.lineWidth=.21+k*.135;q.lineCap='round';q.beginPath()
+  for(let j=0;j<n;j++){
+   let hash=Math.imul(j+71+k*421,0x9e3779b1);hash=Math.imul(hash^(hash>>>16),0x85ebca6b);hash=(hash^(hash>>>13))>>>0
+   const z=.66+((hash>>>25)&127)*.0042
+   const x=blizzardWrap((hash&2047)*(W+38)/2048+wind*(w===3?8:27)*z,W+38)-19
+   const y=blizzardWrap(((hash>>>14)&2047)*(H+32)/2048+t*p[3]*depth*z,H+32)-16
+   const L=(w===3?3.2:5.8)*depth*z,D=L*(w===3?.07:.13+.15*gust)
+   q.moveTo(x,y);q.lineTo(x-D,y-L)
+  }
+  q.stroke()
+ }
+ q.restore()
+}
+function paintWeatherParticles(t,w,night,amount){
+ const snow=snowProfiles[w]
+ ctx.save();ctx.globalAlpha*=amount
  if(w===5&&t%11<.19){
   for(let i=0;i<11;i++)line(112+Math.sin(i*8)*4,5+i*10,112+Math.sin((i+1)*8)*4,15+i*10,'white',.7)
   glow(112,60,130,140,'#d7eaffaa')
  }
  if(w===11)paintDistantRainbow(night)
  if(snow)paintSnow(t,night,w)
- else if([3,4,5,6,10].includes(w)||climate()===2){
-  const leaf=w===6||climate()===2&&![3,4,5,10].includes(w),snow=w>=8&&!leaf,dx=w===6?80:storm?26:6
-  const n=leaf?32:w===3?84:storm?360:190
-  for(let j=0;j<n;j++){
-   const z=.4+(j%17)/17,x=((j*173+t*dx*z*(lastEvent===NORDOST?-1:1)+Math.sin(t+j)*2)%410+410)%410-5,y=(j*91+t*z*(leaf?9:snow&&w!==10?23:138))%350-5
+ else if(rainProfiles[w])paintRain(t,night,w)
+ else if(w===10||w===6||climate()===2&&w!==12){
+  const leaf=w!==10,dx=w===6?80:leaf?6:26,n=leaf?32:360
+  if(!calamityReduced())for(let j=0;j<n;j++){
+   const z=.4+(j%17)/17,x=blizzardWrap(j*173+t*dx*z+Math.sin(t+j)*2,410)-5,y=(j*91+t*z*(leaf?9:138))%350-5
    if(leaf)oval(x,y,1,.43,climate()===2?'#ec983eaa':'#afbc5477',true,j+t)
-   else if(snow){oval(x,y,.58*z,.62*z,w===10?'#ccffff':'#ffffffe2')}
-   else line(x,y,x+(storm?1.3:.4)*z,y+(storm?7:3)*z,'#d7ebff91',.29*z)
-   if(!snow&&!leaf&&storm&&j<55&&y>178)line(x,y,x+2,y,'#b4ddff99',.5)
+   else oval(x,y,.58*z,.62*z,'#ccffff')
   }
  }
  ctx.restore()
+}
+function weatherVeil(t){
+ const weights=weatherMixAt(),night=clamp01(darkness)
+ for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherAtmosphere(t,w,night,weights[w])
+ paintMovingClouds(t,weatherVisual.target,night)
+ for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherParticles(t,w,night,weights[w])
 }
 // ISKRA_VOLCANO_RIDGE_V3 — lithic slopes graded for the distant range;
 // the transparent apron blends into foothills rather than ending as a cutout.
@@ -14090,6 +14182,7 @@ function firstScene(){
  if(s.l[16])add('Облики водонапорной башни',preloadWaterTower())
  if(s.l[2])add('Облики водяной мельницы',preloadWaterMill())
  if(s.l[20])add('Облики оранжереи',preloadGreenhouse())
+ if(s.l[17])add('Облики плавильных печей',preloadKiln())
  if(!city){add('жители долины',actors);add('анимации жителей',eraWomen)}
  else if(s.l[0])add('огонь и дым',sheets[0])
  for(let i=0;i<s.l.length;i++)if(s.l[i]>0)add(i===0?'костёр':'постройки действующих источников',sheets[buildingSlot(i,stage(i),true).id>>4])
@@ -14149,7 +14242,10 @@ const hudEventKeys=new Map()
 let hudUnread=0,hudLastEvent=''
 function paintFixedMapStatus(){
  paintMoonStatus()
- const season=climate(),parts=[seasonWords[season],night()?'Ночь':solar()<.21?'Рассвет':questWindow('dusk')?'Закат':'День',lastEvent===NORDOST?'Норд-ост':lastEvent===0?'Ливень':clouds[visibleAir()]]
+ const season=climate(),shown=dominantWeatherVisual(),goal=weatherVisual.target
+ const parts=[seasonWords[season],night()?'Ночь':solar()<.21?'Рассвет':questWindow('dusk')?'Закат':'День',clouds[shown]]
+ const weatherTitle=shown===goal?clouds[shown]:clouds[shown]+' → '+clouds[goal]
+ if(fixedHudParts[2].title!==weatherTitle)fixedHudParts[2].title=weatherTitle
  parts.forEach((value,i)=>{if(fixedHudParts[i].textContent!==value)fixedHudParts[i].textContent=value})
  const back=season%2*100+'% '+Math.floor(season/2)*100+'%'
  if(eventButton.closest('main').style.getPropertyValue('--back')!==back)eventButton.closest('main').style.setProperty('--back',back)
