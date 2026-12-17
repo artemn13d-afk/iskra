@@ -2517,7 +2517,7 @@ function ridgeCityCovers(x,y,v){
 function ridgeHitAt(x,y,frame=ridgeFrame){
  const f=frame
  if(!f||f.event!==s.weatherEnd||f.alpha<.24||f.width!==map.width||f.height!==map.height||
-   x<f.x-91||x>f.x+86||y<f.y-90||y>f.y+(x<f.x-20?8:10))return false
+   x<f.x-145||x>f.x+86||y<f.y-90||y>f.y+(x<f.x-20?8:10))return false
  const q=ridgeSampleContext();q.setTransform(1,0,0,1,0,0)
  if(!f.paths.some(p=>q.isPointInPath(p,x,y))||!q.isPointInPath(f.clip,x,y))return false
  return ridgePointClearByHUD(x,y)&&!ridgeCityCovers(x,y,f.visual)
@@ -2883,7 +2883,120 @@ function ridgeLeg(hipX,hipY,kneeX,kneeY,footX,footY,far,front){
   if(front)glow(x,y,.91,1.05,'#fac98b96')
  }
 }
+const ridgeAtlas=new Image()
+ridgeAtlas.src='source-art/ridge-colossus.webp'
+let ridgePieces
+function ridgeParts(){
+ return [
+  [0,0,451,165,'M0 0H451V165H328L293 157L265 165H194L139 155L92 165H0Z'],
+  [450,10,210,165,'M450 10H660V175H450Z'],
+  [48,157,157,215,'M48 166L136 157L205 166V372H48Z'],
+  [255,159,86,213,'M255 167L293 159L341 167V372H255Z'],
+  [380,220,280,152,'M380 220H660V372H380Z']
+ ].map(([x,y,w,h,outline])=>{
+  const c=document.createElement('canvas'),g=c.getContext('2d')
+  c.width=w*2;c.height=h*2
+  g.setTransform(2,0,0,2,-2*x,-2*y);g.clip(new Path2D(outline))
+  g.drawImage(ridgeAtlas,0,0,660,372)
+  const mask=new Path2D(),pixels=g.getImageData(0,0,w*2,h*2).data
+  for(let j=0;j<h;j+=2){
+   let start=-1
+   for(let i=0;i<=w;i++){
+    const solid=i<w&&pixels[(j*2*w+i)*8+3]>100
+    if(solid&&start<0)start=i
+    if(!solid&&start>=0){mask.rect(start,j,i-start,2);start=-1}
+   }
+  }
+  return {c,mask,w,h,lights:[]}
+ })
+}
+function ridgeTail(wave,gait,night,stone){
+ // Fixed-length links, with the pelvis leading the tip.
+ let x=-42,y=-29
+ const links=[]
+ for(let i=0;i<18;i++){
+  const t=i/17,r=8.6-7.9*t
+  const angle=.29*Math.cos(t*4.4)+gait*(.1+.36*t)*Math.sin(wave*.65-4.8*t)
+  links.push({x,y,r,angle})
+  x-=5*Math.cos(angle);y+=5*Math.sin(angle)
+ }
+ for(let i=links.length-1;i>=0;i--){
+  const {x,y,r,angle}=links[i]
+  ctx.save();ctx.translate(x,y);ctx.rotate(-angle)
+  const plate=new Path2D()
+  plate.moveTo(3,-r*.68);plate.lineTo(-1,-r);plate.lineTo(-5,-1.36*r)
+  plate.lineTo(-4,-.78*r);plate.lineTo(-6,-.46*r)
+  plate.lineTo(-6,.48*r);plate.lineTo(-3,.91*r);plate.lineTo(3,.82*r);plate.closePath()
+  ridgeRememberPath(plate);ctx.clip(plate)
+  ctx.fillStyle='#414047';ctx.fillRect(-7,-2*r,11,4*r)
+  if(stone)ctx.drawImage(stone,270+(i*79)%365,129,75,135,-7,-1.4*r,11,2.5*r)
+  const light=ctx.createLinearGradient(0,-1.35*r,0,r)
+  light.addColorStop(0,'#e3dbbf88');light.addColorStop(.42,'#96745611');light.addColorStop(1,'#0e111cbf')
+  ctx.fillStyle=light;ctx.fillRect(-7,-2*r,11,4*r)
+  ctx.fillStyle='rgba(16,31,53,'+(.11+night*.49)+')';ctx.fillRect(-7,-2*r,11,4*r)
+  ctx.restore()
+ }
+}
+function drawRidgeColossus(u){
+ const {x,y,wave,gait,alpha}=ridgeWalkerPose(u)
+ if(alpha<=0)return
+ if(!ridgePieces)ridgePieces=ridgeParts()
+ const sx=.94*Math.max(.79,Math.min(1.11,aspect)),k=wave/(2*Math.PI),stride=153/(4.4*sx)
+ const night=clamp01(darkness),breath=Math.sin(wave*.67)*gait
+ ctx.save();ctx.globalAlpha*=alpha
+ ctx.beginPath();ctx.moveTo(x-145,y-90);ctx.lineTo(x+86,y-90)
+ ctx.lineTo(x+86,y+10);ctx.lineTo(x+28,y+9);ctx.lineTo(x-20,y+11);ctx.lineTo(x-145,y+6);ctx.closePath();ctx.clip()
+ ctx.translate(x,y+1);ctx.scale(sx,.94)
+ function piece(id,X,Y,width,height,angle=0,px=0,py=0,shade=0){
+  const {c,mask,w,h,lights}=ridgePieces[id]
+  const level=Math.round(night*32),slot=shade?1:0
+  if(!lights[slot])lights[slot]=c.cloneNode(false)
+  const lit=lights[slot]
+  if(lit.level!==level){
+   const g=lit.getContext('2d')
+   g.globalCompositeOperation='copy';g.drawImage(c,0,0)
+   g.globalCompositeOperation='source-atop'
+   g.fillStyle='rgba(16,31,53,'+(.09+level/32*.49+shade)+')'
+   g.fillRect(0,0,lit.width,lit.height);lit.level=level
+  }
+  ctx.save();ctx.translate(X,Y);ctx.rotate(angle);ctx.scale(width/w,height/h);ctx.translate(-px,-py)
+  ctx.drawImage(lit,0,0,w,h);ridgeRememberPath(mask)
+  ctx.restore()
+ }
+ function legs(far){
+  for(let i=0;i<2;i++){
+   const a=[-34,18][i]+far*6,b=-27-far*2+breath*.4
+   const f=(k+.5*far+i*.27)%1,t=clamp01((f-.56)/.44)
+   const lift=Math.sin(t*Math.PI)**2
+   const foot=a+(2*i-1)*5+stride*(.28-f+t*t*(3-2*t)),base=(114-y)/.94-far*2-8*lift
+   const dx=foot-a,dy=base-b,d=Math.hypot(dx,dy)
+   const bend=(i===1?1:-1)*Math.sqrt(Math.max(0,21*21-d*d/4))/d
+   const j=a+dx*.5+dy*bend,l=b+dy*.5-dx*bend
+   const shade=far*.26
+   piece(3,j,l,10,27,Math.atan2(j-foot,base-l),43,25,shade)
+   piece(2,a,b,21,31,Math.atan2(a-j,l-b),95,48,shade)
+   piece(4,foot,base,19,10,-.22*lift,62,69,shade)
+  }
+ }
+ ridgeTail(wave,gait,night,ridgePieces[0].c)
+ legs(1)
+ ctx.save();ctx.translate(25,-24+breath)
+ const look=gait*Math.sin(Math.PI*clamp01((u-.29)/.38))**2
+ ctx.rotate(-.08+.39*look+.035*Math.sin(wave+.4)*gait)
+ piece(1,0,0,52,43,0,34,132)
+ ctx.translate(130*52/210,-75*43/165)
+ const pulse=.88+gait*.12*Math.sin(2*wave)
+ const glow=ctx.createRadialGradient(0,0,0,0,0,6)
+ glow.addColorStop(0,'#ffb447');glow.addColorStop(.24,'#ff310a');glow.addColorStop(1,'#ff150000')
+ ctx.globalAlpha*=pulse;ctx.fillStyle=glow;ctx.fillRect(-6,-6,12,12)
+ ctx.fillStyle='#ffefb0';ctx.beginPath();ctx.ellipse(0,0,1.05,.47,.3,0,Math.PI*2);ctx.fill()
+ ctx.restore()
+ piece(0,-10,-35+breath*.6,104,40,.017*Math.sin(wave)*gait,225,82)
+ legs(0)
+ ctx.restore()
+}
 function ridgeWalkerArt(u){
+ if(ridgeAtlas.naturalWidth===1672)return drawRidgeColossus(u)
  const {x,y,wave,gait,alpha}=ridgeWalkerPose(u);
  if(alpha<=0)return
  if(!ridgeTexture)ridgeTexture=ridgeStoneMesh()
@@ -2897,8 +3010,8 @@ function ridgeWalkerArt(u){
  // The footfalls happen behind the skyline terrace. Occlusion silhouettes
  // from individual houses are redrawn later; this keeps the far ankles off
  // the foreground road even in gaps between distant roofs.
- ctx.beginPath();ctx.moveTo(x-91,y-90);ctx.lineTo(x+86,y-90)
- ctx.lineTo(x+86,y+10);ctx.lineTo(x+28,y+9);ctx.lineTo(x-20,y+11);ctx.lineTo(x-91,y+6);ctx.closePath();ctx.clip()
+ ctx.beginPath();ctx.moveTo(x-145,y-90);ctx.lineTo(x+86,y-90)
+ ctx.lineTo(x+86,y+10);ctx.lineTo(x+28,y+9);ctx.lineTo(x-20,y+11);ctx.lineTo(x-145,y+6);ctx.closePath();ctx.clip()
  ctx.translate(x,y+1);ctx.scale(factor*scale,scale)
  const body=[
   ['M -60 -26 L -51 -36 -39 -37 -27 -46 -15 -45 -6 -54 8 -53 19 -45 32 -47 39 -42 37 -33 29 -21 19 -19 6 -17 -5 -21 -16 -18 -29 -23 -40 -22 -50 -17 -61 -20 Z',-37,-51,-9,-17,['#a4967b','#747f7c','#485c65']],
@@ -2910,8 +3023,9 @@ function ridgeWalkerArt(u){
   ['M -36 -26 L -26 -30 -15 -29 -13 -23 -20 -19 -30 -22 -37 -23 Z',-31,-31,-26,-20,['#8d8e78','#70827e','#4f6269']],
   ['M -12 -24 L -6 -28 4 -26 10 -21 4 -16 -5 -19 -11 -17 Z',-9,-27,-3,-17,['#858e7d','#6d7f7d','#495b66']],
  ]
- for(let i=0;i<6;i++){
-  const far=i<3,slot=i%3,phase=(k+slot*.28+(far?.49:0))%1
+ ridgeTail(wave,gait,clamp01(darkness),null)
+ for(let i=0;i<4;i++){
+  const far=i<2,slot=(i%2)*2,phase=(k+slot*.135+(far?.49:0))%1
   const lift=phase<.56?0:Math.sin(Math.PI*(phase-.56)/.44)*(far?6:8)*gait
   const sway=(phase<.56?10-20*phase/.56:-10+20*(phase-.56)/.44)*gait
   const p=[-32,-7,22][slot]+(far?5:0),knee=p+[-12,8,7][slot]+sway*.35,foot=p+[-15,-4,12][slot]+sway,yf=far?15:19;
@@ -3050,8 +3164,8 @@ function weatherArt(t,front,visual=null){
   else if(!front){
    if(visual&&ridgeRewardEligible()){
     const p=ridgeWalkerPose(u),{x,y}=p
-    const clip=new Path2D();clip.moveTo(x-91,y-90);clip.lineTo(x+86,y-90)
-    clip.lineTo(x+86,y+10);clip.lineTo(x+28,y+9);clip.lineTo(x-20,y+11);clip.lineTo(x-91,y+6);clip.closePath()
+    const clip=new Path2D();clip.moveTo(x-145,y-90);clip.lineTo(x+86,y-90)
+    clip.lineTo(x+86,y+10);clip.lineTo(x+28,y+9);clip.lineTo(x-20,y+11);clip.lineTo(x-145,y+6);clip.closePath()
     ridgeCapture={...p,clip,paths:[],event:s.weatherEnd,visual,width:map.width,height:map.height}
     try{ridgeWalkerArt(u);ridgeFrame=ridgeCapture}finally{ridgeCapture=null}
    }else{ridgeFrame=null;ridgeWalkerArt(u)}
