@@ -827,7 +827,9 @@ main.introVisible{grid-template-rows:auto 60px minmax(0,1fr) var(--guide-track,6
 #readouts #calendar #hudMoon small{font-size:clamp(8px,.86vw,11px);font-weight:600;white-space:nowrap}
 #readouts #calendar #hudMoon:focus-visible{outline:2px solid #ffd783;outline-offset:-2px}
 @media(max-width:470px){#readouts #calendar{gap:2px}#readouts #calendar #hudMoon{gap:1px}#readouts #calendar #hudMoon canvas{width:12px;height:12px}#readouts #calendar #hudMoon small{font-size:8px;letter-spacing:-.24px}}
-.lunarQuestPoint{position:absolute;z-index:7;transform:translate(-50%,-50%);width:44px;height:44px;border:0!important;padding:0!important;border-radius:8px;background:transparent!important;box-shadow:none!important;touch-action:manipulation}.lunarQuestPoint[hidden]{display:none!important}.lunarQuestPoint:focus-visible{outline:2px solid #fff4d8;outline-offset:1px}
+.quest-world-hit{position:absolute;z-index:6;transform:translate(-50%,-50%);border:0!important;padding:0!important;border-radius:10px;background:transparent!important;box-shadow:none!important;touch-action:manipulation;cursor:pointer}
+.quest-world-hit:not(:focus-visible){outline:none}
+.quest-world-hit:focus-visible{outline:2px solid #fff0ba;outline-offset:1px}
  /* Reward feedback is local to the collected bonus and never covers the map with a full-screen flash. */
  .bonus-burst{position:absolute;width:0;height:0;z-index:10;pointer-events:none;--bonus-color:#ffd173;--bonus-pale:#fff2be;--bonus-trail:#db963d}
  .bonus-burst[data-tone="click"]{--bonus-color:#ff9bd0;--bonus-pale:#ffe3f2;--bonus-trail:#da66c0}
@@ -948,6 +950,7 @@ main.introVisible{grid-template-rows:auto 60px minmax(0,1fr) var(--guide-track,6
 <script src="./vk-bridge.min.js"></script>
 <script src="./sound-v2/index.js"></script>
 <script src="./sound-v2/player.js"></script>
+<script src="./quest-scene.js"></script>
 <script>
 let sourceSave=null
 try{sourceSave=JSON.parse(localStorage.iskra3||'null')}catch{}
@@ -3659,7 +3662,7 @@ function villageHud(){
  const b=document.getElementById('storyWatch')
  b.hidden=!p||sagaReady(p)
  if(!b.hidden){
-  const req=sagaStages(p).at(-1)[2],label=sagaNames[req[0]]+' '+p.n+'/'+req[1]+sagaConditionText(req)
+  const label=questTaleHint(p)
   if(b.textContent!==label)b.textContent=label
  }
 }
@@ -10409,8 +10412,9 @@ function details(i){
 function durationOf(i){return Math.round(spans[i]*(1+tier(i)*.025)*highWindow(i))}
 function progressTask(id,n=1){
  if(offlineAbilityCast)return
- sagaMark(id,n)
  let a=story()
+ // Search quests are resolved only by inspecting the real item on the map.
+ if(questWorldSearch.has(a.quest))return
  const seasonal=seasonalQuests[a.quest-18],goal=questGoal[a.quest]
  if((seasonal?seasonal[2]===id&&questWindow(seasonal[4]):a.quest===id)&&a.count<goal){
   a.count=Math.min(goal,a.count+n)
@@ -10711,53 +10715,6 @@ function lunarQuestOpen(q){return !s.c.world&&epoch>=q.era}
 function lunarQuestVisible(q){return lunarQuestOpen(q)&&night()&&lunarPhase()===q.phase}
 for(const q of lunarQuestRows){
  seasonalQuests.push([q.name,q.desc,-1,1,null,q.era,q.gift]);missions.push(q.desc);questGoal.push(1);questTitles.push(q.name);prizeNames.push(q.gift+' хронита')
- q.path=new Path2D(q.shape)
-}
-const lunarQuestQuiet=matchMedia('(prefers-reduced-motion: reduce)')
-const lunarQuestPoint=document.createElement('button')
-lunarQuestPoint.type='button';lunarQuestPoint.className='lunarQuestPoint';lunarQuestPoint.hidden=true
-lunarQuestPoint.addEventListener('keydown',e=>{if(e.code==='Space')e.stopPropagation()})
-document.getElementById('scene').append(lunarQuestPoint)
-let lunarQuestSite=null,lunarQuestSiteKey=''
-function lunarQuestPlace(q,id){
- const horizon=urbanEnabled(),key=[id,horizon,plotKey,s.l.map(Boolean).join('')].join(':')
- if(key===lunarQuestSiteKey&&lunarQuestSite)return lunarQuestSite
- const [x0,x1,y0,y1]=q.zone,path=horizon?[cityStreets.n,cityStreets.ew,cityNorthboundRaw].map(v=>ulist(v)):streets
- const lots=targets.filter((v,j)=>s.l[j]&&v)
- let score=-Infinity,pos
- for(let x=x0;x<=x1;x+=8)for(let y=y0;y<=y1;y+=7){
-  let near=Infinity
-  for(const p of path)for(let i=1;i<p.length;i++)near=Math.min(near,guestSegDistance(x,y,p[i-1],p[i]))
-  const lot=lots.every(([u,v,w,h])=>Math.abs(x-u)>Math.max(14,w*.60)||Math.abs(y-(v-h*.35))>Math.max(13,h*.58))
-  const value=(lot?100:0)-Math.abs(Math.min(near,45)-16)*2-Math.abs(x-(x0+x1)/2)*.21-Math.abs(y-(y0+y1)/2)*.24
-  if(value>score){score=value;pos=[x,y]}
- }
- lunarQuestSiteKey=key;lunarQuestSite=pos;return pos
-}
-function lunarQuestPaint(t){
- const a=story(),q=lunarQuest(a.quest)
- const eligible=booted&&q&&!a.count&&lunarQuestVisible(q)&&!document.hidden&&!vkHidden&&!overlayPause&&!activeFlood()
- if(lunarQuestPoint.hidden===!!eligible)lunarQuestPoint.hidden=!eligible
- if(!eligible)return
- const [x,y]=lunarQuestPlace(q,a.quest),left=x/W*100+'%',top=(y-3)/H*100+'%'
- if(lunarQuestPoint.style.left!==left)lunarQuestPoint.style.left=left
- if(lunarQuestPoint.style.top!==top)lunarQuestPoint.style.top=top
- if(lunarQuestPoint.dataset.quest!==String(a.quest)){
-  lunarQuestPoint.dataset.quest=a.quest;lunarQuestPoint.setAttribute('aria-label','Осмотреть: '+q.mark)
- }
- ctx.save();ctx.translate(x,y)
- oval(0,0,6*aspect,2,'#262135b0')
- const shimmer=lunarQuestQuiet.matches?.38:.38+.14*Math.sin(t*2)
- ctx.save();ctx.globalAlpha*=shimmer;glow(0,-3,9*aspect,7,q.tint);ctx.restore()
- ctx.translate(0,-4);ctx.scale(aspect,1);ctx.lineJoin='round'
- ctx.fillStyle=q.tint;ctx.strokeStyle='#282231';ctx.lineWidth=1.1;ctx.stroke(q.path);ctx.fill(q.path,'evenodd')
- ctx.strokeStyle='#fff4d8';ctx.lineWidth=.25;ctx.stroke(q.path)
- ctx.restore()
-}
-lunarQuestPoint.onclick=()=>{
- const a=story(),q=lunarQuest(a.quest)
- if(!q||a.count||lunarQuestPoint.hidden||lunarQuestPoint.dataset.quest!==String(a.quest)||!lunarQuestVisible(q)||activeFlood()||document.hidden||vkHidden||overlayPause||document.querySelector('dialog[open]'))return
- a.count=1;lunarQuestPoint.hidden=true;report(6,a.quest);save();render();book(12)
 }
 function lunarQuestPayoutNote(){
  const a=story(),pending=a.done-(a.timelineDone||0)
@@ -10906,14 +10863,6 @@ function sagaConditionText(req){
  return (transition==='reset'?' · после престижа':transition==='future'?' · в новой эпохе или после престижа':'')+timeHint(window)
 }
 function sagaReady(p){return !!p&&p.n>=sagaStages(p).at(-1)[2][1]}
-function sagaMark(k,n){
- let p=story().saga
- if(!p||sagaReady(p))return
- let req=sagaStages(p).at(-1)[2],[id,count]=req
- if(k!==id||!sagaCondition(p,req))return
- p.n=Math.min(count,p.n+n)
- if(sagaReady(p)){soundFX('quest_step',6);explain(sagas[p.id][2]+' · Этап завершён. Откройте задания.');if(atlas.open&&pane===12)panel()}
-}
 // Seen quest IDs belong to the entire prestige cycle, not to one visited world.
 function questCycle(){
  const h=archive(),run=s.c.runs
@@ -10936,8 +10885,9 @@ function sagaPanel(){
   let options=sagas.map(([e,who,title,desc],i)=>sagaEligible(i)?card(title+' · '+who,desc+'<br>3 этапа'+sagaConditionText(sagas[i][4])+' · '+ends.filter(k=>Math.floor(k/4)===i).length+'/4 финалов',button('Начать','taleStart',i)):'').join('')
   h+=options||(story().sagaSeen.length?'Новые истории откроются с эпохами или после престижа.':'Постройте мельницу, чтобы узнать первую историю юнисов.')
  }else{
-  let a=sagas[p.id],stages=sagaStages(p),[title,desc,req]=stages.at(-1),[k,n]=req,fin=p.b>=0
-  h+=card(a[2]+' · '+a[1], 'Этап '+stages.length+'/3 · '+title+'<p>'+(!fin?desc:'Решение принято. Завершите последнее поручение.')+'</p>'+sagaNames[k]+sagaConditionText(req)+(sagaReady(p)||sagaCondition(p,req)?'':' · условие пока не выполнено')+' · '+p.n+' / '+n+'<br><progress max="'+n+'" value="'+p.n+'"></progress>')
+  let a=sagas[p.id],stages=sagaStages(p),[title,desc,req]=stages.at(-1),fin=p.b>=0,ready=sagaReady(p)
+  h+=card(a[2]+' · '+a[1], 'Этап '+stages.length+'/3 · '+title+'<p>'+(!fin?desc:'Решение принято. Завершите последнее поручение.')+'</p>'+
+   (ready?'Улика осмотрена':questTaleHint(p)+(sagaCondition(p,req)?'':' · условие пока не выполнено'))+'<br><progress max="1" value="'+Number(ready)+'"></progress>')
   if(sagaReady(p)){
    if(fin){
     let j=p.a*2+p.b
@@ -10945,7 +10895,7 @@ function sagaPanel(){
    }else{
     h+='<h3>Как поступить?</h3>'
     let paths=p.a<0?a[5]:a[5][p.a][3]
-    h+=paths.map(([name,req],i)=>card(name,sagaNames[req[0]]+' ×'+req[1]+sagaConditionText(req),button('Выбрать',p.a<0?'taleA':'taleB',i))).join('')
+    h+=paths.map(([name,req],i)=>card(name,'Следующий эпизод на поляне'+sagaConditionText(req),button('Выбрать',p.a<0?'taleA':'taleB',i))).join('')
    }
   }else h+='<details><summary>Прервать историю</summary>Прогресс этой истории будет потерян. '+button('Прервать','taleStop')+'</details>'
  }
@@ -10978,12 +10928,14 @@ function questPanel(){
  let text='<h3>Поручения · '+a.done+' выполнено</h3>'
  if(a.quest<0)text+=lunarQuestChoices()
  if(i==null&&questCycle().tasks.length>=missions.length)return text+'Все поручения этого цикла уже предложены. Новые появятся после престижа.'
- if(i==null)return text+'Юнис машет вам? Нажмите на золотой знак над ним. Поручения зависят от эпохи, времени суток и сезона и не повторяются в этом цикле.'
+ if(i==null)return text+'Поговорите с юнисом на поляне. Поручения зависят от эпохи, времени суток и сезона и не повторяются в этом цикле.'
  if(a.replace)return text+card('Цель недоступна','Сменить поручение? Остальной прогресс сохранится.',button('Заменить','replaceTask'))
  let ready=completed()
  const profile=resident(questResidentId(a,i))
  const portrait=badge(eraSkin()+(profile.female?6:0),'actors',6)
- return text+card(portrait+profile.name+' · '+profile.role,'<b>'+questTitles[i]+'</b><br>'+missionText(i)+'<br>Награда · '+prizeNames[i]+'<br>'+(a.quest<0?'':a.count+' / '+questGoal[i])+(lunarQuest(i)?(ready?lunarQuestPayoutNote():'<br>'+lunarQuestStatus(lunarQuest(i))):''))+
+ return text+card(portrait+profile.name+' · '+profile.role,'<b>'+questTitles[i]+'</b><br>'+missionText(i)+
+ (ready||lunarQuest(i)||questWorldSearch.has(i)?'':'<br>'+questErrandHint(i))+
+ '<br>Награда · '+prizeNames[i]+'<br>'+(a.quest<0?'':questWorldSearch.has(i)?Number(ready)+' / 1':a.count+' / '+questGoal[i])+(lunarQuest(i)?(ready?lunarQuestPayoutNote():'<br>'+lunarQuestStatus(lunarQuest(i))):''))+
  (a.quest<0?button('Принять','take',i)+button('Отказаться','skip',i):ready?button('Получить награду','reward',i):button('Отказаться от задания','skip',i))
 }
 function newCommand(act,i){
@@ -11032,7 +10984,7 @@ function townUpdate(){
  }
  addUnique(h.ages,epoch);s.l.forEach((v,i)=>h.levels[i]=Math.max(h.levels[i],v))
  scaleUI();headlinesUI();villageHud()
- tasks.textContent=sagaReady(a.saga)?'▸ История':completed()?'✓ Награда':offer?'! Задание':a.quest>=0?'Задание '+a.count+'/'+questGoal[a.quest]:a.saga?'▸ История':'Задания'
+ tasks.textContent=sagaReady(a.saga)?'▸ История':completed()?'✓ Награда':offer?'! Задание':a.quest>=0?'Задание '+(questWorldSearch.has(a.quest)?Number(completed())+'/1':a.count+'/'+questGoal[a.quest]):a.saga?'▸ История':'Задания'
 }
 // ISKRA_SKY_FLYBYS_V1. Keep this order in sync with sky-art/flybys.webp.
 // The news archive stores these indices; append rather than reorder.
@@ -11512,7 +11464,7 @@ function rareParadoxClue(){
   for(const world of Object.values(s.c.park))if(world.b?.story?.saga)seen.add(world.b.story.saga.id)
   const choices=sagas.map((d,i)=>({d,i})).filter(({i})=>!seen.has(i))
   const built=s.l.some((n,k)=>k&&n),start=choices.find(({d})=>built&&epoch>=d[0])
-  if(start)return 'Откройте «Задания» → «Истории юнисов» и начните «'+start.d[2]+'». '+sagaNames[start.d[4][0]]+sagaConditionText(start.d[4])+'.'
+  if(start)return 'Найдите на поляне персонажа «'+start.d[1]+'» и начните историю «'+start.d[2]+'». '+questTaleHint({id:start.i,a:-1,b:-1})+'.'
   if(!built)return 'Постройте мельницу, затем откройте «Задания» → «Истории юнисов». Там появится первая история.'
   if(choices.length){
    const next=choices.reduce((a,b)=>a.d[0]<=b.d[0]?a:b)
@@ -11525,9 +11477,9 @@ function rareParadoxClue(){
  if(sagaReady(p)){
   if(p.b>=0)return lead+'последнее условие выполнено. Заберите награду кнопкой «Завершить» в заданиях.'
   const paths=p.a<0?d[5]:d[5][p.a][3]
-  return lead+'вернитесь в задания и выберите ветку: '+paths.map(([label,req])=>'«'+label+'» ('+sagaNames[req[0]]+' ×'+req[1]+sagaConditionText(req)+')').join(' или ')+'.'
+  return lead+'вернитесь в задания и выберите ветку: '+paths.map(([label,req])=>'«'+label+'»'+sagaConditionText(req)).join(' или ')+'.'
  }
- let clue=lead+name+'. '+sagaNames[action]+' · осталось '+Math.max(0,total-p.n)+' из '+total+'.'
+ let clue=lead+name+'. '+questTaleHint(p)+'.'
  if(transition==='reset'&&s.c.runs<=p.run)clue+=' Прогресс этого шага начнётся только после следующего престижа.'
  if(transition==='future'&&s.c.runs<=p.run&&epoch<=p.era)clue+=' Сначала перейдите в новую эпоху или выполните престиж.'
  if(window)clue+=questWindow(window)?' Нужное окно открыто: '+questWindows[window]+'.':' Дождитесь окна: '+questWindows[window]+'.'
@@ -11627,16 +11579,6 @@ function citizens(t){
   p.offset=(p.offset||0)*.82+(near?(p.j%2?1:-1)*.26:0);walkers.push([p.x+p.offset,p.y,p.j,p.dir,p])
  }
  walkers.sort((a,b)=>a[1]-b[1]||a[2]-b[2])
-}
-function drawOffer(t){
- if(!offer)return
- let {who:p,task:i}=offer
- let h=humanH(p.y)*mapHumanScale
- handSignal(p,i,t,h)
-
- let y=p.y-h-6;offer.y=y
- glow(p.x,y,10,10,'#ffc347');oval(p.x,y,5*aspect,5,'#402817')
- ctx.save();ctx.translate(p.x,y);ctx.scale(aspect,1);ctx.fillStyle='#ffdc53';ctx.font='bold 10px sans-serif';ctx.fillText('!',-1.6,3.4);ctx.restore()
 }
 const clamp01=v=>Math.min(1,Math.max(0,v))
 const solar=(at=clockNow())=>skyModulo(at,celestialDayMS)/celestialDayMS
@@ -11877,12 +11819,12 @@ function overlay(t){
    ctx.restore()
   }
  }
- drawOffer(t);lunarQuestPaint(t)
+ questWorldFoot(questWorldCatalogue(),t)
 }
 function graphClick(e){
  let r=map.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width,y=(e.clientY-r.top)*H/r.height
  let dist=(u,v)=>Math.hypot((x-u)*r.width/W,(y-v)*r.height/H)
- if(apparition&&dist(apparition.x,apparition.y-6)<24)return [x,y,"secret"];if(offer&&(dist(offer.who.x,offer.y)<23||dist(offer.who.x,offer.who.y-7)<17))return [x,y,'quest']
+ if(apparition&&dist(apparition.x,apparition.y-6)<24)return [x,y,"secret"]
  if(guestPoint&&dist(...guestPoint)<19)return [x,y,'visitor']
  if(ridgeRewardEligible()&&ridgeHitAt(x,y))return [x,y,'ridge']
  if(mountain&&dist(mountain.x,mountain.y)<18)return [x,y,'peak']
@@ -13507,15 +13449,6 @@ function animateGuest(t){
  }else glow(x,y-h*.5,h*.32,h*.43,'#ffda82ad')
  if(typeof seasonalGuest!=='function'||!seasonalGuest(id))festiveMovingPerson(x,y,h,id,false,false,true)
 }
-function handSignal(p,i,t,h){
- const frame=trimmed(+resident(p.j).female,1,eraSkin())
- groundedFrame(frame,p.x,p.y,h)
- festiveMovingPerson(p.x,p.y,h,p.j)
- ctx.save();ctx.translate(p.x,p.y);ctx.scale(h*aspect,h)
- let x=.25+.10*Math.sin(t*8)
- line(.12,-.74,.23,-.81,'#65432d',.08)
- line(.23,-.81,x,-1,'#c69c74',.062);oval(x,-1,.045,.054,'#d7ad82');ctx.restore()
-}
 
 function sprite(im,id,x,y,h,dir=1){
  if(!im.naturalWidth)return
@@ -14451,6 +14384,8 @@ function resolveQuestSource(q){
 }
 function questSource(q){let a=story();return a.quest===q&&Number.isInteger(a.target)&&a.target>=0?a.target:resolveQuestSource(q)}
 function missionText(q){
+ const season=seasonalQuests[q-18]
+ if(questWorldSearch.has(q))return questErrandHint(q)+(season?questWindowText(season[4]):'')+'.'
  const dated=seasonalQuests[q-18];if(dated)return missions[q]+questWindowText(dated[4])
  let i=story().quest<0&&offer?.task===q?offer.target:questSource(q)
  if(q===14&&story().quest===14)return 'Клики по костру '+story().comboTap+'/20 · активация объекта '+Number(story().comboUse)+'/1'
