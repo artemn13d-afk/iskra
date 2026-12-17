@@ -5802,11 +5802,11 @@ function makeRailTrip(dir){
  return {dir,from,to,stop,enter,exit,ramp,total:enter+exit+2*ramp+a.dwell+a.blank}
 }
 const railSchedule=[makeRailTrip(1),makeRailTrip(-1)]
-// ISKRA_RAIL_CONSISTS_V1 — locomotive, passenger stock (1–4), boxcar/tank/gondola/flat (5–8).
-// Four to five vehicles fit the existing platform. Each consecutive trip changes total count.
+// Each era has a locomotive, a coach and two freight types.
 const CITY_RAIL_CONSISTS=[
- [0,1,2,3,4], [0,5,6,7], [0,8,7,5], [0,1,5,4],
- [0,6,5,8,7], [0,3,4,1,2], [0,7,8,6], [0,5,8,6,7]
+ [0,1,1,1],[0,2],[0,3,2,3,2],[0,1,2],
+ [0,3,3,2],[0,1,1,1,1],[0,2,3],[0,1],
+ [0,2,2,3,3],[0,3,2,2],[0,1,1],[0,3]
 ].map(a=>Object.freeze(a))
 function railConsistAt(t){
  const span=railSchedule[0].total+railSchedule[1].total,q=t+2,cycle=Math.floor(q/span)
@@ -5910,7 +5910,7 @@ function cityTrainAt(t){
  const p=railPhase(t),k=CITY_RAIL_CONSISTS.indexOf(p.consist)
  if(p.state==='outside'){railTripLook=null;return null}
  if(!railTripLook||railTripLook.k!==k||railTripLook.dir!==p.dir)
-  railTripLook={k,dir:p.dir,row:(epoch<6?0:epoch<8?2:epoch<11?4:5)+(epoch<11?Number([1,2,4,7].includes(k)):0)}
+  railTripLook={k,dir:p.dir,row:epoch<6?0:epoch<8?1:epoch<11?2:3}
  const tail=p.x-p.dir*railTailOffset(p),left=Math.min(p.x,tail)-40,right=Math.max(p.x,tail)+40
  if(right<-5||left>1541)return null
  const depth=railLineY(Math.max(0,Math.min(1536,(p.x+tail)/2)))
@@ -5992,9 +5992,9 @@ function railSortDepth(x,foot,left,right,train=cityCurrentTrain){
  const local=railLineY(x),delta=foot-local
  return delta>1?Math.max(foot,train.depth+.85):Math.min(foot,train.depth-.85)
 }
-// Content-versioned URL: old train-composite.webp was a 2992×3240 grid.
+// Separate Alpine era stock atlas: keep the full train on the surveyed track.
 const RAIL_ATLAS_W=1774,RAIL_ATLAS_H=887
-const cityTrainImage=new Image();cityTrainImage.src='rail-atlas-v3-bb7e2a4e7a6e.webp'
+const cityTrainImage=new Image();cityTrainImage.src='alpine-rail.webp?v=e92e945'
 const railAtlasReady=()=>cityTrainImage.complete&&cityTrainImage.naturalWidth===RAIL_ATLAS_W&&cityTrainImage.naturalHeight===RAIL_ATLAS_H
 const trainCompositeCanvas=document.createElement('canvas')
 let trainCompositeKey=''
@@ -6034,50 +6034,43 @@ function ismReducedMotion(){
  return railMotionQuery.matches
 }
 const railMotionQuery=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false}
-// Whole train rows. Coordinates are local to the 1714 px wide crop.
-const railRows=[
- // top, axle baseline, chimney x, headlight x/y, illuminated glass rectangles
- [6,158,1617,1653,46,[[50,77,280,30],[421,77,280,30],[792,77,280,30],[1347,56,48,29]]],
- [175,334,1625,1663,213,[[1331,229,50,27]]],
- [348,483,0,1683,435,[[1308,386,45,24],[1586,386,67,24]]],
- [485,647,0,1695,604,[[53,575,330,28],[475,575,330,28],[900,575,330,28],[1656,565,33,23]]],
- [657,769,0,1650,731,[[63,711,290,24],[462,711,290,24],[870,711,290,24],[1260,711,235,24]]],
- [780,880,0,1653,846,[[36,821,1574,35]]]
-]
-function cacheRailCar(row,d,season,fest){
- const [top,base,stack,lamp,y,glass]=railRows[row],q=trainCompositeCanvas.getContext('2d')
- const h=base-top+5
- trainCompositeCanvas.width=1714;trainCompositeCanvas.height=h
- const tint={winter:'saturate(.81)',spring:'saturate(1.05)',autumn:'sepia(.14)',summer:'saturate(1.12)'}
- q.filter=(tint[season]||'saturate(1)')+' brightness('+(1-.30*d)+')'
- q.drawImage(cityTrainImage,29,top,1714,h,0,0,1714,h)
+// One cached raster per train. Positions are measured from the running surface.
+function cacheRailCar(row,d,season,fest,cars){
+ const c=trainCompositeCanvas,w=c.width=440*cars.length,h=c.height=232,q=c.getContext('2d')
+ const floor=[218,444,666,863][row],top=[5,239,455,681][row]
+ q.fillStyle='#322e2b'
+ q.fillRect(85,188,w-170,12)
+ for(let i=0;i<cars.length;i++){
+  const type=cars[i],x=w-440*(i+1)
+  q.filter=({winter:'saturate(.75)',spring:'saturate(1.05)',autumn:'sepia(.18)',summer:'saturate(1.12)'})[season]+' brightness('+(1-.46*d)+')'
+  q.drawImage(cityTrainImage,[5,447,891,1335][type],top,436,floor-top+5,x+2,220-floor+top,436,floor-top+5)
+ }
  q.filter='none'
- if(season==='winter'){
-  const pixels=q.getImageData(0,0,1714,h).data
-  q.fillStyle='rgba(222,239,255,'+(.82-.45*d)+')'
-  q.globalCompositeOperation='source-atop'
-  for(let x=0;x<1714;x++){
-   let j=0
-   while(j<h*.55&&pixels[4*(j*1714+x)+3]<160)j++
-   if(j<h*.55)q.fillRect(x,j,1,6+3*Math.sin(x*.082)+2*Math.cos(x*.17))
-  }
- }
- // Mask windows and festive trim against the body. A light strip must never
- // appear in transparent gutters or in place of a locomotive or wagon.
  q.globalCompositeOperation='source-atop'
- if(d>.15){
-  q.globalAlpha=d
-  for(const [x,a,w,b] of glass)q.drawImage(cityTrainImage,x+29,a,w,b,x,a-top,w,b)
-  for(const [x,a,w,b] of glass){
-   q.fillStyle=row===5?'#40bed548':'#ffbc4854';q.fillRect(x,a-top,w,b)
+ if(season==='winter'){
+  const pixels=q.getImageData(0,0,w,h).data
+  q.fillStyle='rgba(227,242,255,'+(.87-.4*d)+')'
+  for(let x=0;x<w;x++){
+   let j=0
+   while(j<143&&pixels[4*(j*w+x)+3]<160)j++
+   if(j<143)q.fillRect(x,j,1,7+3*Math.sin(x*.082)+2*Math.cos(x*.17))
   }
  }
- q.globalAlpha=1
- if(fest)for(let i=0;i<50;i++){
-  q.fillStyle=['#ffc339','#ff4732','#29ecad'][i%3];q.fillRect(22+28*i,h*.69,9,7)
+ for(let i=0;i<cars.length;i++){
+  const x=w-440*(i+1)
+  if(cars[i]===1){
+   q.fillStyle=row===3?'#7efcff':'#ffce70'
+   q.globalAlpha=.78*d
+   for(let j=0;j<[7,8,6,5][row];j++)
+    q.fillRect(x+[51,50,59,61][row]+j*[49,41,49,62][row],[115,110,118,123][row],[32,26,32,49][row],31)
+  }
+  q.globalAlpha=1
+  if(fest)for(let j=0;j<14;j++){
+   q.fillStyle=['#ffc339','#ff4732','#29ecad'][j%3];q.fillRect(x+32+28*j,163,9,7)
+  }
  }
  q.globalCompositeOperation='lighter'
- for(const [x,a,color] of [[lamp,y-top,'255,233,165'],[24,h*.7,'255,50,30']]){
+ for(const [x,a,color] of [[w-[45,52,35,47][row],[127,138,159,166][row],'255,233,165'],[24,177,'255,50,30']]){
   const g=q.createRadialGradient(x,a,0,x,a,39)
   g.addColorStop(0,'rgba('+color+',1)');g.addColorStop(.24,'rgba('+color+','+(.2+.7*d)+')');g.addColorStop(1,'rgba('+color+',0)')
   q.fillStyle=g;q.fillRect(x-39,a-39,78,78)
@@ -6086,19 +6079,18 @@ function cacheRailCar(row,d,season,fest){
 function paintCityTrain(p,t,flood=null){
  if(!railAtlasReady())return
  const row=p.tile,d=Math.round(darkness*18)/18,season=activeEarthSet()?.key||'summer',fest=festiveMovingActive()
- const key=[row,d,season,fest].join('/')
- if(key!==trainCompositeKey){cacheRailCar(row,d,season,fest);trainCompositeKey=key}
- const [top,base,stack]=railRows[row],scale=(railTailOffset(p)+68)/1714
- const x=p.x+p.dir*34
+ const key=[row,d,season,fest,...p.consist].join('/')
+ if(key!==trainCompositeKey){cacheRailCar(row,d,season,fest,p.consist);trainCompositeKey=key}
+ const scale=68/440,x=p.x+p.dir*34
  ctx.save();clipFloodBuilding(flood,p.depth*H/1024)
- if(stack){
-  const pipe=x+p.dir*(stack-1714)*scale
-  paintRailSteam(t,'city-'+row+'-'+p.dir,pipe,railLineY(pipe)-(base-top-6)*scale,19,p.speed>.5)
+ if(row===0){
+  const pipe=x-p.dir*84*scale
+  paintRailSteam(t,'city-'+p.dir,pipe,railLineY(pipe)-199*scale,19,p.speed>.5)
  }
  ctx.scale(W/1536,H/1024)
  ctx.translate(x,railLineY(x))
  ctx.transform(p.dir*scale,-RAIL_PITCH*p.dir*scale,0,scale,0,0)
- ctx.drawImage(trainCompositeCanvas,-1714,top-base)
+ ctx.drawImage(trainCompositeCanvas,-trainCompositeCanvas.width,-220)
  ctx.restore()
 }
 const citySpriteManifest={"roads":{"source":"urban-plate.webp","sourceSize":[1536,1024],"drawOrder":["bridge","rail","airport-apron","airport-runway","bus-apron","sidewalk","minor-asphalt","main-asphalt","cross-asphalt"],"assets":{"bridge":{"file":"bridge.webp","source":[0,567,155,92],"x":1443,"y":673,"w":155,"h":92,"mask":"bridge-mask.png"},"rail":{"file":"rail.webp","source":[0,352,666,233],"x":517,"y":673,"w":666,"h":233,"mask":"rail-mask.png"},"airport-apron":{"file":"airport-apron.webp","source":[1141,429,305,50],"x":1614,"y":914,"w":305,"h":50,"mask":"airport-apron-mask.png"},"airport-runway":{"file":"airport-runway.webp","source":[1284,366,252,104],"x":1187,"y":673,"w":252,"h":104,"mask":"airport-runway-mask.png"},"bus-apron":{"file":"bus-apron.webp","source":[827,489,216,62],"x":1394,"y":914,"w":216,"h":62,"mask":"bus-apron-mask.png"},"sidewalk":{"file":"sidewalk.webp","source":[0,357,1536,667],"x":2,"y":2,"w":1536,"h":667,"mask":"sidewalk-mask.png"},"minor-asphalt":{"file":"minor-asphalt.webp","source":[295,673,511,237],"x":2,"y":673,"w":511,"h":237,"mask":"minor-asphalt-mask.png"},"main-asphalt":{"file":"main-asphalt.webp","source":[680,359,280,665],"x":1542,"y":2,"w":280,"h":665,"mask":"main-asphalt-mask.png"},"cross-asphalt":{"file":"cross-asphalt.webp","source":[148,586,1388,65],"x":2,"y":914,"w":1388,"h":65,"mask":"cross-asphalt-mask.png"}},"unionMask":"urban-road-union.png","combined":"urban-roads-full.webp","intersections":{"mainCross":"Main owns row overlap and crossing markings. Cross owns offscreen east/west (sans bridge).","bridge":"Cutout includes stone bridge span with opening; not water beneath.","occlusion":"Objects already baked over the road are absent from paths when a clear boundary is seen."}},"houses":{"source":"urban-plate.webp","sourceSha256":"0fe9bd9c3f6be81d2c1e7ff66dd0b6fd7153a8bba2c87dae48b1801a8498cb23","sourceSize":[1536,1024],"atlas":"urban-buildings.webp","atlasSize":[1024,577],"terrainMask":"terrain-mask.png","assets":{"skyline-glass-spire":{"x":2,"y":2,"w":110,"h":165,"foot":[58,159],"source":[702,208,110,165],"epoch":7,"maskGroup":"skyline"},"furnace":{"x":116,"y":2,"w":194,"h":158,"foot":[85,150],"source":[909,552,194,158],"epoch":4,"maskGroup":"building"},"observatory":{"x":314,"y":2,"w":212,"h":144,"foot":[76,138],"source":[350,782,212,144],"epoch":5,"maskGroup":"building"},"science-shop":{"x":530,"y":2,"w":172,"h":141,"foot":[111,141],"source":[355,626,172,141],"epoch":5,"maskGroup":"building"},"greenhouse":{"x":706,"y":2,"w":152,"h":138,"foot":[54,125],"source":[139,708,152,138],"epoch":3,"maskGroup":"building"},"skyline-steam-pier":{"x":862,"y":2,"w":123,"h":128,"foot":[67,123],"source":[794,242,123,128],"epoch":5,"maskGroup":"skyline"},"skyline-logistics":{"x":2,"y":171,"w":222,"h":123,"foot":[113,117],"source":[873,248,222,123],"epoch":5,"maskGroup":"skyline"},"skyline-powerworks":{"x":228,"y":171,"w":133,"h":122,"foot":[58,119],"source":[597,245,133,122],"epoch":5,"maskGroup":"skyline"},"solar-shop":{"x":365,"y":171,"w":166,"h":118,"foot":[90,112],"source":[1065,700,166,118],"epoch":6,"maskGroup":"building"},"station":{"x":535,"y":171,"w":230,"h":110,"foot":[105,97],"source":[245,369,230,110],"epoch":4,"maskGroup":"building"},"skyline-foundry":{"x":769,"y":171,"w":116,"h":109,"foot":[59,105],"source":[504,259,116,109],"epoch":4,"maskGroup":"skyline"},"solar-array":{"x":2,"y":464,"w":130,"h":111,"foot":[77,104],"source":[1217,667,130,111],"epoch":6,"maskGroup":"building"},"bus-depot":{"x":2,"y":298,"w":268,"h":97,"foot":[122,87],"source":[857,430,268,97],"epoch":5,"maskGroup":"building"},"future-pavilion":{"x":274,"y":298,"w":125,"h":97,"foot":[74,94],"source":[1157,263,125,97],"epoch":8,"maskGroup":"building"},"control-tower":{"x":403,"y":298,"w":80,"h":91,"foot":[36,87],"source":[1104,371,80,91],"epoch":7,"maskGroup":"building"},"corner-shop":{"x":487,"y":298,"w":115,"h":87,"foot":[57,85],"source":[597,496,115,87],"epoch":3,"maskGroup":"building"},"upper-townhouse":{"x":606,"y":298,"w":86,"h":84,"foot":[46,75],"source":[783,348,86,84],"epoch":3,"maskGroup":"building"},"utility":{"x":696,"y":298,"w":124,"h":77,"foot":[79,71],"source":[384,497,124,77],"epoch":4,"maskGroup":"building"},"solar-storage":{"x":824,"y":298,"w":51,"h":77,"foot":[25,71],"source":[1352,688,51,77],"epoch":6,"maskGroup":"building"},"skyline-mining-yard":{"x":879,"y":298,"w":123,"h":76,"foot":[76,70],"source":[416,293,123,76],"epoch":4,"maskGroup":"skyline"},"hangar":{"x":2,"y":399,"w":137,"h":61,"foot":[84,57],"source":[1167,378,137,61],"epoch":7,"maskGroup":"building"},"hill-workshop":{"x":143,"y":399,"w":81,"h":61,"foot":[36,48],"source":[631,455,81,61],"epoch":3,"maskGroup":"building"},"rail-shed":{"x":228,"y":399,"w":78,"h":54,"foot":[33,48],"source":[488,371,78,54],"epoch":4,"maskGroup":"building"},"campfire":{"x":310,"y":399,"w":64,"h":52,"foot":[32,44],"source":[633,693,64,52],"epoch":0,"maskGroup":"landmark"}}}}
