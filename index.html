@@ -7240,6 +7240,39 @@ function repairAsphaltFootprint(q,art){
   q.restore()
  }
 }
+// Lift the two baked amber vegetation ghosts only inside the surveyed carriageway.
+const crossRoadAmberRepairs=[[574,666],[1273,1536]]
+function cleanCrossRoadAmber(q){
+ for(const [left,right] of crossRoadAmberRepairs){
+  const ax=Math.max(0,left-32),ay=585,w=Math.min(1536,right+32)-ax,h=77
+  const image=q.getImageData(ax,ay,w,h),src=new Uint8ClampedArray(image.data)
+  const rows=x=>surveyedBandAt(cityLaneSurvey,x).reduce((a,b)=>a+b)/2
+  const index=(x,y)=>((y-ay)*w+x-ax)*4
+  const clampP=(v,min,max)=>Math.max(min,Math.min(max,v))
+  for(let x=left;x<right;x++){
+   const center=rows(x),edge=Math.min(1,(x-left+1)/7,(right-x)/7)
+   for(let y=Math.max(ay,Math.ceil(center-19.5));y<=Math.min(ay+h-1,Math.floor(center+19.5));y++){
+    const i=index(x,y),[r,g,b]=[src[i],src[i+1],src[i+2]]
+    // Grey dashed paint, aprons, cool shadows and grass never qualify.
+    if(r-b<=15||r-g<=4||g-b<=6||g<=58||r<=75)continue
+    let best=null,score=Infinity
+    for(const dx of [-5,5,-11,11,-18,18,-26,26,-32,32]){
+     const X=x+dx,Y=Math.round(y-center+rows(clampP(X,0,1535)))
+     if(X<ax||X>=ax+w||Y<ay||Y>=ay+h)continue
+     const j=index(X,Y),R=src[j],G=src[j+1],B=src[j+2],grey=(R+G+B)/3
+     if(Math.max(R,G,B)-Math.min(R,G,B)>14||grey<72||grey>144)continue
+     const d=Math.abs(dx)+.19*Math.abs(grey-98)
+     if(d<score){score=d;best=[R,G,B]}
+    }
+    const a=clamp01((r-b-14)/15)*clamp01((g-b-5)/10)*edge*clamp01((20-Math.abs(center-y))/2.5)
+    if(!a)continue
+    const rgb=best??[92,93,99]
+    for(let k=0;k<3;k++)image.data[i+k]=src[i+k]+(rgb[k]-src[i+k])*a
+   }
+  }
+  q.putImageData(image,ax,ay)
+ }
+}
 function cityComposition(art=activeEarthSet()){
  const repair=transitRepairPack(art),plan=cityPlan(),useConnector=plan.roads.includes('cross-asphalt')
  const connector=useConnector?loadCrossConnector(art):null
@@ -7255,7 +7288,7 @@ function cityComposition(art=activeEarthSet()){
   else if(name==='rail')continue
   else citySheetTile(q,art.roads,citySpriteManifest.roads.assets[name])
  }
- if(useConnector){paintCrossConnector(q,art,connector);cleanJunctionLegacyPaint(q)}
+ if(useConnector){paintCrossConnector(q,art,connector);cleanJunctionLegacyPaint(q);cleanCrossRoadAmber(q)}
  if(s.c.world===0&&epoch>=5&&s.l[10])q.drawImage(makeCityPlantRoad(epoch,earthSeasonNames.indexOf(art.key)),...cityPlantAccess.origin)
  if(plan.roads.includes('rail'))railGroundArt(q,art)
  const objects=plan.houses.flatMap(n=>cityStructureParts(n,art,repair))
@@ -11136,10 +11169,39 @@ function paintCelestialSky(){
 // The stock terrain had a faded arc above the peak. Reconstruct only that
 // bounded sky patch from a nearby cloud band of the same seasonal plate.
 // This never alters source art, mountains, left/right tree edges or lots.
-const cleanCelestialSkies=new WeakMap()
+const cleanCelestialSkies=new WeakMap(),forestEdgePatches=new WeakMap()
+function softenForestEdge(q,source){
+ let patch=forestEdgePatches.get(source)
+ const ax=1298,ay=331,w=238,h=62
+ if(!patch){
+  patch=document.createElement('canvas');patch.width=w;patch.height=h
+  const c=patch.getContext('2d',{willReadFrequently:true})
+  c.drawImage(source,ax,ay,w,h,0,0,w,h)
+  const image=c.getImageData(0,0,w,h),d=image.data
+  for(let x=0;x<w;x++){
+   const line=26+4*Math.sin(x*.021+.3)+1.5*Math.sin(x*.064)
+   const f=Math.min(1,x/14)
+   for(let y=0;y<h;y++){
+    const i=(y*w+x)*4,r=d[i],g=d[i+1],b=d[i+2]
+    const strip=Math.exp(-(((y-line)/11)**2))
+    const green=clamp01((g-b-19)/37)*clamp01((g-r+11)/18)*clamp01((g-75)/41)
+    const amount=.49*strip*green*f
+    if(amount<.008)continue
+    // Keep fine needles intact; reduce only the bright green matte at the forest floor.
+    const light=.25*r+.62*g+.13*b
+    d[i]=r+(light*.83-r)*amount
+    d[i+1]=g+(light*.85-g)*amount
+    d[i+2]=b+(light*.73-b)*amount
+   }
+  }
+  c.putImageData(image,0,0);forestEdgePatches.set(source,patch)
+ }
+ q.drawImage(patch,ax,ay)
+}
 function paintCleanCelestialTerrain(q,source){
  q.drawImage(source,0,0,1536,1024)
  if(!source.naturalWidth)return
+ softenForestEdge(q,source)
  let patch=cleanCelestialSkies.get(source)
  if(!patch){
   patch=document.createElement('canvas');patch.width=315;patch.height=190
