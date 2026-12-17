@@ -4010,11 +4010,37 @@ function waterMillPose(base,t){
  Object.assign(c,{isBuildingVariant:true,atelier:base.atelier,waterMillFlow:base.waterMillFlow,cityGeneratorFoot:base.cityGeneratorFoot,bottom:base.bottom})
  waterMillMotionTiles.set(d,c);return c
 }
+// The glasshouses are planted on one surveyed plot, independent of epoch/season.
+const greenhouseFrames=[{"flow":[[0.32293,0.70017],[0.73246,0.49177]],"half":83.25,"bounds":[31,92,256,254]},{"flow":[[0.33257,0.69885],[0.72461,0.49935]],"half":83.25,"bounds":[31,106,256,254]},{"flow":[[0.32542,0.69911],[0.73043,0.49301]],"half":83.25,"bounds":[30,77,255,254]},{"flow":[[0.33102,0.70046],[0.72587,0.49953]],"half":83.25,"bounds":[31,90,256,254]},{"flow":[[0.31866,0.70001],[0.73594,0.48767]],"half":83.25,"bounds":[29,92,254,254]}]
+const greenhouseTiles=new Map()
+const greenhouseImage=new Image()
+function preloadGreenhouse(){
+ if(!greenhouseImage.getAttribute('src'))greenhouseImage.src='source-art/greenhouse-cube.webp?v=cube1'
+ return greenhouseImage
+}
+greenhouseImage.addEventListener('load',()=>{
+ for(const r of rows)delete r.dataset.a
+ for(const r of gridCards){delete r.dataset.era;delete r.dataset.key}
+ for(const c of document.querySelectorAll('canvas[data-building-art^="20:"]')){
+  const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);buildingThumb(c,i,a,!!b)
+ }
+})
+function greenhouseSprite(a){
+ if(greenhouseTiles.has(a))return greenhouseTiles.get(a)
+ const im=preloadGreenhouse(),m=greenhouseFrames[a]
+ if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
+ const c=document.createElement('canvas');c.width=c.height=288
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ c.isBuildingVariant=true;c.atelier=130+a;c.greenhouseFlow=m.flow
+ c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
+ greenhouseTiles.set(a,c);return c
+}
 function atelierArt(i,a){
  if(+i===21)return aqueductSprite(a)
  if(+i===16)return waterTowerSprite(a)
  if(+i===2)return waterMillSprite(a)
- const bank=({4:0,18:2,20:3})[i]??-1
+ if(+i===20)return greenhouseSprite(a)
+ const bank=({4:0,18:2})[i]??-1
  if(bank>=0)return atelierTile(3,bank*5+a)
  const row=[5,7,12,13,14,19,23,25,29,27].indexOf(+i)
  if(row>=0&&!(a===0&&[5,7,19,23].includes(+i)&&epoch<5&&!s.c.world))return atelierTile(+(row>=5),row%5*5+a)
@@ -4066,6 +4092,7 @@ function placeHouse(i,x,y,side,t){
 }
 
 function buildingArt(i,a=stage(i),ground=true){
+ if(+i===20)return greenhouseSprite(a)
  if(+i===2)return waterMillSprite(a)
  if(+i===21)return aqueductSprite(a)
  if(+i===16)return waterTowerSprite(a)
@@ -4435,7 +4462,7 @@ const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1
 // ISKRA_PERMANENT_EARTH_FOUNDATIONS_V1
 // One native world foundation per source, not a feature of the backdrop,
 // era, screen aspect, stage, quest, or currently unlocked set.
-const earthSourceAnchors=Object.freeze([[708,871],[1014,956],[161,697],[1051,747],[424,968],[1258,579],[450,552],[1160,516],[1158,807],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[309,944],[231,898],[477,754],[624,967],[1266,903],[83,904],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
+const earthSourceAnchors=Object.freeze([[708,871],[1014,956],[161,697],[1051,747],[424,968],[1258,579],[450,552],[1160,516],[1158,807],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[309,944],[231,898],[477,754],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
 function earthSourceFoot(i){return uxy(earthSourceAnchors[i])}
 function worldSourceFoot(i){return s.c.world===0?earthSourceFoot(i):pts[i]}
 const urbanSourceLots=earthSourceAnchors.map(([x,y],i)=>[x,y,[1,0,0,1,0,0,1,0,1,1,0,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,1,0][i]])
@@ -9170,10 +9197,15 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
   const u=.50+.063*sw(.55),v=.42+.028*sw(.93)
   stroke(.47,.54,u,v,steel,.67,.015);stroke(u,v,u+.10,v-.061,white,.68,.018);dot(u+.10,v-.061,.011,blue,.75);break
  }
- case 20:
-  for(let j=0;j<4;j++){const f=mod(p*.48+j*.225)
-   stroke(.40+j*.055,.44+f*.21,.40+j*.055,.46+f*.21,cold,(1-f)*.48)}
-  dot(.55,.67,.02,green,.26+.11*sw(.9));break
+ case 20:{
+  const points=art.greenhouseFlow;if(!points)break
+  const [[u,v],[x0,y0]]=points
+  for(let j=0;j<4;j++){
+   const f=mod(p*.46+j*.225),tail=Math.min(1,f+.038)
+   stroke(u+(x0-u)*f,v+(y0-v)*f,u+(x0-u)*tail,v+(y0-v)*tail,a===4?warm:cold,.38*Math.sin(f*Math.PI),.004)
+  }
+  break
+ }
  case 21:{
   const points=art.aqueductFlow;if(!points)break
   if(a===1||a===2){
@@ -14057,6 +14089,7 @@ function firstScene(){
  if(s.l[21])add('Облики акведука',preloadAqueduct())
  if(s.l[16])add('Облики водонапорной башни',preloadWaterTower())
  if(s.l[2])add('Облики водяной мельницы',preloadWaterMill())
+ if(s.l[20])add('Облики оранжереи',preloadGreenhouse())
  if(!city){add('жители долины',actors);add('анимации жителей',eraWomen)}
  else if(s.l[0])add('огонь и дым',sheets[0])
  for(let i=0;i<s.l.length;i++)if(s.l[i]>0)add(i===0?'костёр':'постройки действующих источников',sheets[buildingSlot(i,stage(i),true).id>>4])
