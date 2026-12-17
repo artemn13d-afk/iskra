@@ -2406,7 +2406,7 @@ function ridgeCityCovers(x,y,v){
  }
  // Houses are replayed in the foreground. Test registered image alpha, not their rectangles.
  for(const name of cityPlan().houses){
-  const box=citySpriteManifest.houses.assets[name]?.source
+  const box=registeredHouseBounds(name)?.source
   if(!box||x<box[0]*W/1536-3||x>(box[0]+box[2])*W/1536+3||y<box[1]*H/1024-3||y>(box[1]+box[3])*H/1024+3)continue
   const alternate=blend?cityStructureParts(name,v.b,other):[]
   for(const p of cityStructureParts(name,v.a,repair)){
@@ -4011,7 +4011,7 @@ const aqueductFrames=[{"flow":[[0.12558,0.55],[0.77891,0.33223]],"half":103.32,"
 const aqueductTiles=new Map()
 const aqueductImage=new Image()
 function preloadAqueduct(){
- if(!aqueductImage.getAttribute('src'))aqueductImage.src='source-art/aqueduct-cube.webp?v=cube1'
+ if(!aqueductImage.getAttribute('src'))aqueductImage.src='source-art/aqueduct-cube.webp?v=alpine2'
  return aqueductImage
 }
 aqueductImage.addEventListener('load',()=>{
@@ -4021,12 +4021,55 @@ aqueductImage.addEventListener('load',()=>{
   const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);buildingThumb(c,i,a,!!b)
  }
 })
+// Keep all wheels, rotor hubs and articulated parts on the original local axes.
+function finishRegisteredModel(q){
+ const {width:w,height:h}=q.canvas
+ const a=q.getImageData(0,0,w,h),v=a.data,src=v.slice()
+ for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){
+  const j=(y*w+x)*4
+  if(v[j+3]<126)continue
+  const grain=(((x*13+y*71+x*y*3)%17)-8)*.55
+  const edge=src[j-8+3]>100&&src[j+8+3]>100&&src[j-8*w+3]>100&&src[j+8*w+3]>100
+  for(let k=0;k<3;k++){
+   let l=j+k,avg=edge?(src[l-8]+src[l+8]+src[l-8*w]+src[l+8*w])*.25:src[l]
+   v[l]=(src[l]-93)*1.14+96+.61*(src[l]-avg)+grain
+  }
+ }
+ q.putImageData(a,0,0)
+}
+const bodyFinishes=new WeakMap()
+function transitPaint(im,sx,sy,w,h,dx,dy,dw,dh,airborne=false){
+ const season=climate(),cold=!airborne&&season===3
+ let cache=bodyFinishes.get(im)
+ if(!cache){cache=new Map();bodyFinishes.set(im,cache)}
+ const key=[sx,sy,w,h,season,+airborne].join('/')
+ let part=cache.get(key)
+ if(!part){
+  part=document.createElement('canvas');part.width=w;part.height=h
+  const q=part.getContext('2d',{willReadFrequently:true})
+  q.filter=['saturate(1.09)','brightness(1.05)','sepia(.11) saturate(1.16)','saturate(.88)'][season]+' contrast(1.08)'
+  q.drawImage(im,sx,sy,w,h,0,0,w,h)
+  if(im===urbanVehiclesImage||im===photorealBranchTrainImage)finishRegisteredModel(q)
+  if(cold){
+   const data=q.getImageData(0,0,w,h),v=data.data
+   for(let j=16*w;j<v.length;j+=4){
+    if(v[j+3]<160||v[j+3-16*w]>72)continue
+    for(let k=0;k<3;k++)v[j+k]=v[j+k]*.35+139+k*9
+   }
+   q.putImageData(data,0,0)
+  }
+  if(cache.size>=256)cache.delete(cache.keys().next().value)
+  cache.set(key,part)
+ }
+ ctx.drawImage(part,dx,dy,dw,dh)
+}
 function aqueductSprite(a){
  if(aqueductTiles.has(a))return aqueductTiles.get(a)
  const im=preloadAqueduct(),m=aqueductFrames[a]
  if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
  const c=document.createElement('canvas');c.width=c.height=288
  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ finishRegisteredModel(q)
  c.isBuildingVariant=true;c.atelier=100+a;c.aqueductFlow=m.flow
  c.cityGeneratorFoot={x:157,y:224,half:m.half};c.bottom=64
  aqueductTiles.set(a,c);return c
@@ -4036,7 +4079,7 @@ const towerFrames=[{"flow":[[0.45178,0.45171],[0.47071,0.55773]],"half":80.66,"b
 const towerTiles=new Map()
 const waterTowerImage=new Image()
 function preloadWaterTower(){
- if(!waterTowerImage.getAttribute('src'))waterTowerImage.src='source-art/watertower-cube.webp?v=cube1'
+ if(!waterTowerImage.getAttribute('src'))waterTowerImage.src='source-art/watertower-cube.webp?v=alpine2'
  return waterTowerImage
 }
 waterTowerImage.addEventListener('load',()=>{
@@ -4052,6 +4095,7 @@ function waterTowerSprite(a){
  if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
  const c=document.createElement('canvas');c.width=c.height=288
  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ finishRegisteredModel(q)
  c.isBuildingVariant=true;c.atelier=110+a;c.towerMotion=m.flow
  c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
  towerTiles.set(a,c);return c
@@ -4061,11 +4105,11 @@ const waterMillFrames=[{"flow":[[0.26016,0.82353],[0.33461,0.8125]],"half":82.51
 const waterMillTiles=new Map(),waterMillMotionTiles=new Map()
 const waterMillImage=new Image(),waterMillWheelImage=new Image()
 function preloadWaterMill(){
- if(!waterMillImage.getAttribute('src'))waterMillImage.src='source-art/watermill-cube.webp?v=cube1'
+ if(!waterMillImage.getAttribute('src'))waterMillImage.src='source-art/watermill-cube.webp?v=alpine2'
  return waterMillImage
 }
 function preloadWaterMillWheel(){
- if(!waterMillWheelImage.getAttribute('src'))waterMillWheelImage.src='source-art/watermill-wheel.webp?v=cube1'
+ if(!waterMillWheelImage.getAttribute('src'))waterMillWheelImage.src='source-art/watermill-wheel.webp?v=alpine2'
  return waterMillWheelImage
 }
 waterMillImage.addEventListener('load',()=>{
@@ -4081,6 +4125,7 @@ function waterMillSprite(a){
  if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
  const c=document.createElement('canvas');c.width=c.height=288
  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ finishRegisteredModel(q)
  c.isBuildingVariant=true;c.atelier=120+a;c.waterMillFlow=m.flow
  c.cityGeneratorFoot={x:155,y:246,half:m.half};c.bottom=42
  waterMillTiles.set(a,c);return c
@@ -4094,7 +4139,8 @@ function waterMillPose(base,t){
  if(waterMillMotionTiles.has(d))return waterMillMotionTiles.get(d)
  const c=document.createElement('canvas');c.width=c.height=288
  const q=c.getContext('2d',{willReadFrequently:true})
- q.drawImage(base,0,0);q.clearRect(x,y,w,h);q.drawImage(im,d*w,0,w,h,x,y,w,h)
+ q.drawImage(waterMillImage,0,0,288,288,0,0,288,288);q.clearRect(x,y,w,h);q.drawImage(im,d*w,0,w,h,x,y,w,h)
+ finishRegisteredModel(q)
  Object.assign(c,{isBuildingVariant:true,atelier:base.atelier,waterMillFlow:base.waterMillFlow,cityGeneratorFoot:base.cityGeneratorFoot,bottom:base.bottom})
  waterMillMotionTiles.set(d,c);return c
 }
@@ -4103,7 +4149,7 @@ const greenhouseFrames=[{"flow":[[0.32293,0.70017],[0.73246,0.49177]],"half":83.
 const greenhouseTiles=new Map()
 const greenhouseImage=new Image()
 function preloadGreenhouse(){
- if(!greenhouseImage.getAttribute('src'))greenhouseImage.src='source-art/greenhouse-cube.webp?v=cube1'
+ if(!greenhouseImage.getAttribute('src'))greenhouseImage.src='source-art/greenhouse-cube.webp?v=alpine2'
  return greenhouseImage
 }
 greenhouseImage.addEventListener('load',()=>{
@@ -4119,6 +4165,7 @@ function greenhouseSprite(a){
  if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
  const c=document.createElement('canvas');c.width=c.height=288
  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ finishRegisteredModel(q)
  c.isBuildingVariant=true;c.atelier=130+a;c.greenhouseFlow=m.flow
  c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
  greenhouseTiles.set(a,c);return c
@@ -4128,7 +4175,7 @@ const kilnFrames=[{"flow":[[0.56586,0.63804]],"stacks":[[0.4105,0.23352]],"half"
 const kilnTiles=new Map()
 const kilnImage=new Image()
 function preloadKiln(){
- if(!kilnImage.getAttribute('src'))kilnImage.src='source-art/kiln-cube.webp?v=cube1'
+ if(!kilnImage.getAttribute('src'))kilnImage.src='source-art/kiln-cube.webp?v=alpine2'
  return kilnImage
 }
 kilnImage.addEventListener('load',()=>{
@@ -4144,16 +4191,17 @@ function kilnSprite(a){
  if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
  const c=document.createElement('canvas');c.width=c.height=288
  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ finishRegisteredModel(q)
  c.isBuildingVariant=true;c.atelier=140+a;c.kilnMotion=m
  c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
  kilnTiles.set(a,c);return c
 }
 // The windmill's model and moving rotor are registered to the surveyed red-cube lot.
-const windmillFrames=[{"half":63.8,"bounds":[19,50,239,249],"flow":[[0.27177,0.27421],[0.45281,0.30046]],"roi":[88,46,158,166]},{"half":58.29,"bounds":[41,48,242,251],"flow":[[0.23656,0.28344],[0.44298,0.31338]],"roi":[39,16,214,230]},{"half":46.98,"bounds":[52,51,214,248],"flow":[[0.31778,0.36551],[0.46844,0.38736]],"roi":[64,15,146,155]},{"half":60.32,"bounds":[16,29,224,249],"flow":[[0.26907,0.31679],[0.45136,0.34322]]},{"half":55.1,"bounds":[24,28,214,249],"flow":[[0.3057,0.34374],[0.46301,0.36655]]}],windmillCell=230
+const windmillFrames=[{"half":63.8,"bounds":[19,50,239,249],"flow":[[0.27177,0.27421],[0.45281,0.30046]],"roi":[43,54,230,230]},{"half":58.29,"bounds":[41,48,242,251],"flow":[[0.23656,0.28344],[0.44298,0.31338]],"roi":[30,14,230,230]},{"half":46.98,"bounds":[52,51,214,248],"flow":[[0.31778,0.36551],[0.46844,0.38736]],"roi":[22,4,230,230]},{"half":60.32,"bounds":[16,29,224,249],"flow":[[0.26907,0.31679],[0.45136,0.34322]]},{"half":55.1,"bounds":[24,28,214,249],"flow":[[0.3057,0.34374],[0.46301,0.36655]]}],windmillCell=230
 const windmillTiles=new Map(),windmillMotionTiles=new Map()
 const windmillImage=new Image(),windmillRotorImage=new Image()
 function preloadWindmill(){
- if(!windmillImage.getAttribute('src'))windmillImage.src='source-art/windmill-cube.webp?v=cube1'
+ if(!windmillImage.getAttribute('src'))windmillImage.src='source-art/windmill-cube.webp?v=alpine2'
  return windmillImage
 }
 windmillImage.addEventListener('load',()=>{
@@ -4169,6 +4217,7 @@ function windmillSprite(a){
  if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
  const c=document.createElement('canvas');c.width=c.height=288
  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ finishRegisteredModel(q)
  c.isBuildingVariant=true;c.atelier=150+a;c.windmillFlow=m.flow
  c.cityGeneratorFoot={x:154,y:242,half:m.half};c.bottom=46
  windmillTiles.set(a,c);return c
@@ -4177,14 +4226,15 @@ function windmillPose(base,a,t){
  const roi=windmillFrames[a]?.roi
  if(!roi||cityGeneratorMotionPreference.matches)return base
  const im=windmillRotorImage,c=windmillCell
- if(!im.getAttribute('src'))im.src='source-art/windmill-rotors.webp?v=cube1'
+ if(!im.getAttribute('src'))im.src='source-art/windmill-rotors.webp?v=alpine2'
  if(im.naturalWidth!==8*c||im.naturalHeight!==3*c)return base
  const d=(Math.floor(t*(a===2?18:12))%8+8)%8,key=a*8+d
  if(!d)return base
  if(windmillMotionTiles.has(key))return windmillMotionTiles.get(key)
  const v=document.createElement('canvas');v.width=v.height=288
  const q=v.getContext('2d',{willReadFrequently:true}),[x,y,w,h]=roi
- q.drawImage(base,0,0);q.clearRect(x,y,w,h);q.drawImage(im,d*c,a*c,w,h,x,y,w,h)
+ q.drawImage(windmillImage,a*288,0,288,288,0,0,288,288);q.clearRect(x,y,w,h);q.drawImage(im,d*c,a*c,w,h,x,y,w,h)
+ finishRegisteredModel(q)
  Object.assign(v,{isBuildingVariant:true,atelier:base.atelier,windmillFlow:base.windmillFlow,cityGeneratorFoot:base.cityGeneratorFoot,bottom:base.bottom})
  windmillMotionTiles.set(key,v);return v
 }
@@ -4192,7 +4242,7 @@ const dynamoFrames=[{"flow":[[0.58288,0.68849]],"stacks":[],"half":83.25,"bounds
 const dynamoTiles=new Map()
 const dynamoImage=new Image()
 function preloadDynamo(){
- if(!dynamoImage.getAttribute('src'))dynamoImage.src='source-art/dynamo-cube.webp?v=cube1'
+ if(!dynamoImage.getAttribute('src'))dynamoImage.src='source-art/dynamo-cube.webp?v=alpine2'
  return dynamoImage
 }
 dynamoImage.addEventListener('load',()=>{
@@ -4208,6 +4258,7 @@ function dynamoSprite(a){
  if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
  const c=document.createElement('canvas');c.width=c.height=288
  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ finishRegisteredModel(q)
  c.isBuildingVariant=true;c.atelier=155+a;c.dynamoMotion=m
  c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
  dynamoTiles.set(a,c);return c
@@ -4243,7 +4294,7 @@ function litHouse(im){
  const data=q.getImageData(0,0,c.width,c.height),p=data.data
  for(let j=p.length-4;j>=0;j-=4){
   if(p[j+3]<40)continue
-  const roof=snow&&j>c.width*16&&p[j-c.width*16+3]<50&&j<p.length*.76?snow*.24:0
+  const edge=8+Math.round(3*Math.sin((j/4%c.width)*.13)),roof=snow&&j>c.width*edge*4&&p[j-c.width*edge*4+3]<50&&j<p.length*.76?snow*.27:0
   const lit=p[j]>212&&p[j+1]>105&&p[j+2]<148||p[j+2]>210&&p[j+1]>130
   for(let k=0;k<3;k++)p[j+k]=(p[j+k]*(1-roof)+[227,239,250][k]*roof)*(lit?1:1-night*[.112,.097,.068][k])
  }
@@ -4257,7 +4308,7 @@ function placeHouse(i,x,y,side,t){
  ctx.save();ctx.filter='none'
  ctx.drawImage(litHouse(im),g.x,g.y,g.w,g.h)
  if(i===6&&!stage(i)&&!cityGeneratorMotionPreference.matches){
-  ctx.save();ctx.translate(g.x+g.w*.735,g.y+g.h*.696)
+  ctx.save();ctx.translate(g.x+g.w*(im.valley?.738:.735),g.y+g.h*(im.valley?.58:.696))
   ctx.scale(g.w*.121,g.h*.132);ctx.rotate(t*1.75)
   for(let n=0;n<10;n++){ctx.rotate(Math.PI/5);line(.12,0,.91,0,'#df573acc',.078)}
   ctx.restore()
@@ -4266,13 +4317,93 @@ function placeHouse(i,x,y,side,t){
  for(let j=-4;j<=4;j++){
   const u=x+j*side*.077,v=y-Math.abs(j)*.009*side
   oval(u,v,side*.037,side*(.011+.008*Math.cos(i+j)),darkness>.55?'#354159':ice?'#dce8f6':j%2?'#7b803e':'#928065')
-  if(i===17&&j>1){oval(u,v-.03*side,side*.028,side*.04,'#b7673b');oval(u,v-.067*side,side*.02,side*.008,'#663621')}
  }
  if(story().active[i]>clockNow())glow(x,y-g.h*.28,g.w*.34,g.h*.34,tones[sector[i]]+'57')
  ctx.restore()
 }
 
+// Fixed resource indices: the same atlas cell is used by the shop and the valley.
+// Individual crop boundaries avoid sampling an adjoining roof on downscale.
+const valleyPages=['6b87','3be7','3d20','2ff5'].map(code=>{
+ const img=new Image()
+ img.onload=()=>{
+  cityPaintedPlans.clear()
+  for(const canvas of document.querySelectorAll('canvas[data-building-art]')){
+   const [id,a,b]=canvas.dataset.buildingArt.split(':').map(Number)
+   if(Number.isInteger(id)&&id>=0&&id<30)buildingThumb(canvas,id,a,!!b)
+  }
+ }
+ img.src='source-art/valley-'+code+'.webp'
+ return img
+})
+const valleyFrames=new Map()
+function valleyFrame(id){
+ if(valleyFrames.has(id))return valleyFrames.get(id)
+ const page=id>>4,j=id%16,row=j>>2,col=j%4,img=valleyPages[page]
+ if(!img?.naturalWidth)return null
+ const ys=[[0,309,621,932,1254],[0,307,615,935,1254],[0,330,680,1086],[0,307,618,932,1254]][page]
+ const xs=page===2?[0,365,726,1086,1448]:[0,313,626,942,1254]
+ const c=document.createElement('canvas');c.width=xs[col+1]-xs[col]-2;c.height=ys[row+1]-ys[row]-2
+ const q=c.getContext('2d');q.drawImage(img,-xs[col]-1,-ys[row]-1)
+ valleyFrames.set(id,c);return c
+}
+// Landmark and ancillary structures grow together within a fixed footprint.
+const valleyPlans=[
+ [0,24,30,40,48],null,null,[2,15,27,37,40],[1,28,24,18,50],[3,29,30,21,49],
+ [4,4,30,20,35],[5,31,20,35,52],null,[6,36,36,8,54],[7,7,30,37,48],
+ [8,38,9,22,55],[9,39,22,38,52],[10,40,10,53,51],[11,41,41,53,51],
+ [12,12,42,18,50],null,null,[13,43,16,35,52],[14,38,63,38,63],null,null,
+ [15,27,37,35,40],[16,16,21,37,40],[17,17,9,22,57],[18,42,56,42,50],
+ [19,19,26,58,59],[20,20,15,49,48],[21,21,37,60,61],[22,22,17,56,62]]
+const valleyLots=new Map()
+function valleyModel(i,a){
+ const plan=valleyPlans[i],key=5*i+a
+ if(!plan||!Number.isInteger(a)||a<0||a>4)return null
+ if(valleyLots.has(key))return valleyLots.get(key)
+ const main=valleyFrame(plan[a]),aux=a?valleyFrame(plan[a-1]):null
+ if(!main||(a&&!aux)||(a>=2&&!valleyFrame(plan[0])))return null
+ const c=document.createElement('canvas');c.width=c.height=320
+ const q=c.getContext('2d');q.imageSmoothingQuality='high'
+ // Axes surveyed from the reference, with a forward corner at the bottom.
+ const draw=(tile,x,y,side)=>{
+  const z=side/Math.max(tile.width,tile.height)
+  q.drawImage(tile,x-tile.width*z/2,y-tile.height*z,tile.width*z,tile.height*z)
+ }
+ if(a){
+  draw(aux,72,232,138)
+  if(a>=2)draw(valleyFrame(plan[0])||aux,251,226,132)
+  if(a>=3)draw(aux,156,169,166)
+ }
+ draw(main,a===1?184:160,306,[304,267,254,232,219][a])
+ if(a===4)draw(aux,65,278,114)
+ c.isBuildingVariant=true;c.atelier=300+key;c.valley=true
+ c.cityGeneratorFoot={x:160,y:292,half:107};c.bottom=28
+ valleyLots.set(key,c);return c
+}
+const valleyDepotCache=new Map()
+function depotArtStage(era=epoch){return era<7?0:era<9?1:2}
+function valleyDepot(season){
+ const version=depotArtStage(),key=version+':'+season
+ if(valleyDepotCache.has(key))return valleyDepotCache.get(key)
+ const src=valleyFrame(32+version);if(!src)return null
+ const w=148,h=124,view=night=>{
+  const c=document.createElement('canvas');c.width=w;c.height=h
+  const q=c.getContext('2d');q.imageSmoothingQuality='high';q.drawImage(src,0,0,w,h)
+  const frame=q.getImageData(0,0,w,h),v=frame.data
+  for(let j=v.length-4;j>=0;j-=4){
+   if(!v[j+3])continue
+   const x=j/4%w,y=Math.floor(j/(4*w)),r=v[j],g=v[j+1],b=v[j+2]
+   const snow=season==='winter'&&y<70-.24*x&&b>=r*.88&&b>55
+   const lit=(r>210&&g>130&&b<136||b>206&&g>195&&r<127)
+   for(let k=0;k<3;k++)v[j+k]=(snow?145+v[j+k]*.4+k*6:v[j+k])*(night&&!lit?.32+.058*k:1)
+  }
+  q.putImageData(frame,0,0);return c
+ }
+ const part={id:'bus-depot',x:0,y:0,w,h,foot:[74,110],source:[855,402,w,h],im:view(false),nightIm:view(true)}
+ valleyDepotCache.set(key,part);return part
+}
 function buildingArt(i,a=stage(i),ground=true){
+ const model=valleyModel(+i,a);if(model)return model
  if(+i===8)return dynamoSprite(a)
  if(+i===1)return windmillSprite(a)
  if(+i===17)return kilnSprite(a)
@@ -4545,7 +4676,7 @@ if(typeof globalThis!=='undefined')globalThis.UrbanMotion=UrbanMotion;
    Coordinates are marked directly on the 1536 × 1024 reference. */
 const urbanPlate=new Image();urbanPlate.src='valley-terrain.webp'
 const urbanPeopleImage=new Image();urbanPeopleImage.src='urban-people.webp'
-const urbanVehiclesImage=new Image();urbanVehiclesImage.src='transport8.webp'
+const urbanVehiclesImage=new Image();urbanVehiclesImage.src='transport8.webp?v=alpine2'
 const urbanDecorImage=new Image();urbanDecorImage.src='urban-decor.webp'
 const uxy=([x,y])=>[x*W/1536,y*H/1024]
 const ulist=a=>a.map(uxy)
@@ -4790,9 +4921,9 @@ function urbanRoadFacing(dx,dy,screenAspect){
  return {face,c:1+du*ux,d:dv*ux,e:du*uy,f:1+dv*uy};
 }
 // ISKRA_CITY_FLEET_V1
-const cityFleetImage=new Image();cityFleetImage.src='city-vehicle-fleet.webp'
+const cityFleetImage=new Image();cityFleetImage.src='city-vehicle-fleet.webp?v=alpine2'
 // ISKRA_PHOTOREAL_ROAD
-const cityRoadSpecialImage=new Image();cityRoadSpecialImage.src='city-road-specials.webp'
+const cityRoadSpecialImage=new Image();cityRoadSpecialImage.src='city-road-specials.webp?v=alpine2'
 const cityRoadDefaultFleetRows={sedan:0,truck:11,van:9}
 const cityRoadSpecialRows={bus:0,vintage:1,handcart:2,hover:3}
 const cityRoadSpecialWidths=[160,66.11,36.98,68.83]
@@ -4810,7 +4941,7 @@ function cityFleetChoice(a){
  return bucket[(hash+trip*((bucket.length%2)?2:3))%bucket.length]
 }
 // ISKRA_CITY_SERVICES_V1
-const cityServiceImage=new Image();cityServiceImage.src='city-service-fleet.webp'
+const cityServiceImage=new Image();cityServiceImage.src='city-service-fleet.webp?v=alpine2'
 const cityServiceLengths=[119.82,156.78,120.83,94.43,104.79,123.47]
 const cityServiceBeacons=[[null,null,null,null,null,null,null,null],[null,null,null,null,null,null,null,null],[null,null,null,null,null,null,null,null],[[[4.792,-30.237],[-4.793,-30.237]],[[4.681,-28.511],[-2.097,-31.493]],[[1.827,-27.325],[1.827,-31.542]],[[-2.097,-27.374],[4.681,-30.356]],[[-4.793,-28.629],[4.793,-28.629]],[[-4.681,-30.356],[2.097,-27.374]],[[-1.827,-31.542],[-1.827,-27.325]],[[2.097,-31.493],[-4.681,-28.511]]],[[[4.792,-47.445],[-4.793,-47.445]],[[13.871,-44.043],[7.093,-47.025]],[[14.824,-38.813],[14.824,-43.031]],[[7.094,-34.819],[13.871,-37.801]],[[-4.793,-34.399],[4.793,-34.399]],[[-13.871,-37.801],[-7.094,-34.819]],[[-14.824,-43.031],[-14.824,-38.813]],[[-7.093,-47.025],[-13.871,-44.043]]],[[[4.792,-56.151],[-4.793,-56.151]],[[17.605,-52.069],[10.827,-55.051]],[[20.104,-45.196],[20.104,-49.413]],[[10.827,-39.558],[17.605,-42.541]],[[-4.793,-38.459],[4.793,-38.459]],[[-17.605,-42.541],[-10.827,-39.558]],[[-20.104,-49.413],[-20.104,-45.196]],[[-10.827,-55.051],[-17.604,-52.069]]]]
 const cityServiceSizes=[28.5,35,29,21,23.5,28.5]
@@ -4894,7 +5025,7 @@ function festiveElysiumArt(im,wonder){
  festiveElysiumCache.set(im,c);return c
 }
 
-const airportPhotoImage=new Image();airportPhotoImage.src='falcon.webp'
+const airportPhotoImage=new Image();airportPhotoImage.src='falcon.webp?v=alpine2'
 function airportPhotoPose(p,type){
  const down=p.gearDown??type==='aircraft',pitch=p.pitch||0
  const poses=down?[[0,0],[-.075,1],[.14,2]]:[[0,5],[.11,3],[.245,4]]
@@ -4909,7 +5040,7 @@ function paintAirportPhoto(p,type,face,size,t){
    oval(0,size*.025,size*.37,size*.084,'#171b1e6e')
  }
  ctx.rotate(-((p.pitch||0)-pitch)*heading*.48)
- ctx.drawImage(airportPhotoImage,face*192,row*176,192,176,-96*z,-111*z,192*z,176*z)
+ transitPaint(airportPhotoImage,face*192,row*176,192,176,-96*z,-111*z,192*z,176*z,p.altitude>0)
  if(darkness>.23){
   ctx.filter='none'
   // Light positions match model coordinates and yaw: port red, starboard green.
@@ -4959,7 +5090,7 @@ function paintUrbanVehicleArt(p,t){
  if(area)drawTransportArea(areaKey,area,face,row,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z)
  if(urbanEnabled()&&darkness>.16)ctx.filter='brightness('+(1-.36*darkness)+')'
  if(airportPhoto){paintAirportPhoto(p,type,face,size,t);ctx.restore();return}
- ctx.drawImage(im,face*cw,row*ch,cw,ch,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z)
+ transitPaint(im,face*cw,row*ch,cw,ch,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z)
  if(festiveMovingActive()&&ROAD_ATLAS_TYPES.has(type)){
   const festRow=service?row+12:fleet?row:special?row+18:-1
   if(festRow<0||!festiveMovingTile('road',face*192,festRow*144,192,144,-96*z,-109*z,192*z,144*z)){
@@ -5635,7 +5766,7 @@ function paintPhotorealBranchTrain(p,size,t){
  const row=photorealBranchTrainRows.get(p.spriteType)
  if(row===undefined)return false
  if(!photorealBranchTrainImage){
-  photorealBranchTrainImage=new Image();photorealBranchTrainImage.src='local.webp'
+  photorealBranchTrainImage=new Image();photorealBranchTrainImage.src='local.webp?v=alpine2'
  }
  const im=photorealBranchTrainImage,w=192,h=144
  if(im.naturalWidth!==8*w||im.naturalHeight!==3*h)return false
@@ -5652,7 +5783,7 @@ function paintPhotorealBranchTrain(p,size,t){
  ctx.translate(p.x,p.y);ctx.scale(aspect,1);ctx.transform(g.c,g.d,g.e,g.f,0,0)
  if(area)drawTransportArea('branch',area,g.face,row,-96*z,-109*z,w*z,h*z)
  if(darkness>.08)ctx.filter='brightness('+(1-.53*darkness)+')'
- ctx.drawImage(im,g.face*w,row*h,w,h,-96*z,-109*z,w*z,h*z)
+ transitPaint(im,g.face*w,row*h,w,h,-96*z,-109*z,w*z,h*z)
  if(festiveMovingActive()&&!festiveMovingTile('road',g.face*w,(row+22)*h,w,h,-96*z,-109*z,w*z,h*z)){
   festiveMovingVehicleSmall(size*.89,size*.48,g.face%4!==0,1)
  }
@@ -6718,7 +6849,14 @@ function fallbackHangar(art,box){
  if(am||houseAtlas.complete&&urbanDecorImage.complete)cityHangarFallbackParts.set(houseAtlas,parts)
  return parts
 }
+function registeredHouseBounds(name){
+ const base=citySpriteManifest.houses.assets[name]
+ if(name==="bus-depot")return valleyDepot(activeEarthSet().key)??base
+ if(name==="station")return railStationPart(activeEarthSet())??base
+ return base
+}
 function cityStructureParts(name,art=activeEarthSet(),pack=transitRepairPack(art)){
+ if(name==="bus-depot"){const part=valleyDepot(art.key);if(part)return [part]}
  if(name==='station'){const rebuilt=railStationPart(art);if(rebuilt)return [rebuilt]}
  if(name==='rail-shed')return []
  const a=citySpriteManifest.houses.assets[name]
@@ -7140,7 +7278,7 @@ function treeInParcel(obj){
   if(x+w>a-d/2-3&&x<a+d/2+3&&y+h>b-d-3&&y<b+7)return true
  }
  for(const name of cityCanopyHouses){
-  const [u,v,l,k]=citySpriteManifest.houses.assets[name].source
+  const [u,v,l,k]=registeredHouseBounds(name).source
   if(x+w>u+6&&x<u+l-6&&y+h>v+3&&y<v+k-3)return true
  }
  return s.l[24]&&x+w>1305&&x<1405&&y+h>476&&y<584||s.l[10]&&x+w>901&&x<1092&&y+h>271&&y<368
@@ -7201,7 +7339,7 @@ function cityMiniGravel(q,i,season){
   }
   q.closePath();q.fillStyle=fill;q.fill()
  }
- q.save();q.translate(x,y+1.6);q.transform(1,im?.cityGeneratorFoot?Math.max(-.15,Math.min(.15,cityGeneratorPlacement[i][2]*.36)):-.059,0,1,0,0)
+ q.save();q.translate(x,y+1.6);q.transform(1,im?.cityGeneratorFoot?Math.max(-.15,Math.min(.15,(cityGeneratorPlacement[i]?.[2]??0)*.36)):-.059,0,1,0,0)
  oval(4.5,2.4,half*1.13,deep*1.17,snow?'#4c687049':p.shadow+'3d')
  field(1.09,verge[0]+'47');field(.97,ground+'83');field(.82,ground+'72')
  // The scattered gravel and grass break up the edge instead of tracing a tidy baseplate.
@@ -8389,7 +8527,7 @@ function cityLayerQueue(aircraft=null,flood=null){
  cityCanopyHouses=cityPlan().houses
  const q=[],add=(kind,y,id,data)=>q.push({kind,y,id,data,rank:cityLayerRank[kind]})
  for(const name of cityPlan().houses){
-  const a=name==='station'?(railStationPart(activeEarthSet())??citySpriteManifest.houses.assets[name]):citySpriteManifest.houses.assets[name]
+  const a=registeredHouseBounds(name)
   const [left,top,w]=a.source
   const y=railSortDepth(left+a.foot[0],top+a.foot[1],left,left+w)
   if(name==='hangar'){
@@ -8449,7 +8587,7 @@ function airportFrontMasks(p){
  const b=airportProjectedBounds(p),candidates=[]
  for(const id of cityPlan().houses){
   if(id==='hangar'&&p.hangarGate)continue
-  const a=citySpriteManifest.houses.assets[id],[x,y,w,h]=a.source
+  const a=registeredHouseBounds(id),[x,y,w,h]=a.source
   // Only structures nearer than the aircraft's ground projection can cover it.
   if(b.ground>=y+a.foot[1]+1||b.x+b.rx<x||b.x-b.rx>x+w||b.y+b.bottom<y||b.y-b.top>y+h)continue
   candidates.push(id)
@@ -9762,7 +9900,7 @@ function draw(ms,animate=true){
    glow(x,y-8,w*.89,w*.33,'rgba(255,113,6,'+flicker*.72+')')
    glow(x,y-h*.38,w*.62,h*.64,'rgba(255,105,6,'+flicker*.65+')')
    ctx.globalCompositeOperation='source-over'
-   let im=tile(0)
+   let im=buildingArt(0,0)||tile(0)
    if(im){
     let split=Math.floor(im.height*.7)
     ctx.drawImage(im,0,split,im.width,im.height-split,x-w/2,y-.3*h,w,.3*h)
@@ -10791,7 +10929,7 @@ function holidayFlyby(era,dark,last,rng=Math.random){
 }
 let airFlybyAtlas=null,airFlybyLive=null,airFlybyUi=[]
 function skyAirImage(){
- if(!airFlybyAtlas){airFlybyAtlas=new Image();airFlybyAtlas.fetchPriority='low';airFlybyAtlas.src='./sky-art/flybys-work.webp'}
+ if(!airFlybyAtlas){airFlybyAtlas=new Image();airFlybyAtlas.fetchPriority='low';airFlybyAtlas.src='./sky-art/flybys-work.webp?v=alpine2'}
  return airFlybyAtlas
 }
 function skyAirViewport(){
@@ -10983,13 +11121,25 @@ function paintSkyAirFlyby(t){
  ctx.rotate(quiet?0:p.turn);if(mirror)ctx.scale(-1,1)
  // ISKRA_SKY_PHOTOREAL_V1: airframes receive the same nightfall as the valley;
  // visible sources of light keep their own luminance instead of dimming like paint.
- const w=r[7]*p.z,h=w*.75
+ const w=r[7]*p.z*(r[5]==="hover"?1.17:1),h=w*.75
  const emissive=['streak','lantern','burst','rocket','portal','orbit'].includes(r[5])
  const dark=clamp01(darkness),haze=clamp01(p.y/68)*.12
  if(!emissive)ctx.filter='brightness('+(1-.49*dark+haze*.10)+') saturate('+(1-.13*dark-haze)+')'
  const atlas=v.festival?festiveAirArt(airFlybyAtlas,'./sky-art/flybys-festive.webp',1280,768):airFlybyAtlas
  const sprite=r[12]??v.id
- ctx.drawImage(atlas,(sprite%5)*256,Math.floor(sprite/5)*192,256,192,-w*.5,-h*.5,w,h)
+ transitPaint(atlas,(sprite%5)*256,Math.floor(sprite/5)*192,256,192,-w*.5,-h*.5,w,h,true)
+ if(sprite===12&&atlas===airFlybyAtlas){
+  ctx.save()
+  ctx.translate(.133*w,-.229*h)
+  ctx.scale(w,.13*w)
+  ctx.rotate(quiet?.35:t*15)
+  for(let j=0;j<4;j++){
+   ctx.rotate(Math.PI/2)
+   ctx.fillStyle='#192533df';ctx.fillRect(.014,-.028,.418,.056)
+   ctx.fillStyle='#ffc347';ctx.fillRect(.398,-.028,.034,.056)
+  }
+  ctx.restore()
+ }
  if(v.id>=lunarFlightStart){
   const lantern=r[5]==='lantern'
   for(let j=1;j<=2;j++){
@@ -11983,7 +12133,7 @@ function chooseGuestSite(seed=0){
   const [x,y,w,h]=targets[i];blocked.push([x,y-h*.39,Math.min(35,Math.max(10,w*.48)),Math.min(30,Math.max(12,h*.50))])
  }
  if(city)for(const id of cityPlan().houses){
-  const a=citySpriteManifest.houses.assets[id];if(!a)continue
+  const a=registeredHouseBounds(id);if(!a)continue
   const [x,y,w,h]=a.source;blocked.push([((x+w/2)*W/1536),((y+h*.56)*H/1024),(w*.48*W/1536),(h*.50*H/1024)])
  }
  if(mountain)blocked.push([mountain.x,mountain.y,24,24])
@@ -12658,7 +12808,7 @@ function updateChronicle(){
  if(chronicle.title!==civilText){chronicle.title=civilText;chronicle.setAttribute('aria-label',civilText)}
  chronicle.classList.toggle('attention',issue()||civicReady()||ready)
 }
-const asset=file=>{let im=new Image();im.src=file+'.webp';return im}
+const asset=file=>{let im=new Image();im.src=file+'.webp'+(file==='vehicles'?'?v=alpine2':'');return im}
 const eraWomen=asset('women-walk')
 const actorFrames=new WeakMap()
 function actorFrame(im,id,columns){
@@ -12801,7 +12951,7 @@ function trimmed(sheet,col,row){
  const xs=[[0,165,321,477,634,793,948,1104,1254],[0,181,337,494,651,808,964,1122,1254],[0,175,301,494,616,805,932,1118,1254],[0,365,645,1254],[0,190,352,524,712,870,1055,1254]][sheet]
  let cols=sheet===4?7:8,rows=sheet===4?4:6
  const X=k=>Math.round(xs?xs[k]*im.width/1254:k*im.width/cols)
- const Y=k=>Math.round(sheet===3?[0,227,467,674,855,1052,1254][k]*im.height/1254:sheet===4?[0,309,622,935,1254][k]*im.height/1254:k*im.height/rows)
+ const Y=k=>Math.round(sheet===3?[0,227,465,672,856,1052,1254][k]*im.height/1254:sheet===4?[0,309,622,935,1254][k]*im.height/1254:k*im.height/rows)
  let a=document.createElement('canvas'),w=a.width=X(col+1)-X(col),h=a.height=Y(row+1)-Y(row)
  let g=a.getContext('2d');g.drawImage(im,-X(col),-Y(row))
  let data=g.getImageData(0,0,w,h),left=w,right=0,top=h,bottom=0
@@ -12900,7 +13050,7 @@ function carriage(p,id,t){
   drawTransportArea('carriage',area,heading,id,-96*z,-109*z,192*z,144*z)
   ctx.restore()
  }
- groundedFrame(im,x,y,h,sign,w/h,!area)
+ ctx.save();ctx.filter="brightness("+(1-.46*darkness)+")";ctx.translate(x,y);ctx.scale(aspect*sign,1);if(!area)oval(0,0,w*.45,h*.054,'#10100c52');transitPaint(im,0,0,im.width,im.height,-w/2,-h,w,h);ctx.restore()
  ctx.save();ctx.translate(x,y);ctx.scale(aspect*sign,1)
  festiveMovingVehicleSmall(w,h,side,id)
  if(side&&p.moving&&id<4){
@@ -14499,6 +14649,20 @@ function firstScene(){
   if(epoch>0)add('поселение текущей эпохи',views[Math.min(7,Math.min(epoch,10)-1)>>2])
   if(historyId(Math.min(epoch,10),leader)>=0)add('исторический силуэт эпохи',views[4])
   if(epoch>=8)add('орбитальный транспорт',views[2])
+ }
+ // Wait for the new active-era art before exposing the map. Unrelated pages
+ // can arrive later; only the atlas pages referenced by occupied plots matter.
+ const artEpoch=Math.max(0,epoch,s.b.outputEra??0)
+ for(let i=0;i<s.l.length;i++){
+  const plan=valleyPlans[i];if(!s.l[i]||!plan)continue
+  const a=stage(i,artEpoch),frames=a>=2?[plan[0],plan[a-1],plan[a]]:plan.slice(0,a+1)
+  for(const id of frames)add('Облики объектов текущей эпохи',valleyPages[id>>4])
+ }
+ if(city){
+  add('Вариант автобусного депо',valleyPages[(32+depotArtStage(artEpoch))>>4])
+  add('Городские машины и фургоны',cityFleetImage)
+  add('Спецтранспорт',cityServiceImage)
+  add('Автобусы и транспорт эпохи',cityRoadSpecialImage)
  }
  for(let k=0;k<3;k++)loadPortraitBook(k)
  for(const im of atelierSheets)add('Архитектура',im,true)
