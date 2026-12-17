@@ -4398,6 +4398,22 @@ const sceneToneSources=new WeakMap(),sceneToneTiles=new Map(),sceneToneLimit=800
 let sceneToneNext=0,sceneTonePixels=0
 const sceneNightBand=()=>Math.round(darkness*20)/20
 const sceneBrightness=k=>k===1?'none':'brightness('+k+')'
+// Moonlight on cached sprite surfaces. Keep opacity and light sources independent.
+function moonSurface(q,w,h,mix=1,native=false){
+ const frame=q.getImageData(0,0,w,h),p=frame.data
+ for(let j=0;j<p.length;j+=4){
+  if(!p[j+3])continue
+  const r=p[j],g=p[j+1],b=p[j+2],Y=.26*r+.61*g+.13*b
+  const hot=clamp01((r-125)/82)*clamp01((r-b-38)/85)*clamp01(g/78)
+  const cold=clamp01((b-154)/92)*clamp01((b-r-65)/80)
+  const weight=mix*(1-.89*Math.max(hot,cold))
+  const L=native?Y*1.88:Y
+  p[j]+=weight*(10+.143*L+.087*(r-Y)-r)
+  p[j+1]+=weight*(16+.204*L+.115*(g-Y)-g)
+  p[j+2]+=weight*(29+.302*L+.164*(b-Y)-b)
+ }
+ q.putImageData(frame,0,0)
+}
 function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalHeight??im.height){
  const width=Math.ceil(w),height=Math.ceil(h),area=width*height
  if(!(area>0)||area>sceneToneLimit)return null
@@ -4411,7 +4427,11 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
   sceneTonePixels-=drop.width*drop.height;sceneToneTiles.delete(first)
  }
  const c=document.createElement('canvas');c.width=width;c.height=height
- const q=c.getContext('2d');q.filter=filter;q.drawImage(im,sx,sy,w,h,0,0,width,height)
+ const lunar=filter.startsWith('moon:')
+ const q=c.getContext('2d',{willReadFrequently:lunar})
+ if(!lunar)q.filter=filter
+ q.drawImage(im,sx,sy,w,h,0,0,width,height)
+ if(lunar)moonSurface(q,width,height,+filter.split(':')[1],filter.endsWith(':native'))
  sceneToneTiles.set(key,c);sceneTonePixels+=area
  return c
 }
@@ -4449,7 +4469,12 @@ function transitPaint(im,sx,sy,w,h,dx,dy,dw,dh,airborne=false,tone='none'){
   if(cache.size>=256)cache.delete(cache.keys().next().value)
   cache.set(key,part)
  }
- drawTonedSprite(ctx,part,dx,dy,dw,dh,tone)
+ const light=sceneNightBand()
+ if(light&&s.c.world===0&&(!airborne||tone!=='none'||ctx.filter!=='none')){
+  ctx.save();ctx.filter='none'
+  drawTonedSprite(ctx,part,dx,dy,dw,dh,'moon:'+light)
+  ctx.restore()
+ }else drawTonedSprite(ctx,part,dx,dy,dw,dh,tone)
 }
 function aqueductSprite(a){
  if(aqueductTiles.has(a))return aqueductTiles.get(a)
@@ -4770,7 +4795,7 @@ function litHouse(im,i){
  const [sat,soil,hold]=plotPalettes[mat]
  const palette=[[8,15,4],[12,13,2],[23,11,2],[7,13,23]]
  const tint=palette[season].map((a,k)=>a+(palette[next][k]-a)*shift)
- const sky=[202,216,230],fall=[.755,.648,.49],warm=[11,2,-9]
+ const sky=[202,216,230],warm=[11,2,-9],ambient=[10,16,28],moon=[.172,.237,.338]
  // Sample the upper silhouette in three columns. Narrow antennae and
  // transparent smoke must not turn into tall white streaks.
  const cap=new Int16Array(w).fill(h)
@@ -4802,7 +4827,8 @@ function litHouse(im,i){
     let a=(base*.84+12)*light*(1-lamp*(hot?.11:.32))
     a+=tint[k]*soil*(.38+ground*.77)*(1-Y/300)+warm[k]*Math.abs(sun)
     a+=(sky[k]-a)*cover
-    a*=1-night*fall[k]
+    const reflected=ambient[k]+moon[k]*(a*.48+Y*.52)
+    a+=(reflected-a)*night
     const lit=emission*(night*.92+(1-night)*(hearth?.96:hot?.47:.05))
     p[j+k]=a+(p[j+k]-a)*lit
    }
@@ -5303,7 +5329,7 @@ function drawUrbanResident(p,x,y,h){
  const dark=urbanEnabled()&&darkness>.16?sceneNightBand():0
  if(dark)ctx.filter='none'
  oval(0,0,h*.23,h*.048,dark?'#17170f77':'#1c1c1277')
- drawTonedCrop(ctx,urbanPeopleImage,(idx%16)*48,Math.floor(idx/16)*56,48,56,-24*z,-51*z,48*z,56*z,sceneBrightness(1-.27*dark))
+ drawTonedCrop(ctx,urbanPeopleImage,(idx%16)*48,Math.floor(idx/16)*56,48,56,-24*z,-51*z,48*z,56*z,dark?'moon:'+dark*.72:'none')
  if(festiveMovingActive()&&!festiveMovingTile('walkers',(idx%16)*48,Math.floor(idx/16)*56,48,56,-24*z,-51*z,48*z,56*z)){
   ctx.save();ctx.scale(h,h);festiveMovingResidentMark(era,p.j,face%4===2,face===0);ctx.restore()
  }
@@ -6540,6 +6566,7 @@ function cacheRailCar(row,d,season,fest,cars){
    if(j<143)q.fillRect(x,j,1,7+3*Math.sin(x*.082)+2*Math.cos(x*.17))
   }
  }
+ if(d)moonSurface(q,w,h,d*.78,true)
  for(let i=0;i<cars.length;i++){
   const x=w-440*(i+1)
   if(cars[i]===1){
@@ -6653,11 +6680,22 @@ function strategySkyCanvas(kind,stage,season,night,variant=0){
   const neon=id>=11&&b>175&&g>130&&r<b*.68
   const snow=winter&&row>2&&p[i-6720+3]<70&&p[i+3]>120
   const leaves=g>r*1.04&&g>b*1.3
-  const daylight=night?(warm||neon?1.12:.30):1
+  if(night){
+   const Y=.26*r+.61*g+.13*b
+   const frost=snow?.64:winter&&leaves?.21:0
+   const L=Y+(201-Y)*frost
+   const light=warm?clamp01((r-185)/53)*clamp01((r-b-63)/88):neon?.69:0
+   p[i]=(14+.133*L+.051*(r-Y))*(1-light)+r*light
+   p[i+1]=(22+.193*L+.071*(g-Y))*(1-light)+g*light
+   p[i+2]=(39+.282*L+.094*(b-Y))*(1-light)+b*light
+   p[i+3]*=Math.min(1,(177-row)/6)
+   continue
+  }
+  const daylight=1
   const mix=snow?.89:winter&&leaves?.45:.06
   p[i]=((autumn&&leaves?g*1.35:r)*(1-mix)+210*mix)*daylight
   p[i+1]=(g*(1-mix)+228*mix)*daylight
-  p[i+2]=(b*(1-mix)+245*mix)*daylight+(night?14:0)
+  p[i+2]=(b*(1-mix)+245*mix)*daylight
   p[i+3]*=Math.min(1,(177-row)/6)
  }
  q.putImageData(frame,0,0)
@@ -6979,6 +7017,7 @@ function simpleTownCanvas(kind,stage,season,night,variant=0){
  if(strategySkyCache.size>16)strategySkyCache.delete(strategySkyCache.keys().next().value)
  return c
 }
+const townDuskLayers=[]
 function paintStrategySkyline(visual,q=ctx,lit=true){
  if(s.c.world!==0)return
  const {kind,stage,variant}=strategySkyState();if(!stage)return
@@ -6986,8 +7025,20 @@ function paintStrategySkyline(visual,q=ctx,lit=true){
  const dest=[327*W/1536,191*H/1024,840*W/1536,188*H/1024]
  const sprite=(season,night)=>wholeSeasonSprite(strategySkyCanvas(kind,stage,season,night,variant))
  q.save();q.globalAlpha*=.92
- seasonalSprite(q,sprite(a.key,false),alt?sprite(alt,false):null,t,dest)
- if(lit&&darkness>.015){q.globalAlpha*=darkness;seasonalSprite(q,sprite(a.key,true),alt?sprite(alt,true):null,t,dest)}
+ const phase=lit?clamp01(darkness):0
+ if(!alt)seasonalSprite(q,sprite(a.key,false),phase?sprite(a.key,true):null,phase,dest)
+ else if(phase===0||phase===1)seasonalSprite(q,sprite(a.key,!!phase),sprite(alt,!!phase),t,dest)
+ else{
+  // Resolve dusk before the seasonal fade to avoid layering translucent roof edges.
+  const blend=(key,i)=>{
+   const c=townDuskLayers[i]??=document.createElement('canvas')
+   if(c.width!==840){c.width=840;c.height=188}
+   const g=c.getContext('2d');g.clearRect(0,0,840,188)
+   seasonalSprite(g,sprite(key,false),sprite(key,true),phase,[0,0,840,188])
+   return wholeSeasonSprite(c)
+  }
+  seasonalSprite(q,blend(a.key,0),blend(alt,1),t,dest)
+ }
  q.restore()
 }
 
@@ -7629,9 +7680,9 @@ function cityGeneratorNightTile(art,frame,g){
  let moving=Number.isInteger(frame.cityGeneratorMotionSlot),im=cityGeneratorNightPass(moving)
  if(!im)return false
  const d=cityGeneratorTile,k=moving?frame.cityGeneratorMotionSlot:art.cityGeneratorSlot,cols=moving?6:cityGeneratorColumns
- ctx.save();ctx.filter='none';ctx.globalAlpha*=dark
- ctx.drawImage(im,(k%cols)*d,Math.floor(k/cols)*d,d,d,g.x,g.y,g.w,g.h)
- ctx.restore()
+ const tile=sceneTone(im,'moon:0.86:native',(k%cols)*d,Math.floor(k/cols)*d,d,d)
+ const lit=tile?wholeSeasonSprite(tile):[im,(k%cols)*d,Math.floor(k/cols)*d,d,d]
+ seasonalSprite(ctx,wholeSeasonSprite(frame),lit,dark,[g.x,g.y,g.w,g.h])
  return true
 }
 function cityGeneratorWeatherSheet(effect){
@@ -8152,8 +8203,8 @@ const cityOcclusionNames=['furnace','corner-shop','utility','control-tower','sol
 const cityFloodNames=Object.keys(citySpriteManifest.houses.assets)
 const cityNightTiles=new WeakMap()
 function cityNightSprite(p,source){
- if(p.airportNight)return p.airportNight
- if(p.nightIm?.naturalWidth===p.w&&p.nightIm.naturalHeight===p.h)return p.nightIm
+ const native=p.airportNight||(p.nightIm?.naturalWidth===p.w&&p.nightIm.naturalHeight===p.h?p.nightIm:null)
+ if(native)return sceneTone(native,'moon:0.81:native')||native
  let tiles=cityNightTiles.get(source);if(!tiles){tiles=new Map();cityNightTiles.set(source,tiles)}
  let tile=tiles.get(p.id);if(tile)return tile
  tile=document.createElement('canvas');tile.width=p.w;tile.height=p.h
@@ -8206,7 +8257,11 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1){
  ctx.save();clipFloodBuilding(flood,y)
  oval(x,y-1,w*.36,h*.105,'#352e1f37')
  const dst=[x-w/2,y-h,w,h]
- paintSeasonRole(ctx,'village',frame,dst,v)
+ const band=sceneNightBand()
+ if(band){
+  const tile=set=>{const im=sceneTone(set.village,'moon:'+band,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
+  seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
+ }else paintSeasonRole(ctx,'village',frame,dst,v)
  if(iskraFestiveArtActive())festiveStaticMasked(ctx,[v.a.village,...frame],isEarthBlend(v)?[v.b.village,...frame]:null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)
  ctx.restore();return true
 }
@@ -8890,11 +8945,10 @@ function urbanBuilding(i,x,y,baked,t,flood=null){
   const blend=clamp01((darkness-.08)/.76),nightMotion=Number.isInteger(frame.cityGeneratorMotionSlot)
   const haveNativeNight=blend>.004&&!!cityGeneratorNightPass(nightMotion)
   const palette=haveNativeNight||blend<=.004?'none':'brightness('+(1-.43*lightBand)+') saturate('+(1-.17*lightBand)+')'
-  drawTonedSprite(ctx,frame,g.x,g.y,g.w,g.h,palette)
-  cityGeneratorNightTile(art,frame,g)
+  if(!haveNativeNight||!cityGeneratorNightTile(art,frame,g))drawTonedSprite(ctx,frame,g.x,g.y,g.w,g.h,palette)
   const snow=winterBlend(),snowTone=sceneBrightness(1-.53*lightBand)
   if(snow>.006&&!cityGeneratorWeatherTile(art,'snow',g,.82*snow,snowTone))frost(frame,0,0,side,side,g,snowTone)
-  cityGeneratorWeatherTile(art,'window',g,.86*clamp01((darkness-.18)/.57))
+  cityGeneratorWeatherTile(art,'window',g,.50*clamp01((darkness-.18)/.57))
   ctx.filter='none'
   festiveSeated(art,g,i%3===0?'normal':'work',i+20)
  }else{
@@ -13731,9 +13785,9 @@ function paintGuestPhoto(id,x,y,h,t){
  oval(0,0,h*.29,h*.061,'rgba(24,13,9,'+(.34*(1-shade))+')')
  glow(0,-h*.5,h*.6,h*.68,tint+'49')
  ctx.save()
- if(shade>.1)ctx.filter='brightness('+(1-.23*shade)+')'
+ const tone=shade>.1?'moon:'+sceneNightBand()*.62:'none'
  const z=h/im.foot,drift=floating?h*(.09+.057*Math.sin(phase)):0
- ctx.drawImage(im,-im.width*z/2,-h-drift,im.width*z,im.height*z)
+ drawTonedSprite(ctx,im,-im.width*z/2,-h-drift,im.width*z,im.height*z,tone)
  ctx.restore()
  if(!frozen)for(let k=0;k<5;k++){
   const u=(t*.38+k*.2)%1,dx=Math.sin(phase*.66+k*4)*h*.47
