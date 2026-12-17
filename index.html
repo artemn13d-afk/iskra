@@ -5550,7 +5550,48 @@ function strategySkyState(era=epoch,sectorLeader=leader){
  const kind=Math.max(0,Math.min(4,route?.group??sectorLeader)),variant=Math.max(0,Math.min(2,route?.variant??0))
  return {kind,variant,name:route?.name??strategySkyName[kind],stage:era<5?0:Math.min(5,era-4)}
 }
+const townSheets=['nature','works','future'].map(name=>{
+ const im=new Image()
+ im.onload=()=>{strategySkyCache.clear()}
+ im.src='sky-art/town-'+name+'.webp'
+ return im
+})
+// Atlas, top inclusive, bottom exclusive. Indexed by strategy ID.
+const townRows=[[0,0,270],[0,275,498],[0,502,735],[0,742,963],[0,967,1221],
+ [2,0,237],[1,0,265],[1,276,537],[1,547,797],[1,806,1039],[1,1054,1244],
+ [2,245,473],[2,481,712],[2,720,956],[2,970,1224]]
 function strategySkyCanvas(kind,stage,season,night,variant=0){
+ const id=3*kind+variant,[sheet,y,end]=townRows[id],im=townSheets[sheet]
+ if(!im.naturalWidth)return simpleTownCanvas(kind,stage,season,night,variant)
+ const key=['town',id,stage,season,+night].join('/')
+ if(strategySkyCache.has(key))return strategySkyCache.get(key)
+ const c=document.createElement('canvas');c.width=840;c.height=188
+ const q=c.getContext('2d',{willReadFrequently:true})
+ const width=504+stage*66,h=Math.round(width*(end-y)/im.width)
+ q.imageSmoothingQuality='high'
+ q.drawImage(im,0,y,im.width,end-y,(840-width)/2,177-h,width,h)
+ const frame=q.getImageData(0,0,840,188),p=frame.data
+ const winter=season==='winter',autumn=season==='autumn'
+ for(let i=p.length-4;i>=0;i-=4){
+  if(!p[i+3])continue
+  const row=Math.floor(i/3360),r=p[i],g=p[i+1],b=p[i+2]
+  const warm=r>186&&g>88&&g<r*.93&&b<g*.76
+  const neon=id>=11&&b>175&&g>130&&r<b*.68
+  const snow=winter&&row>2&&p[i-6720+3]<70&&p[i+3]>120
+  const leaves=g>r*1.04&&g>b*1.3
+  const daylight=night?(warm||neon?1.12:.30):1
+  const mix=snow?.89:winter&&leaves?.45:.06
+  p[i]=((autumn&&leaves?g*1.35:r)*(1-mix)+210*mix)*daylight
+  p[i+1]=(g*(1-mix)+228*mix)*daylight
+  p[i+2]=(b*(1-mix)+245*mix)*daylight+(night?14:0)
+  p[i+3]*=Math.min(1,(177-row)/6)
+ }
+ q.putImageData(frame,0,0)
+ strategySkyCache.set(key,c)
+ if(strategySkyCache.size>16)strategySkyCache.delete(strategySkyCache.keys().next().value)
+ return c
+}
+function simpleTownCanvas(kind,stage,season,night,variant=0){
  const key=[kind,variant,stage,season,+night].join('/')
  if(strategySkyCache.has(key))return strategySkyCache.get(key)
  const c=document.createElement('canvas');c.width=840;c.height=188
@@ -6305,7 +6346,7 @@ function stationViews(winter){
  for(const [role,file] of [['station',winter?'snow':'day'],['stationNight',winter?'snow-night':'night']]){
   const im=new Image()
   im.onload=()=>cityPaintedPlans.clear()
-  im.src='rail-redraw/station-v3-'+file+'.webp'
+  im.src='rail-redraw/station-v3-'+file+'.webp?v=work-ec5d3d4'
   result[role]=im
  }
  railStationViews.set(winter,result);return result
@@ -12049,16 +12090,48 @@ function windLean(x){
  return gust*(.65+.26*Math.sin(performance.now()*.003+x*.02)+.09*Math.sin(performance.now()*.007+x))*(lastEvent===NORDOST?1:-1)
 }
 
-// ISKRA_RAINBOW_SKY_V1: the range and wooded edges occlude the bow.
+// ISKRA_RAINBOW_RIDGE_V2: trace the registered Earth terrain, not the
+// intentionally inset safety mask used by falling stars.
+const rainbowEarthRidge=[
+ [0,0],[300,153],[372,150],[394,148],[403,149],[419,142],[428,150],
+ [439,158],[447,158],[458,162],[466,160],[471,158],[477,154],[481,157],
+ [490,160],[498,159],[505,152],[517,143],[525,143],[530,136],[535,141],
+ [551,130],[558,134],[569,135],[582,143],[589,136],[600,140],[611,131],
+ [622,123],[635,116],[641,118],[649,124],[655,132],[670,131],[683,137],
+ [691,131],[703,128],[719,112],[727,110],[734,116],[738,117],[747,108],
+ [763,99],[779,91],[790,84],[798,82],[801,78],[805,81],
+ [814,90],[823,98],[834,97],[848,111],[859,104],[868,115],[880,120],
+ [894,132],[904,125],[919,121],[927,126],[934,132],[949,130],[955,126],
+ [962,129],[969,120],[976,120],[982,123],[992,115],[1003,113],[1009,115],
+ [1018,123],[1024,126],[1031,129],[1041,133],[1050,128],[1058,134],
+ [1072,141],[1081,141],[1087,144],[1091,138],[1097,139],[1104,147],
+ [1110,140],[1115,138],[1122,142],[1129,144],[1133,143],[1142,149],
+ [1155,150],[1170,148],[1185,144],[1195,140],[1208,145],[1240,143],
+ [1310,148],[1536,0]
+]
+let rainbowEarthSky=null
+function rainbowSkyPath(){
+ if(s.c.world!==0)return starfallSkyPath()
+ if(rainbowEarthSky)return rainbowEarthSky
+ const p=new Path2D()
+ p.moveTo(0,0);p.lineTo(W,0)
+ for(let i=rainbowEarthRidge.length-1;i>=0;i--){
+  const [x,y]=rainbowEarthRidge[i];p.lineTo(x*W/1536,y*H/1024)
+ }
+ p.closePath();return rainbowEarthSky=p
+}
 function paintDistantRainbow(night){
- const sky=starfallSkyPath()
+ const sky=rainbowSkyPath()
  if(!sky)return
  const colors=['#ff7352','#ffad61','#f7e275','#98dc8e','#68c6e7','#9ea9ed','#c1a0e8']
  ctx.save()
  ctx.clip(sky)
  ctx.globalAlpha*=.60-.34*night
  for(let j=0;j<colors.length;j++){
-  ctx.beginPath();ctx.arc(W*.51,151,131-j*1.35,Math.PI,Math.PI*2)
+  const radius=131-j*1.35
+  ctx.beginPath()
+  // Keep the entire bow behind the mountains; there are no visible end caps.
+  ctx.arc(W*.51,151,radius,0,Math.PI*2)
   ctx.strokeStyle=colors[j];ctx.lineWidth=1.65;ctx.stroke()
  }
  ctx.restore()
