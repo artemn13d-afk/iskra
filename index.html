@@ -6973,12 +6973,7 @@ function paintPhenologyTree(a,flood,city=false){
   ctx.restore()
  }
  if(!city&&[1,2,3,4,5,9,10,heavySnowCode].includes(air()))ctx.filter='brightness(.88) saturate(.86)'
- const lean=windLean(f[0]);ctx.transform(1,0,lean,1,-lean*anchor,0);ctx.drawImage(tile,...dest)
- if(darkness>.015){
-  const shade=cityPropNightCrop({im:tile},{id:a.id,source:a.source,atlas:[0,0]})
-  ctx.globalAlpha*=darkness*(city?1:.53)
-  ctx.drawImage(shade,...dest)
- }
+ const lean=windLean(f[0]);ctx.transform(1,0,lean,1,-lean*anchor,0);drawTreeLight(wholeSeasonSprite(tile),null,0,dest,darkness*(city?1:.53))
   if(iskraFestiveArtActive()){
   ctx.globalAlpha=festiveAlpha;ctx.filter='none'
   festiveStaticMasked(ctx,wholeSeasonSprite(tile),null,0,dest,'grove',festiveStaticSeed(a.id),darkness>.32)
@@ -7379,11 +7374,7 @@ function paintRailEastGrove(visual,flood){
  const [x,y,w,h]=part.source,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
  const festiveAlpha=ctx.globalAlpha
  ctx.save();clipFloodBuilding(flood,part.foot[1]*H/1024)
- seasonalSprite(ctx,wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,v.t,to)
- if(darkness>.015){
-  ctx.globalAlpha*=darkness
-  seasonalSprite(ctx,wholeSeasonSprite(cityPropNightCrop({im:a},part)),b?wholeSeasonSprite(cityPropNightCrop({im:b},part)):null,v.t,to)
- }
+ drawTreeLight(wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,v.t,to)
   if(iskraFestiveArtActive()){
   ctx.globalAlpha=festiveAlpha;ctx.filter='none'
   festiveStaticMasked(ctx,wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,v.t,to,'grove',festiveStaticSeed(part.id),darkness>.32)
@@ -7399,11 +7390,7 @@ function paintRailTree(prop,visual,flood){
  const anchor=prop.foot[1]*H/1024,alt=b?[b,ax,ay,w,h]:null
  const festiveAlpha=ctx.globalAlpha
  ctx.save();clipFloodBuilding(flood,anchor)
- seasonalSprite(ctx,[pic,ax,ay,w,h],alt,v.t,to)
- if(darkness>.015){
-  ctx.globalAlpha*=darkness
-  seasonalSprite(ctx,wholeSeasonSprite(cityPropNightCrop({im:pic},prop)),b?wholeSeasonSprite(cityPropNightCrop({im:b},prop)):null,v.t,to)
- }
+ drawTreeLight([pic,ax,ay,w,h],alt,v.t,to)
   if(iskraFestiveArtActive()){
   ctx.globalAlpha=festiveAlpha;ctx.filter='none'
   festiveStaticMasked(ctx,[pic,ax,ay,w,h],alt,v.t,to,'grove',festiveStaticSeed(prop.id),darkness>.32)
@@ -8113,86 +8100,95 @@ for(let i=1;i<riverRuns.length;i++){
  const a=riverRuns[i-1],b=riverRuns[i]
  b.d=a.d+Math.hypot(b.x-a.x,b.y-a.y)
 }
-const riverLength=riverRuns[riverRuns.length-1].d
-const riverNoise=i=>((Math.imul(i+137,0x9E3779B1)>>>0)/4294967296+.011)%1
-const riverFloaters=Array.from({length:112},(_,i)=>[riverNoise(i*5)*riverLength,riverNoise(i*5+1)*1.76-.88,riverNoise(i*5+2),riverNoise(i*5+3),riverNoise(i*5+4)])
+// The two travelling samples fade out before either one resets. The period is
+// independent of the wall clock, season and weather. Only open water is sampled.
+const riverPeriod=8,riverSources=new WeakMap()
 let riverLayer
-function riverPosition(d,lane){
- let i=0
- while(i<riverRuns.length-2&&d>riverRuns[i+1].d)i++
- const a=riverRuns[i],b=riverRuns[i+1],u=(d-a.d)/(b.d-a.d),w=a.w+(b.w-a.w)*u
- const dx=a.dx+(b.dx-a.dx)*u,dy=a.dy+(b.dy-a.dy)*u
- return [a.x+(b.x-a.x)*u-dy*w*lane,a.y+(b.y-a.y)*u+dx*w*lane,dx,dy]
+function riverSource(art){
+ const image=art.terrain
+ if(riverSources.has(image))return riverSources.get(image)
+ const {x,y,w,h}=riverTile,c=document.createElement('canvas')
+ c.width=w;c.height=h
+ const q=c.getContext('2d',{willReadFrequently:true})
+ q.drawImage(leafCleanTerrain(art),-x,-y)
+ const tex=q.getImageData(0,0,w,h).data
+ q.clearRect(0,0,w,h);q.drawImage(riverSheet,(riverSeasonIndex[art.key]??0)*w,0,w,h,0,0,w,h)
+ const mask=q.getImageData(0,0,w,h).data
+ const frame=q.createImageData(w,h),pixels=[]
+ for(let k=0;k<w*h;k++){
+  if(mask[k*4+3]<12)continue
+  const X=k%w+x,Y=Math.floor(k/w)+y
+  let best=Infinity,dx=0,dy=0
+  for(let i=1;i<riverRuns.length;i++){
+   const a=riverRuns[i-1],b=riverRuns[i],u=b.x-a.x,v=b.y-a.y
+   const f=clamp01(((X-a.x)*u+(Y-a.y)*v)/(u*u+v*v))
+   const dist=(X-a.x-u*f)**2+(Y-a.y-v*f)**2
+   if(dist<best){best=dist;dx=a.dx+(b.dx-a.dx)*f;dy=a.dy+(b.dy-a.dy)*f}
+  }
+  const eddy=Math.sin(X*.113+Y*.078)*.17,depth=(Y-y)/h
+  const speed=(.55+.67*depth)*(1+.18*Math.sin(X*.16-Y*.07))
+  pixels.push(k,(dx-dy*eddy)*speed,(dy+dx*eddy)*speed,.12*Math.sin(X*.06+Y*.07)+.10*Math.cos(Y*.14-X*.04),X*.17+Y*.24+Math.sin(Y*.16)*2)
+ }
+ const out={c,q,frame,mask,tex,points:new Float32Array(pixels)}
+ riverSources.set(image,out);return out
 }
-function riverMaskTile(q,art,opacity=1){
- const {w,h}=riverTile,k=riverSeasonIndex[art.key]??0
- q.globalAlpha=opacity;q.drawImage(riverSheet,k*w,0,w,h,0,0,w,h)
+function flowingWater(art,phase,night,shore,cycle){
+ const {w,h,y}=riverTile,{c,q,frame,mask,tex,points}=riverSource(art),p=frame.data
+ const winter=art.key==='winter',pace={spring:10,summer:8,autumn:7,winter:4}[art.key]||8
+ const drift=winter?6:11,omega=phase*Math.PI*2
+ const warm=cycle.evening+.48*cycle.morning
+ const tint=[1+warm*.095-night*.78,1+warm*.025-night*.72,1-warm*.095-night*.63]
+ for(let j=0;j<points.length;j+=5){
+  const k=points[j],b=k*4,col=k%w,row=(k-col)/w
+  if(row+y>=shore){p[b+3]=0;continue}
+  const dx=points[j+1],dy=points[j+2],z=phase*pace+points[j+3]+1
+  const a=z-Math.floor(z),b2=a<.5?a+.5:a-.5
+  const m=.5-.5*Math.cos(a*Math.PI*2)
+  const ripple=Math.sin(points[j+4]-omega*3)
+  let r=0,g=0,blue=0
+  for(let n=0;n<2;n++){
+   const d=((n?b2:a)-.5)*drift
+   const sx=Math.max(0,Math.min(w-1.001,col-d*dx+dy*ripple*.65))
+   const sy=Math.max(0,Math.min(h-1.001,row-d*dy-dx*ripple*.65))
+   const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,base=(x0+w*y0)*4
+   for(let l=0;l<4;l++){
+    let ix=base+(l&1)*4+(l>>1)*w*4
+    if(mask[ix+3]<104)ix=b
+    const weight=(n?1-m:m)*(l&1?fx:1-fx)*(l>1?fy:1-fy)
+    r+=tex[ix]*weight;g+=tex[ix+1]*weight;blue+=tex[ix+2]*weight
+   }
+  }
+  const cap=clamp01((g-105)/110)*Math.max(0,ripple)*17
+  p[b]=(r+cap)*tint[0]+night*9;p[b+1]=(g+cap)*tint[1]+night*12;p[b+2]=(blue+cap)*tint[2]+night*20
+  p[b+3]=mask[b+3]*(winter?.60:.87)
+ }
+ q.putImageData(frame,0,0);return c
 }
 function paintRiverCurrent(t,art,v=null,city=false){
- if(riverSheet.naturalWidth!==riverTile.w*4||riverSheet.naturalHeight!==riverTile.h||matchMedia('(prefers-reduced-motion: reduce)').matches)return
  const {x,y,w,h}=riverTile
+ if(riverSheet.naturalWidth!==w*4||riverSheet.naturalHeight!==h||cityGeneratorMotionPreference.matches||!art.terrain.naturalWidth)return
  if(!riverLayer){riverLayer=document.createElement('canvas');riverLayer.width=w;riverLayer.height=h}
- const q=riverLayer.getContext('2d'),cold=art.key==='winter',flood=activeFlood()
- const n=darkness,fall=visibleAir(),gust=fall===4||fall===5,weather=gust?1.18:1
- const a=cold?.60:1,noct=1-.60*n
- q.clearRect(0,0,w,h)
- q.save();q.translate(-x,-y);q.lineCap='round'
- const shore=flood?.shore==null?Infinity:flood.shore*1024/H
- for(let i=0;i<riverFloaters.length;i++){
-  const [offset,lane,size,pulse,jitter]=riverFloaters[i]
-  const speed=a*weather*(25+12*jitter)
-  const d=(offset+t*speed)%riverLength,ground=d/riverLength
-  const waver=lane+.040*Math.sin(t*1.25+pulse*10)
-  const length=(2.0+10*size)*(.48+.92*ground)
-  const [u,vv,dx,dy]=riverPosition(d,waver)
-  if(vv+length>=shore)continue
-  const fade=Math.min(1,d/20,(riverLength-d)/45)
-  const glint=(.44+.56*Math.sin(t*1.7+pulse*7)**2)*fade*noct*a
-  q.globalAlpha=glint*(.16+.42*pulse)
-  q.strokeStyle=size>.68?'#e4f8ff':'#8fc5e4'
-  q.lineWidth=(.48+1.3*size)*(.62+.61*ground)
-  q.beginPath();q.moveTo(u,vv);q.quadraticCurveTo(u-dx*length*.46-dy*.85,vv-dy*length*.46+dx*.85,u-dx*length,vv-dy*length);q.stroke()
-  if(size>.72){
-   q.globalAlpha=glint*.49;q.fillStyle='#deeffb'
-   q.beginPath();q.ellipse(u+dx*.7,vv+dy*.7,.7+size*.7,.51+size*.54,Math.atan2(dy,dx),0,Math.PI*2);q.fill()
-  }
-  if(!cold&&i%7===0&&ground>.4){
-   const f=(t*weather*.78+pulse)%1
-   q.globalAlpha=(1-f)*.20*noct;q.strokeStyle='#c2dfed';q.lineWidth=.85
-   q.beginPath();q.ellipse(u,vv,1.1+f*10,.9+f*3,0,.05,Math.PI*1.65);q.stroke()
-  }
- }
+ const q=riverLayer.getContext('2d'),flood=activeFlood(),shore=flood?.shore==null?Infinity:flood.shore*1024/H
+ const phase=((t%riverPeriod)+riverPeriod)%riverPeriod/riverPeriod,cycle=mapDayCycle(),night=city?darkness:0
+ const mix=v&&isEarthBlend(v)?v.t:0
+ q.clearRect(0,0,w,h);q.save();q.globalCompositeOperation='lighter'
+ q.globalAlpha=1-mix;q.drawImage(flowingWater(art,phase,night,shore,cycle),0,0)
+ if(mix){q.globalAlpha=mix;q.drawImage(flowingWater(v.b,phase,night,shore,cycle),0,0)}
  q.restore()
- q.save();q.globalCompositeOperation='destination-in'
- if(v&&isEarthBlend(v)){
-  // Build an alpha union with seasonal weights instead of multiplying masks.
-  const blend=riverBlendMask(v)
-  q.drawImage(blend,0,0)
- }else riverMaskTile(q,art)
- q.restore()
- if(city&&cityRoadExists('bridge')){
+ if(city){
   q.save();q.globalCompositeOperation='destination-out'
-  if(art.back.naturalWidth)q.drawImage(art.back,bridgeSource[0]-x,bridgeSource[1]-y)
-  if(art.front.naturalWidth)q.drawImage(art.front,bridgeSource[0]-x,bridgeSource[1]-y)
-  if(v&&isEarthBlend(v)){
-   q.globalAlpha=v.t
-   if(v.b.back.naturalWidth)q.drawImage(v.b.back,bridgeSource[0]-x,bridgeSource[1]-y)
-   if(v.b.front.naturalWidth)q.drawImage(v.b.front,bridgeSource[0]-x,bridgeSource[1]-y)
+  for(const set of mix?[art,v.b]:[art]){
+   if(cityRoadExists('bridge'))for(const im of [set.back,set.front])if(im.naturalWidth)q.drawImage(im,bridgeSource[0]-x,bridgeSource[1]-y)
+   if(cityRoadExists('rail')){
+    const line=railAsset(loadCityRailArt(set.key),'line')
+    if(line)q.drawImage(line,0,railSceneRegistration.line.source[1]-y)
+    else{q.lineWidth=16;q.beginPath();q.moveTo(0,railLineY(0)-y);q.lineTo(w,railLineY(w)-y);q.stroke()}
+   }
   }
   q.restore()
  }
  ctx.drawImage(riverLayer,x*W/1536,y*H/1024,w*W/1536,h*H/1024)
 }
-let riverBlendCanvas,riverBlendKey=''
-function riverBlendMask(v){
- const {w,h}=riverTile,bin=Math.round(v.t*40),key=v.a.key+':'+v.b.key+':'+bin
- if(!riverBlendCanvas){riverBlendCanvas=document.createElement('canvas');riverBlendCanvas.width=w;riverBlendCanvas.height=h}
- if(riverBlendKey===key)return riverBlendCanvas
- const q=riverBlendCanvas.getContext('2d');q.clearRect(0,0,w,h);q.save();q.globalCompositeOperation='lighter'
- riverMaskTile(q,v.a,1-bin/40);riverMaskTile(q,v.b,bin/40);q.restore()
- riverBlendKey=key;return riverBlendCanvas
-}
-
 /* ISKRA_HISTORIC_SKYLINE_V1 — separate distance layer; existing lots and paths stay fixed. */
 const historicBackdropFrames={
  camp:[0,13,88,390,59,132,205],
@@ -8795,23 +8791,50 @@ function loadCityDepthProps(key){
  return result
 }
 function cityDepthProps(){return loadCityDepthProps(activeEarthSet().key)}
-const cityPropNightTiles=new WeakMap()
-function cityPropNightCrop(pack,prop){
- let tiles=cityPropNightTiles.get(pack.im);if(!tiles){tiles=new Map();cityPropNightTiles.set(pack.im,tiles)}
- let tile=tiles.get(prop.id)
- if(!tile){
-  const [,,w,h]=prop.source,[ax,ay]=prop.atlas
-  tile=document.createElement('canvas');tile.width=w;tile.height=h
-  const c=tile.getContext('2d',{willReadFrequently:true})
-  c.drawImage(pack.im,ax,ay,w,h,0,0,w,h)
-  const frame=c.getImageData(0,0,w,h),a=frame.data
-  for(let i=0;i<a.length;i+=4){
-   const R=a[i],G=a[i+1],B=a[i+2],Y=.26*R+.61*G+.13*B,hi=Math.max(0,(Y-155)/100)
-   a[i]=10+R*.147+Y*.018+hi*5;a[i+1]=15+G*.203+Y*.022+hi*8;a[i+2]=26+B*.267+Y*.045+hi*11
-  }
-  c.putImageData(frame,0,0);tiles.set(prop.id,tile)
+// Composite day and night in premultiplied space before touching the scene.
+// Drawing a second crown on top leaves daylight under semi-transparent needles.
+const treeCrops=new WeakMap()
+let treeMixer
+function treeLight(frame){
+ const [im,x,y,w,h]=frame
+ let cache=treeCrops.get(im)
+ if(!cache){cache=new Map();treeCrops.set(im,cache)}
+ const key=[x,y,w,h].join(',')
+ if(cache.has(key))return cache.get(key)
+ const day=document.createElement('canvas'),night=document.createElement('canvas')
+ day.width=night.width=w;day.height=night.height=h
+ const q=day.getContext('2d',{willReadFrequently:true})
+ q.drawImage(im,x,y,w,h,0,0,w,h)
+ const image=q.getImageData(0,0,w,h),a=image.data
+ for(let i=0;i<a.length;i+=4){
+  const edge=1-a[i+3]/255
+  a[i+3]*=1-.55*edge
+  const factor=1-.38*edge
+  a[i]*=factor;a[i+1]*=factor;a[i+2]*=factor
  }
- return tile
+ q.putImageData(image,0,0)
+ for(let i=0;i<a.length;i+=4){
+  const Y=.26*a[i]+.61*a[i+1]+.13*a[i+2]
+  a[i]=9+a[i]*.139+Y*.018;a[i+1]=14+a[i+1]*.19+Y*.022;a[i+2]=25+a[i+2]*.255+Y*.045
+ }
+ night.getContext('2d').putImageData(image,0,0)
+ const pair=[day,night];cache.set(key,pair);return pair
+}
+function drawTreeLight(frame,alt,mix,dest,level=darkness){
+ const [a,b]=treeLight(frame),w=a.width,h=a.height
+ if(!alt||mix<=.00001){
+  seasonalSprite(ctx,wholeSeasonSprite(a),wholeSeasonSprite(b),level,dest);return
+ }
+ const [c,d]=treeLight(alt)
+ if(!treeMixer)treeMixer=document.createElement('canvas')
+ if(treeMixer.width<w)treeMixer.width=w
+ if(treeMixer.height<h)treeMixer.height=h
+ const q=treeMixer.getContext('2d')
+ q.clearRect(0,0,w,h);q.globalCompositeOperation='lighter'
+ for(const [im,f] of [[a,(1-level)*(1-mix)],[b,level*(1-mix)],[c,(1-level)*mix],[d,level*mix]]){
+  q.globalAlpha=f;q.drawImage(im,0,0,w,h)
+ }
+ ctx.drawImage(treeMixer,0,0,w,h,...dest)
 }
 function paintCityDepthProp(pack,prop,visual,flood){
  if(!pack.im.naturalWidth)return
@@ -8822,11 +8845,7 @@ function paintCityDepthProp(pack,prop,visual,flood){
  if(cut!==null&&cut<=to[1])return
  const festiveAlpha=ctx.globalAlpha
  ctx.save();clipFloodBuilding(flood,anchor)
- seasonalSprite(ctx,[pack.im,ax,ay,w,h],alt?[next.im,...alt.atlas,w,h]:null,v.t,to)
- if(darkness>.015){
-  ctx.globalAlpha*=darkness
-  seasonalSprite(ctx,wholeSeasonSprite(cityPropNightCrop(pack,prop)),alt?wholeSeasonSprite(cityPropNightCrop(next,alt)):null,v.t,to)
- }
+ drawTreeLight([pack.im,ax,ay,w,h],alt?[next.im,...alt.atlas,w,h]:null,v.t,to)
   if(iskraFestiveArtActive()){
   ctx.globalAlpha=festiveAlpha;ctx.filter='none'
   festiveStaticMasked(ctx,[pack.im,ax,ay,w,h],alt?[next.im,...alt.atlas,w,h]:null,v.t,to,'grove',festiveStaticSeed(prop.id),darkness>.32)
@@ -9030,13 +9049,7 @@ function paintForgeSapling(flood,v,city=true){
  const anchor=forgeSapling.foot[1]*H/1024,cut=floodCutY(flood,anchor)
  if(cut!==null&&cut<=to[1])return
  ctx.save();clipFloodBuilding(flood,anchor)
- seasonalSprite(ctx,wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,v.t,to)
- if(city&&darkness>.015){
-  ctx.globalAlpha*=darkness
-  const shade=cityPropNightCrop({im:a},forgeSapling)
-  const next=b?cityPropNightCrop({im:b},forgeSapling):null
-  seasonalSprite(ctx,wholeSeasonSprite(shade),next?wholeSeasonSprite(next):null,v.t,to)
- }
+ drawTreeLight(wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,v.t,to,city?darkness:0)
  ctx.restore()
 }
 function paintCityDepth(t,flood,composition,aircraft){
@@ -9754,8 +9767,8 @@ function gardenTree(x,y,h,variant,ice,colors){
  if(!p||!q)return
  const f=clamp01(winterBlend()),w=h*[.8,.87,.48,.76][k]
  ctx.save();ctx.translate(x,y);ctx.transform(1,0,windLean(x),1,0,0)
- ctx.globalAlpha*=1-f;ctx.drawImage(p,-w/2,-h,w,h);ctx.restore()
- if(f){ctx.save();ctx.translate(x,y);ctx.transform(1,0,windLean(x),1,0,0);ctx.globalAlpha*=f;ctx.drawImage(q,-w/2,-h,w,h);ctx.restore()}
+ drawTreeLight(wholeSeasonSprite(p),wholeSeasonSprite(q),f,[-w/2,-h,w,h],darkness*.53);ctx.restore()
+
 }
 function gardenBench(x,y,h,ice){
  oval(x+.18*h,y+.14*h,.79*h,.24*h,'#2d29216f')
