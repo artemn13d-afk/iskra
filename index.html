@@ -1839,10 +1839,13 @@ rareStarDialog.addEventListener('close',()=>{
  checkStar()
 })
 
+function starRewardBlocked(){
+ return !booted||document.hidden||vkHidden||overlayPause||!!document.querySelector('dialog[open]')
+}
 function checkStar(){
  let now=clockNow()
  paintStarAd(now)
- if(document.hidden||modal.open||atlas.open||board.open||rareStarDialog.open){star.hidden=true;return}
+ if(starRewardBlocked()){star.hidden=true;return}
  if(now>=s.next){
   s.appear=now;s.x=24+Math.random()*52;s.y=37+Math.random()*8;s.prize=pickStarPrize();schedule(now);beep(1030);save()
  }
@@ -1858,7 +1861,7 @@ function checkStar(){
  if(seconds>0)effectBox.textContent=(s.effect===1?'Клики ×4':'Выработка ×2')+' · '+seconds+' с'
 }
 star.onclick=ev=>{
- let now=clockNow();if(!s.appear||now>=s.appear+rareStarLifetime()||rareStarTypes[s.prize]&&!ev?.isTrusted)return
+ let now=clockNow();if(star.hidden||starRewardBlocked()||!s.appear||now>=s.appear+rareStarLifetime()||rareStarTypes[s.prize]&&!ev?.isTrusted)return
  tick();progressTask(10);s.appear=0;star.hidden=true;beep(1320)
  if(rareStarTypes[s.prize]){showRareStar(s.prize,now);save();render();return}
  if(s.prize===0){let amount=Math.ceil(Math.max(60*income(),30*tap()));add(amount);pop('+'+fmt(amount)+' ϟ',W*.36,H*.44);if(ev?.isTrusted)offerStarAd({amount},now)}
@@ -2454,6 +2457,52 @@ function ridgeWalkerArt(u){
  ctx.restore()
 }
 function toleratedRidgeShift(w,i,g){return g*3*Math.sin(w*.83+i*3.8)}
+// ISKRA_STARFALL_DEPTH_V1: distant meteors occlude behind the illustrated stage.
+// The reward button is not a meteor; it stays an intentionally foreground control.
+// Horizon nodes below are registered in source-tile pixels (561 × 350.5,
+// excluding the 3px atlas gutters used by landscape()) rather than the viewport.
+const starfallWorldRidges=[
+ null,
+ [[0,65],[21,79],[46,83],[71,70],[85,89],[106,112],[121,116],[139,132],[162,142],[184,144],[205,132],[226,148],[251,151],[278,162],[318,167],[342,164],[376,171],[404,140],[432,122],[453,112],[482,110],[505,101],[531,104],[561,102]],
+ [[0,174],[28,169],[52,168],[68,155],[91,148],[106,144],[127,155],[152,165],[173,162],[191,173],[221,164],[244,174],[281,174],[334,173],[366,171],[395,163],[428,173],[449,170],[471,157],[492,162],[518,172],[561,174]],
+ [[0,125],[28,129],[59,135],[88,126],[113,119],[143,101],[178,96],[207,107],[233,125],[260,137],[286,146],[318,151],[361,147],[391,145],[426,152],[464,142],[491,127],[523,133],[561,124]],
+ [[0,147],[27,141],[52,145],[65,135],[81,121],[114,118],[150,130],[170,145],[214,145],[242,149],[284,147],[326,151],[369,145],[382,126],[394,94],[424,88],[469,85],[503,86],[535,92],[551,115],[561,119]],
+ [[0,138],[19,140],[56,126],[80,139],[105,132],[129,139],[161,152],[191,160],[220,162],[257,159],[289,168],[322,167],[354,165],[389,151],[425,150],[452,145],[479,134],[499,138],[531,151],[561,140]],
+ [[0,0],[71,0],[96,22],[126,31],[152,55],[173,70],[191,98],[205,139],[230,144],[255,149],[287,159],[313,152],[335,150],[355,140],[379,126],[398,106],[419,67],[440,38],[459,10],[488,0],[561,0]],
+ [[0,0],[64,0],[111,28],[174,54],[227,76],[282,94],[334,105],[387,112],[441,120],[498,124],[561,124]],
+ [[0,147],[34,150],[57,142],[81,153],[110,160],[141,152],[162,151],[198,159],[227,163],[267,163],[286,156],[316,153],[351,156],[400,150],[427,146],[465,137],[489,136],[516,146],[543,151],[561,148]]
+]
+const starfallSkyPaths=new Map()
+function starfallSkyPath(world=s.c.world){
+ if(starfallSkyPaths.has(world))return starfallSkyPaths.get(world)
+ const p=new Path2D()
+ p.moveTo(0,0);p.lineTo(W,0)
+ if(world===0){
+  // Shared Earth sky mask includes the mountain crests and both forest edges.
+  for(let i=skyFlybyRidge.length-1;i>=0;i--){
+   const [x,y]=skyFlybyRidge[i];p.lineTo(x,Math.max(0,y-1.6))
+  }
+ }else{
+  const profile=starfallWorldRidges[world],split=[.56,.65,.56,.58,.54,.60,.58,.61][world-1]
+  if(!profile||!split)return null
+  for(let i=profile.length-1;i>=0;i--){
+   const [x,y]=profile[i]
+   p.lineTo(x===0?0:x===561?W:Math.max(0,Math.min(W,(x-3)*W/555)),Math.max(0,(y-3)*184/(344.5*split)-2))
+  }
+ }
+ p.closePath();starfallSkyPaths.set(world,p);return p
+}
+function paintDistantStarfall(t){
+ const sky=starfallSkyPath()
+ if(!sky)return
+ ctx.save();ctx.clip(sky)
+ for(let j=0;j<14;j++){
+  const f=(t*.42+j*.319)%1,x=(j*127)%550-f*140,y=f*168
+  line(x,y,x+28,y-32,'#b9ecff88',.9);glow(x,y,6,6,'#d7efffb8');oval(x,y,1,1,'white')
+ }
+ ctx.restore()
+}
+
 function weatherArt(t,front,visual=null){
  let m=lastEvent;if(m<0)return
  if(m===NORDOST||m===RIDGE_WALKER){
@@ -2492,7 +2541,7 @@ function weatherArt(t,front,visual=null){
   oval(x,y,29,6,'#182538');oval(x,y-2,28,4,'#a9b5b8');oval(x,y+3,18,2,'#44e8e4')
   for(let j=-4;j<=4;j++)glow(x+j*5,y+1,2.4,2,['#7bfff9','#fff'][Math.floor(t*4+j+100)%2])
  }else if(m===4&&!front){
-  for(let j=0;j<14;j++){let f=(t*.42+j*.319)%1,x=(j*127)%550-f*140,y=f*168;line(x,y,x+28,y-32,'#b9ecff88',.9);glow(x,y,6,6,'#fff');oval(x,y,1,1,'white')}
+  paintDistantStarfall(t)
  }else if(m===5&&!front){
   ctx.globalCompositeOperation='screen'
   for(let x=0;x<400;x+=2){let y=73+17*Math.sin(x*.035+t)+13*Math.cos(x*.054-t*.7),g=ctx.createLinearGradient(x,y-75,x,y);g.addColorStop(0,'#794cff00');g.addColorStop(.7,'#1adfac55');g.addColorStop(1,'#80ffe400');ctx.fillStyle=g;ctx.fillRect(x,y-75,2,75)}
@@ -3420,6 +3469,7 @@ function buildingSlot(i,a,ground){
  return buildingSlots[Number(ground)][a][i]
 }
 function buildingArt(i,a=stage(i),ground=true){
+ const registered=cityGeneratorSprite(i,a);if(registered)return registered
  const freshArt=craftArt(i,a);if(freshArt)return freshArt
  const {id,custom,key}=buildingSlot(i,a,ground)
  if(buildingArtCache.has(key))return buildingArtCache.get(key)
@@ -3488,11 +3538,17 @@ function buildingThumb(canvas,i,a=stage(i),withOrbital=false){
  const paint=()=>{
   if(canvas.dataset.buildingArt!==key)return
   const q=canvas.getContext('2d');q.clearRect(0,0,144,144)
-  if(craftArt(i,a)||!useDistrictBadge(q,i,a))drawBuildingSprite(q,buildingArt(i,a,false),72,139,134,134)
+  const registered=cityGeneratorSprite(i,a)
+  if(registered){const g=seatGeometry(registered,72,134,124,124);q.drawImage(registered,g.x,g.y,g.w,g.h)}
+  else if(craftArt(i,a)||!useDistrictBadge(q,i,a))drawBuildingSprite(q,buildingArt(i,a,false),72,139,134,134)
   if(withOrbital)orbital(q,i,sourceOrbitalTier(i)-4,72,72,54,0)
  }
  const im=sheets[buildingSlot(i,a,false).id>>4]
  if(im.complete&&im.naturalWidth)paint();else im.addEventListener('load',paint,{once:true})
+ if(s.c.world===0&&epoch>=5&&Object.hasOwn(cityMiniLots,i)){
+  const registered=preloadCityGenerators()
+  if(registered&&!registered.complete)registered.addEventListener('load',paint,{once:true})
+ }
 }
 function picture(q,id,x,y,w,h){
  let im=tile(id);if(!im)return
@@ -4054,8 +4110,7 @@ function paintAirportPhoto(p,type,face,size,t){
 function paintUrbanVehicleArt(p,t){
  const service=p.cityRoad&&Number.isInteger(p.serviceRow)&&p.serviceRow>=0&&p.serviceRow<cityServiceLengths.length&&cityServiceImage.naturalWidth
  const {spriteType:type,x,y}=p,base=(service?cityServiceSizes[p.serviceRow]:urbanVehicleWorld[type])||21,size=base*(p.cityRoad?cityRoadVisualScale:1)*(p.scale??UrbanMotion.depthScale(y,{farY:118,nearY:345,far:.50,near:1.2}))
- if(type==='city-train'){paintCityTrain(p,t);return}
- if(paintPhotorealBranchTrain(p,size))return
+ if(paintPhotorealBranchTrain(p,size,t))return
  const airportPhoto=(type==='aircraft'||type==='aircraftAir')&&airportPhotoImage.naturalWidth===1536&&airportPhotoImage.naturalHeight===1056
  const roadFace=ROAD_ATLAS_TYPES.has(type)?urbanRoadFacing(p.xDir||0,p.yDir||0,aspect):null
  const face=roadFace?.face??angle8(p.xDir||0,p.yDir||0)
@@ -4742,12 +4797,11 @@ function cityVehicleLamps(p,x,y,size,level){
  ctx.restore()
 }
 
-const cityTrainImage=new Image();cityTrainImage.src='express.webp'
 
 // ISKRA_RAIL_BRANCH_PHOTOREAL_V1 — separate eight-bearing stock for legacy and offworld rails.
 let photorealBranchTrainImage=null
 const photorealBranchTrainRows=new Map([['steam',0],['train',1],['coach',2]])
-function paintPhotorealBranchTrain(p,size){
+function paintPhotorealBranchTrain(p,size,t){
  const row=photorealBranchTrainRows.get(p.spriteType)
  if(row===undefined)return false
  if(!photorealBranchTrainImage){
@@ -4756,6 +4810,12 @@ function paintPhotorealBranchTrain(p,size){
  const im=photorealBranchTrainImage,w=192,h=144
  if(im.naturalWidth!==8*w||im.naturalHeight!==3*h)return false
  const g=urbanRoadFacing(p.xDir||0,p.yDir||0,aspect),z=size/141
+ if(row===0){
+  const tube=[[96,67],[151,72],[149,78],[143,83],[96,74],[49,83],[44,78],[42,72]][g.face]
+  const x=(tube[0]-96)*z,y=(tube[1]-109)*z
+  const tx=p.x+aspect*(g.c*x+g.e*y),ty=p.y+g.d*x+g.f*y
+  paintRailSteam(t,'branch',tx*1536/W,ty*1024/H,Math.max(3, size*1024/H*.86),(p.speed??(p.moving?1:0))>.12)
+ }
  ctx.save();ctx.globalAlpha*=p.alpha??1
  const area=transportAreaImage('branch')
  if(!area)oval(p.x,p.y+size*.026,size*.40*aspect,size*.09,'#171b1e6e')
@@ -4883,18 +4943,17 @@ function railRoadStop(path,length=13){
  }
  return null
 }
+// A rail trip is one rigid body. Only its leading anchor is sampled.
+let railTripLook=null
 function cityTrainAt(t){
- const a=railPhase(t),cars=[]
- if(a.state!=='outside')for(let row=0;row<a.consist.length;row++){
-  const gap=railOffsets[row],x=a.x-a.dir*gap
-  if(x<-45||x>1581)continue
-  const head=x+a.dir*32.1,tail=x-a.dir*32.1,y=railLineY(x),[u,v]=uxy([x,y])
-  const dir=a.dir
-  cars.push({index:row,trainRow:row===0?0:row===4?2:1,railArtRow:row,railStock:a.consist[row],railLast:row+1===a.consist.length,dir,x:u,y:v,xDir:dir,yDir:-dir*RAIL_PITCH,
-   groundY:v,sourceX:x,sourceY:y,front:uxy([head,railLineY(head)]),rear:uxy([tail,railLineY(tail)]),
-   alpha:1,scale:1,visible:true,spriteType:'city-train',speed:cityRailBlocked?0:a.speed,state:a.state})
- }
- return {...a,speed:cityRailBlocked?0:a.speed,cars}
+ const p=railPhase(t),k=CITY_RAIL_CONSISTS.indexOf(p.consist)
+ if(p.state==='outside'){railTripLook=null;return null}
+ if(!railTripLook||railTripLook.k!==k||railTripLook.dir!==p.dir)
+  railTripLook={k,dir:p.dir,era:epoch<6?0:epoch<8?1:2}
+ const tail=p.x-p.dir*railTailOffset(p),left=Math.min(p.x,tail)-40,right=Math.max(p.x,tail)+40
+ if(right<-5||left>1541)return null
+ const depth=railLineY(Math.max(0,Math.min(1536,(p.x+tail)/2)))
+ return {...p,left,right,depth,tile:railTripLook.era*16+k*2+Number(p.dir<0)}
 }
 // ISKRA_RAIL_GATE_V1
 let crossingGate={drop:0,target:false,warning:0,strikes:0,next:0}
@@ -4965,93 +5024,87 @@ function paintRailSignals(red,t){
  }
  ctx.restore()
 }
-function railSortDepth(sourceX,footY,left,right,train=cityCurrentTrain){
- if(!train.some(p=>p.sourceX+43>=left&&p.sourceX-43<=right))return footY
- const track=railLineY(sourceX)
- // A wide wagon overlaps several x positions. The side of the track where the
- // object touches ground, not the sprite center, decides foreground/background.
- if(Math.abs(footY-track)>25)return footY
- return footY>track+1?Math.max(footY,railLineY(left)+.9):Math.min(footY,railLineY(right)-.9)
+function railSortDepth(x,foot,left,right,train=cityCurrentTrain){
+ if(!train||train.right<left||train.left>right)return foot
+ // Relative to the local diagonal track, not the sprite midpoint: a single
+ // rigid train can be behind a near tree and in front of a far tree at once.
+ const local=railLineY(x),delta=foot-local
+ return delta>1?Math.max(foot,train.depth+.85):Math.min(foot,train.depth-.85)
 }
-// ISKRA_RAIL_ART_V3 — native-pitch articulated cars, wheel-contact centres, three separate light layers.
-const cityTrainLightImage=new Image();cityTrainLightImage.src='cabin.webp'
-// ISKRA_RAIL_VOLUME_V1
-const cityTrainGroundImage=new Image();cityTrainGroundImage.src='train-ground.webp'
-const cityTrainCouplerImage=new Image();cityTrainCouplerImage.src='train-coupler.webp'
-const CITY_RAIL_ART={w:384,h:208,anchorX:192,anchorY:146,pinSpanX:320,pitch:.146}
-function cityRailArtPose(p){
- const front=cityTrainRef(p.front),rear=cityTrainRef(p.rear)
- const dx=front[0]-rear[0],dy=front[1]-rear[1],span=Math.abs(dx)
- if(span<12)return null
- const index=Number.isInteger(p.index)?p.index:p.trainRow===2?4:p.trainRow===1?1:0
- const row=Math.min(4,Math.max(0,index)),col=dx<0?1:0
- const mid=[(front[0]+rear[0])/2,(front[1]+rear[1])/2]
- return {row,col,mid,front,rear,dx,dy,z:span/CITY_RAIL_ART.pinSpanX}
-}
-function paintTrainCouplers(cars,flood=null){
- for(let i=1;i<cars.length;i++){
-  const a=cars[i-1],b=cars[i];if(b.index-a.index!==1)continue
-  const p=cityRailArtPose(a),q=cityRailArtPose(b);if(!p||!q)continue
-  const x=p.rear[0],y=p.rear[1],X=q.front[0],Y=q.front[1],gap=Math.abs(x-X)
-  if(gap<.15||gap>16)continue
-  ctx.save();clipFloodBuilding(flood,(a.rear[1]+b.front[1])*.5)
-  ctx.globalAlpha*=Math.min(a.alpha??1,b.alpha??1);
-  ctx.scale(W/1536,H/1024);ctx.translate((x+X)/2,(y+Y)/2)
-  const z=Math.min(p.z,q.z),w=gap/80,dy=Y-y
-  // Fix the actual pin line while scaling the chassis/air hoses at the same height as the cars.
-  ctx.transform(w,((X-x?dy/(X-x):-CITY_RAIL_ART.pitch)*w+CITY_RAIL_ART.pitch*z),0,z,0,0)
-  if(cityTrainCouplerImage.naturalWidth){
-   if(darkness>.1)ctx.filter='brightness('+(1-.36*darkness)+')'
-   ctx.drawImage(cityTrainCouplerImage,p.col*136,0,136,64,-68,-40,136,64)
-  }else{
-   line(-40,40*CITY_RAIL_ART.pitch-9,40,-40*CITY_RAIL_ART.pitch-9,'#354048',2.45)
-  }
-  ctx.restore()
+const trainCompositeW=748, trainCompositeH=270
+const cityTrainImage=new Image();cityTrainImage.src='train-composite.webp'
+const cityTrainLightImage=new Image();cityTrainLightImage.src='train-composite-lamps.webp'
+const cityTrainFestiveImage=new Image();cityTrainFestiveImage.src='train-composite-festive.webp'
+const trainCompositeCanvas=document.createElement('canvas')
+trainCompositeCanvas.width=trainCompositeW;trainCompositeCanvas.height=trainCompositeH
+let trainCompositeKey=''
+const railSmokeStreams=new Map()
+function paintRailSteam(t,id,x,y,size,running){
+ if(!Number.isFinite(t)||ismReducedMotion())return
+ let q=railSmokeStreams.get(id)
+ if(!q||t<q.t||t-q.t>2.9){
+  q={t,next:t,serial:0,puffs:[]};railSmokeStreams.set(id,q)
+ }
+ q.t=t
+ const life=2.7
+ q.puffs=q.puffs.filter(p=>t-p.at<life)
+ if(t>=q.next){
+  const k=++q.serial
+  q.puffs.push({x,y,at:t,size,seam:Math.sin(k*17.178),round:Math.sin(k*42.179),force:running?1:.70})
+  q.next=t+(running?.23:.53)
+ }
+ const night=Math.min(1,darkness),winter=activeEarthSet()?.key==='winter'
+ for(const p of q.puffs){
+  const v=Math.max(0,(t-p.at)/life),w=Math.max(.35,p.size)
+  const X=(p.x+w*(v*v*(.80+.35*p.seam)+.16*Math.sin(6*v+p.round)))*W/1536
+  const Y=(p.y-w*(.1*v+1.77*v**.72)*p.force)*H/1024
+  const r=w*(.105+.35*v)
+  ctx.save();ctx.translate(X,Y);ctx.scale(r*W/1536, r*H/1024)
+  // Soft radial particles are generated with math; no cloud picture/tiles.
+  const g=ctx.createRadialGradient(-.12,-.14,.02,0,0,1.3)
+  const ch=Math.round((winter?207:186)-81*night)
+  const alpha=(1-v)**1.55*Math.min(1,.58+v*5)*(.57-.16*night)*p.force
+  g.addColorStop(0,'rgba('+ch+','+(ch+6)+','+(ch+11)+','+alpha+')')
+  g.addColorStop(.51,'rgba('+ch+','+(ch+5)+','+(ch+8)+','+alpha*.52+')')
+  g.addColorStop(1,'rgba('+ch+','+(ch+5)+','+(ch+8)+',0)')
+  ctx.fillStyle=g;ctx.fillRect(-1.32,-1.32,2.64,2.64);ctx.restore()
  }
 }
-function paintCityTrain(p,t){
+function ismReducedMotion(){
+ return railMotionQuery.matches
+}
+const railMotionQuery=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false}
+function paintCityTrain(p,t,flood=null){
  if(!cityTrainImage.naturalWidth)return
- const g=cityRailArtPose(p);if(!g)return
- const {w,h,anchorX,anchorY,pitch}=CITY_RAIL_ART
- const {row,col,mid,dx,dy,z}=g
- ctx.save();ctx.globalAlpha*=Math.min(1,Math.max(0,p.alpha??1))
- ctx.scale(W/1536,H/1024);ctx.translate(...mid)
- // The artwork already follows -0.146; the minute residual makes the exact source line
- // register without rotating the cabin toward the ground. Vertical height is never stretched.
- ctx.transform(z,(dy/dx+pitch)*z,0,z,0,0)
- const source=[col*w,row*h,w,h],dest=[-anchorX,-anchorY,w,h]
- const stock=p.railStock??row,freight=stock>=5
- const body=cityTrainImage,art=[col*w,stock*h,w,h]
- // Use a weather-independent projected cast soft-shadow with the actual two bogies.
- // Alpha is cropped to the coupe and sits below the rendered 3D shell.
- if(!drawTransportArea('city-rail',transportAreaImage('city-rail'),col,Math.min(8,stock),...dest)&&cityTrainGroundImage.naturalWidth){
-  ctx.save();ctx.globalAlpha*=.89-.29*darkness;ctx.globalCompositeOperation='multiply'
-  ctx.drawImage(cityTrainGroundImage,...source,...dest);ctx.restore()
+ const w=trainCompositeW,h=trainCompositeH,d=Math.round(darkness*18)/18
+ const winter=(activeEarthSet()?.key==='winter'),fest=festiveMovingActive()&&cityTrainFestiveImage.naturalWidth
+ const lamps=cityTrainLightImage.naturalWidth
+ const key=[p.tile,d,winter,fest,lamps].join('/')
+ if(key!==trainCompositeKey){
+  const q=trainCompositeCanvas.getContext('2d')
+  const src=[(p.tile%4)*w,Math.floor(p.tile/4)*h,w,h,0,0,w,h]
+  q.clearRect(0,0,w,h);q.save()
+  q.filter='brightness('+(1-.59*d)+')'+(winter?' saturate(.88)':'')
+  q.drawImage(cityTrainImage,...src)
+  if(fest)q.drawImage(cityTrainFestiveImage,...src)
+  if(lamps&&d>.16){
+   q.filter='none';q.globalAlpha=Math.min(.91,(d-.15)/.67)
+   q.drawImage(cityTrainLightImage,...src)
+  }
+  q.restore()
+  trainCompositeKey=key
  }
- if(darkness>.08)ctx.filter='brightness('+(1-.59*darkness)+')'
- ctx.drawImage(body,...art,...dest)
- if(p.railLast&&darkness>.16){
-  ctx.filter='none'
-  glow(col?150:-150,col?-49:-5,12,10,'#ff4811af')
+ ctx.save();clipFloodBuilding(flood,p.depth*H/1024)
+ if(p.tile<16){
+  const local=p.dir>0?[300,21]:[84,52],dx=(local[0]-192)*.200625
+  const dy=(local[1]-146+( .146-.145230485)*(local[0]-192))*.200625
+  paintRailSteam(t,'city-'+p.tile,p.x+dx,railLineY(p.x)+dy,19,p.speed>.5)
  }
- if(festiveMovingActive()&&!festiveMovingTile('rail',col*w,Math.min(8,stock)*h,w,h,...dest)){
-  festiveMovingVehicleSmall(275,114,true,1)
- }
- const light=freight?null:cityTrainLightImage
- // ISKRA_RAIL_MAP_READABILITY_V2: photographed windows keep their warm interior
- // reflection in the distance; the emissive freight tail is still night-only.
- const reflected=freight?0:stock===0?.19:.33
- const nightLamps=Math.min(.94,Math.max(0,(darkness-.14)/.65))
- const lampsAmount=Math.max(reflected,nightLamps)
- if(light?.naturalWidth&&lampsAmount>.025){
-  ctx.filter='none'
-  ctx.globalAlpha*=lampsAmount
-  ctx.globalCompositeOperation='screen'
-  const lamps=art
-  ctx.drawImage(light,...lamps,...dest)
- }
+ ctx.scale(W/1536,H/1024)
+ // Screen transform is shared with the surveyed rail plate, not inferred
+ // from viewport aspect or from independently moving individual wagons.
+ ctx.drawImage(trainCompositeCanvas,p.x-(p.dir>0?659:89)*.5,railLineY(p.x)-143*.5,w*.5,h*.5)
  ctx.restore()
- // All lamps now use the geometrically projected emissive texture.
 }
 const citySpriteManifest={"roads":{"source":"urban-plate.webp","sourceSize":[1536,1024],"drawOrder":["bridge","rail","airport-apron","airport-runway","bus-apron","sidewalk","minor-asphalt","main-asphalt","cross-asphalt"],"assets":{"bridge":{"file":"bridge.webp","source":[0,567,155,92],"x":1443,"y":673,"w":155,"h":92,"mask":"bridge-mask.png"},"rail":{"file":"rail.webp","source":[0,352,666,233],"x":517,"y":673,"w":666,"h":233,"mask":"rail-mask.png"},"airport-apron":{"file":"airport-apron.webp","source":[1141,429,305,50],"x":1614,"y":914,"w":305,"h":50,"mask":"airport-apron-mask.png"},"airport-runway":{"file":"airport-runway.webp","source":[1284,366,252,104],"x":1187,"y":673,"w":252,"h":104,"mask":"airport-runway-mask.png"},"bus-apron":{"file":"bus-apron.webp","source":[827,489,216,62],"x":1394,"y":914,"w":216,"h":62,"mask":"bus-apron-mask.png"},"sidewalk":{"file":"sidewalk.webp","source":[0,357,1536,667],"x":2,"y":2,"w":1536,"h":667,"mask":"sidewalk-mask.png"},"minor-asphalt":{"file":"minor-asphalt.webp","source":[295,673,511,237],"x":2,"y":673,"w":511,"h":237,"mask":"minor-asphalt-mask.png"},"main-asphalt":{"file":"main-asphalt.webp","source":[680,359,280,665],"x":1542,"y":2,"w":280,"h":665,"mask":"main-asphalt-mask.png"},"cross-asphalt":{"file":"cross-asphalt.webp","source":[148,586,1388,65],"x":2,"y":914,"w":1388,"h":65,"mask":"cross-asphalt-mask.png"}},"unionMask":"urban-road-union.png","combined":"urban-roads-full.webp","intersections":{"mainCross":"Main owns row overlap and crossing markings. Cross owns offscreen east/west (sans bridge).","bridge":"Cutout includes stone bridge span with opening; not water beneath.","occlusion":"Objects already baked over the road are absent from paths when a clear boundary is seen."}},"houses":{"source":"urban-plate.webp","sourceSha256":"0fe9bd9c3f6be81d2c1e7ff66dd0b6fd7153a8bba2c87dae48b1801a8498cb23","sourceSize":[1536,1024],"atlas":"urban-buildings.webp","atlasSize":[1024,577],"terrainMask":"terrain-mask.png","assets":{"skyline-glass-spire":{"x":2,"y":2,"w":110,"h":165,"foot":[58,159],"source":[702,208,110,165],"epoch":7,"maskGroup":"skyline"},"furnace":{"x":116,"y":2,"w":194,"h":158,"foot":[85,150],"source":[909,552,194,158],"epoch":4,"maskGroup":"building"},"observatory":{"x":314,"y":2,"w":212,"h":144,"foot":[76,138],"source":[350,782,212,144],"epoch":5,"maskGroup":"building"},"science-shop":{"x":530,"y":2,"w":172,"h":141,"foot":[111,141],"source":[355,626,172,141],"epoch":5,"maskGroup":"building"},"greenhouse":{"x":706,"y":2,"w":152,"h":138,"foot":[54,125],"source":[139,708,152,138],"epoch":3,"maskGroup":"building"},"skyline-steam-pier":{"x":862,"y":2,"w":123,"h":128,"foot":[67,123],"source":[794,242,123,128],"epoch":5,"maskGroup":"skyline"},"skyline-logistics":{"x":2,"y":171,"w":222,"h":123,"foot":[113,117],"source":[873,248,222,123],"epoch":5,"maskGroup":"skyline"},"skyline-powerworks":{"x":228,"y":171,"w":133,"h":122,"foot":[58,119],"source":[597,245,133,122],"epoch":5,"maskGroup":"skyline"},"solar-shop":{"x":365,"y":171,"w":166,"h":118,"foot":[90,112],"source":[1065,700,166,118],"epoch":6,"maskGroup":"building"},"station":{"x":535,"y":171,"w":230,"h":110,"foot":[105,97],"source":[245,369,230,110],"epoch":4,"maskGroup":"building"},"skyline-foundry":{"x":769,"y":171,"w":116,"h":109,"foot":[59,105],"source":[504,259,116,109],"epoch":4,"maskGroup":"skyline"},"solar-array":{"x":2,"y":464,"w":130,"h":111,"foot":[77,104],"source":[1217,667,130,111],"epoch":6,"maskGroup":"building"},"bus-depot":{"x":2,"y":298,"w":268,"h":97,"foot":[122,87],"source":[857,430,268,97],"epoch":5,"maskGroup":"building"},"future-pavilion":{"x":274,"y":298,"w":125,"h":97,"foot":[74,94],"source":[1157,263,125,97],"epoch":8,"maskGroup":"building"},"control-tower":{"x":403,"y":298,"w":80,"h":91,"foot":[36,87],"source":[1104,371,80,91],"epoch":7,"maskGroup":"building"},"corner-shop":{"x":487,"y":298,"w":115,"h":87,"foot":[57,85],"source":[597,496,115,87],"epoch":3,"maskGroup":"building"},"upper-townhouse":{"x":606,"y":298,"w":86,"h":84,"foot":[46,75],"source":[783,348,86,84],"epoch":3,"maskGroup":"building"},"utility":{"x":696,"y":298,"w":124,"h":77,"foot":[79,71],"source":[384,497,124,77],"epoch":4,"maskGroup":"building"},"solar-storage":{"x":824,"y":298,"w":51,"h":77,"foot":[25,71],"source":[1352,688,51,77],"epoch":6,"maskGroup":"building"},"skyline-mining-yard":{"x":879,"y":298,"w":123,"h":76,"foot":[76,70],"source":[416,293,123,76],"epoch":4,"maskGroup":"skyline"},"hangar":{"x":2,"y":399,"w":137,"h":61,"foot":[84,57],"source":[1167,378,137,61],"epoch":7,"maskGroup":"building"},"hill-workshop":{"x":143,"y":399,"w":81,"h":61,"foot":[36,48],"source":[631,455,81,61],"epoch":3,"maskGroup":"building"},"rail-shed":{"x":228,"y":399,"w":78,"h":54,"foot":[33,48],"source":[488,371,78,54],"epoch":4,"maskGroup":"building"},"campfire":{"x":310,"y":399,"w":64,"h":52,"foot":[32,44],"source":[633,693,64,52],"epoch":0,"maskGroup":"landmark"}}}}
 const valleyAtlas=[[2,2,185,133],[194,2,182,167],[386,2,152,167],[578,2,182,167],[2,182,185,144],[194,182,185,162],[386,182,148,167],[578,182,185,147],[2,362,131,167],[194,362,176,167],[386,362,184,167],[578,362,185,166]]
@@ -5508,9 +5561,54 @@ function makeRailPlaceholderStation([,,w,h]){
  for(let i=0;i<6;i++)q.fillRect(59+i*16,60-i*2.35,7,9)
  return c
 }
+// ISKRA_RAIL_STATION_CAMERA_V2 — oppose the railway's vanishing direction.
+// Render the little station as if the camera sees the other short end; the
+// platform retains the railway's axis. The chronological asset and its source
+// rectangle, global contact anchor, lighting and depth rank remain unchanged.
+const railStationPerspectiveCache=new WeakMap()
+const stationPlanCamera=Object.freeze({width:.775,inset:.94,upperPitch:.245})
+function reprojectRailStation(im,a){
+ let view=railStationPerspectiveCache.get(im)
+ if(view)return view
+ const [,,w,h]=a.source,fx=a.foot[0]-a.source[0],fy=a.foot[1]-a.source[1]
+ view=document.createElement('canvas');view.width=w;view.height=h
+ const q=view.getContext('2d')
+ q.imageSmoothingEnabled=true;q.imageSmoothingQuality='high'
+ // A single affine turned view holds the central seating point fixed.
+ // The asymmetric facade is reflected as a camera-facing arrangement, and
+ // the fine additional depth angle is confined to the structure above its foot.
+ const {width,inset,upperPitch}=stationPlanCamera
+ const footHeight=srcX=>Math.max(33,127-.128*(srcX-8))
+ q.drawImage(im,0,0,w,h)
+ const src=q.getImageData(0,0,w,h).data,dst=q.createImageData(w,h),out=dst.data
+ // Inverse sample, not independently alpha-blended strips. Bilinear colour
+ // interpolation is alpha-weighted to keep the roof edge free of dark fringes.
+ for(let X=0;X<w;X++){
+  const x=fx-(X-fx)/width,lo=Math.floor(x)
+  if(lo<0||lo+1>=w)continue
+  const sill=footHeight(x)-2,displacement=upperPitch*(X-fx)
+  const bottom=fy+(sill-fy)*inset,top=bottom-31*inset+displacement
+  for(let Y=0;Y<h;Y++){
+   const y=Y>=bottom?sill+(Y-bottom)/inset:Y<=top?sill-31+(Y-top)/inset:sill+(Y-bottom)/(inset-displacement/31)
+   const row=Math.floor(y);if(row<0||row+1>=h)continue
+   const fx0=x-lo,fy0=y-row
+   const i=(row*w+lo)*4, j=(Y*w+X)*4
+   const indices=[i,i+4,i+w*4,i+w*4+4]
+   const weights=[(1-fx0)*(1-fy0),fx0*(1-fy0),(1-fx0)*fy0,fx0*fy0]
+   let alpha=0
+   for(let k=0;k<4;k++){weights[k]*=src[indices[k]+3];alpha+=weights[k]}
+   out[j+3]=alpha;if(alpha<.5)continue
+   for(let c=0;c<3;c++)out[j+c]=indices.reduce((v,k,n)=>v+weights[n]*src[k+c],0)/alpha
+  }
+ }
+ q.putImageData(dst,0,0)
+ railStationPerspectiveCache.set(im,view);return view
+}
+
 function railStationPart(art){
  const a=railSceneRegistration.station
- const im=railAsset(loadCityRailArt(art.key),'station')||(railPlaceholderStation??=makeRailPlaceholderStation(a.source))
+ const decoded=railAsset(loadCityRailArt(art.key),'station')
+ const im=decoded?reprojectRailStation(decoded,a):(railPlaceholderStation??=makeRailPlaceholderStation(a.source))
  return {id:'station',x:0,y:0,w:a.source[2],h:a.source[3],source:a.source,foot:[a.foot[0]-a.source[0],a.foot[1]-a.source[1]],im}
 }
 function paintRailEastGrove(visual,flood){
@@ -5668,7 +5766,11 @@ function preloadCityGenerators(){
   if(im!==cityGeneratorImage)return
   const good=im.naturalWidth===cityGeneratorColumns*cityGeneratorTile&&im.naturalHeight===cityGeneratorRows*cityGeneratorTile
   cityGeneratorAtlasState=good?'ready':'fallback'
-  if(good)cityPaintedPlans.clear()
+  if(good){
+   cityPaintedPlans.clear()
+   for(const r of rows)delete r.dataset.a
+   for(const r of gridCards){delete r.dataset.era;delete r.dataset.key}
+  }
  }
  im.onerror=()=>{if(cityGeneratorAtlasState==='pending')cityGeneratorAtlasState='fallback'}
  im.src='source-art/generators.webp?art=6101f26f4'
@@ -5696,7 +5798,8 @@ function cityGeneratorSprite(i,a=stage(i)){
  return c
 }
 function cityMiniArt(i,a=stage(i)){
- return (i!==1&&i!==2&&craftArt(+i,a))||cityGeneratorSprite(i,a)||buildingArt(i,a)
+ // The imported plot atlas wins in both map and preview; legacy craft art is fallback.
+ return buildingArt(+i,a)
 }
 // Motion atlas is non-essential; request it once a matching city lot is drawn.
 let cityGeneratorMotionImage=null
@@ -6518,7 +6621,7 @@ function cityAirportAt(t){
  return cityHangarPose(p,'hangar-parked')
 }
 
-let cityCurrentTrain=[]
+let cityCurrentTrain=null
 function liveUrbanTraffic(t,flood=null){
  createCityControl(t)
  const trainTime=updateRailTime(t)
@@ -6527,9 +6630,7 @@ function liveUrbanTraffic(t,flood=null){
  cityServiceSound(active)
  cityPedestrians(active)
  for(const p of active.vehicles)if(p.visible&&p.y>118)roadActors.push({p:{...p,cityRoad:true,spriteType:p.sprite},id:-1})
- const train=cityTrainAt(trainTime)
- cityCurrentTrain=train.cars
- for(const p of train.cars)roadActors.push({p,id:-1})
+ cityCurrentTrain=cityTrainAt(trainTime)
  let airborne=null
  if(epoch>=6){
   const f=cityAirportAt(t)
@@ -6854,7 +6955,7 @@ function paintVergeBench([left,top,yaw,facing],flood,weather){
  ctx.restore()
 }
 
-const cityLayerRank={bench:5,coupler:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,'rail-tree':6,'leaf-tree':6,'rail-east-grove':6,parapet:7,'hangar-back':3,'hangar-plane':8,'hangar-front':9}
+const cityLayerRank={bench:5,train:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,'rail-tree':6,'leaf-tree':6,'rail-east-grove':6,parapet:7,'hangar-back':3,'hangar-plane':8,'hangar-front':9}
 function cityLayerQueue(aircraft=null){
  occupiedParcels=Object.keys(reservedPlots).filter(i=>s.l[i])
  cityCanopyHouses=cityPlan().houses
@@ -6869,7 +6970,7 @@ function cityLayerQueue(aircraft=null){
    add('hangar-front',(y+.8)*H/1024,name)
   }else add('house',y*H/1024,name)
  }
- if(cityRoadExists('rail'))add('rail-east-grove',railEastCover.foot[1]*H/1024,railEastCover.id,null)
+ if(cityRoadExists('rail'))add('rail-east-grove',Math.max(railEastCover.foot[1],(cityCurrentTrain?.depth??0)+1.2)*H/1024,railEastCover.id,null)
  for(const tree of railSceneRegistration.trees){
   if(treeInParcel(tree))continue
   const [x,,w]=tree.source
@@ -6897,10 +6998,7 @@ function cityLayerQueue(aircraft=null){
   else add('car',v.p.groundY??v.p.y,v.p.id??v.p.trainRow??v.id,v)
  }
  for(const [x,y,j,,p] of walkers)add('walker',y,j,[x,p])
- if(cityCurrentTrain.length>1)for(let i=1;i<cityCurrentTrain.length;i++){
-  const a=cityCurrentTrain[i-1],b=cityCurrentTrain[i]
-  add('coupler',(a.rear[1]+b.front[1])*.5,i,[a,b])
- }
+ if(cityCurrentTrain)add('train',cityCurrentTrain.depth*H/1024,'train-consist',cityCurrentTrain)
  if(cityRoadExists('sidewalk'))for(const [i,p] of cityVergeBenches.entries())add('bench',p[1]*H/1024,i,p)
  for(const [i,[p,g]] of cityLightPoles.entries())add('signal',p[1]*H/1024,i,[p,g])
  // The near parapet is anchored behind its wall but in front of both deck lanes.
@@ -6965,7 +7063,7 @@ function paintCityDepth(t,flood,composition,aircraft){
    ctx.save();clipFloodBuilding(flood,y);drawWalker(data[1],data[0],y,t);ctx.restore()
   }else if(kind==='bench')paintVergeBench(data,flood,benchWeather)
   else if(kind==='signal')paintSignalPole(...data,flood)
-  else if(kind==='coupler')paintTrainCouplers(data,flood)
+  else if(kind==='train')paintCityTrain(data,t,flood)
   else if(kind==='parapet')paintNearBridge(flood,composition)
   else if(kind==='hangar-plane')paintHangarTransit(data,t,flood)
  }
@@ -11869,7 +11967,7 @@ function firstScene(){
    if(plan.roads.includes('rail')){
     const pack=loadCityRailArt(art.key)
     for(const [role,label] of [['line','железнодорожный путь'],['platform','платформа'],['trees','край леса у путей'],['eastCover','лес у восточного выхода железной дороги'],['station','здание вокзала']])add(label,pack?.[role])
-    add('поезд и вагоны',cityTrainImage);add('тени состава',cityTrainGroundImage);add('окна и фары поезда',cityTrainLightImage);add('сцепки поезда',cityTrainCouplerImage)
+    add('цельные составы',cityTrainImage);add('окна и фары составов',cityTrainLightImage)
    }
   }else if(story().rail&&railReady())add('железнодорожный транспорт',urbanVehiclesImage)
  }else{
