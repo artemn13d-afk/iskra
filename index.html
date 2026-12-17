@@ -5004,7 +5004,7 @@ const UrbanTraffic=(()=>{
   }
   const groups=[...new Set([...routeMap.values()].flatMap(r=>r.stops.map(x=>x.group)))];
   const phases=makePhases(signal,groups.length?groups:['main']),period=phases.reduce((v,p)=>v+p.duration,0);
-  const state={motion,scaleAt,phases,groups:[...new Set([...groups,...phases.flatMap(p=>p.green)])],period,offset:finite(signal.offset),step:clamp(positive(step,1/60),1/120,1/24),tick:0,time:0,lights:null,actors:[],zones:new Map(),yieldToAllPedestrians,obstacles,blocked};
+  const state={motion,scaleAt,phases,groups:[...new Set([...groups,...phases.flatMap(p=>p.green)])],period,offset:finite(signal.offset),step:clamp(positive(step,1/60),1/120,1/24),tick:0,time:0,lights:null,actors:[],zones:new Map(),yieldToAllPedestrians,obstacles,blocked,activeRoadVehicles:0,roadVehicleLimit:Infinity};
   const ids=new Set();
   for(const [items,catalog,kind] of [[vehicles,routeMap,'vehicle'],[pedestrians,crossMap,'pedestrian']])for(const [i,d] of items.entries()){
    const id=d.id??kind+'-'+i,route=catalog.get(kind==='vehicle'?d.route:d.crossing??d.route);
@@ -5108,7 +5108,7 @@ const UrbanTraffic=(()=>{
   return true;
  }
  function trySpawn(s,a){
-  if(s.time+eps<a.next)return;
+  if(s.time+eps<a.next||a.kind==='vehicle'&&s.activeRoadVehicles>=s.roadVehicleLimit)return;
   const dist=a.initialDistance,p=pose(s,a,dist);
   // A parked waiting entry cannot appear inside a reserved intersection.
   if(a.route.stops.some(stop=>dist>stop.stop+eps&&dist<stop.exit))return;
@@ -5120,6 +5120,7 @@ const UrbanTraffic=(()=>{
   }))return;
   a.shown=true;a.dist=dist;a.v=0;a.phase='moving';a.p=p;a.wait=0;
   if(a.kind==='vehicle'){
+   s.activeRoadVehicles++;
    const mix=a.definition.tripSprites;
    a.trafficSeed??=cityTrafficSeed(a.id);
    a.tripIndex=(a.tripIndex??-1)+1;
@@ -5159,6 +5160,7 @@ const UrbanTraffic=(()=>{
   if(d>=a.route.path.length-eps){
    release(s,a);
    a.shown=false;a.phase='exited';a.p=null;a.v=0;
+   if(a.kind==='vehicle')s.activeRoadVehicles--;
    // Stagger recurrent trips instead of restarting in lockstep. Spawn still
    // waits for a clear right-hand lane and follows the same signals.
    const wobble=a.definition.jitter>0?(((a.trafficSeed??0)+57*(a.tripIndex??0))%101)/100*a.definition.jitter:0;
@@ -5421,6 +5423,9 @@ function createCityControl(t){
 }
 function advanceCityControl(t){
  createCityControl(t)
+ // This gates departures only. Cars already on a route never disappear
+ // during the transition from rush hour to daylight or from sunset to night.
+ cityControl.roadVehicleLimit=cityTrafficSpawnLimit()
  // A slow decode/composite can leave a low-end device below 8 FPS.
  // Let the same fixed-step simulation follow wall time within bounded work.
  // A real inactive-tab gap is discarded; no signals or routes are fast-forwarded at once.
@@ -11279,8 +11284,21 @@ function drawOffer(t){
  ctx.save();ctx.translate(p.x,y);ctx.scale(aspect,1);ctx.fillStyle='#ffdc53';ctx.font='bold 10px sans-serif';ctx.fillText('!',-1.6,3.4);ctx.restore()
 }
 const clamp01=v=>Math.min(1,Math.max(0,v))
-const solar=()=>skyModulo(clockNow(),celestialDayMS)/celestialDayMS
-const dusk=()=>s.c.world===5?1:Math.max(clamp01((solar()-dayLength()+.03)*16),clamp01(1-solar()*18))
+const solar=(at=clockNow())=>skyModulo(at,celestialDayMS)/celestialDayMS
+const dusk=(at=clockNow())=>s.c.world===5?1:Math.max(clamp01((solar(at)-dayLength(at)+.03)*16),clamp01(1-solar(at)*18))
+const dayPartNames={night:'Ночь',morning:'Утро',day:'День',evening:'Вечер'}
+function mapDayCycle(at=clockNow()){
+ const f=solar(at),d=dayLength(at),rise=.5/18,set=d+.5/16-.03
+ const u=clamp01((f-rise)/(set-rise))
+ if(dusk(at)>.5)return {part:'night',light:0,morning:0,evening:0}
+ const pulse=(center,span)=>seasonEase(clamp01(1-Math.abs(u-center)/span))
+ return {part:u<.30?'morning':u<.72?'day':'evening',
+  light:seasonEase(clamp01(Math.min(u,1-u)/.11)),morning:pulse(.18,.18),evening:pulse(.82,.18)}
+}
+function cityTrafficSpawnLimit(at=clockNow()){
+ const solar=mapDayCycle(at)
+ return Math.round(5+5*solar.light+12*Math.max(solar.morning,solar.evening))
+}
 let darkness=0
 /* ISKRA_CELESTIAL_CLOCK_V1: one continuous game clock for the skyline and HUD. */
 const lunarPhaseMS=2*celestialDayMS
@@ -11340,8 +11358,18 @@ const celestialSkyCoverage=[1,.72,.44,.53,.27,.15,.78,1,.59,.22,.33,.79,.34,.72,
 function paintCelestialSky(){
  const sky=s.c.world===0?rainbowSkyPath():starfallSkyPath()
  if(!sky)return
- const {sun,moon,phase}=skyObjectPose(),veil=skyWeatherVisibility()
+ const at=clockNow(),{sun,moon,phase}=skyObjectPose(at),veil=skyWeatherVisibility()
  ctx.save();ctx.clip(sky)
+ // Give morning and evening their own soft sky light without changing the map art.
+ const light=mapDayCycle(at),twilight=Math.max(light.morning,light.evening)
+ if(twilight>.006){
+  const morning=light.morning>light.evening
+  const g=ctx.createLinearGradient(0,7,0,100)
+  g.addColorStop(0,morning?'#dca4da00':'#e8956e00')
+  g.addColorStop(.59,morning?'#f0b5be55':'#f392685d')
+  g.addColorStop(1,morning?'#ffd4ba80':'#ffc17caa')
+  ctx.save();ctx.globalAlpha=twilight*veil*.54;ctx.fillStyle=g;ctx.fillRect(0,0,W,100);ctx.restore()
+ }
  if(darkness>.30){
   ctx.save();ctx.globalAlpha=(darkness-.30)*.53*veil
   for(let j=0;j<68;j++)oval(38+j*149%320,3+j*29%69,.20*aspect,.24,'#eef5ff')
@@ -14541,7 +14569,7 @@ let hudUnread=0,hudLastEvent=''
 function paintFixedMapStatus(){
  paintMoonStatus()
  const season=climate(),shown=dominantWeatherVisual(),goal=weatherVisual.target
- const parts=[seasonWords[season],night()?'Ночь':solar()<.21?'Рассвет':questWindow('dusk')?'Закат':'День',clouds[shown]]
+ const parts=[seasonWords[season],dayPartNames[mapDayCycle().part],clouds[shown]]
  const weatherTitle=shown===goal?clouds[shown]:clouds[shown]+' → '+clouds[goal]
  if(fixedHudParts[2].title!==weatherTitle)fixedHudParts[2].title=weatherTitle
  parts.forEach((value,i)=>{if(fixedHudParts[i].textContent!==value)fixedHudParts[i].textContent=value})
