@@ -6918,7 +6918,46 @@ function registeredHouseBounds(name){
  if(name==="station")return railStationPart(activeEarthSet())??base
  return base
 }
+// Fixed apron coordinates. Keep the aircraft between the interior and facade.
+const airportShell=new Image(),airportTiles=new Map()
+airportShell.src='transport-art/airport-photo.webp'
+function airportParts(name,season){
+ if(airportShell.naturalWidth!==1536||airportShell.naturalHeight!==1024)return null
+ const key=season+name
+ if(airportTiles.has(key))return airportTiles.get(key)
+ const tower=name==='control-tower',winter=season==='winter'
+ const box=citySpriteManifest.houses.assets[name],{w,h,source,foot}=box
+ const layers=(tower?[name]:['hangar-back','hangar-front']).map(id=>{
+  const im=document.createElement('canvas');im.width=w;im.height=h
+  const q=im.getContext('2d')
+  q.imageSmoothingQuality='high'
+  q.filter=({winter:'saturate(.76)',spring:'saturate(1.09)',summer:'brightness(1.06)',autumn:'sepia(.20) saturate(1.12)'})[season]||'none'
+  if(tower)q.drawImage(airportShell,62,winter?507:9,476,470,0,9,72,80)
+  else{
+   q.drawImage(airportShell,657,winter?608:110,810,358,0,-1,137,57)
+   q.filter='none'
+   q.globalCompositeOperation=id==='hangar-back'?'destination-in':'destination-out'
+   hangarDoorPath(q,([x,y])=>[x-source[0],y-source[1]]);q.fill()
+  }
+  const lit=document.createElement('canvas');lit.width=w;lit.height=h
+  const l=lit.getContext('2d'),image=q.getImageData(0,0,w,h),a=image.data
+  for(let i=0;i<a.length;i+=4){
+   const r=a[i],g=a[i+1],b=a[i+2]
+   const light=Math.min(1,Math.max(0,(r-b-28)/65))*Math.min(1,r/135)
+   a[i]=r*(.24+light*1.35);a[i+1]=g*(.34+light*1.08);a[i+2]=b*(.55+light*.45)
+  }
+  l.putImageData(image,0,0)
+  l.globalCompositeOperation='source-atop'
+  for(const [x,y,r] of tower?[[45,31,9],[30,78,11],[48,48,4]]:id==='hangar-front'?[[24,46,10],[88,21,6]]:[[69,34,8],[87,34,8],[111,34,8]]){
+   const g=l.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,'#ffcb71cc');g.addColorStop(1,'#ff9b2800')
+   l.fillStyle=g;l.fillRect(x-r,y-r,r*2,r*2)
+  }
+  return {id,x:0,y:0,w,h,foot,source,im,airportNight:lit}
+ })
+ airportTiles.set(key,layers);return layers
+}
 function cityStructureParts(name,art=activeEarthSet(),pack=transitRepairPack(art)){
+ if(name==='hangar'||name==='control-tower'){const parts=airportParts(name,art.key);if(parts)return parts}
  if(name==="bus-depot"){const part=valleyDepot(art.key);if(part)return [part]}
  if(name==='station'){const rebuilt=railStationPart(art);if(rebuilt)return [rebuilt]}
  if(name==='rail-shed')return []
@@ -7677,7 +7716,7 @@ function cityComposition(art=activeEarthSet()){
  const repair=transitRepairPack(art),plan=cityPlan(),useConnector=plan.roads.includes('cross-asphalt')
  const connector=useConnector?loadCrossConnector(art):null
  const dressed=iskraFestiveArtActive()
- const key=epoch+"|plant"+Number(!!s.l[10])+"|"+Number(dressed)+'|'+art.key+'|leaves:'+Number(leafCycleVisible())+'|mini'+cityMiniLotKey()+'|connector:'+Number(!!connector)+'|rail:'+railAssetKey(art)+'|'+Number(!!repair)+'|'+Number(hangarPackComplete(repair))+'|'+plan.roads.join('/')+'|'+plan.houses.join('/')
+ const key=epoch+"|airport"+airportShell.naturalWidth+"|plant"+Number(!!s.l[10])+"|"+Number(dressed)+'|'+art.key+'|leaves:'+Number(leafCycleVisible())+'|mini'+cityMiniLotKey()+'|connector:'+Number(!!connector)+'|rail:'+railAssetKey(art)+'|'+Number(!!repair)+'|'+Number(hangarPackComplete(repair))+'|'+plan.roads.join('/')+'|'+plan.houses.join('/')
  if(cityPaintedPlans.has(key))return cityPaintedPlans.get(key)
  const c=document.createElement('canvas');c.width=1536;c.height=1024
  const q=c.getContext('2d');paintCleanCelestialTerrain(q,art.terrain)
@@ -7705,6 +7744,7 @@ const cityOcclusionNames=['furnace','corner-shop','utility','control-tower','sol
 const cityFloodNames=Object.keys(citySpriteManifest.houses.assets)
 const cityNightTiles=new WeakMap()
 function cityNightSprite(p,source){
+ if(p.airportNight)return p.airportNight
  if(p.nightIm?.naturalWidth===p.w&&p.nightIm.naturalHeight===p.h)return p.nightIm
  let tiles=cityNightTiles.get(source);if(!tiles){tiles=new Map();cityNightTiles.set(source,tiles)}
  let tile=tiles.get(p.id);if(tile)return tile
@@ -14805,6 +14845,7 @@ function firstScene(){
    const plan=cityPlan(),depth=loadCityDepthProps(art.key)
    add('перекрытия дорожного движения',depth?.im)
    if(plan.roads.includes('cross-asphalt')){loadCrossConnector(art);add('центральный перекрёсток',cityCrossConnectorImages.get(art.key))}
+   if(plan.houses.includes('hangar'))add('аэропорт',airportShell)
    if(plan.houses.includes('hangar'))add('ангар и ворота аэродрома',transitRepairPack(art)?.im)
    if(plan.roads.includes('rail')){
     const pack=loadCityRailArt(art.key)
