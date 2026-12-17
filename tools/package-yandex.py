@@ -15,6 +15,12 @@ if marker not in html or '<meta name="iskra-yandex">' in html:
 html = html.replace(marker, '<meta name="iskra-yandex"><script src="/sdk.js"></script><script>', 1)
 with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
     archive.writestr("index.html", html)
-    for asset in sorted(root.glob("*.webp")):
-        archive.write(asset, asset.name)
+    for asset in sorted(root.rglob("*")):
+        if not asset.is_file():
+            continue
+        rel = asset.relative_to(root)
+        if rel.parts[0] == "tools" or any(part.startswith(".") for part in rel.parts):
+            continue
+        if asset.suffix.lower() in {".webp", ".png", ".js", ".svg", ".oggpack", ".pcm8"}:
+            archive.write(asset, rel.as_posix())
 print(args.output)
