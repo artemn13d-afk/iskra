@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from functools import partial
+from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -13,6 +14,8 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as BrowserError, sync_playwright
+
+from qa_review import ALL_ACTIONS, markdown, review
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -83,6 +86,7 @@ class Runner:
         )
         self.args, self.url, self.out, self.profile = args, url, out, profile
         self.report = report
+        self.observed = report.setdefault("observed",{}).setdefault(profile,{"graphics":[]})
         self.page = self.context.new_page()
         self.page.set_default_timeout(12000)
         self.issues = []
@@ -132,7 +136,13 @@ class Runner:
 
     def boot(self):
         started = monotonic()
-        self.page.goto(self.url, wait_until="domcontentloaded", timeout=45000)
+        response = self.page.goto(self.url, wait_until="domcontentloaded", timeout=45000)
+        require(response is not None and response.ok, "Сервер не отдал стартовую страницу")
+        build_hash = sha256(response.body()).hexdigest()
+        self.observed["build"] = {"url":response.url,"sha256":build_hash}
+        if self.args.expect_index_sha256:
+            require(build_hash==self.args.expect_index_sha256,
+                    f"GitHub Pages отдал другую ревизию: {build_hash}. Дождитесь публикации ожидаемого коммита.")
         self.page.wait_for_function("typeof booted!=='undefined' && booted && !document.querySelector('main').inert",
                                     timeout=45000)
         self.page.wait_for_function("""()=>{const c=map.getContext('2d');const x=c.getImageData(0,0,map.width,map.height).data;
@@ -144,12 +154,15 @@ class Runner:
         p = self.page
         require(p.evaluate("s.l[0]===1 && s.l[1]===0"), "Профиль не стартовал в новой игре")
         guide = p.locator("#guide")
+        clicks = 0
+        start_guide = monotonic()
         for _ in range(50):
             step = p.locator("#firstGuide").get_attribute("data-step")
             if step == "build":
                 break
             require(step == "collect", f"Неожиданный первый шаг: {step!r}")
             guide.click()
+            clicks += 1
             p.wait_for_function("introGuideStep()==='collect'||introGuideStep()==='build'")
         require(p.locator("#firstGuide").get_attribute("data-step") == "build", "Мельницу не удалось накопить за 50 кликов")
         guide.click()
@@ -157,7 +170,57 @@ class Runner:
         p.wait_for_function("windmillImage.naturalWidth>0 && windmillRotorImage.naturalWidth>0", timeout=12000)
         start = p.evaluate("s.e")
         p.wait_for_function("start=>s.e>start", arg=start)
-        return {"сцена": self.picture("02-mill"), "состояние": p.evaluate(STATE)}
+        self.observed["intro"] = {"clicks": clicks, "wall_seconds":round(monotonic()-start_guide,1)}
+        return {"сцена": self.picture("02-mill"), "состояние": p.evaluate(STATE), "клики":clicks}
+
+    def graphics(self, phase):
+        # Sample the original canvas and visible HUD in the current real scene.
+        # rAF intervals measure browser scheduling, not complete GPU render time.
+        g = self.page.evaluate("""async()=>{
+          const c=document.createElement('canvas');c.width=72;c.height=48;
+          const q=c.getContext('2d',{willReadFrequently:true});
+          let distinct=new Set(), frames=[],prev=0;
+          const sample=()=>{
+            q.clearRect(0,0,c.width,c.height);q.drawImage(map,0,0,c.width,c.height);
+            const bytes=q.getImageData(0,0,c.width,c.height).data;
+            let hash=2166136261;for(let i=0;i<bytes.length;i+=8)hash=Math.imul(hash^bytes[i],16777619);
+            distinct.add(hash);
+          };
+          const start=performance.now();let take=0;
+          await new Promise(resolve=>{
+            const frame=t=>{
+              if(prev)frames.push(t-prev);prev=t;
+              if(t-take>=150){sample();take=t}
+              if(t-start>=1100)resolve();else requestAnimationFrame(frame);
+            };requestAnimationFrame(frame);
+          });
+          const overflow=[],low_contrast=[];
+          const luminance=rgb=>rgb.slice(0,3).map(n=>n/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+            .reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+          const rgb=s=>s.match(/[0-9.]+/g)?.map(Number)||[];
+          for(const [id,title] of [['total','Энергия'],['rate','Выработка'],['hudSeason','Сезон'],
+            ['hudDayPart','Время суток'],['hudWeather','Погода'],['eraAdvanceButton','Эпоха'],['ticker','Новости']]){
+            const el=document.getElementById(id);if(!el||!el.getClientRects().length||!el.textContent.trim())continue;
+            const r=el.getBoundingClientRect(), style=getComputedStyle(el);
+            const truncated=el.scrollWidth>el.clientWidth+6&&['hidden','clip'].includes(style.overflowX)&&id!=='ticker';
+            if(r.left<-2||r.right>innerWidth+2||truncated)overflow.push(title);
+            const fg=rgb(style.color),bg=rgb(style.backgroundColor);
+            if(fg.length>=3&&bg.length>=3&&(bg[3]??1)>=.96&&(fg[3]??1)>=.96&&style.backgroundImage==='none'){
+              const a=luminance(fg),b=luminance(bg);
+              if((Math.max(a,b)+.05)/(Math.min(a,b)+.05)<3)low_contrast.push(title);
+            }
+          }
+          frames.sort((a,b)=>a-b);
+          return {width:innerWidth,height:innerHeight,phase:seasonWords[climate()]+' · '+mapDayCycle().part+
+                  ' · '+clouds[dominantWeatherVisual()], seconds:(performance.now()-start)/1000,
+                  frame_changes:Math.max(0,distinct.size-1), p95_ms:Math.round(frames[Math.floor((frames.length-1)*.95)]??0),
+                  overflow,low_contrast};
+        }""")
+        g["phase"] = phase + " / " + g["phase"]
+        # Keep the initial and most recent checkpoints in the summary, all screenshots remain on disk.
+        g["screenshot"] = self.picture(f"visual-{len(self.observed['graphics'])+1:02d}-{phase}")
+        self.observed["graphics"].append(g)
+        return g
 
     def expedition(self):
         p = self.page
@@ -233,23 +296,39 @@ class Runner:
         start = monotonic()
         deadline = start + self.args.minutes*60
         last, mark, pic = p.evaluate(STATE), 0, 0
+        pic_number = 0
+        data = self.observed["soak"] = {"elapsed":0,"counts":{k:0 for k in ALL_ACTIONS},
+                                        "longest_choice_gap":0,"gap_context":None,"first_three_at":None}
+        last_action, gap_context = 0, None
         while monotonic() < deadline:
             p.wait_for_timeout(min(1200, max(1, (deadline-monotonic())*1000)))
-            p.evaluate("""()=>{
-              if(!booted||document.hidden||document.querySelector('dialog[open]'))return;
+            turn = p.evaluate("""()=>{
+              const actions=[];
+              if(!booted||document.hidden||document.querySelector('dialog[open]'))return {actions,paused:true};
               const a=s.c.trip;
-              if(a&&a.end<=clockNow())command('claim',a.id);
-              if(!s.c.trip&&tripOK(0)&&score>=gates[0])command('send',0);
-              if(eraGate().ready)tryNextEra();
+              if(a&&a.end<=clockNow()){
+                const trips=s.c.trips;command('claim',a.id);
+                if(s.c.trips>trips)actions.push('награда экспедиции');
+              }
+              if(!s.c.trip&&tripOK(0)&&score>=gates[0]){
+                command('send',0);if(s.c.trip)actions.push('отправка экспедиции');
+              }
+              if(eraGate().ready&&tryNextEra())actions.push('эпоха');
               // Use the ordinary affordability/lock checks, with no free energy.
-              const pick=s.l.flatMap((v,i)=>{
+              const candidates=s.l.flatMap((v,i)=>{
                 const [n,c]=deal(i,1);
-                return n&&s.e>=c&&!required(i)?[{i,c,w:(i?base(i):2)*(1+v/40)/Math.max(1,c)}]:[];
-              }).sort((a,b)=>b.w-a.w)[0];
-              if(pick)buy(pick.i,1);
+                return n&&!required(i)?[{i,c,w:(i?base(i):2)*(1+v/40)/Math.max(1,c)}]:[];
+              }).sort((a,b)=>b.w-a.w);
+              const pick=candidates.find(v=>v.c<=s.e);
+              if(pick){const old=s.l[pick.i];buy(pick.i,1);
+                if(s.l[pick.i]>old)actions.push(old?'улучшение':'постройка');}
               else if(s.l[0]<10)hit(200,218);
               const tech=discoveries.find(d=>!d.high&&!has(d.id)&&unlocked(d)&&costTech(d)<s.e*.25);
-              if(tech)learn(tech);
+              if(tech){learn(tech);if(has(tech.id))actions.push('открытие');}
+              const cheapest=candidates.filter(v=>v.i>0).reduce((a,v)=>Math.min(a,v.c),Infinity);
+              const eta=(cheapest-s.e)/civilOutput;
+              return {actions,wait:{era:epochs[epoch],output:civilOutput,epoch_goal:eraGate().target??0,
+                    seconds_to_cheapest:Number.isFinite(eta)?Math.max(0,eta):null}};
             }""")
             current = p.evaluate(STATE)
             require(all(math.isfinite(current[k]) and current[k] >= 0 for k in ("energy","generated","output")),
@@ -258,13 +337,34 @@ class Runner:
                     "Откат прогресса без престижа")
             last = current
             elapsed = monotonic()-start
+            data["elapsed"] = elapsed
+            if turn.get("paused"):
+                # Deliberate UI pauses are not a pacing penalty.
+                data["paused_seconds"] = data.get("paused_seconds",0)+max(0,elapsed-data.get("last_clock",0))
+                last_action, gap_context = elapsed, None
+            else:
+                gap = elapsed-last_action
+                if gap>data["longest_choice_gap"]:
+                    data["longest_choice_gap"] = gap
+                    data["gap_context"] = gap_context or turn.get("wait")
+                actions = turn["actions"]
+                for key in actions:
+                    data["counts"][key] += 1
+                if data["counts"]["эпоха"]==3 and data["first_three_at"] is None:
+                    data["first_three_at"] = elapsed
+                if actions:
+                    last_action, gap_context = elapsed, None
+                elif gap_context is None:
+                    gap_context = turn.get("wait")
+            data["last_clock"] = elapsed
             if elapsed >= mark:
                 self.report["samples"].append({"профиль":self.profile,"секунд":round(elapsed,1),**current})
                 write_report(self.out, self.report)
                 mark = elapsed+30
-            if elapsed >= pic:
-                self.picture(f"soak-{int(elapsed):06d}")
-                pic = elapsed + self.args.screenshot_minutes*60
+            if elapsed>=pic:
+                pic_number += 1
+                self.graphics(f"soak-{pic_number:02d}")
+                pic = elapsed+self.args.screenshot_minutes*60
             require(not self.issues, "В длительном прогоне появились ошибки браузера")
         return {"реальные_минуты": round((monotonic()-start)/60, 2), **last}
 
@@ -273,6 +373,7 @@ class Runner:
             built = self.case("Клики, первая мельница и пассивная выработка", self.fresh_start)
             if built:
                 self.case("Отправка первой экспедиции", self.expedition)
+                self.case("Графические замеры первого поселения",lambda:self.graphics("early"))
             # Era requirements must remain locked for this basic fresh-profile scenario.
             self.case("Кнопки закрытия меню", self.menus)
             self.case("Цены и пороги эпох", self.rules)
@@ -294,9 +395,23 @@ def write_report(folder, report):
         tmp.write_text(data, encoding="utf-8")
         tmp.replace(target)
 
+    results = {k:review(v) for k,v in report.get("observed",{}).items()}
+    report["review"] = results
     write("report.json", json.dumps(report, ensure_ascii=False, indent=2))
     lines = ["# Отчёт автотестёра «Искры»", "", f"Запуск: {report['started']}",
              f"Сборка: {report['target']}", ""]
+    if report.get("revision"):
+        lines += [f"Коммит тестёра: {report['revision']}", ""]
+    for k,data in report.get("observed",{}).items():
+        if build := data.get("build"):
+            lines.append(f"- {k}: HTML SHA-256 `{build['sha256']}`, {build['url']}")
+    if results:
+        lines += ["", "## Геймплей, графика и увлекательность", "",
+                  "Ориентир по одному автоматическому маршруту, не оценка игроков и не прогноз удержания. "
+                  "Шкала: старт 20%, темп 30%, разнообразие 25%, заметные вехи 25%.", ""]
+        for k,r in results.items():
+            lines.extend(markdown(k,report["observed"][k],r)+[""])
+        lines += ["## Технические проверки", ""]
     for c in report["checks"]:
         mark = "OK" if c["ok"] else "ОШИБКА"
         lines.append(f"- **{mark}** · {c['профиль']} · {c['проверка']} ({c['секунд']} с)")
@@ -328,6 +443,7 @@ def write_report(folder, report):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--url", help="Необязательно: HTTPS-адрес тестовой сборки")
+    parser.add_argument("--expect-index-sha256", help="При несовпадении HTML с ожидаемой ревизией не продолжать тест")
     parser.add_argument("--profile", choices=["desktop","mobile","all"], default="all")
     parser.add_argument("--minutes", type=float, default=0, help="Длительность прогона на каждый профиль после быстрых тестов")
     parser.add_argument("--screenshot-minutes", type=float, default=10)
@@ -344,7 +460,7 @@ def main():
     folder = args.out.resolve()/stamp.strftime("%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
     report = {"started":stamp.isoformat(), "target":args.url or "Локальный index.html",
-              "checks":[], "browser":{}, "samples":[]}
+              "checks":[], "browser":{}, "samples":[], "revision":os.environ.get("GITHUB_SHA")}
     profiles = ["desktop","mobile"] if args.profile=="all" else [args.profile]
     try:
         with (nullcontext(args.url) if args.url else local_site(home)) as url, sync_playwright() as pw:

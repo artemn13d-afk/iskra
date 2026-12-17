@@ -1,0 +1,84 @@
+name: Iskra game QA
+run-name: Iskra QA · ${{ inputs.target || 'pages' }} · ${{ inputs.minutes || '0' }} min
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "pages: опубликованная игра; commit: точная сборка выбранной ветки"
+        type: choice
+        options: [pages, commit]
+        default: pages
+      minutes:
+        description: "Длительный прогон (минут на профиль). 0 = быстрые проверки"
+        type: choice
+        options: ['0', '15', '60', '300']
+        default: '0'
+      profiles:
+        description: "Профили браузера"
+        type: choice
+        options: [all, desktop, mobile]
+        default: all
+      exact_pages:
+        description: "Остановить тест, если GitHub Pages ещё отдаёт HTML другого коммита"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ['.github/workflows/iskra-qa.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: QA · ${{ matrix.profile }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(inputs.profiles == 'desktop' && '["desktop"]' || inputs.profiles == 'mobile' && '["mobile"]' || '["desktop","mobile"]') }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Chromium and tester
+        run: |
+          python -m pip install -r tools/qa/requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Check scoring rules
+        run: python -m unittest discover -s tools/qa -p test_review.py
+      - name: Play Iskra
+        env:
+          QA_TARGET: ${{ inputs.target || 'pages' }}
+          QA_MINUTES: ${{ inputs.minutes || '0' }}
+          QA_PROFILE: ${{ matrix.profile }}
+          QA_EXACT: ${{ inputs.exact_pages }}
+        run: |
+          source_args=()
+          case "$QA_TARGET" in
+            pages)
+              source_args+=(--url "https://artemn13d-afk.github.io/iskra/")
+              if [[ "$QA_EXACT" == "true" ]]; then
+                source_args+=(--expect-index-sha256 "$(sha256sum index.html | cut -d ' ' -f1)")
+              fi
+              ;;
+            commit) ;;
+            *) exit 2 ;;
+          esac
+          python tools/qa/test_iskra.py "${source_args[@]}" --profile "$QA_PROFILE" --minutes "$QA_MINUTES"
+      - name: Add report to the run summary
+        if: always()
+        run: |
+          shopt -s nullglob
+          for report in qa-reports/*/report.md; do cat "$report" >> "$GITHUB_STEP_SUMMARY"; done
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: iskra-qa-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: qa-reports/
+          if-no-files-found: warn
+          retention-days: 14
