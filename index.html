@@ -1021,9 +1021,8 @@ const earthSourceGraph=Object.freeze([
  [[3,12],[5,7]],[[8,12],[22,8]],[[11,10],[10,10]],[[20,16],[10,8]],
  [[21,18],[10,12]],[[7,15],[10,15]],[[23,22],[11,16]],[[24,14],[12,12]],
 ])
-function earthSourceCanBuy(i,levels=s.l,currentEra=epoch,time=developmentHours()){
- const gate=sourceGates[i]
- return !!levels[i]||Boolean(earthSourceGraph[i]?.every(([id,n])=>levels[id]>=n)&&(!gate||currentEra>=gate[0]&&time>=gate[1]))
+function earthSourceCanBuy(i,levels=s.l,currentEra=epoch){
+ return !!levels[i]||Boolean(earthSourceGraph[i]?.every(([id,n])=>levels[id]>=n)&&currentEra>=(sourceEraGates[i]??0))
 }
 const required=i=>s.c.world===0?Number(!earthSourceCanBuy(i)):s.l[i]?0:Math.max(0,unlockAt[i]-score)||Number(!!sourceWait(i))
 let focusGroup=-1,branchScores=[0,0,0,0,0],leader=-1,oldLeader=-1
@@ -1982,8 +1981,7 @@ function nearby(i){
  if(s.l[i]||archive().levels[i])return true
  if(s.c.world===0)return !earthSourceGraph[i].length||earthSourceGraph[i].some(([id])=>id>0&&s.l[id]>0)
  if(unlockAt[i]>score+Math.max(3,score*.15))return false
- let g=sourceGates[i]
- return !g||g[0]<=epoch+1&&g[1]<=studyHours()+.5
+ return (sourceEraGates[i]??0)<=epoch+1
 }
 function glimpse(d){return d.high?remembered(d)||unlocked(d):remembered(d)||s.l[d.i]>0&&(unlocked(d)||d.level===marks.find(n=>n>s.l[d.i])&&d.level-s.l[d.i]<=25)}
 function techShadow(d){
@@ -3507,7 +3505,7 @@ function updateBoard(clickNow){
   let [n,c,discount]=deal(i),l=s.l[i],lock=required(i),p=power(i),r=gridCards[i],ready=!!n&&!lock&&s.e>=c
   r.hidden=s.c.world!==0&&!nearby(i);const label=nameOf(i),limit=l>=getCap()&&l<ISKRA_MAX_SOURCE_LEVEL
   const target=qty===nextUpgradeLot&&n&&l?l+n:null
-  const costText=!n?(limit?(l>=500?'Предел мастерства':'Предел эпохи'):'Максимум'):target!==null?bulkPrice(n,c,target):(n>1?'×'+n+' · ':'')+'ϟ '+fmt(c)
+  const costText=!n?(limit?(l>=500?'Предел мастерства':'Нужны находки'):'Максимум'):target!==null?bulkPrice(n,c,target):(n>1?'×'+n+' · ':'')+'ϟ '+fmt(c)
   const wait=lock?(sourceWait(i)||'Ещё '+lock+' ур.'):''
   let key=[epoch,l,label,lock,wait,ready,i?fmt(p,true):hearthGain,costText,discount].join('/')
   if(r.dataset.key!==key){
@@ -3517,7 +3515,7 @@ function updateBoard(clickNow){
    r.querySelector('b').textContent=l===500||l===ISKRA_MAX_SOURCE_LEVEL?'★'+l:l
    r.querySelector('strong').textContent=label
    r.querySelector('.gain').textContent=lock?wait:l?'+'+(i?fmt(p,true):hearthGain)+(i?' / с':' за клик'):'Построить'
-   r.querySelector('.price').textContent=s.l[i]>=getCap()&&s.l[i]<ISKRA_MAX_SOURCE_LEVEL?(s.l[i]>=500?'Предел мастерства':'Предел эпохи'):costText+(discount?' · −25% на 1-й':'')
+   r.querySelector('.price').textContent=s.l[i]>=getCap()&&s.l[i]<ISKRA_MAX_SOURCE_LEVEL?(s.l[i]>=500?'Предел мастерства':'Нужны находки'):costText+(discount?' · −25% на 1-й':'')
    r.lastChild.disabled=!ready
    r.lastChild.setAttribute('aria-label',label+' · ур. '+l+' · '+(lock?'Закрыто: '+wait:costText+(discount?' · скидка 25% на первый уровень':'')))
    r.querySelector('.about').setAttribute('aria-label','Информация · '+label)
@@ -3890,7 +3888,7 @@ r.dataset.level=l;r.hidden=!nearby(i)||focusGroup!==-1&&sector[i]!==focusGroup
 r.style.setProperty('--tone',tones[sector[i]])
 r.className='row'+(locked?' locked':n&&s.e>=c?' ready':'')
 let linked=links[i],gain=s.l[linked[0]]+s.l[linked[1]]
-r.children[1].innerHTML='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+((l===500||l===ISKRA_MAX_SOURCE_LEVEL)?'★ ':'')+nameOf(i)+(life().rare[i]?'<span style="color:'+rarityColor[life().rare[i]]+'">'+rarity[life().rare[i]]+' ×'+rarityPower[life().rare[i]]+'</span>':'')+'<span>'+(l?'+'+(i?(power(i)<10?+power(i).toFixed(1):fmt(power(i))):hearthGain)+(i?'/с':' за клик'):locked?(sourceWait(i)||'Ещё '+locked+' суммарных ур.'):'Построить')+'</span>'+(discount?'<span style="color:#ffdc91">Последняя партия · −25% на 1-й уровень</span>':'')+(l&&n?'<span>✶ '+(l<500?'Мощность '+(tier(i)+1)*25:'Мастерство '+(highSourceMilestones.find(m=>m>l)??ISKRA_MAX_SOURCE_LEVEL))+(Number.isFinite(next)&&next-l<=25?' · Открытие '+next:'')+'</span>':'')+'<span class="pair">+'+gain+'% · '+linked.map(p=>nearby(p)?nameOf(p):'?').join(' + ')+'</span>';pay(r,n?(l?'Улучшить':'Построить'):l<ISKRA_MAX_SOURCE_LEVEL?'Предел':'Максимум',n?bulkPrice(n,c,qty===nextUpgradeLot&&l?l+n:null):l<ISKRA_MAX_SOURCE_LEVEL?(l>=500?'Предел мастерства':'Предел эпохи'):String(ISKRA_MAX_SOURCE_LEVEL),!locked&&n&&s.e>=c)
+r.children[1].innerHTML='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+((l===500||l===ISKRA_MAX_SOURCE_LEVEL)?'★ ':'')+nameOf(i)+(life().rare[i]?'<span style="color:'+rarityColor[life().rare[i]]+'">'+rarity[life().rare[i]]+' ×'+rarityPower[life().rare[i]]+'</span>':'')+'<span>'+(l?'+'+(i?(power(i)<10?+power(i).toFixed(1):fmt(power(i))):hearthGain)+(i?'/с':' за клик'):locked?(sourceWait(i)||'Ещё '+locked+' суммарных ур.'):'Построить')+'</span>'+(discount?'<span style="color:#ffdc91">Последняя партия · −25% на 1-й уровень</span>':'')+(l&&n?'<span>✶ '+(l<500?'Мощность '+(tier(i)+1)*25:'Мастерство '+(highSourceMilestones.find(m=>m>l)??ISKRA_MAX_SOURCE_LEVEL))+(Number.isFinite(next)&&next-l<=25?' · Открытие '+next:'')+'</span>':'')+'<span class="pair">+'+gain+'% · '+linked.map(p=>nearby(p)?nameOf(p):'?').join(' + ')+'</span>';pay(r,n?(l?'Улучшить':'Построить'):l<ISKRA_MAX_SOURCE_LEVEL?'Предел':'Максимум',n?bulkPrice(n,c,qty===nextUpgradeLot&&l?l+n:null):l<ISKRA_MAX_SOURCE_LEVEL?(l>=500?'Предел мастерства':'Нужны находки'):String(ISKRA_MAX_SOURCE_LEVEL),!locked&&n&&s.e>=c)
 if(r.dataset.a!=a||r.dataset.era!=epoch||r.dataset.land!=s.c.world){buildingThumb(r.firstChild,i,a,true);r.dataset.a=a;r.dataset.era=epoch;r.dataset.land=s.c.world}})}
 const W=400,H=340,ctx=map.getContext('2d')
 const sheets=['base','industry','space','icons','works','facilities','citizens','costumes','wonders','heritage','frontier','legacy','encounters'].map(file=>{let im=new Image();im.src=file+'.webp';return im})
@@ -11815,7 +11813,7 @@ function automation(){
   colony.time=clockNow();colony.e+=gain;colony.sum+=gain
   let n=sumOf(colony.l),era=colony.b.outputEra??levelAgeForMigration(n),cap=getCap()
   colony.b.outputEra=era // Parked settlements never accept an era on behalf of the player.
-  const available=i=>!sourceGates[i]||era>=sourceGates[i][0]&&developmentHours()>=sourceGates[i][1]
+  const available=i=>era>=(sourceEraGates[i]??0)
   let i=viewOrder.find(i=>i&&(Number(world)===0?earthSourceCanBuy(i,colony.l,era):unlockAt[i]<=n&&(colony.l[i]||available(i)))&&colony.l[i]<cap&&Math.ceil(cost(i,colony.l[i])*scaleCost(n)*buildFactor[i]*latePrice(i,colony.l[i]))<=colony.e*p.budget/100)
   if(i!=null){
    colony.e-=Math.ceil(cost(i,colony.l[i])*scaleCost(n)*buildFactor[i]*latePrice(i,colony.l[i]))
@@ -13649,16 +13647,13 @@ function railPanel(){
 /* Искра: Линии времени */
 const HOUR=3600000, DAY=24*HOUR
 const lateAges=['Эпоха автономных колоний','Пояс астероидов','Солнечный союз','Эпоха живых планет','Квантовое содружество','Эпоха двойных звёзд','Архив цивилизаций','Перекрёсток времени','Эпоха созвездий','Хранители галактики']
-const lateHours=[1,2,3,4,6,8,11,14,18,22], lateFinds=[1,2,2,3,3,4,4,5,6,7]
-const sourceGates={3:[1,0],4:[1,0],5:[2,0],6:[4,0],7:[4,0],8:[4,0],18:[3,0],19:[2,0],20:[3,0],21:[2,0],22:[3,0],23:[4,0],9:[4,0],10:[6,0],11:[6,0],12:[7,1],13:[8,2],14:[9,4],24:[7,1],25:[7,1],26:[8,2],27:[8,2],28:[8,3],29:[9,4]}
+const lateFinds=[1,2,2,3,3,4,4,5,6,7]
+const sourceEraGates={3:1,4:1,5:2,6:4,7:4,8:4,18:3,19:2,20:3,21:2,22:3,23:4,9:4,10:6,11:6,12:7,13:8,14:9,24:7,25:7,26:8,27:8,28:8,29:9}
 function sourceWait(i){
  if(s.l[i])return ''
- const g=sourceGates[i],h=developmentHours(),where=s.c.world===0,blocked=g&&(epoch<g[0]||h<g[1])
- const parts=where?earthSourceGraph[i].map(([id,n])=>(s.l[id]?nameOf(id):names[id][0])+' '+s.l[id]+'/'+n+' ур.'):[]
- if(blocked){
-  if(epoch<g[0])parts.push('Эпоха: '+epochs[g[0]])
-  if(h<g[1])parts.push(where?'Освоение '+ru.format(Math.floor(h*10)/10)+'/'+g[1]+' ч':g[1]+' ч освоения или '+practiceAt(g[1])+' суммарных ур.')
- }
+ const era=sourceEraGates[i]??0
+ const parts=s.c.world===0?earthSourceGraph[i].map(([id,n])=>(s.l[id]?nameOf(id):names[id][0])+' '+s.l[id]+'/'+n+' ур.'):[]
+ if(epoch<era)parts.push('Эпоха: '+epochs[era])
  return parts.join(' · ')
 }
 function sourceRequirementsHtml(i){
@@ -13667,14 +13662,21 @@ function sourceRequirementsHtml(i){
 }
 function capHint(){
  const v=levelCaps.find(capBlocked)
- if(v)return v[0]+' ур. сейчас → '+(levelCaps[levelCaps.indexOf(v)+1]?.[0]||500)+'. '+developmentHint(v[1],v[2])+'. '+(v[2]===7?'Без перерождения: 14 800 ур. и шесть остальных находок.':'')
+ if(v){
+  const [cap,finds]=v,next=levelCaps[levelCaps.indexOf(v)+1]?.[0]??500
+  return cap+' ур. сейчас → '+next+'. Независимые находки: '+developmentFinds()+' / '+finds+'.'+
+    (finds===7?' Без перерождения: 14 800 суммарных уровней и шесть остальных находок.':'')
+ }
  const high=firstBlockedHighSource()
  return high?'Сейчас до '+high.cap+' ур. · '+highSourceProgressHint(high):'Открыт максимальный уровень '+ISKRA_MAX_SOURCE_LEVEL+'.'
 }
 const masterLevels=[100,200,300,400,499,500]
 const powerAwards=[.1,.15,.25,.35,0,1.15]
-const levelCaps=[[100,1,1],[200,3,2],[300,6,3],[400,11,4],[475,17,5],[499,28,7]]
-// ISKRA_PROGRESS_BY_BUILDING_V1: construction is an alternate route, not clock credit.
+// Progression has no time gate. Finds govern the early caps; the
+// existing workshop mastery system also checks the building record above 500.
+const levelCaps=[[100,1],[200,2],[300,3],[400,4],[475,5],[499,7]]
+// Study and the equivalent construction progress still contribute to production.
+
 const practiceScale=[[0,0],[800,1],[2500,3],[5700,6],[9900,11],[13200,17],[14800,28]].map(v=>Object.freeze(v))
 function practiceValue(v,from,to){
  const i=practiceScale.findIndex(p=>p[from]>=v)
@@ -13682,16 +13684,12 @@ function practiceValue(v,from,to){
  const a=practiceScale[i-1],b=practiceScale[i]
  return a[to]+(b[to]-a[to])*(v-a[from])/(b[from]-a[from])
 }
-function practiceAt(hours){return Math.ceil(practiceValue(hours,1,0))}
 function developmentHours(){return Math.max(studyHours(),practiceValue(timeline().buildRecord||0,0,1))}
 function developmentFinds(){
  const t=timeline()
  return t.finds.length+(t.buildRecord>=14800&&t.finds.length===6&&!t.finds.includes(3)?1:0)
 }
-function capBlocked([,hours,finds]){return developmentHours()+1e-9<hours||developmentFinds()<finds}
-function developmentHint(hours,finds){
- return 'Темп: '+hours+' ч освоения или '+ru.format(practiceAt(hours))+' суммарных ур. · Находки: '+developmentFinds()+'/'+finds
-}
+function capBlocked([,finds]){return developmentFinds()<finds}
 const finds=[
  ['Семя под пеплом','После первой экспедиции','Природа +6%'],
  ['Монета, которой ещё нет','Встреча со странствующим купцом или 5 поручений','Вода +6%'],
@@ -13897,7 +13895,7 @@ function getCap(){
 function ageNumber(n){
  const t=timeline()
  let a=Math.min(n,10)
- for(let next=11;next<=n;next++){let i=next-11;if(next>t.era&&(developmentHours()+1e-9<lateHours[i]||developmentFinds()<lateFinds[i]))break;a=next}
+ for(let next=11;next<=n;next++){let i=next-11;if(next>t.era&&developmentFinds()<lateFinds[i])break;a=next}
  return a
 }
 function mastery(i){
@@ -14164,7 +14162,7 @@ function paintTimeline(){
  let h=''
  const event=m.eventEnd>now?card(incidentsTime[m.eventId][0],incidentsTime[m.eventId][1],timedButton(incidentsTime[m.eventId][2],'incident')):''
  if(timelineMode==='map'){
-  h='<p>Время освоения: <b>'+formatStudyAge(m.age)+'</b> · За час игры начисляется час освоения. '+(location.protocol==='file:'?'Первые 15 минут локального сеанса дают двойное освоение.':'За 8 подтверждённых часов вне игры — ещё 15 минут.')+' Рекорд строительства: '+ru.format(m.buildRecord)+' суммарных ур. Эффективность производства ×'+ru.format(industryGain())+'. · Находки: '+m.finds.length+'/7</p>'+card('Предел покупок',capHint())+card(['Первый путь','Хранители огня','Ловцы ветра'][m.origin],['Вернитесь на поляну, чтобы выбрать путь','Костёр +60%','Мельница +60%'][m.origin])+
+  h='<p>Рекорд строительства: <b>'+ru.format(m.buildRecord)+'</b> суммарных ур. · Эффективность производства ×'+ru.format(industryGain())+' · Находки: '+m.finds.length+'/7</p><p>Освоение: '+formatStudyAge(m.age)+'. Влияет на выработку, но не ограничивает покупки.</p>'+card('Предел покупок',capHint())+card(['Первый путь','Хранители огня','Ловцы ветра'][m.origin],['Вернитесь на поляну, чтобы выбрать путь','Костёр +60%','Мельница +60%'][m.origin])+
     card('Мастерство','Награды однократно · 1 / 2 / 3 / 5 / 25 хронитов. 100 / 200 / 300 / 400 ур.: +10 / +15 / +25 / +35 п.п. к выработке объекта. Уровень 500: полное мастерство ×3, ещё +1,5% всем объектам за каждый источник, достигший 500-го уровня, 25 хронитов и облик площади. На уровнях 550 / 600 / 700 / 800 / 900 / 975 / 1000 растёт мощность отдельного источника, без повторных выплат.')+
     lateAges.map((v,i)=>card((epoch>=11+i?'✓ ':'')+v,eraOutputLabel(eraOutputTargets[11+i])+' устойчивой выработки · один путь: экспедиции, инженерные связки или редкие находки'+eraDecision(i))).join('')
  }else if(timelineMode==='trip'){
