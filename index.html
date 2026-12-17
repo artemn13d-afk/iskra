@@ -12725,7 +12725,14 @@ const lightSnowCode=13,heavySnowCode=14
 const snowWeatherCodes=[lightSnowCode,8,heavySnowCode,9]
 const seasonWords=['Весна','Лето','Осень','Зима'],clouds=['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Засуха','Снег','Метель','Град','Радуга','Норд-ост','Небольшой снег','Снегопад']
 const skyCycle=(at=clockNow())=>Math.max(0,Math.floor((at-seasonClockAnchor())/weatherSlotMS))
-function air(n=skyCycle()){
+const RAINBOW_WEATHER=11,AFTER_RAIN_CLOUDS=1
+function rainbowDaylight(at=clockNow()){
+ if(s.c.world===5)return 0
+ const f=skyModulo(at,celestialDayMS)/celestialDayMS,d=dayLength(at)
+ // Fade in after sunrise and finish fading before the night HUD can appear.
+ return seasonEase(clamp01((f-.036)/.064))*seasonEase(clamp01((d-.014-f)/.064))
+}
+function air(n=skyCycle(),at=clockNow()){
  const p=Math.floor(n/weatherSlotsPerSeason)%4
  if(p===3){
   const l=lightSnowCode,h=heavySnowCode
@@ -12733,7 +12740,11 @@ function air(n=skyCycle()){
   return [l,8,h,9,h,8,l,1,2,0,1,l,8,h,h,9,9,h,8,l,1,6,0,l][n%weatherSlotsPerSeason]
  }
  const set=[[2,3,4,11,0,6,1,0,2,5,0,1],[0,1,7,0,6,5,4,11,0,10,1,0],[6,4,2,1,5,6,3,2,1,4,11,0]][p]
- return set[n%12]
+ const raw=set[n%12]
+ if(raw!==RAINBOW_WEATHER)return raw
+ // Live weather uses the current sun; an explicit forecast uses that slot's midpoint.
+ const when=n===skyCycle(at)?at:seasonClockAnchor(at)+(n+.5)*weatherSlotMS
+ return rainbowDaylight(when)>.001?RAINBOW_WEATHER:AFTER_RAIN_CLOUDS
 }
 const dayLength=(at=clockNow())=>celestialDeclination(at-skyModulo(at,celestialDayMS)+celestialDayMS*.42)
 const moonAge=()=>lunarSurfacePhase()
@@ -13143,13 +13154,15 @@ function rainbowSkyPath(){
  }
  p.closePath();return rainbowEarthSky=p
 }
-function paintDistantRainbow(night){
+function paintDistantRainbow(){
+ const light=rainbowDaylight()
+ if(light<=.001)return
  const sky=rainbowSkyPath()
  if(!sky)return
  const colors=['#ff7352','#ffad61','#f7e275','#98dc8e','#68c6e7','#9ea9ed','#c1a0e8']
  ctx.save()
  ctx.clip(sky)
- ctx.globalAlpha*=.60-.34*night
+ ctx.globalAlpha*=.60*light
  for(let j=0;j<colors.length;j++){
   const radius=131-j*1.35
   ctx.beginPath()
@@ -13380,9 +13393,12 @@ function weatherMixAt(now=performance.now()/1000,target=visualWeatherTarget(),st
  return state.weights
 }
 function dominantWeatherVisual(){
- const weights=weatherMixAt()
- let show=weatherVisual.target
- for(let i=0;i<weights.length;i++)if(weights[i]>weights[show])show=i
+ const weights=weatherMixAt(),hideRainbow=rainbowDaylight()<=.001
+ const weight=i=>hideRainbow
+  ?i===RAINBOW_WEATHER?0:i===AFTER_RAIN_CLOUDS?weights[i]+weights[RAINBOW_WEATHER]:weights[i]
+  :weights[i]
+ let show=hideRainbow&&weatherVisual.target===RAINBOW_WEATHER?AFTER_RAIN_CLOUDS:weatherVisual.target
+ for(let i=0;i<weights.length;i++)if(weight(i)>weight(show))show=i
  return show
 }
 function skyWeatherVisibility(){
@@ -13441,7 +13457,7 @@ function paintWeatherParticles(t,w,night,amount){
   for(let i=0;i<11;i++)line(112+Math.sin(i*8)*4,5+i*10,112+Math.sin((i+1)*8)*4,15+i*10,'white',.7)
   glow(112,60,130,140,'#d7eaffaa')
  }
- if(w===11)paintDistantRainbow(night)
+ if(w===RAINBOW_WEATHER)paintDistantRainbow()
  if(snow)paintSnow(t,night,w)
  else if(rainProfiles[w])paintRain(t,night,w)
  else if(w===10||w===6||climate()===2&&w!==12){
