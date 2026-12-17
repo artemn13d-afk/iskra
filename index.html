@@ -5072,12 +5072,8 @@ function advanceCityControl(t){
  return active
 }
 // ISKRA_CITY_JUNCTION_MARKINGS_V1 — plate-native geometry, painted onto the street.
-// Keep zebra crossings and the three unmarked stop bars. Only the marked
-// directional arrows and eastern approach bar are omitted from this draw pass.
-const junctionStopBars={
- westIn:[[657,613],[659,629]],northIn:[[765,507],[791,498]],
- southIn:[[869,746],[910,727]]
-}
+// The northern and southern paint were removed separately from the traffic control.
+const junctionStopBars={westIn:[[657,613],[659,629]]}
 // The old illustration's dashed median bisected the traffic box. Reconstruct
 // narrow paint-only strips from neighbouring asphalt before adding road marks.
 const junctionOldMedian=[
@@ -6481,10 +6477,35 @@ function paintStationAccess(q,key){
  q.restore()
 }
 
+// The winter cutout included a bright ground apron below the forest silhouette.
+const railGroveTerrainMask=new WeakMap()
+function railGroveWithoutMatte(im,key){
+ if(!im||key!=='winter'||!im.src.includes('/winter/rail-east-cover.webp'))return im
+ if(railGroveTerrainMask.has(im))return railGroveTerrainMask.get(im)
+ const cv=document.createElement('canvas'),w=cv.width=im.naturalWidth,h=cv.height=im.naturalHeight
+ const q=cv.getContext('2d',{willReadFrequently:true})
+ q.drawImage(im,0,0)
+ const frame=q.getImageData(0,0,w,h),px=frame.data,edge=new Int16Array(w).fill(-1)
+ for(let x=0;x<w;x++){
+  for(let y=h-1;y>=75;y--)if(px[(y*w+x)*4+3]>=18){edge[x]=y;break}
+ }
+ for(let x=0;x<w;x++){
+  if(edge[x]<0)continue
+  let sum=0,n=0
+  for(let j=Math.max(0,x-3);j<=Math.min(w-1,x+3);j++)if(edge[j]>=0){sum+=edge[j];n++}
+  const floor=Math.min(edge[x],sum/n+.8)
+  for(let y=Math.max(75,Math.floor(floor)-15);y<h;y++){
+   const k=clamp01((floor-y-2)/11),i=(y*w+x)*4+3
+   px[i]=Math.round(px[i]*k*k*(3-2*k))
+  }
+ }
+ q.putImageData(frame,0,0);railGroveTerrainMask.set(im,cv)
+ return cv
+}
 function paintRailEastGrove(visual,flood){
  const v=visual??earthVisual(),part=railEastCover
- const a=railAsset(loadCityRailArt(v.a.key),'eastCover');if(!a)return
- const b=isEarthBlend(v)?railAsset(loadCityRailArt(v.b.key),'eastCover'):null
+ const a=railGroveWithoutMatte(railAsset(loadCityRailArt(v.a.key),'eastCover'),v.a.key);if(!a)return
+ const b=isEarthBlend(v)?railGroveWithoutMatte(railAsset(loadCityRailArt(v.b.key),'eastCover'),v.b.key):null
  const [x,y,w,h]=part.source,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
  const festiveAlpha=ctx.globalAlpha
  ctx.save();clipFloodBuilding(flood,part.foot[1]*H/1024)
@@ -12753,6 +12774,62 @@ function paintMovingClouds(t,code,night,q=ctx){
  q.restore()
 }
 
+// ISKRA_BLIZZARD_V2: cached low-altitude spindrift, with three depths of wind-driven snow.
+let blizzardDriftTile=null
+function snowDriftTexture(){
+ if(blizzardDriftTile)return blizzardDriftTile
+ const cv=document.createElement('canvas');cv.width=256;cv.height=44
+ const q=cv.getContext('2d')
+ for(let j=0;j<20;j++){
+  const x=125+71*Math.sin(j*4.43),y=23+7*Math.sin(j*2.7),w=35+j%5*7,h=2.2+j%3*1.7
+  q.save();q.translate(x,y);q.rotate(-.07);q.scale(w,h)
+  const g=q.createRadialGradient(0,0,0,0,0,1)
+  g.addColorStop(0,'rgba(215,232,248,.26)');g.addColorStop(.42,'rgba(215,232,248,.17)');g.addColorStop(1,'rgba(215,232,248,0)')
+  q.fillStyle=g;q.fillRect(-1,-1,2,2);q.restore()
+ }
+ return blizzardDriftTile=cv
+}
+const blizzardWrap=(x,m)=>((x%m)+m)%m
+function paintBlizzard(t,night,q=ctx,reduced=calamityReduced()){
+ const gust=reduced?.42:clamp01(.47+.28*Math.sin(t*.83)+.19*Math.sin(t*1.69+1.6)+.11*Math.sin(t*3.1))
+ q.save()
+ const tile=snowDriftTexture(),horizon=q.createLinearGradient(0,H*.23,0,H*.74)
+ horizon.addColorStop(0,'rgba(174,199,225,0)')
+ horizon.addColorStop(.34,'rgba(174,199,225,'+(.085+.08*gust)*(1-.18*night)+')')
+ horizon.addColorStop(1,'rgba(174,199,225,0)')
+ q.fillStyle=horizon;q.fillRect(0,H*.23,W,H*.51)
+ for(let j=0;j<(reduced?3:6);j++){
+  const fw=W*(.64+j%3*.15),fh=16+j%3*8
+  const p=reduced?.15+j*.24:blizzardWrap(j*.181+t*(.065+j%3*.014),1)
+  const x=-fw+(W+fw)*p,y=H*(.51+j*.072)+(reduced?0:Math.sin(t*.8+j)*3.2)
+  q.globalAlpha=(.28+.28*gust)*(1-.20*night)*(j%2?.66:1)*Math.min(1,p*9,(1-p)*9)
+  q.drawImage(tile,x,y,fw,fh)
+ }
+ if(!reduced){
+  const narrow=map.clientWidth<500
+  const snowPlanes=[
+   [narrow?82:125,37,8,.60,2.1,.30,0,.81],
+   [narrow?105:145,74,14,1.35,5.3,.55,.09,.91],
+   [narrow?38:63,132,22,2.7,8.0,.73,.22,.78]
+  ]
+  // Continuous displacement: multiple gust waves accelerate the stream without teleporting flakes.
+  const windTime=t-.31*Math.cos(t*.83)-.12*Math.cos(t*1.69+1.6)
+  for(const [count,speed,fall,len,spread,weight,top,span] of snowPlanes){
+   const y0=H*top,ySpan=H*span+34
+   q.globalAlpha=weight*(.83+.18*gust)*(1-.16*night);q.strokeStyle='#e3f2ff'
+   q.lineWidth=weight*1.05+.19;q.lineCap='round';q.beginPath()
+   for(let j=0;j<count;j++){
+    const seed=j+Math.round(speed)*17,z=.58+(seed*13%31)/50
+    const x=blizzardWrap(seed*173+windTime*speed*z+Math.sin(j*.52+t*1.6)*spread,W+48)-24
+    const y=y0+blizzardWrap(seed*91+t*fall*z+Math.sin(x*.021+t*2+j)*spread,ySpan)-17
+    const d=len*z*(.86+.84*gust)
+    q.moveTo(x,y);q.lineTo(x-d,y-d*(.17+.08*z))
+   }
+   q.stroke()
+  }
+ }
+ q.restore()
+}
 function weatherVeil(t){
  const w=visibleAir(),night=clamp01(darkness),storm=[4,5,9,10].includes(w),fog=w===2
  ctx.save()
@@ -12777,13 +12854,14 @@ function weatherVeil(t){
   glow(112,60,130,140,'#d7eaffaa')
  }
  if(w===11)paintDistantRainbow(night)
- if([3,4,5,6,8,9,10].includes(w)||climate()===2){
-  const leaf=w===6||climate()===2&&![3,4,5,10].includes(w),snow=w>=8&&!leaf,dx=w===9?90:w===6?80:storm?26:6
-  const n=leaf?32:w===3?84:w===9?630:storm?360:190
+ if(w===9)paintBlizzard(t,night)
+ else if([3,4,5,6,8,10].includes(w)||climate()===2){
+  const leaf=w===6||climate()===2&&![3,4,5,10].includes(w),snow=w>=8&&!leaf,dx=w===6?80:storm?26:6
+  const n=leaf?32:w===3?84:storm?360:190
   for(let j=0;j<n;j++){
    const z=.4+(j%17)/17,x=((j*173+t*dx*z*(lastEvent===NORDOST?-1:1)+Math.sin(t+j)*2)%410+410)%410-5,y=(j*91+t*z*(leaf?9:snow&&w!==10?23:138))%350-5
    if(leaf)oval(x,y,1,.43,climate()===2?'#ec983eaa':'#afbc5477',true,j+t)
-   else if(snow){if(w===9)line(x,y,x+z*2,y+z*.55,'#ffffff97',.4*z);oval(x,y,.58*z,.62*z,w===10?'#ccffff':'#ffffffe2')}
+   else if(snow){oval(x,y,.58*z,.62*z,w===10?'#ccffff':'#ffffffe2')}
    else line(x,y,x+(storm?1.3:.4)*z,y+(storm?7:3)*z,'#d7ebff91',.29*z)
    if(!snow&&!leaf&&storm&&j<55&&y>178)line(x,y,x+2,y,'#b4ddff99',.5)
   }
