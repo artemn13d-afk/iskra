@@ -4446,7 +4446,7 @@ function drawTonedSprite(q,im,x,y,w,h,tone='none'){
  q.drawImage(c||im,x,y,w,h)
 }
 const bodyFinishes=new WeakMap()
-function transitPaint(im,sx,sy,w,h,dx,dy,dw,dh,airborne=false,tone='none'){
+function transitSurface(im,sx,sy,w,h,airborne){
  const season=climate(),cold=!airborne&&season===3
  let cache=bodyFinishes.get(im)
  if(!cache){cache=new Map();bodyFinishes.set(im,cache)}
@@ -4469,6 +4469,10 @@ function transitPaint(im,sx,sy,w,h,dx,dy,dw,dh,airborne=false,tone='none'){
   if(cache.size>=256)cache.delete(cache.keys().next().value)
   cache.set(key,part)
  }
+ return part
+}
+function transitPaint(im,sx,sy,w,h,dx,dy,dw,dh,airborne=false,tone='none'){
+ const part=transitSurface(im,sx,sy,w,h,airborne)
  const light=sceneNightBand()
  if(light&&s.c.world===0&&(!airborne||tone!=='none'||ctx.filter!=='none')){
   ctx.save();ctx.filter='none'
@@ -5590,6 +5594,36 @@ function paintAirportPhoto(p,type,face,size,t,tone='none'){
  }
 }
 
+// Orthographic 3-D views. All 64 bearings share one ground pivot per model.
+const roadYawImage=new Image()
+roadYawImage.src='road-yaw.webp'
+function roadYawPose(dx,dy,ratio){
+ const angle=Math.atan2(dx,-dy*ratio/.44)
+ return (angle*32/Math.PI+64)%64
+}
+function roadYawPaint(model,yaw,z,size){
+ const slot=Math.floor(yaw),t=yaw-slot,dark=sceneNightBand()
+ function cell(i){
+  const n=i%64
+  const part=transitSurface(roadYawImage,(n%16)*96,(model*4+(n>>4))*72,96,72,false)
+  return wholeSeasonSprite(dark?sceneTone(part,'moon:'+dark)||part:part)
+ }
+ const angle=yaw*Math.PI/32
+ ctx.save();ctx.scale(1,.44);ctx.rotate(angle)
+ oval(0,0,size*.19,size*.45,'rgba(9,15,23,'+(.34-.18*darkness)+')')
+ ctx.restore()
+ seasonalSprite(ctx,cell(slot),t>.00001?cell(slot+1):null,t,[-96*z,-106*z,192*z,144*z])
+}
+// Evaluate the heading over the wheelbase. Tangents of tiny spline segments
+// can change rapidly at lane joins even when both axles are on a smooth arc.
+function roadVisualPose(path,d,length){
+ const center=UrbanMotion.sample(path,d)
+ const scale=cityDepth(center.y),half=Math.max(1.25,length*.30*scale)
+ const back=UrbanMotion.sample(path,d-half),front=UrbanMotion.sample(path,d+half)
+ const dx=front.x-back.x,dy=front.y-back.y,n=Math.hypot(dx,dy)
+ if(n>1e-6){center.xDir=dx/n;center.yDir=dy/n;center.heading=Math.atan2(dy,dx)}
+ return {...center,scale}
+}
 function paintUrbanVehicleArt(p,t){
  const service=p.cityRoad&&Number.isInteger(p.serviceRow)&&p.serviceRow>=0&&p.serviceRow<cityServiceLengths.length&&cityServiceImage.naturalWidth
  const {spriteType:type,x,y}=p,base=(service?cityServiceSizes[p.serviceRow]:urbanVehicleWorld[type])||21,size=base*(p.cityRoad?cityRoadVisualScale:1)*(p.scale??UrbanMotion.depthScale(y,{farY:118,nearY:345,far:.50,near:1.2}))
@@ -5610,19 +5644,21 @@ function paintUrbanVehicleArt(p,t){
  if(!airportPhoto&&row>=Math.round(im.naturalHeight/ch))return
  const z=size/(service?cityServiceLengths[row]:fleet?(cityFleetWidth[row]*.56+132*.44):special?cityRoadSpecialWidths[row]:[98,103,91,108,111,113,110,110,104,97,76,92,111][row])
  const areaKey=service?'services':fleet?'fleet':special?'specials':'legacy'
- const area=airportPhoto||p.altitude>0?null:transportAreaImage(areaKey)
+ const model=service?12+row:fleet?row:special?18+row:-1
+ const yaw=roadFace&&model>=0&&roadYawImage.naturalWidth===1536&&roadYawImage.naturalHeight===6336?roadYawPose(p.xDir,p.yDir,aspect):null
+ const area=yaw!==null||airportPhoto||p.altitude>0?null:transportAreaImage(areaKey)
  ctx.save();ctx.globalAlpha*=p.alpha??1
  if(urbanEnabled()&&!airportPhoto)cityVehicleLamps(p,x,y,size,darkness);
  if(p.altitude>0){
   if(!p.noGroundShadow){ctx.save();ctx.globalAlpha*=Math.max(0,.35-p.altitude*.003);oval(x,p.groundY,size*.41*aspect,size*.095,'#10151b8c');ctx.restore()}
- }else if(!airportPhoto&&!area)oval(x,y+size*.025,size*.37*aspect,size*.084,'#171b1e6e')
+ }else if(yaw===null&&!airportPhoto&&!area)oval(x,y+size*.025,size*.37*aspect,size*.084,'#171b1e6e')
  ctx.translate(x,y);ctx.scale(aspect,1)
- if(roadFace)ctx.transform(roadFace.c,roadFace.d,roadFace.e,roadFace.f,0,0)
- else if(!airportPhoto&&p.pitch&&face!==0&&face!==4)ctx.rotate(-p.pitch*(face<4?1:-1)*.43)
+ if(yaw!==null)roadYawPaint(model,yaw,z,size)
+ else if(!roadFace&&!airportPhoto&&p.pitch&&face!==0&&face!==4)ctx.rotate(-p.pitch*(face<4?1:-1)*.43)
  if(area)drawTransportArea(areaKey,area,face,row,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z)
  const tone=sceneBrightness(urbanEnabled()&&darkness>.16?1-.36*sceneNightBand():1)
  if(airportPhoto){paintAirportPhoto(p,type,face,size,t,tone);ctx.restore();return}
- transitPaint(im,face*cw,row*ch,cw,ch,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z,false,tone)
+ if(yaw===null)transitPaint(im,face*cw,row*ch,cw,ch,-(expanded?96:72)*z,-(expanded?109:81)*z,cw*z,ch*z,false,tone)
  if(festiveMovingActive()&&ROAD_ATLAS_TYPES.has(type)){
   const festRow=service?row+12:fleet?row:special?row+18:-1
   if(festRow<0||!festiveMovingTile('road',face*192,festRow*144,192,144,-96*z,-109*z,192*z,144*z)){
@@ -5838,7 +5874,11 @@ const UrbanTraffic=(()=>{
    ++s.tick;s.time=s.tick*s.step;s.lights=lightsAt(s,s.time);
    // Service older waiters first; then stable authored order.
    const indices=s.actors.map((a,i)=>i).sort((i,j)=>s.actors[j].wait-s.actors[i].wait||i-j);
-   for(const i of indices)stepActor(s,s.actors[i]);
+   for(const i of indices){
+    const actor=s.actors[i]
+    actor.previousDistance=actor.shown?actor.dist:null
+    stepActor(s,actor)
+   }
   }
   return s;
  }
@@ -6097,6 +6137,17 @@ function advanceCityControl(t){
  if(t-cityControlClock>next+3)cityControlClock=t-next
  UrbanTraffic.advance(cityControl,next)
  const active=UrbanTraffic.snapshot(cityControl)
+ // Only interpolate the rendered position between completed simulation ticks.
+ const fraction=clamp01((next-cityControl.time)/cityControl.step)
+ let index=0
+ for(const a of cityControl.actors){
+  if(a.kind!=='vehicle')continue
+  const p=active.vehicles[index++]
+  if(!p.visible)continue
+  const from=a.previousDistance??a.dist
+  const d=from<=a.dist?from+(a.dist-from)*fraction:a.dist
+  Object.assign(p,roadVisualPose(a.route.path,d,a.length))
+ }
  citySignals=active.signals
  return active
 }
@@ -6282,7 +6333,7 @@ function cityLightPools(level){
 function cityVehicleLamps(p,x,y,size,level){
  if(level<.08||p.altitude>2||p.spriteType==='plane')return
  const vx=p.xDir||0,vy=p.yDir||0
- const L=Math.hypot(vx,vy)||1,ux=vx/L,uy=vy/L
+ const L=Math.hypot(vx/aspect,vy/.44)||1,ux=vx/L,uy=vy/L
  ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=level*.86
  const front=size*.29,back=size*.25
  glow(x+ux*front*1.6,y+uy*front*1.6,size*.33*aspect,size*.13,'#ffcc7b72')
