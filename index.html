@@ -3943,9 +3943,35 @@ function aqueductSprite(a){
  c.cityGeneratorFoot={x:157,y:224,half:m.half};c.bottom=64
  aqueductTiles.set(a,c);return c
 }
+// Every source 16 variant uses the surveyed tower camera, without changing its plot size.
+const towerFrames=[{"flow":[[0.45178,0.45171],[0.47071,0.55773]],"half":80.66,"bounds":[16,32,234,258]},{"flow":[[0.65473,0.63823],[0.67701,0.69335]],"half":77.7,"bounds":[29,32,239,257]},{"flow":[[0.46598,0.35959],[0.45209,0.28177]],"half":61.79,"bounds":[54,31,221,256]},{"flow":[[0.47856,0.43474],[0.46861,0.37899]],"half":83.25,"bounds":[36,64,261,258]},{"flow":[[0.53717,0.41357],[0.52405,0.3401]],"half":80.66,"bounds":[24,32,242,257]}]
+const towerTiles=new Map()
+const waterTowerImage=new Image()
+function preloadWaterTower(){
+ if(!waterTowerImage.getAttribute('src'))waterTowerImage.src='source-art/watertower-cube.webp?v=cube1'
+ return waterTowerImage
+}
+waterTowerImage.addEventListener('load',()=>{
+ for(const r of rows)delete r.dataset.a
+ for(const r of gridCards){delete r.dataset.era;delete r.dataset.key}
+ for(const c of document.querySelectorAll('canvas[data-building-art^="16:"]')){
+  const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);buildingThumb(c,i,a,!!b)
+ }
+})
+function waterTowerSprite(a){
+ if(towerTiles.has(a))return towerTiles.get(a)
+ const im=preloadWaterTower(),m=towerFrames[a]
+ if(!m||im.naturalWidth!==1440||im.naturalHeight!==288)return null
+ const c=document.createElement('canvas');c.width=c.height=288
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
+ c.isBuildingVariant=true;c.atelier=110+a;c.towerMotion=m.flow
+ c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
+ towerTiles.set(a,c);return c
+}
 function atelierArt(i,a){
  if(+i===21)return aqueductSprite(a)
- const bank=[4,16,18,20].indexOf(+i)
+ if(+i===16)return waterTowerSprite(a)
+ const bank=({4:0,18:2,20:3})[i]??-1
  if(bank>=0)return atelierTile(3,bank*5+a)
  const row=[5,7,12,13,14,19,23,25,29,27].indexOf(+i)
  if(row>=0&&!(a===0&&[5,7,19,23].includes(+i)&&epoch<5&&!s.c.world))return atelierTile(+(row>=5),row%5*5+a)
@@ -3998,6 +4024,7 @@ function placeHouse(i,x,y,side,t){
 
 function buildingArt(i,a=stage(i),ground=true){
  if(+i===21)return aqueductSprite(a)
+ if(+i===16)return waterTowerSprite(a)
  const special=atelierArt(i,a);if(special)return special
  ground=true
  const registered=cityGeneratorSprite(i,a);if(registered)return registered
@@ -9071,8 +9098,18 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
    dot(u+.055*f,.59+f*.075,.007,cold,(1-f)*.54)}
   break
  case 16: {
-  const v=.51+.196*Math.abs(sw(.82));stroke(.47,.40,.47,v,steel,.77)
-  rect(.45,v,.043,.029,a<2?'#ad8764':cold,.81);break
+  if(!art.towerMotion)break
+  const [[u,v],[p0,q0]]=art.towerMotion,f=.54+.38*sw(.82)
+  const X=u+(p0-u)*f,Y=v+(q0-v)*f
+  if(a===0){
+   stroke(u,v,X,Y,'#e0c397',.72,.007)
+   rect(X-.023,Y,.046,.026,'#b28254',.9)
+  }else if(a===1)dot(X,Y,.016,cold,.46+.32*Math.abs(sw(1.7)))
+  else{
+   const t=Math.sin(Math.PI*f)
+   stroke(X-.016,Y-.006,X+.016,Y+.001,cold,.55*t,.004)
+  }
+  break
  }
  case 17:
   for(let j=0;j<3;j++)dot(.44+j*.055,.65,.014+(j%2)*.004,j===1?warm:hot,.32+.44*Math.abs(sw(2+j*.37)))
@@ -13970,6 +14007,7 @@ function firstScene(){
  for(let k=0;k<3;k++)loadPortraitBook(k)
  for(const im of atelierSheets)add('Архитектура',im,true)
  if(s.l[21])add('Облики акведука',preloadAqueduct())
+ if(s.l[16])add('Облики водонапорной башни',preloadWaterTower())
  if(!city){add('жители долины',actors);add('анимации жителей',eraWomen)}
  else if(s.l[0])add('огонь и дым',sheets[0])
  for(let i=0;i<s.l.length;i++)if(s.l[i]>0)add(i===0?'костёр':'постройки действующих источников',sheets[buildingSlot(i,stage(i),true).id>>4])
