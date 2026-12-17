@@ -1226,6 +1226,9 @@ const highSourceAvailable=(d,levels=highSourceLevels())=>d.needs.every(([kind,i,
 })
 // Diminishing returns keep late studies useful even when their other bonuses overlap.
 const highSourceLimit=(n,cap,full)=>n<=full?n:full+(cap-full)*(-Math.expm1(-(n-full)/(cap-full)))
+function tunedEngineeringMods(d){
+ return d.mods.map(([kind,p,k])=>[kind,Math.round((kind==='gift'?Math.min(32,p*1.3):p*(['source','target','link','branch','global'].includes(kind)?2.4:1.75))*10)/10,k])
+}
 let highSourceBoostCache=null
 function highSourceBoost(){
  const ids=s.c?.library?.highTech??highBlankIds
@@ -1233,7 +1236,7 @@ function highSourceBoost(){
  const out={ids,length:ids.length,owned:new Set(ids),power:Array(30).fill(0),cooldown:Array(30).fill(0),duration:Array(30).fill(0),trip:0,bounty:0,click:0}
  for(const id of out.owned){
   const d=highSourceById.get(id);if(!d)continue
-  for(const [kind,p,target] of d.mods){
+  for(const [kind,p,target] of tunedEngineeringMods(d)){
    if(kind==='source')out.power[d.i]+=p
    if(kind==='target')out.power[target]+=p
    if(kind==='link')for(const i of target)out.power[i]+=p
@@ -1243,29 +1246,29 @@ function highSourceBoost(){
    if(kind==='trip'||kind==='bounty'||kind==='click')out[kind]+=p
   }
  }
- out.power=out.power.map(p=>highSourceLimit(p,65,36));out.duration=out.duration.map(p=>highSourceLimit(p,42,26));out.cooldown=out.cooldown.map(p=>highSourceLimit(p,22,17))
- out.trip=highSourceLimit(out.trip,26,13);out.bounty=highSourceLimit(out.bounty,40,19);out.click=highSourceLimit(out.click,32,18)
+ out.power=out.power.map(p=>highSourceLimit(p,170,75));out.duration=out.duration.map(p=>highSourceLimit(p,68,34));out.cooldown=out.cooldown.map(p=>highSourceLimit(p,35,20))
+ out.trip=highSourceLimit(out.trip,38,19);out.bounty=highSourceLimit(out.bounty,80,38);out.click=highSourceLimit(out.click,63,29)
  return highSourceBoostCache=out
 }
 const highCooldown=i=>Math.max(Math.min(cooldown[i],45),Math.ceil(cooldown[i]*(1-highSourceBoost().cooldown[i]/100)))
 const highWindow=i=>1+highSourceBoost().duration[i]/100
 function highSourceEffects(d){
- return d.mods.map(([kind,n,target])=>({
-  source:'Выработка источника +'+n+'%',target:kind==='target'?'«'+nameOf(target)+'» · выработка +'+n+'%':'',link:kind==='link'?'Связка «'+target.map(nameOf).join('» + «')+'» · выработка +'+n+'% каждому':'',branch:'Выработка отрасли «'+branches[sector[d.i]]+'» +'+n+'%',global:'Выработка всех источников +'+n+'%',
-  click:'Ручные клики +'+n+'%',cooldown:'Перезарядка выбранного источника −'+n+'% (не ниже 45 с)',duration:'Длительность способности источника +'+n+'%',
-  trip:'Время пути новых экспедиций −'+n+'%',bounty:'Энергия за возвращение экспедиции +'+n+'%',gift:'Возвращает '+n+'% оплаченной цены в энергии · один раз'
+ return tunedEngineeringMods(d).map(([kind,n,target])=>({
+  source:'Выработка источника +'+ru.format(n)+'%',target:kind==='target'?'«'+nameOf(target)+'» · выработка +'+ru.format(n)+'%':'',link:kind==='link'?'Связка «'+target.map(nameOf).join('» + «')+'» · выработка +'+ru.format(n)+'% каждому':'',branch:'Выработка отрасли «'+branches[sector[d.i]]+'» +'+ru.format(n)+'%',global:'Выработка всех источников +'+ru.format(n)+'%',
+  click:'Ручные клики +'+ru.format(n)+'%',cooldown:'Перезарядка выбранного источника −'+ru.format(n)+'% (не ниже 45 с)',duration:'Длительность способности источника +'+ru.format(n)+'%',
+  trip:'Время пути новых экспедиций −'+ru.format(n)+'%',bounty:'Энергия за возвращение экспедиции +'+ru.format(n)+'%',gift:'Возвращает '+ru.format(n)+'% оплаченной цены в энергии · один раз'
  }[kind])).join(' · ')
 }
 function highSourceHtml(d){
  return '<ul class="high-needs">'+highSourceNeedRows(d).map(([v,n,m])=>'<li class="'+(n>=m?'met':'')+'">'+(n>=m?'✓ ':'')+v+' <b>'+ru.format(Math.min(n,m))+' / '+ru.format(m)+'</b></li>').join('')+'</ul>'
 }
-const highSourceReceipt=d=>{
+const highSourceReceipt=(d,paidPrice)=>{
  const a=archive();a.highTech??=[]
  if(a.highTech.includes(d.id))return false
  a.highTech.push(d.id)
- const p=d.mods.find(([k])=>k==='gift')?.[1]??0
+ const p=tunedEngineeringMods(d).find(([k])=>k==='gift')?.[1]??0
  // Rebate is bounded by the paid price, regardless of research discounts or browser load.
- if(p)add(Math.floor(costTech(d)*p/100))
+ if(p)add(Math.floor(paidPrice*p/100))
  return true
 }
 
@@ -1273,20 +1276,35 @@ discoveries.push(...highSourceDiscoveries)
 const has=n=>typeof n==='string'&&n.startsWith('hi-')?highSourceBoost().owned.has(n):s.tech.includes(n)
 const unlocked=(d,levels)=>d.high?highSourceAvailable(d,levels):s.l[d.i]>=d.level
 const bySource=names.map((_,i)=>discoveries.filter(d=>d.i===i))
+function researchCostScale(d){
+ if(d.high)return d.level<=75?3.5:d.level<=300?5:d.level<=700?6.5:8
+ return d.j===0?2.4:d.j===1?3.5:d.j<=4?4.5:6
+}
+function regularResearchMultiplier(d){return d.old<0?1+(d.mult-1)*1.8:classicResearchEffects[d.old][0]}
+const classicResearchEffects=[
+ [2.4,[],'Клики'],[6.6,[2],'Водяная мельница'],[6.6,[3],'Кузница'],[3.8,[1,2],'Обе мельницы'],
+ [2.4,null,'Вся выработка'],[3.8,[],'Клики'],[2.4,null,'Вся выработка'],[3.8,[],'Клики'],
+ [2.4,null,'Вся выработка'],[10.8,[10],'Реактор'],[3.8,null,'Вся выработка'],[6.6,[11,12,13,14,19,24,29],'Космическая цепочка'],
+]
+function classicFactor(i){
+ let f=1
+ for(let k=0;k<classicResearchEffects.length;k++){
+  const [m,targets]=classicResearchEffects[k]
+  if(has(k)&&(targets?(targets.length?targets.includes(i):!i):i>0))f*=m
+ }
+ return highSourceLimit(f,350,48)
+}
 function techFactor(i){
- let f=classicFactor(i)
- for(let d of bySource[i])if(d.old<0&&!d.high&&has(d.id))f*=d.mult
- return f*(1+highSourceBoost().power[i]/100)
+ let f=1
+ for(const d of bySource[i])if(d.old<0&&!d.high&&has(d.id))f*=regularResearchMultiplier(d)
+ f=highSourceLimit(f,120,48)
+ return f*classicFactor(i)*(1+highSourceBoost().power[i]/100)
 }
 function cost(i,l){
  const old=(base(i)||6)*1.145**(Math.min(100,l)-(i?0:1))*1.024**Math.max(0,Math.min(l,500)-100)
  return l<=500?old:old*highSourceEconomyExtra(l,i)
 }
 
-function classicFactor(i){
- if(!i)return (has(0)?2:1)*(has(5)?3:1)*(has(7)?3:1)
- return (has(1)&&i===2?5:1)*(has(2)&&i===3?5:1)*(has(3)&&i<3?3:1)*(has(4)?2:1)*(has(6)?2:1)*(has(8)?2:1)*(has(9)&&i===10?8:1)*(has(10)?3:1)*(has(11)&&((i>=11&&i<15)||sector[i]===4)?5:1)
-}
 function switchTab(open){
  sourceTools.hidden=open;modes.hidden=!open;list.hidden=open;if(open)selectMode(false);lab.hidden=!open;bulk.hidden=open;counter.hidden=!open
  sources.classList.toggle('sel',!open);research.classList.toggle('sel',open);if(booted)paintChargeControls()
@@ -1531,21 +1549,21 @@ function drawTech(q,d){
  thumb(q,id)
 }
 function learn(d){
- tick();if(!unlocked(d)||has(d.id)||s.e<costTech(d))return
- s.e-=costTech(d);learnNews(d,true,true);beep(810);save();render();pop(d.label,65,155)
+ tick();const price=costTech(d);if(!unlocked(d)||has(d.id)||s.e<price)return
+ s.e-=price;learnNews(d,true,price);beep(810);save();render();pop(d.label,65,155)
 }
 const techBatch=document.createElement('div')
 techBatch.className='tech-batch'
-techBatch.innerHTML='<div><span id="techBatchPrice">Доступно: 0 · <b>0 ϟ</b></span><small id="techBatchNote"></small><small>Без эпических открытий.</small></div><button id="buyAllTech" type="button" aria-describedby="techBatchPrice techBatchNote" disabled>Купить всё</button>'
+techBatch.innerHTML='<div><span id="techBatchPrice">Доступно: 0 · <b>0 ϟ</b></span><small id="techBatchNote"></small><small>Без эпических открытий. При большом числе усилений бонусы растут медленнее.</small></div><button id="buyAllTech" type="button" aria-describedby="techBatchPrice techBatchNote" disabled>Купить всё</button>'
 const techBatchPrice=techBatch.querySelector('span'),techBatchCost=techBatchPrice.lastChild,techBatchNote=techBatch.querySelector('small'),techBatchButton=techBatch.querySelector('button')
 let techBatchText='',techBatchExact=''
 function researchBatch(){
- const ids=new Set([...s.tech,...highSourceBoost().owned]),pending=[],levels=highSourceLevels()
+ const ids=new Set([...s.tech,...highSourceBoost().owned]),pending=[],prices=new Map(),levels=highSourceLevels()
  let total=0
  for(const d of discoveries)if(unlocked(d,levels)&&!ids.has(d.id)){
-  ids.add(d.id);pending.push(d);total+=costTech(d)
+  ids.add(d.id);pending.push(d);const price=costTech(d);prices.set(d.id,price);total+=price
  }
- return {pending,total}
+ return {pending,total,prices}
 }
 const techPriceLabel=cost=>(cost>=1e6?'≈ ':'')+fmt(cost)+' ϟ'
 const wholeTechPrice=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0})
@@ -1570,7 +1588,7 @@ function learnAllTech(){
   return
  }
  s.e-=plan.total
- for(const d of plan.pending)learnNews(d,false,true)
+ for(const d of plan.pending)learnNews(d,false,plan.prices.get(d.id))
  beep(810);save();render()
  explain('Куплено открытий: '+plan.pending.length+' · '+techPriceLabel(plan.total))
 }
@@ -1736,6 +1754,23 @@ const epicOpenings=[
  ,...epicExpanded
 ]
 const epicById=new Map(epicOpenings.map(x=>[x.id,x]))
+const epicPrice=d=>Math.ceil(d.price*7)
+const epicLegacy=Object.freeze({
+ storm:{water:2.8},camp:{click:3.7},chorus:{industry:2.8},clock:{science:1.63,offline:2.8},heart:{global:1.9}
+})
+function epicEffect(d){
+ const legacy=epicLegacy[d.id]
+ if(legacy)return Object.entries(legacy).map(([key,v])=>({water:'Выработка воды ×',click:'Энергия за ручной клик ×',industry:'Выработка индустрии без костра ×',science:'Выработка науки ×',offline:'Подтверждённая офлайн-выработка ×',global:'Выработка всех источников во всех мирах ×'}[key])+ru.format(v)).join(' · ')
+ const b=d.bonus||{},pct=v=>ru.format(v*180)+'%'
+ const result=(b.power||[]).map(a=>{
+  const label=a.source?a.source.map(i=>names[i][0]).join(', '):a.sector===undefined?'Все источники':(Array.isArray(a.sector)?a.sector:[a.sector]).map(i=>branches[i]).join(', ')
+  return label+' · мощность +'+pct(a.extra)+(a.world?' · '+a.world.map(i=>worlds[i]).join(', '):'')
+ })
+ if(b.click)result.push('Ручные клики +'+pct(b.click))
+ if(b.offline)result.push('Подтверждённая офлайн-выработка +'+pct(b.offline)+'; лимит часов не меняется')
+ if(b.expedition)result.push('Обычные экспедиции −'+pct(b.expedition)+' времени')
+ return result.join(' · ')||d.effect
+}
 const noEpicIds=Object.freeze([])
 let epicBoostCache=null
 function epicBonuses(){
@@ -1744,36 +1779,39 @@ function epicBonuses(){
  const out={ids,n:ids.length,world:k,power:Array(30).fill(1),click:1,offline:1,expedition:1,owned:new Set(ids)}
  for(const id of out.owned){
   const b=epicById.get(id)?.bonus;if(!b)continue
-  out.click+=b.click??0;out.offline+=b.offline??0;out.expedition-=b.expedition??0
+  out.click+=(b.click??0)*1.8;out.offline+=(b.offline??0)*1.8;out.expedition-=(b.expedition??0)*1.8
   for(const a of b.power??[]){
    if(a.world&&!a.world.includes(k))continue
    for(let i=0;i<out.power.length;i++){
     if(a.source&&!a.source.includes(i))continue
     if(a.sector!==undefined&&!(Array.isArray(a.sector)?a.sector.includes(sector[i]):a.sector===sector[i]))continue
-    out.power[i]+=a.extra
+    out.power[i]+=a.extra*1.8
    }
   }
  }
+ out.power=out.power.map(v=>1+highSourceLimit(v-1,5,3))
+ out.click=1+highSourceLimit(out.click-1,5,2.4);out.offline=1+highSourceLimit(out.offline-1,4,2)
+ out.expedition=1-highSourceLimit(1-out.expedition,.64,.45)
  return epicBoostCache=out
 }
 
 function hasEpic(id){return epicBonuses().owned.has(id)}
 function epicPowerFactor(i){
- let f=hasEpic('heart')?1.5:1
- if(sector[i]===1&&hasEpic('storm'))f*=2
- if(i&&sector[i]===2&&hasEpic('chorus'))f*=2
- if(sector[i]===3&&hasEpic('clock'))f*=1.35
+ let f=hasEpic('heart')?epicLegacy.heart.global:1
+ if(sector[i]===1&&hasEpic('storm'))f*=epicLegacy.storm.water
+ if(i&&sector[i]===2&&hasEpic('chorus'))f*=epicLegacy.chorus.industry
+ if(sector[i]===3&&hasEpic('clock'))f*=epicLegacy.clock.science
  return f*epicBonuses().power[i]
 }
-const epicClickFactor=()=>(hasEpic('camp')?2.5:1)*epicBonuses().click*(1+highSourceBoost().click/100)
-const epicOfflineFactor=()=>clockTrusted?(hasEpic('clock')?2:1)*epicBonuses().offline:1
+const epicClickFactor=()=>(hasEpic('camp')?epicLegacy.camp.click:1)*epicBonuses().click*(1+highSourceBoost().click/100)
+const epicOfflineFactor=()=>clockTrusted?(hasEpic('clock')?epicLegacy.clock.offline:1)*epicBonuses().offline:1
 let epicUI=null,epicTrack=-1,epicStatus=0
 const originalEpicTracks=[0,1,2,4,3]
 function makeEpicPanel(){
  const box=document.createElement('section')
  box.className='epic-section'
  box.setAttribute('aria-labelledby','epicTitle')
- box.innerHTML='<h3 id="epicTitle">Эпические открытия</h3><p>Открываются за события и приключения, а не за уровни построек. Покупаются за энергию отдельно от обычных открытий и сохраняются после перерождения. Проценты новых открытий складываются для одного источника или действия; прежние множители остаются.</p><div class="epic-filters"><label>Тема<select aria-label="Тема эпических открытий"></select></label><label>Прогресс<select aria-label="Прогресс эпических открытий"></select></label></div><p class="epic-empty" hidden></p>'
+ box.innerHTML='<h3 id="epicTitle">Эпические открытия</h3><p>Открываются за события и приключения, а не за уровни построек. Покупаются за энергию отдельно от обычных открытий и сохраняются после перерождения. Эффекты складываются по типу. При большом числе однотипных усилений их общий бонус растёт медленнее.</p><div class="epic-filters"><label>Тема<select aria-label="Тема эпических открытий"></select></label><label>Прогресс<select aria-label="Прогресс эпических открытий"></select></label></div><p class="epic-empty" hidden></p>'
  const [track,status]=box.querySelectorAll('select')
  track.innerHTML=['Все темы',...epicTracks].map((v,i)=>'<option value="'+(i-1)+'">'+v+'</option>').join('')
  status.innerHTML=['Все открытия','Условия выполнены','Изучено'].map((v,i)=>'<option value="'+i+'">'+v+'</option>').join('')
@@ -1783,8 +1821,8 @@ function makeEpicPanel(){
  const rows=epicOpenings.map((d,i)=>{
   const card=document.createElement('article')
   card.className='epic-card'
-  card.innerHTML='<span class="epic-sigil" aria-hidden="true">'+d.sigil+'</span><div><h4>'+d.title+'</h4><p>'+d.lore+'</p><p class="epic-effect">'+d.effect+'</p><ul></ul></div><div class="epic-action"><span class="epic-price">'+techPriceLabel(d.price)+'</span><button type="button" aria-label="Изучить · '+d.title+'"></button></div>'
-  card.querySelector('.epic-price').title=exactTechPrice(d.price)
+  card.innerHTML='<span class="epic-sigil" aria-hidden="true">'+d.sigil+'</span><div><h4>'+d.title+'</h4><p>'+d.lore+'</p><p class="epic-effect">'+epicEffect(d)+'</p><ul></ul></div><div class="epic-action"><span class="epic-price">'+techPriceLabel(epicPrice(d))+'</span><button type="button" aria-label="Изучить · '+d.title+'"></button></div>'
+  card.querySelector('.epic-price').title=exactTechPrice(epicPrice(d))
   const button=card.querySelector('button')
   button.onclick=()=>learnEpic(i)
   box.append(card)
@@ -1809,9 +1847,9 @@ function paintEpic(){
   const lines=need.map(([name,v,n])=>'<li>'+name+' · '+Math.min(v,n)+' / '+n+'</li>').join('')
   if(row.old!==lines){row.old=lines;row.list.innerHTML=lines}
   row.card.classList.toggle('owned',owned)
-  const t=owned?'Изучено':!allowed?'Условия не выполнены':s.e<d.price?'Недостаточно энергии':'Изучить'
+  const t=owned?'Изучено':!allowed?'Условия не выполнены':s.e<epicPrice(d)?'Недостаточно энергии':'Изучить'
   if(row.button.textContent!==t){row.button.textContent=t;row.button.setAttribute('aria-label',d.title+' · '+t)}
-  row.button.disabled=owned||!allowed||s.e<d.price
+  row.button.disabled=owned||!allowed||s.e<epicPrice(d)
  }
  epicUI.empty.hidden=shown>0
  if(!shown)epicUI.empty.textContent=epicStatus===1?'В этой теме пока нет открытий с выполненными условиями.':'В этой теме пока ничего не изучено.'
@@ -1821,15 +1859,15 @@ function learnEpic(i){
  const d=epicOpenings[i]
  if(!d||hasEpic(d.id))return false
  tick()
- if(d.needs().some(([,v,n])=>v<n)||s.e<d.price){
+ if(d.needs().some(([,v,n])=>v<n)||s.e<epicPrice(d)){
   if(epicMode)paintEpic()
-  explain('Для открытия «'+d.title+'» нужны выполненные условия и '+techPriceLabel(d.price)+'.')
+  explain('Для открытия «'+d.title+'» нужны выполненные условия и '+techPriceLabel(epicPrice(d))+'.')
   return false
  }
- s.e-=d.price
+ s.e-=epicPrice(d)
  ;(archive().epic??=[]).push(d.id)
  report(16,i);beep(960);save();render()
- explain('Эпическое открытие: '+d.title+' · '+d.effect)
+ explain('Эпическое открытие: '+d.title+' · '+epicEffect(d))
  return true
 }
 let cards=[]
@@ -9422,8 +9460,8 @@ function progressTask(id,n=1){
   if(a.count>=goal){report(6,a.quest);offerDelay=0}
  }
 }
-function learnNews(d,feedback=true,paid=false){
- if(d.high){if(!paid||!unlocked(d)||!highSourceReceipt(d))return false}
+function learnNews(d,feedback=true,paidPrice=0){
+ if(d.high){if(!paidPrice||!unlocked(d)||!highSourceReceipt(d,paidPrice))return false}
  else s.tech.push(d.id)
  if(feedback)explain(d.label+' · '+infoEffect(d));let i=discoveries.indexOf(d)
  addUnique(archive().known,i);progressTask(4);progressTask(13);report(1,i)
@@ -9610,7 +9648,7 @@ function headlinesUI(){
  pen.fillStyle='#ffdc87';pen.fillText(({2:'⚡',14:'☂',3:'★',7:'⚒',5:'⚑'})[item[0]]||['✒','✉','✶','☀'][item[0]%4]||'✶',32,34)
  if(item[0]===1)drawTech(newsIcon,discoveries[item[1]])
 }
-function infoEffect(d){return d.high?highSourceEffects(d):d.old>=0?classic[d.old][2]:(d.i?'Выработка':'Клики')+' ×'+d.mult}
+function infoEffect(d){return d.high?highSourceEffects(d):(d.old>=0?classicResearchEffects[d.old][2]:d.i?'Выработка':'Клики')+' ×'+ru.format(regularResearchMultiplier(d))}
 function historyPanel(){
  return '<section class=news-page>'+edition()+'<h3>Вести · '+lineage(story())+'</h3><p>'+forecast()+'</p>'+festiveNewsRows().map(row=>card(newsKind(row)[0],headline(row),row[0]===1?button('Эффект','reveal',row[1]):'')).join('')+'</section>'
 }
@@ -9991,7 +10029,7 @@ function holidayFlyby(era,dark,last,rng=Math.random){
 }
 let airFlybyAtlas=null,airFlybyLive=null,airFlybyUi=[]
 function skyAirImage(){
- if(!airFlybyAtlas){airFlybyAtlas=new Image();airFlybyAtlas.fetchPriority='low';airFlybyAtlas.src='./sky-art/flybys.webp'}
+ if(!airFlybyAtlas){airFlybyAtlas=new Image();airFlybyAtlas.fetchPriority='low';airFlybyAtlas.src='./sky-art/flybys-work.webp'}
  return airFlybyAtlas
 }
 function skyAirViewport(){
@@ -10123,7 +10161,8 @@ function paintSkyAirFlyby(t){
  const emissive=['streak','lantern','burst','rocket','portal','orbit'].includes(r[5])
  const dark=clamp01(darkness),haze=clamp01(p.y/68)*.12
  if(!emissive)ctx.filter='brightness('+(1-.49*dark+haze*.10)+') saturate('+(1-.13*dark-haze)+')'
- ctx.drawImage(festiveAirArt(airFlybyAtlas,'./sky-art/flybys-festive.webp',1280,768),(v.id%5)*256,Math.floor(v.id/5)*192,256,192,-w*.5,-h*.5,w,h)
+ const atlas=v.festival?festiveAirArt(airFlybyAtlas,'./sky-art/flybys-festive.webp',1280,768):airFlybyAtlas
+ ctx.drawImage(atlas,(v.id%5)*256,Math.floor(v.id/5)*192,256,192,-w*.5,-h*.5,w,h)
  ctx.filter='none'
  if(!quiet&&dark>.45&&['jet','shuttle','cruise','hover'].includes(r[5])){
   const flash=.11+.43*Math.pow(Math.max(0,Math.sin(t*5+v.seed*6)),14)
@@ -11319,7 +11358,7 @@ const hasWonder=i=>s.c.wonders.includes(i),advisor=i=>s.c.crew.includes(i)
 const chapter=(era=epoch)=>Math.min(5,[2,3,4,6,7].filter(i=>era>=i).length)
 const climate=()=>Math.floor(seasonTime())%4
 const night=()=>dusk()>.5
-const costTech=d=>Math.ceil(d.price*(advisor(1)?.6:1)*(1-.06*s.c.tree[2])*(s.b.answers[1]===2?.9:1))
+const costTech=d=>Math.ceil(d.price*researchCostScale(d)*(advisor(1)?.6:1)*(1-.06*s.c.tree[2])*(s.b.answers[1]===2?.9:1))
 let popCount=1,joy=0,factors=[],cityFactor=1,cycleBonus=1,network=[],nextHero=0
 function economicModel(permanent=false,era=epoch){
  let c=s.c,b=s.b,a=b.answers,l=s.l,need=chapter(era)
