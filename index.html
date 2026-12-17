@@ -950,7 +950,7 @@ main.introVisible{grid-template-rows:auto 60px minmax(0,1fr) var(--guide-track,6
 <script src="./vk-bridge.min.js"></script>
 <script src="./sound-v2/index.js"></script>
 <script src="./sound-v2/player.js"></script>
-<script src="./quest-scene.js"></script>
+<script src="./quest-scene.js?v=2"></script>
 <script>
 let sourceSave=null
 try{sourceSave=JSON.parse(localStorage.iskra3||'null')}catch{}
@@ -2349,7 +2349,7 @@ function bonusRareCelebration(){
 star.onclick=ev=>{
  let now=clockNow();if(star.hidden||starRewardBlocked()||!s.appear||now>=s.appear+rareStarLifetime()||rareStarTypes[s.prize]&&!ev?.isTrusted)return
  const x=s.x,y=s.y,manual=ev?.isTrusted===true
- tick();progressTask(10);s.appear=0;star.hidden=true;if(manual&&!rareStarTypes[s.prize])soundFX('bonus_star',7)
+ tick();s.appear=0;star.hidden=true;if(manual&&!rareStarTypes[s.prize])soundFX('bonus_star',7)
  if(rareStarTypes[s.prize]){
   if(showRareStar(s.prize,now)){bonusBurst(x,y,'rare',rareStarTypes[s.prize].name);bonusRareCelebration()}
   save();render();return
@@ -3550,7 +3550,7 @@ function deal(i,mode=qty){
  for(let k=0;k<n;k++)c+=sourceBuildUnitCost(i,current+k,score+k)*(discount&&k===0?.75:1)
  return [n,Math.ceil(c*buildFactor[i]*(boostedBy(3)?.8:1)*(boostedBy(17)&&[3,17].includes(i)?.6:1)-1e-8),discount]
 }
-function buy(i,mode=qty){tick();let [n,c,discount]=deal(i,mode);if(!n||s.e<c||required(i)){if(n&&s.e<c&&!required(i))soundFX('ui_denied');return}let prior=s.l[i],old=sourceLevelStage(i),oldTier=Math.floor(prior/25);if(!prior)raising.set(i,performance.now());s.e-=c;s.l[i]+=n;if(discount)delete s.c.rareDiscount;progressTask(8,n);if(!prior)progressTask(16);if(i===questSource(1))progressTask(1,n);if(i===questSource(3))progressTask(3,n);soundFX(prior?'upgrade':'build_create',5);let found=bySource[i].filter(d=>prior<d.level&&unlocked(d)&&!has(d.id))
+function buy(i,mode=qty){tick();let [n,c,discount]=deal(i,mode);if(!n||s.e<c||required(i)){if(n&&s.e<c&&!required(i))soundFX('ui_denied');return}let prior=s.l[i],old=sourceLevelStage(i),oldTier=Math.floor(prior/25);if(!prior)raising.set(i,performance.now());s.e-=c;s.l[i]+=n;if(discount)delete s.c.rareDiscount;soundFX(prior?'upgrade':'build_create',5);let found=bySource[i].filter(d=>prior<d.level&&unlocked(d)&&!has(d.id))
 if(found.length){pop(found.length>1?'Новых открытий: '+found.length:'✶ '+nextLabel(found[0]),70,153)}
 if(prior<500&&tier(i)>oldTier){const d=sourceLevelStage(i)-old,k=Math.max(0,tier(i)-4)-Math.max(0,oldTier-4);pop('Мощность ×'+ru.format(2.25**d*1.22**k),W*.23,H*.57)}
 let mastered=highSourceMilestones.filter(m=>m>prior&&m<=s.l[i]).at(-1)
@@ -10135,7 +10135,7 @@ function draw(ms,animate=true){
 function pop(str,x,y){let area=document.getElementById('float')
  if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
  let n=document.createElement('i');n.textContent=str;n.style.left=x/W*100+'%';n.style.top=y/H*100+'%';document.getElementById('float').append(n);setTimeout(()=>n.remove(),1000)}
-function hit(x,y){tick();if(specialDay())story().greeting=(story().greeting||0)+1;progressTask(0);if(story().quest===14&&story().comboTap<20){story().comboTap++;progressTask(14)}let v=tap();add(v);soundFX('energy',4);pop('+'+clickLabel(v),x,y);render();return v}
+function hit(x,y){tick();if(specialDay())story().greeting=(story().greeting||0)+1;let v=tap();add(v);soundFX('energy',4);pop('+'+clickLabel(v),x,y);render();return v}
 function point(e){return graphClick(e)}
 collect.onclick=()=>hit(200,218)
 let hoveredLot=-1
@@ -10333,6 +10333,7 @@ function migrate(c,b,raw,local){
  for(let k of ['holiday','gifts','greeting'])if(Number.isInteger(l[k]))x[k]=capNumber(l[k])
  for(let k of ['done','count','harvest','used'])x[k]=capNumber(l[k])
  if(Number.isInteger(l.quest)&&missions[l.quest])x.quest=l.quest
+ if(x.quest>=0&&questWorldSecond[x.quest]&&l.questSceneStep===1)x.questSceneStep=1
  if(x.quest>=0&&validResident(l.questResident))x.questResident=l.questResident
  const ledger=(list,n)=>Array.isArray(list)?[...new Set(list.filter(i=>Number.isInteger(i)&&i>=0&&i<n))]:[]
  x.seen=ledger(l.seen,missions.length)
@@ -10410,22 +10411,11 @@ function details(i){
  return abilities[i]+' · '+effects[i]+(spans[i]?' на '+durationOf(i)+' с':'')+(i?' · '+highCooldown(i)+' с':'')+(statusText(i)?' · '+statusText(i):'')
 }
 function durationOf(i){return Math.round(spans[i]*(1+tier(i)*.025)*highWindow(i))}
-function progressTask(id,n=1){
- if(offlineAbilityCast)return
- let a=story()
- // Search quests are resolved only by inspecting the real item on the map.
- if(questWorldSearch.has(a.quest))return
- const seasonal=seasonalQuests[a.quest-18],goal=questGoal[a.quest]
- if((seasonal?seasonal[2]===id&&questWindow(seasonal[4]):a.quest===id)&&a.count<goal){
-  a.count=Math.min(goal,a.count+n)
-  if(a.count>=goal){report(6,a.quest);offerDelay=0;soundFX('quest_step',6)}
- }
-}
 function learnNews(d,feedback=true,paidPrice=0){
  if(d.high){if(!paidPrice||!unlocked(d)||!highSourceReceipt(d,paidPrice))return false}
  else s.tech.push(d.id)
  if(feedback)explain(d.label+' · '+infoEffect(d));let i=discoveries.indexOf(d)
- addUnique(archive().known,i);progressTask(4);progressTask(13);report(1,i)
+ addUnique(archive().known,i);report(1,i)
 }
 let flashes=[]
 let offlineAbilityCast=false
@@ -10467,12 +10457,8 @@ function castAbility(i,now,quiet=false,remote=false){
  const prevRemote=offlineAbilityCast
  offlineAbilityCast=remote
  try{
-  a.ends[i]=now+highCooldown(i)*1000;a.uses[i]++;progressTask(18)
-  if(!remote&&a.quest===9&&addUnique(a.uniqueUses,i))progressTask(9)
-  if(!remote&&a.quest===14&&!a.comboUse){a.comboUse=true;progressTask(14)}
+  a.ends[i]=now+highCooldown(i)*1000;a.uses[i]++
   if(spans[i])a.active[i]=Math.max(a.active[i],now+1000*durationOf(i))
-  if(!remote&&i===questSource(2))progressTask(2)
-  if(!remote&&i===questSource(7))progressTask(7)
   if(i===5||i===12||i===29)s.c.ore[s.c.world]+=(i===5?1:i===12?2:4)+Math.floor(tier(i)/5)
   if(i===11){
    const d=discoveries.find(v=>!v.high&&unlocked(v)&&!has(v.id))
@@ -10487,7 +10473,6 @@ function castAbility(i,now,quiet=false,remote=false){
   gain+=({14:600,18:20,23:45,24:100,29:150}[i]||0)*steady(now)
   gain*=amount*(quiet&&!remote?.70:1);if(gain)add(gain)
   const oreDiff=s.c.ore[s.c.world]-oreBefore
-  if(oreDiff)progressTask(15)
   if(!quiet&&i!==20&&(i!==11||s.c.xp>xpBefore))explain(abilities[i]+' · '+(i===11?'+1 эссенция':effects[i])+(spans[i]?' на '+durationOf(i)+' с':'')+(gain?' · +'+fmt(gain)+' ϟ':'')+(oreDiff?' · +'+oreDiff+' '+minerals[s.c.world]:'')+' · повтор через '+highCooldown(i)+' с')
   if(!remote)flashes[i]=now
   return {gain,signal:i===19}
@@ -10737,22 +10722,15 @@ function lunarQuestChoices(){
 function lunarQuestTake(i){
  const a=story(),q=lunarQuest(i)
  if(!q||!lunarQuestOpen(q)||a.quest>=0||seenQuest(i))return
- Object.assign(a,{quest:i,count:0,target:-1,replace:false,questResident:offer?.who?.j??0})
+ Object.assign(a,{quest:i,count:0,target:-1,questSceneStep:0,replace:false,questResident:offer?.who?.j??0})
  markQuestSeen(i);offer=null;atlas.close();soundFX('quest_choice',5);explain(q.desc);save();render()
 }
 
 function canQuest(i){
- if(lunarQuest(i))return false // Offered in the journal, never by the one-time random queue.
- if(i>=18){
-  const q=seasonalQuests[i-18];if(!q||epoch<q[5]||!questWindow(q[4]))return false
-  if(q[2]===18)return s.l.some((n,k)=>k&&n)
-  if(q[2]===11)return score>=2
-  if(q[2]===4)return discoveries.some(d=>!d.high&&unlocked(d)&&!has(d.id))
-  return true
- }
- if(i>=8)return [s.l.reduce((v,n)=>v+Math.max(0,getCap()-n),0)>=10,s.l.filter(Boolean).length>=3,true,score>=2,s.c.relic.length<150&&score>=2,discoveries.some(d=>!d.high&&unlocked(d)&&!has(d.id)),s.l.filter(Boolean).length>1,[5,12,29].some(k=>s.l[k]),s.l.some((n,k)=>!n&&!required(k)),score>=25&&timeline().finds.length>0][i-8]
-
- return [true,resolveQuestSource(1)>=0,resolveQuestSource(2)>=0,resolveQuestSource(3)>=0,s.tech.length<=297&&epoch>=3,life().artifact>=0&&!life().dug,tripOK(4)&&!s.c.trip,epoch>=8&&resolveQuestSource(7)>=0][i]
+ if(lunarQuest(i)||!questWorldErrands[i]||!questWindow(questErrandWindow(i)))return false
+ if(i>=18)return epoch>=seasonalQuests[i-18][5]
+ if(i===2)return resolveQuestSource(i)>=0 // This quest rewards an actual owned mechanism.
+ return epoch>=[0,1,1,3,3,2,8,8,1,2,0,1,2,2,0,3,1,4][i]
 }
 function meetQuest(dt){
  if(document.hidden||vkHidden)return
@@ -10767,7 +10745,7 @@ function meetQuest(dt){
  // Prefer a seasonal opportunity while its in-game window is open.
  let timely=pool.filter(i=>i>=18);if(timely.length)pool=timely
  let task=pool[Math.floor(Math.random()*pool.length)]
- a.lastTask=task;markQuestSeen(task)
+ a.lastTask=task
  offer={who,task,left:45,target:resolveQuestSource(task)};a.used++;soundFX('quest_offer',3);save()
 }
 const sagas=[
@@ -10929,13 +10907,11 @@ function questPanel(){
  if(a.quest<0)text+=lunarQuestChoices()
  if(i==null&&questCycle().tasks.length>=missions.length)return text+'Все поручения этого цикла уже предложены. Новые появятся после престижа.'
  if(i==null)return text+'Поговорите с юнисом на поляне. Поручения зависят от эпохи, времени суток и сезона и не повторяются в этом цикле.'
- if(a.replace)return text+card('Цель недоступна','Сменить поручение? Остальной прогресс сохранится.',button('Заменить','replaceTask'))
  let ready=completed()
  const profile=resident(questResidentId(a,i))
  const portrait=badge(eraSkin()+(profile.female?6:0),'actors',6)
- return text+card(portrait+profile.name+' · '+profile.role,'<b>'+questTitles[i]+'</b><br>'+missionText(i)+
- (ready||lunarQuest(i)||questWorldSearch.has(i)?'':'<br>'+questErrandHint(i))+
- '<br>Награда · '+prizeNames[i]+'<br>'+(a.quest<0?'':questWorldSearch.has(i)?Number(ready)+' / 1':a.count+' / '+questGoal[i])+(lunarQuest(i)?(ready?lunarQuestPayoutNote():'<br>'+lunarQuestStatus(lunarQuest(i))):''))+
+ return text+card(portrait+profile.name+' · '+profile.role,'<b>'+questTitles[i]+'</b><br>'+(ready?'Находки собраны. За наградой можно вернуться к персонажу на поляне.':missionText(i))+
+ '<br>Награда · '+prizeNames[i]+'<br>'+(a.quest<0?'':questErrandProgress(i,a))+(lunarQuest(i)?(ready?lunarQuestPayoutNote():'<br>'+lunarQuestStatus(lunarQuest(i))):''))+
  (a.quest<0?button('Принять','take',i)+button('Отказаться','skip',i):ready?button('Получить награду','reward',i):button('Отказаться от задания','skip',i))
 }
 function newCommand(act,i){
@@ -10948,14 +10924,15 @@ function newCommand(act,i){
  if(act==='museum'){pane=6;museumTab=i}
  if(act==='reveal'){pane=11;pageType=1;inspect=i;atlasBody.scrollTop=0}
  if(act==='take'&&offer?.task===i&&a.quest===-1){
-  a.uniqueUses=[];a.comboTap=0;a.comboUse=false;a.replace=false;a.quest=i;a.questResident=offer.who.j;a.target=offer.target;a.count=0;offer=null;notice='Поручение принято';atlas.close();soundFX('quest_choice',5);explain(missionText(i)+' · Награда — '+prizeNames[i])
+  a.uniqueUses=[];a.comboTap=0;a.comboUse=false;a.replace=false;a.quest=i;a.questResident=offer.who.j;a.target=offer.target;a.count=0;a.questSceneStep=0;markQuestSeen(i);offer=null;notice='Поручение принято';atlas.close();soundFX('quest_choice',5);explain(missionText(i)+' · Награда — '+prizeNames[i])
  }
- if(act==='skip'){offer=null;offerDelay=55;a.quest=-1;a.count=0;atlas.close()}
+ if(act==='skip'){offer=null;offerDelay=55;a.quest=-1;a.count=0;a.questSceneStep=0;atlas.close()}
  if(act==='reward'&&completed()&&a.quest===i){
-  const target=a.target;a.done++;soundFX('quest_final',8);if(a.done===5)findTimeline(1);if(a.done===12)findTimeline(5);a.quest=-1;a.count=0;a.target=-1;offer=null;offerDelay=25
+  const target=a.target;a.done++;soundFX('quest_final',8);if(a.done===5)findTimeline(1);if(a.done===12)findTimeline(5);a.quest=-1;a.count=0;a.questSceneStep=0;a.target=-1;offer=null;offerDelay=25
   if(i===0)add(Math.max(25,steady()*35))
   if(i===1)a.harvest=1
-  if(i===2&&Number.isInteger(target)&&target>=0){if(spans[target])a.active[target]=clockNow()+90000;else a.ends[target]=clockNow()}
+  if(i===2&&Number.isInteger(target)&&target>=0&&s.l[target]){if(spans[target])a.active[target]=clockNow()+90000;else a.ends[target]=clockNow()}
+  if(i===2&&!s.l[target])add(Math.max(25,steady()*35))
   if(i===3)a.active[3]=clockNow()+90000
   if(i===4)c.xp+=3
   if(i===5)findRelic()
@@ -10966,7 +10943,7 @@ function newCommand(act,i){
    c.ore[c.world]+=({9:2,11:3,16:2}[i]||0)
    timeline().earned+=seasonalQuests[i-18]?.[6]??({10:1,12:2,14:1,17:3}[i]||0)
   }
-  notice='Получено · '+(i===0?fmt(Math.max(25,steady()*35))+' ϟ':i===2?nameOf(target)+' · '+(spans[target]?effects[target]+' на 90 с':'снова доступно'):prizeNames[i])
+  notice='Получено · '+(i===0?fmt(Math.max(25,steady()*35))+' ϟ':i===2?s.l[target]?nameOf(target)+' · '+(spans[target]?effects[target]+' на 90 с':'снова доступно'):fmt(Math.max(25,steady()*35))+' ϟ':prizeNames[i])
   explain(notice)
   if(lunarQuest(i))save()
  }
@@ -10984,7 +10961,7 @@ function townUpdate(){
  }
  addUnique(h.ages,epoch);s.l.forEach((v,i)=>h.levels[i]=Math.max(h.levels[i],v))
  scaleUI();headlinesUI();villageHud()
- tasks.textContent=sagaReady(a.saga)?'▸ История':completed()?'✓ Награда':offer?'! Задание':a.quest>=0?'Задание '+(questWorldSearch.has(a.quest)?Number(completed())+'/1':a.count+'/'+questGoal[a.quest]):a.saga?'▸ История':'Задания'
+ tasks.textContent=sagaReady(a.saga)?'▸ История':completed()?'✓ Награда':offer?'! Задание':a.quest>=0?'Задание '+(questErrandProgress(a.quest,a)):a.saga?'▸ История':'Задания'
 }
 // ISKRA_SKY_FLYBYS_V1. Keep this order in sync with sky-art/flybys.webp.
 // The news archive stores these indices; append rather than reorder.
@@ -12058,7 +12035,7 @@ function cycleReset(depth=0){
  const oldStory=story()
  let b=blankLocal(),q=b.life;b.outputEra=0;b.story.serial=c.runs;q.rival=1+b.story.seed%16
  if(oldStory.quest>=0){
-  for(const key of ['quest','count','target','uniqueUses','comboTap','comboUse','questResident'])b.story[key]=oldStory[key]
+  for(const key of ['quest','count','target','uniqueUses','comboTap','comboUse','questResident','questSceneStep'])b.story[key]=oldStory[key]
   b.story.seen.push(oldStory.quest)
  }
  if(oldStory.saga){b.story.saga={...oldStory.saga};b.story.sagaSeen.push(oldStory.saga.id)}
@@ -12087,7 +12064,7 @@ function systems(act,i){
  if(act==='evolve'&&score>=125&&p.strain<0&&confirm('Выбрать «'+strains[i]+'» до перерождения?')){p.strain=i;logYear(3,i)}
  if(act==='mutate'&&p.strain>=0&&!p.mutated&&s.e>=costOfPeace()){s.e-=costOfPeace();p.mutated=true;logYear(10,p.strain)}
  if(act==='dig'&&p.artifact>=0&&!p.dug&&score>=10){
-  p.dug=true;progressTask(5);report(11,0);let freshDig=addUnique(m.relic,p.artifact);c.xp++;logYear(5,p.artifact);notice=relicFinds[p.artifact]+' · +1 ◎'+(freshDig?' · +5 п. п. к бонусу наследия':' · уже в коллекции');explain(notice)
+  p.dug=true;report(11,0);let freshDig=addUnique(m.relic,p.artifact);c.xp++;logYear(5,p.artifact);notice=relicFinds[p.artifact]+' · +1 ◎'+(freshDig?' · +5 п. п. к бонусу наследия':' · уже в коллекции');explain(notice)
  }
  if(act==='bot'&&(p.bots[i]||score>=robotReq[i])){
   if(i===6&&!p.bots[i]&&!confirm('После закрытия хроники мир автоматически переродится в течение 5 секунд. Текущие постройки будут сброшены. Включить один раз?'))return
@@ -12685,7 +12662,7 @@ const essence=()=>bonus()?(1+Math.floor(bonus()/3))*(hasWonder(7)?2:1)*(heritage
 const addUnique=(a,i)=>{if(!a.includes(i)){a.push(i);return true}}
 function findRelic(feedback=true){
  let c=s.c
- if(c.relic.length<150){let pool=relics.map((_,i)=>i).filter(i=>!c.relic.includes(i));let id=pool[Math.floor(Math.random()*pool.length)];c.relic.push(id);if(feedback)explain(relics[id]+' · '+relicEffect(id));progressTask(12)}
+ if(c.relic.length<150){let pool=relics.map((_,i)=>i).filter(i=>!c.relic.includes(i));let id=pool[Math.floor(Math.random()*pool.length)];c.relic.push(id);if(feedback)explain(relics[id]+' · '+relicEffect(id))}
  else {c.xp++;if(feedback)explain('Коллекция полна · +1 эссенция')}
 }
 const issue=()=>score>=[5,45,370,575][s.b.answers.length]&&epoch>=[1,2,6,7][s.b.answers.length]
@@ -12787,7 +12764,6 @@ function command(act,i){
   if(advisor(i))c.crew=c.crew.filter(x=>x!==i)
   else if(c.crew.length<3)c.crew.push(i)
  }
- if(act==='send'&&tripOK(i)&&!c.trip&&score>=gates[i]&&i===4)progressTask(6)
  if(act==='send'&&tripOK(i)&&!c.trip&&score>=gates[i]){
   const express=c.rareExpress===true
   c.trip={world:c.world,id:i,start:now,end:now+expeditionDuration(i,express)};soundFX('trip_start',6)
@@ -12797,7 +12773,7 @@ function command(act,i){
   let firstIndex=c.relic.length,a=c.trip,id=a.id;logYear(13,id)
   let home=c.park[a.world]||s
   let reward=Math.ceil(Math.max(1,home===s?steady():home.flow)*minutes[id]*15*(1+highSourceBoost().bounty/100))
-  home.sum+=reward;home.e+=reward;c.ore[a.world]+=id+1;c.trips++;progressTask(11);if(id===4)findTimeline(4)
+  home.sum+=reward;home.e+=reward;c.ore[a.world]+=id+1;c.trips++;if(id===4)findTimeline(4)
   for(let n=0;n<=Math.floor(id/2);n++)findRelic()
   addUnique(c.techs,id);delete c.trip;soundFX(c.relic.length>firstIndex?'trip_find':'trip_home',7)
   notice=worlds[a.world]+' · +'+fmt(reward)+' ϟ · '+minerals[a.world]+' +'+(id+1)+' · '+(c.relic.slice(firstIndex).map(k=>relics[k]+' · '+relicEffect(k)).join(' / ')||'Коллекция полна · эссенция вместо артефакта')
@@ -14382,25 +14358,18 @@ function resolveQuestSource(q){
  const preferred=epoch>=8?[29,28,25,26,27,10,22,19,11]:epoch>=4?[9,10,22,21,27,6,5,2]:pool
  return preferred.find(i=>list.includes(i))??(epoch>=8?-1:list[0])
 }
-function questSource(q){let a=story();return a.quest===q&&Number.isInteger(a.target)&&a.target>=0?a.target:resolveQuestSource(q)}
 function missionText(q){
- const season=seasonalQuests[q-18]
- if(questWorldSearch.has(q))return questErrandHint(q)+(season?questWindowText(season[4]):'')+'.'
- const dated=seasonalQuests[q-18];if(dated)return missions[q]+questWindowText(dated[4])
- let i=story().quest<0&&offer?.task===q?offer.target:questSource(q)
- if(q===14&&story().quest===14)return 'Клики по костру '+story().comboTap+'/20 · активация объекта '+Number(story().comboUse)+'/1'
- if(i<0)return missions[q]
- const count=questGoal[q],label='«'+nameOf(i)+'»'+(s.l[i]?'':' (сначала постройте)')
- return q===1||q===3?'Улучшите '+label+' · '+count+' ур.':'Запустите «'+abilities[i]+'» у '+label+' · '+count+' раз(а)'
+ const moon=lunarQuest(q)
+ return moon?moon.desc:questErrandHint(q)+questWindowText(questErrandWindow(q))+'.'
 }
 function validateQuest(){
  const a=story()
  a.replace=false
- // Missing buildings and seasonal conditions can return later. Keep the active task across resets.
- if(a.quest>=8||completed())return
- if(![1,2,3,7].includes(a.quest)||completed())return
- if(!Number.isInteger(a.target)||a.target<0)a.target=resolveQuestSource(a.quest)
- if(a.target<0||([1,3].includes(a.quest)&&ISKRA_MAX_SOURCE_LEVEL<s.l[a.target]+questGoal[a.quest]-a.count)){a.replace=true}
+ // A higher era or capped building never blocks a physical investigation.
+ if(a.quest===2&&!s.l[a.target]){
+  const target=resolveQuestSource(2)
+  if(target>=0)a.target=target
+ }
 }
 function roadPlaza(t){
  if(s.c.world===1)return
@@ -14812,7 +14781,7 @@ portalDialog.onclick=async e=>{
  }
  if(key==='takeTrip'&&m.trip&&now>=m.trip){
   let n=m.step%3
-  let risk=Math.random()<[.1,.2,.3][n];if(!risk&&n===1)s.c.ore[s.c.world]++;if(!risk&&n===2)s.c.xp+=2;m.trip=0;progressTask(17);m.step++;m.earned+=2;add((risk?.5:1)*steady()*[120,300,600][n])
+  let risk=Math.random()<[.1,.2,.3][n];if(!risk&&n===1)s.c.ore[s.c.world]++;if(!risk&&n===2)s.c.xp+=2;m.trip=0;m.step++;m.earned+=2;add((risk?.5:1)*steady()*[120,300,600][n])
   if(n===0)findTimeline(2);if(n===2)findTimeline(6)
   report(15,8,n);finishTimeline((risk?'Аномалия сократила доставку энергии вдвое. ':'')+'Экспедиция вернулась. +2 хронита и энергия.')
  }

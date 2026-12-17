@@ -21,7 +21,32 @@ const questWorldErrands=[
  ['lantern','grove','фонарь у опушки'],['plans','work','весенний чертёж'],
  ['lantern','bank','глиняный фонарик'],['tablet','trail','серебряную дощечку'],['lens','grove','лунную линзу']
 ]
-const questWorldSearch=new Set([0,10,14,18,23,24])
+// Each former counter quest now has two separate physical discoveries.
+const questWorldSecond={
+ 1:['bottle','bank','бутылку с пробой воды'],2:['bench','work','верстак с подогнанной шестернёй'],
+ 3:['tablet','upper','табличку с планом выработки'],4:['book','loft','тетрадь с тремя набросками'],
+ 5:['tablet','upper','плиту со знаком из руин'],6:['case','work','герметичный ящик с лунной пылью'],
+ 7:['antenna','upper','антенну, на которую пришёл сигнал'],
+ 8:['hammer','work','молоток мастера рядом с размеченными балками'],
+ 9:['bench','loft','стенд со сцепленными шестернями'],11:['book','camp','полевой дневник экспедиции'],
+ 12:['tablet','loft','табличку с выбитой печатью'],13:['bench','work','макет устройства на верстаке'],
+ 15:['crate','loft','ящик с отсортированной рудой'],16:['plans','work','план участка с обведёнными кольями'],
+ 17:['ticket','trail','билет с датой следующего цикла'],
+ 19:['lantern','work','лампу возле запасного механизма'],20:['rope','dock','канат для временной переправы'],
+ 21:['gear','loft','готовую модель из мастерской'],22:['letter','dock','промокшее письмо с оттиском'],
+ 25:['plant','well','первый образец из нового проекта']
+}
+function questErrandStage(id,a=story()){
+ return a.quest===id&&a.questSceneStep===1&&questWorldSecond[id]?1:0
+}
+function questErrandProp(id,a=story()){
+ return questErrandStage(id,a)?questWorldSecond[id]:questWorldErrands[id]
+}
+function questErrandWindow(id){return seasonalQuests[id-18]?.[4]||({7:'night',17:'dusk'})[id]}
+function questErrandProgress(id,a=story()){
+ const total=questWorldSecond[id]?2:1
+ return (a.count>=questGoal[id]?total:questErrandStage(id,a))+'/'+total
+}
 // Seven physical beats per story (start; A/B; AA/AB/BA/BB). No renumbering.
 const questWorldTales=[
  [['tracks','mill','босые следы у мельницы'],['lantern','reeds','фонарь на берегу'],['sack','grove','мешок у старого амбара'],['timber','camp','брёвна для нового дома'],['rope','dock','причальный канат лодочника'],['sack','loft','мешки со спасённым зерном'],['plans','work','карту под досками']],
@@ -45,16 +70,18 @@ function questTaleHint(p){
  return a?'На поляне осмотрите '+a[2]+' '+questWorldPlaces[a[1]][2]+sagaConditionText(req):''
 }
 function questErrandHint(id){
- const a=questWorldErrands[id];return a?'Осмотрите '+a[2]+' '+questWorldPlaces[a[1]][2]+' на поляне':''
+ const a=questErrandProp(id);return a?'Осмотрите '+a[2]+' '+questWorldPlaces[a[1]][2]+' на поляне':''
 }
 function questWorldCatalogue(){
  const a=story(),rows=[],q=a.quest
  if(offer&&q<0)rows.push({key:'offer',kind:'offer',id:offer.task,resident:offer.who.j,label:resident(offer.who.j).name+' · '+questTitles[offer.task],live:offer.who})
  if(q>=0&&questWorldErrands[q]){
-  const lq=lunarQuest(q),window=seasonalQuests[q-18]?.[4]
-  if(completed()||a.replace||lq&&!lunarQuestVisible(lq)||window&&!questWindow(window)){
-   rows.push({key:'task-'+q,kind:'taskTalk',id:q,prop:questWorldErrands[q],resident:questResidentId(a,q),label:questTitles[q]+' · '+resident(questResidentId(a,q)).name})
-  }else rows.push({key:'task-'+q,kind:'taskItem',id:q,prop:questWorldErrands[q],resident:lq?null:questResidentId(a,q),label:questTitles[q]+' · '+questWorldErrands[q][2]})
+  const lq=lunarQuest(q),ready=completed(),found=questErrandProp(q,a),stage=questErrandStage(q,a)
+  const open=lq?lunarQuestVisible(lq):questWindow(questErrandWindow(q))
+  if(!lq||ready)rows.push({key:'task-'+q,kind:ready?'taskReward':'taskTalk',id:q,prop:questWorldErrands[q],
+   resident:questResidentId(a,q),label:resident(questResidentId(a,q)).name+' · '+(ready?'Награда: ':'')+questTitles[q]})
+  if(!ready&&open)rows.push({key:'task-item-'+q+'-'+stage,kind:'taskItem',id:q,prop:found,label:questTitles[q]+' · '+found[2]})
+
  }
  if(q<0)for(let k=0;k<lunarQuestRows.length;k++){
   const id=lunarQuestStart+k,lq=lunarQuestRows[k]
@@ -81,7 +108,7 @@ function questWorldLayout(rows){
   const [x,y,w,h]=box;return [[(x+w*.5)*W/1536,(y+h*.63)*H/1024,w*W/1536,h*H/1024]]
  }):[]
  const used=[]
- for(const r of rows){
+ for(const r of [...rows].sort((a,b)=>Number(b.kind==='taskItem')-Number(a.kind==='taskItem'))){
   if(r.live)continue
   let [x0,y0]=questWorldPlaces[r.prop?.[1]]||questWorldPlaces.camp
   if(r.prop?.[1]==='mill'&&s.l[1]&&targets[1]){x0=targets[1][0]-20;y0=Math.min(319,targets[1][1]+7)}
@@ -113,13 +140,16 @@ function questWorldActivate(row){
  if(row.kind==='taleItem'&&p?.id===row.id&&!sagaReady(p)&&sagaCondition(p,sagaStages(p).at(-1)[2])){
   p.n=sagaStages(p).at(-1)[2][1];soundFX('quest_step',6);save();render();book(12);return true
  }
+ if(row.kind==='taskReward'&&a.quest===row.id&&completed()){
+  command('reward',row.id);return true
+ }
  if(row.kind==='taskItem'&&a.quest===row.id&&!completed()){
-  const l=lunarQuest(row.id),dq=seasonalQuests[row.id-18],active=l?lunarQuestVisible(l):questWindow(dq?.[4])
-  if(active&&(l||questWorldSearch.has(row.id))){
-   a.count=questGoal[row.id];report(6,row.id);offerDelay=0;soundFX('quest_step',6);save();render();book(12);return true
+  // Recheck the live row rather than accepting a stale click after the window changed.
+  if(questWorldSecond[row.id]&&!questErrandStage(row.id,a)){
+   a.questSceneStep=1;soundFX('quest_step',6);save();render();explain(missionText(row.id));return true
   }
-  if([6,11].includes(row.id)){book(2);return true}
-  if([4,13,25].includes(row.id)){switchTab(true);return true}
+  a.count=questGoal[row.id];report(6,row.id);offerDelay=0;soundFX('quest_step',6);save();render()
+  explain('Находка записана. Вернитесь за наградой: '+resident(questResidentId(a,row.id)).name+' на поляне.');return true
  }
  book(12);return true
 }
@@ -153,7 +183,7 @@ function questWorldFoot(rows,t){
  const keys=new Set()
  for(const {row,x,y} of questWorldDrawn){
   const motion=questWorldReduced.matches?0:t, type=row.kind, actor=row.resident!=null
-  const personH=actor?walkerSceneH(y):0,propH=Math.max(5.2,Math.min(10,6+(y-180)*.024))
+  const personH=actor?walkerSceneH(y):0,propH=Math.max(7.5,Math.min(13,7.5+(y-180)*.031))
   let px=x, py=y, clickWidth=Math.max(9,personH*.6)
   if(row.live){
    const p=row.live
