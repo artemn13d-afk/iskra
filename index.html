@@ -6901,7 +6901,7 @@ const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1
 // ISKRA_PERMANENT_EARTH_FOUNDATIONS_V1
 // One native world foundation per source, not a feature of the backdrop,
 // era, screen aspect, stage, quest, or currently unlocked set.
-const earthSourceAnchors=Object.freeze([[708,900],[1049,972],[134,697],[1051,747],[445,973],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[288,920],[150,925],[590,708],[624,967],[1266,903],[428,702],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
+const earthSourceAnchors=Object.freeze([[708,900],[1049,972],[134,697],[1051,747],[445,973],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[288,940],[150,925],[590,708],[624,967],[1266,903],[428,702],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
 function earthSourceFoot(i){return uxy(earthSourceAnchors[i])}
 function worldSourceFoot(i){return s.c.world===0?earthSourceFoot(i):pts[i]}
 const urbanSourceLots=earthSourceAnchors.map(([x,y],i)=>[x,y,[1,0,0,1,0,0,1,0,1,1,0,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,1,0][i]])
@@ -7988,11 +7988,6 @@ function advanceCityControl(t){
  return active
 }
 // ISKRA_CITY_JUNCTION_MARKINGS_V1 — plate-native geometry, painted onto the street.
-// The northern and southern paint were removed separately from the traffic control.
-const junctionStopBars={
- westIn:[[651,613],[652,629]],eastIn:[[921,602],[920,617]],
- northIn:[[768,503],[793,500]],southIn:[[853,737],[888,722]]
-}
 // The old illustration's dashed median bisected the traffic box. Reconstruct
 // narrow paint-only strips from neighbouring asphalt before adding road marks.
 const junctionOldMedian=[
@@ -8043,31 +8038,61 @@ function junctionMask(q,points,fill){
  q.beginPath();for(let i=0;i<points.length;i++){const [x,y]=points[i];if(i)q.lineTo(x,y);else q.moveTo(x,y)}
  q.closePath();q.fillStyle=fill;q.fill()
 }
-function drawZebraRoads(q=ctx,width=W,height=H){
+const curbZebraBox=[656,498,270,260]
+let curbZebraCache=null
+function drawZebraStripes(q,z,paint){
+ const [a,b,c,d]=z.quad
+ const span=(Math.hypot(a[0]-b[0],a[1]-b[1])+Math.hypot(c[0]-d[0],c[1]-d[1]))*.5
+ const count=Math.max(5,Math.round(span/7.6)),margin=Math.min(.09,2.4/span)
+ const inner=f=>margin+(1-2*margin)*f
+ for(let n=0;n<count;n++){
+  const f=inner((n+.10)/count),g=inner((n+.64)/count)
+  junctionMask(q,[zebraLerp(a,b,f),zebraLerp(a,b,g),zebraLerp(d,c,g),zebraLerp(d,c,f)],paint)
+ }
+}
+function curbZebraSurface(art){
+ const roads=art?.roads
+ if(!roads?.naturalWidth)return null
+ const road=rainGroundMask(art,cityPlan()),key=rainGround.planKey
+ if(curbZebraCache?.roads===roads&&curbZebraCache.key===key)return curbZebraCache.canvas
+ const [x,y,w,h]=curbZebraBox,canvas=curbZebraCache?.canvas??document.createElement('canvas')
+ const mask=curbZebraCache?.mask??document.createElement('canvas')
+ const lateral=curbZebraCache?.lateral??document.createElement('canvas')
+ canvas.width=mask.width=lateral.width=w;canvas.height=mask.height=lateral.height=h
+ // Rising/downhill crosswalks end on the through-road; the bus apron must
+ // not extend the north crossing merely because it meets the same asphalt.
+ const edge=mask.getContext('2d');edge.translate(-x,-y)
+ cityHorizonRoadTile(edge,roads,citySpriteManifest.roads.assets['main-asphalt'])
+ function drawCrossings(target,from,to,alpha,sx=0,sy=0){
+  const q=target.getContext('2d')
+  q.save();q.translate(-x,-y)
+  const paint=junctionPaintColor(q)
+  for(const z of cityZebra.slice(from,to))drawZebraStripes(q,z,paint)
+  q.restore()
+  if(alpha){
+   q.globalCompositeOperation='destination-in'
+   q.drawImage(alpha,sx,sy,w,h,0,0,w,h)
+   q.globalCompositeOperation='source-over'
+  }
+ }
+ drawCrossings(canvas,0,2,mask)
+ // The lateral crossings use the connector's final road shape, including
+ // its curved apron; no registration rectangle is painted on the sidewalk.
+ drawCrossings(lateral,2,4,road,x,y)
+ canvas.getContext('2d').drawImage(lateral,0,0)
+ curbZebraCache={roads,key,canvas,mask,lateral};return canvas
+}
+function drawZebraRoads(q=ctx,width=W,height=H,art=null){
  q.save();q.scale(width/1536,height/1024)
  const paint=junctionPaintColor(q)
  q.globalAlpha*=.89-.29*darkness
- for(const z of cityZebra){
-  const [a,b,c,d]=z.quad
-  // Paved landing pads occupy only the sidewalk side, not the carriageway.
-  for(const [side,other] of [[0,1],[1,0]]){
-   const [u,v]=[zebraEdges(z,0)[side],zebraEdges(z,1)[side]]
-   const [j,k]=[zebraEdges(z,0)[other],zebraEdges(z,1)[other]]
-   const back=(a,b)=>{const l=Math.hypot(a[0]-b[0],a[1]-b[1]);return [a[0]+(a[0]-b[0])*10/l,a[1]+(a[1]-b[1])*10/l]}
-   junctionMask(q,[u,v,back(v,k),back(u,j)],darkness>.52?'#727b89':'#b0a493')
-  }
-  const span=(Math.hypot(...[a[0]-b[0],a[1]-b[1]])+Math.hypot(...[c[0]-d[0],c[1]-d[1]]))*.5
-  const count=Math.max(5,Math.round(span/7.6)),margin=Math.min(.09,2.4/span)
-  const inner=f=>margin+(1-2*margin)*f
-  for(let n=0;n<count;n++){
-   const f=inner((n+.10)/count),g=inner((n+.64)/count)
-   junctionMask(q,[zebraLerp(a,b,f),zebraLerp(a,b,g),zebraLerp(d,c,g),zebraLerp(d,c,f)],paint)
-  }
- }
+ const clipped=curbZebraSurface(art)
+ if(clipped)q.drawImage(clipped,curbZebraBox[0],curbZebraBox[1])
+ if(!clipped)for(const z of cityZebra)drawZebraStripes(q,z,paint)
  // Broken guides end before the pedestrian crossings. Arrows point along each approach.
  q.strokeStyle=paint;q.lineCap='butt';q.lineWidth=1.65
  q.save();q.globalAlpha*=.78;q.setLineDash([8,7])
- for(const points of [[[694,610],[728,607],[749,606]],[[821,612],[878,618]],
+ for(const points of [[[694,610],[728,607],[749,606]],
   [[800,540],[794,563],[784,580]],[[785,645],[801,674],[828,705]]]){
   q.beginPath();for(const p of points)q.lineTo(...p);q.stroke()
  }
@@ -8076,10 +8101,6 @@ function drawZebraRoads(q=ctx,width=W,height=H){
   q.save();q.translate(x,y);q.rotate(a);q.scale(k,k)
   junctionMask(q,[[-11,-1.45],[2,-1.45],[0,-5],[12,0],[0,5],[2,1.45],[-11,1.45]],paint)
   q.restore()
- }
- q.lineWidth=3.0
- for(const [a,b] of Object.values(junctionStopBars)){
-  q.beginPath();q.moveTo(...a);q.lineTo(...b);q.stroke()
  }
  q.restore()
 }
@@ -9334,6 +9355,67 @@ function cityHorizonRoadTile(q,im,a,ringSidewalk=false){
  }
  q.restore()
 }
+// Native plate registration of the east pavement below the junction. The
+// width follows the roadway perspective; no asphalt or actor path is moved.
+const windmillVergeBand=[
+ [790,954,973],[800,957,978],[810,958,981],[820,958,982],[830,958,982],
+ [840,956,981],[850,954,979],[860,951,978],[870,947,975],
+ [880,943,972],[890,938,968],[900,933,964],[910,927,959],[920,922,954],
+ [930,917,948],[940,912,943],[950,908,938],[960,904,934],
+ [970,900,930],[980,897,927],[990,895,925],[1000,893,924],[1010,892,923],[1024,891,923]
+]
+const windmillVergeCache=new WeakMap()
+function paintWindmillSidewalk(q,art,entry){
+ let tile=windmillVergeCache.get(art.roads)
+ const ox=884,oy=790
+ if(!tile){
+  tile=document.createElement('canvas');tile.width=108;tile.height=1024-oy
+  const p=tile.getContext('2d');p.translate(-ox,-oy)
+  const point=(y,u)=>{const [a,b]=surveyedBandAt(windmillVergeBand,y);return [a+(b-a)*u,y]}
+  const band=(y0,y1,u0,u1,fill)=>{
+   const n=Math.max(2,Math.ceil((y1-y0)/4));p.beginPath()
+   for(let j=0;j<=n;j++){const v=point(y0+(y1-y0)*j/n,u0);j?p.lineTo(...v):p.moveTo(...v)}
+   for(let j=n;j>=0;j--)p.lineTo(...point(y0+(y1-y0)*j/n,u1))
+   p.closePath();p.fillStyle=fill;p.fill()
+  }
+  const base=({spring:[201,182,165],summer:[198,177,160],autumn:[196,174,160],winter:[198,192,192]})[art.key]??[196,174,160]
+  const tag=(rgb,delta)=>'rgb('+rgb.map(v=>v+delta).join(',')+')'
+  const rnd=(i)=>((Math.imul(i+19,1597334677)>>>19)%4093)/4093
+  band(790,1024,0,1,tag(base,-24))
+  band(790,1024,.025,.18,tag(base,6))
+  band(790,1024,.17,.22,tag(base,-36))
+  band(790,1024,.95,1,tag(base,-12))
+  for(let y=791,row=0;y<1024;row++){
+   const h=3.9+(y-790)*.016,stop=Math.min(1024,y+h-.75)
+   for(let c=0;c<5;c++){
+    const u=.22+c*.215-(row%2)*.1075,l=Math.max(.223,u+.016),r=Math.min(.961,u+.215)
+    if(r>l)band(y,stop,l,r,tag(base,Math.round((rnd(row*19+c)-.42)*31)))
+   }
+   if(row%2===0)band(y,Math.min(1024,y+.55),.025,.18,tag(base,-20))
+   y+=h
+  }
+  // Restrict grain to the rebuilt strip; the original ground stays outside.
+  p.globalCompositeOperation='source-atop'
+  for(let j=1;j<1900;j++){
+   const y=790+rnd(j*7)*234,[x,v]=point(y,rnd(j*11))
+   p.fillStyle=j%3?'#44363222':'#f8e9dc33';p.fillRect(x,v,.66,.57)
+  }
+  // Keep the baked lamp's narrow silhouette, not the grass around its base.
+  p.globalCompositeOperation='source-over'
+  p.save();p.beginPath()
+  p.moveTo(934,882);p.lineTo(938,882);p.lineTo(940,888);p.lineTo(948,895)
+  p.lineTo(946,905);p.lineTo(942,913);p.lineTo(940,920)
+  p.lineTo(941,943);p.lineTo(935,947);p.lineTo(935,918);p.lineTo(931,910)
+  p.lineTo(928,903);p.lineTo(928,893);p.lineTo(934,888);p.closePath();p.clip()
+  citySheetTile(p,art.roads,entry);p.restore()
+  p.globalCompositeOperation='destination-in'
+  const fade=p.createLinearGradient(0,790,0,822)
+  fade.addColorStop(0,'#0000');fade.addColorStop(1,'#000f')
+  p.fillStyle=fade;p.fillRect(ox,oy,tile.width,tile.height)
+  windmillVergeCache.set(art.roads,tile)
+ }
+ q.drawImage(tile,ox,oy)
+}
 function cityHorizonCar(p){
  const h=cityHorizonRoad,[x,y]=cityTrainRef([p.x,p.y])
  if(y>=h.end||x<h.left||x>h.right)return p
@@ -9411,6 +9493,20 @@ function repairMeadowTreeGround(q,art,a,spec){
  g.fillStyle=fade;g.fillRect(-1.1,-1.1,2.2,2.2)
  q.drawImage(tile,x,y)
 }
+// Local repairs for stretched grass rays baked into four leaf-ground cells.
+const meadowStarRepairs=[[212,637,91,92,322,670,55,53],[824,352,68,78,738,382,56,48],
+ [1057,504,79,97,955,552,60,55],[564,812,75,82,808,870,61,55]]
+function paintMeadowStarRepairs(q,art){
+ if(art.key==='winter')return
+ for(const [x,y,w,h,dx,dy,dw,dh] of meadowStarRepairs){
+  const tile=document.createElement('canvas');tile.width=w;tile.height=h
+  const g=tile.getContext('2d');g.drawImage(art.terrain,dx,dy,dw,dh,0,0,w,h)
+  g.globalCompositeOperation='destination-in';g.translate(w/2,h/2);g.scale(w/2,h/2)
+  const fade=g.createRadialGradient(0,0,.54,0,0,1)
+  fade.addColorStop(0,'#000');fade.addColorStop(1,'#0000')
+  g.fillStyle=fade;g.fillRect(-1,-1,2,2);q.drawImage(tile,x,y)
+ }
+}
 function paintLeafGround(q,art){
  if(!leafCycleVisible())return
  for(const a of Object.values(leafCycleLookup)){
@@ -9421,6 +9517,7 @@ function paintLeafGround(q,art){
   else q.drawImage(leafCycleImage,...tile,w,h,x,y,w,h)
   if(art.key!=='winter'&&a.id==='west-meadow-birch')paintWestMeadowGround(q,art)
  }
+ paintMeadowStarRepairs(q,art)
 }
 function leafCleanTerrain(art){
  if(earthGroundPatchCache.has(art.terrain))return earthGroundPatchCache.get(art.terrain)
@@ -10653,8 +10750,11 @@ function cityComposition(art=activeEarthSet()){
  for(const name of plan.roads){
   if(name==='bridge'){q.drawImage(art.back,...bridgeSource);q.drawImage(art.front,...bridgeSource)}
   else if(name==='rail')continue
-  else if(name==='sidewalk'||name==='main-asphalt')
-   cityHorizonRoadTile(q,art.roads,citySpriteManifest.roads.assets[name],name==='sidewalk'&&plan.roads.includes('minor-asphalt'))
+  else if(name==='sidewalk'||name==='main-asphalt'){
+   const entry=citySpriteManifest.roads.assets[name]
+   cityHorizonRoadTile(q,art.roads,entry,name==='sidewalk'&&plan.roads.includes('minor-asphalt'))
+   if(name==='sidewalk')paintWindmillSidewalk(q,art,entry)
+  }
   else if(name==='minor-asphalt')districtMinorTile(q,art.roads,citySpriteManifest.roads.assets[name])
   else citySheetTile(q,art.roads,citySpriteManifest.roads.assets[name])
  }
@@ -12341,7 +12441,7 @@ function drawUrban(t){
  darkness=urbanNightLevel()
  drawNightBase(darkness,composition.base,composition.overlay,composition.t)
  if(cityRailTime!==null)paintRailBranches(cityRailTime,v)
- paintCelestialSky();paintSummit();paintGameMeteorCrater();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);paintFloodPuddles(t,true);drawZebraRoads();cityLightPools(darkness)
+ paintCelestialSky();paintSummit();paintGameMeteorCrater();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);paintFloodPuddles(t,true);drawZebraRoads(ctx,W,H,composition.a);cityLightPools(darkness)
  if(lastEvent===4)weatherArt(t,false,composition)
  const flood=activeFlood()
  roadActors=[];sceneryQueue=[]
