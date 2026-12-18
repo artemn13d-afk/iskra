@@ -4987,6 +4987,10 @@ function waterTowerSprite(a){
  c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
  towerTiles.set(a,c);return c
 }
+// A delayed or failed sheet must not make an owned source disappear.
+function waterTowerDisplayArt(a){
+ return waterTowerSprite(a)||craftArt(16,a)||cityGeneratorSprite(16,a)||tile(buildingSlot(16,a,false).id)
+}
 // The river source and moving wheel share the same reference camera and ground pin.
 const waterMillFrames=[{"flow":[[0.26016,0.82353],[0.33461,0.8125]],"half":82.51,"bounds":[28,68,251,252],"roi":[40,155,85,86]},{"flow":[[0.29823,0.77043],[0.5205,0.70848],[0.74277,0.64654]],"half":82.51,"bounds":[18,86,241,251]},{"flow":[[0.37119,0.77321],[0.5387,0.72653],[0.71646,0.67699]],"half":82.14,"bounds":[27,92,249,251]},{"flow":[[0.30175,0.73547],[0.7185,0.61933]],"half":82.51,"bounds":[29,122,252,252]},{"flow":[[0.2988,0.76259],[0.7436,0.63863]],"half":82.51,"bounds":[30,138,253,252]}]
 const waterMillTiles=new Map(),waterMillMotionTiles=new Map()
@@ -5224,7 +5228,7 @@ function atelierArt(i,a){
  if(+i===1)return windmillSprite(a)
  if(+i===17)return kilnSprite(a)
  if(+i===21)return aqueductSprite(a)
- if(+i===16)return waterTowerSprite(a)
+ if(+i===16)return waterTowerDisplayArt(a)
  if(+i===2)return waterMillSprite(a)
  if(+i===20)return greenhouseSprite(a)
  const bank=({4:0,18:2})[i]??-1
@@ -5466,7 +5470,7 @@ function buildingArt(i,a=stage(i),ground=true){
  if(+i===20)return greenhouseSprite(a)
  if(+i===2)return waterMillSprite(a)
  if(+i===21)return aqueductSprite(a)
- if(+i===16)return waterTowerSprite(a)
+ if(+i===16)return waterTowerDisplayArt(a)
  const special=atelierArt(i,a);if(special)return special
  ground=true
  const registered=cityGeneratorSprite(i,a);if(registered)return registered
@@ -5540,6 +5544,11 @@ function buildingThumb(canvas,i,a=stage(i),withOrbital=false){
   const q=canvas.getContext('2d');q.clearRect(0,0,144,144)
   const art=buildingArt(i,a)
   if(art){const g=seatGeometry(art,72,134,119,119);q.drawImage(art,Math.max(2,Math.min(142-g.w,g.x)),g.y,g.w,g.h)}
+ }
+ if(i===16){
+  const primary=preloadWaterTower(),backup=a<2?craftSheets[a]:null
+  if(!primary.complete)primary.addEventListener('load',paint,{once:true})
+  if(backup&&!backup.complete)backup.addEventListener('load',paint,{once:true})
  }
  const im=sheets[buildingSlot(i,a,false).id>>4]
  if(im.complete&&im.naturalWidth)paint();else im.addEventListener('load',paint,{once:true})
@@ -6367,7 +6376,7 @@ const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1
 // ISKRA_PERMANENT_EARTH_FOUNDATIONS_V1
 // One native world foundation per source, not a feature of the backdrop,
 // era, screen aspect, stage, quest, or currently unlocked set.
-const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[161,697],[1051,747],[424,968],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[309,944],[231,898],[590,748],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
+const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[161,697],[1051,747],[424,968],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[309,944],[171,921],[590,748],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
 function earthSourceFoot(i){return uxy(earthSourceAnchors[i])}
 function worldSourceFoot(i){return s.c.world===0?earthSourceFoot(i):pts[i]}
 const urbanSourceLots=earthSourceAnchors.map(([x,y],i)=>[x,y,[1,0,0,1,0,0,1,0,1,1,0,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,1,0][i]])
@@ -10083,6 +10092,7 @@ function earlyVisualSide(i){
  if(i===1||i===8||i===21)return cityReadableSide(i,earthSourceAnchors[i][1]*H/1024,buildingArt(i))
  if(i===0)return Math.min(sizes[i]*(activeCount<=5?1.12:1.03),[20,21,20,25][depth[i]]*Math.max(1,aspect))
  const art=buildingArt(i),fill=art?Math.max(.63,cityVisibleSpan(art)):.88
+ if(i===16&&!stage(i))return 50/Math.max(.68,fill)
  // Historic distant buildings stay smaller; the two foreground sources are
  // intentionally in the same visual size class as the central hut.
  return (28+16*clamp01((earthSourceAnchors[i][1]-390)/565))/fill
@@ -12354,6 +12364,71 @@ function skyline(t){
 
 let last=-100
 let quakeView=[0,0,1]
+// ISKRA_HEARTH_PARTICLES: cached soft fire kernels, not a distorted flame image.
+let hearthParticleTextures
+function campfireTextures(){
+ if(hearthParticleTextures)return hearthParticleTextures
+ const palettes=[
+  ['#fff8cb','#ffdf77ed','#ffa5228a','#f16c1700'],
+  ['#ffd492cf','#ff9921a3','#e14c1b65','#972b1700'],
+  ['#ffed97','#ffba3ee0','#fd612650','#fa4b1900'],
+  ['#c5c6c142','#9c9b9934','#838c8d20','#8a949300']
+ ]
+ hearthParticleTextures=palettes.map((colors,i)=>{
+  const c=document.createElement('canvas');c.width=48;c.height=64
+  const q=c.getContext('2d')
+  q.translate(24,33);q.scale(1,1.30)
+  const g=q.createRadialGradient(i===1?-3:0,4,.4,0,0,23)
+  for(let k=0;k<colors.length;k++)g.addColorStop([0,.27,.54,1][k],colors[k])
+  q.fillStyle=g;q.fillRect(-24,-25,48,50)
+  return c
+ })
+ return hearthParticleTextures
+}
+function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
+ const hearthArt=buildingArt(0,0),im=hearthArt?litHouse(hearthArt,0):tile(0)
+ if(im){
+  const split=Math.floor(im.height*.70)
+  ctx.drawImage(im,0,split,im.width,im.height-split,x-w/2,y-.30*h,w,.30*h)
+ }
+ const water=floodCutY(flood,worldY,worldX)
+ const wet=water===null?1:clamp01(1-(worldY-water)/Math.max(2,h*.065))
+ if(wet<=.002)return
+ const still=calamityReduced(),time=still?8.23:t,base=y-h*.25
+ const tex=campfireTextures(),flicker=.90+.064*Math.sin(time*8)+.036*Math.sin(time*17)
+ const damp=(lastEvent===0||lastEvent===1)?.76:1,wind=(lastEvent===NORDOST)?.20:lastEvent===0?.077:.034
+ const small=map.clientWidth<520
+ ctx.save();ctx.globalAlpha*=wet
+ const op=ctx.globalAlpha
+ glow(x,base+h*.023,w*.54,h*.17,'rgba(255,131,32,'+(.34+darkness*.22)+')')
+ if(!still)for(let j=0;j<(small?3:5);j++){
+  const u=(time*(.17+j*.023)+j*.377)%1,k=Math.sin(Math.PI*u),z=.12+.26*u
+  const px=x+w*(wind*u*u*2+.088*Math.sin(2.5*u+j)*u),py=base-h*(.41+u*.44)*damp
+  ctx.globalAlpha=op*k*.62
+  ctx.drawImage(tex[3],px-w*z/2,py-h*z*.50,w*z,h*z)
+ }
+ for(let j=0;j<(small?13:19);j++){
+  const side=(j%3)-1,u=(time*(.95+(j%5)*.11)+j*.618033989)%1
+  const life=Math.min(1,u*7)*Math.pow(1-u,.82)
+  const angle=time*4+j*2.39+u*5,px=x+w*(side*.09*(1-u)+.038*Math.sin(angle)*(.35+u)+wind*u*u)
+  const py=base-h*u*(.42+.069*(j%3))*damp*flicker
+  const span=w*(.064+.082*(1-u))*(j%4===0?1.32:1),rise=h*(.107+.122*(1-u))
+  ctx.globalAlpha=op*life*(j%3===0?.67:.85)
+  ctx.drawImage(tex[u>.57?1:j%3===0?2:0],px-span/2,py-rise*.55,span,rise)
+ }
+ if(!still){
+  ctx.lineWidth=Math.max(.31,w*.008);ctx.lineCap='round'
+  for(let j=0;j<(small?7:13);j++){
+   const u=(time*(.41+.044*(j%5))+j*.381966)%1,z=Math.sin(Math.PI*u)
+   const px=x+w*(.079*Math.sin(j*23)+u*(wind*2+.105*Math.sin(j*71+u*4)))
+   const py=base-h*(.15+.96*u)*damp
+   ctx.globalAlpha=op*z*(1-u)*.87
+   ctx.strokeStyle=j%3===0?'#fff5b0':'#ffb443'
+   ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(px-w*(.005+wind*.18),py+h*(.013+.033*u));ctx.stroke()
+  }
+ }
+ ctx.restore()
+}
 function draw(ms,animate=true){
  if(animate){requestAnimationFrame(draw);if(ms-last<32)return}last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2),width=Math.round(map.clientWidth*dpr),height=Math.round(map.clientHeight*dpr)
@@ -12403,30 +12478,8 @@ function draw(ms,animate=true){
    if(i===1&&rank>=4)glow(x,y-w*.62,w*.56,w*.54,'#ffc12599')
   }
   if(id===0){
-   y+=w*.032
-   let flicker=.8+.1*Math.sin(t*17)+.1*Math.sin(t*24)
-   ctx.globalCompositeOperation='screen'
-   glow(x,y-8,w*.89,w*.33,'rgba(255,113,6,'+flicker*.72+')')
-   glow(x,y-h*.38,w*.62,h*.64,'rgba(255,105,6,'+flicker*.65+')')
-   ctx.globalCompositeOperation='source-over'
-   const hearthArt=buildingArt(0,0)
-   let im=hearthArt?litHouse(hearthArt,0):tile(0)
-   if(im){
-    let split=Math.floor(im.height*.7)
-    ctx.drawImage(im,0,split,im.width,im.height-split,x-w/2,y-.3*h,w,.3*h)
-    for(let n=0;n<28;n++){
-     let f=n/28,u=(n+1)/28,dx=f*f*(Math.sin(t*9+f*7)*2+Math.cos(t*14)*1.5)
-     let step=h*(.68+.06*(flicker-.8))/28
-     ctx.drawImage(im,0,split*(1-u),im.width,split/28,x-w/2+dx,y-.3*h-step*(n+1),w,step+.25)
-    }
-   }
-   ctx.globalCompositeOperation='screen'
-   glow(x,y-h*.37,w*.3,w*.38,'rgba(255,129,12,'+flicker*.48+')')
-   for(let j=0;j<Math.ceil(w*.52);j++){
-    let f=(t*(.33+j%5*.04)+j*.618)%1
-    ctx.fillStyle='rgba(255,192,60,'+(1-f)+')'
-    ctx.beginPath();ctx.ellipse(x+Math.sin(j*95)*w*.14+Math.sin(j+t*4)*f*6+f*7,y-h*.23-f*h*.95,.36,.78,-.2,0,7);ctx.fill()
-   }
+   const seatY=y;y+=w*.032
+   drawStoneCampfire(t,x,y,w,h,flood,x,seatY)
    if(iskraFestiveArtActive())festiveStaticPaint(ctx,'hearth',x-w*.45,y-h,w*.90,h,festiveStaticMode(),darkness>.32,7)
   }else {const art=buildingArt(i);machine(i,id,x,y,w,h,t);if(i&&art?.atelier==null)frost(art,x,y,w,h);sourceMechanism(i,a,art,x,y,w,h,t)}
   raiseDust(i,x,y,w);if(i===2&&climate()!==3)for(let n=0;n<18;n++)oval(x-w*.2+Math.sin(n*3+t)*3,y-w*.09+Math.cos(n+t*flowSpeed()*3)*.65,.43,.21,'#cde9ffff')
@@ -15915,8 +15968,48 @@ function stepMovingClouds(t,kind,quiet){
  s.mix=Math.min(1,s.mix+dt*.49)
  return s
 }
+// Clouds can reach the terrain crest. The meteor mask deliberately
+// keeps a safety margin from rocks; reusing it for the cloud body left an
+// unweathered wedge of backdrop sky stuck to the central mountains.
+const cloudSummitContour=[
+ [625,121.5],[632,124],[638,116],[641,118.5],[649,125.5],[655,129],[664,128],
+ [670,132],[675,133],[681,138],[685,139],[692,128],[696,125.5],[700,128.5],
+ [707,128],[713,121],[720,113],[724,109.5],[728,112.5],[734,116.5],[737,118.5],
+ [742,112.5],[747,108],[753,103.5],[760,100],[766,96],[772,94],
+ [779,88.5],[784,85],[790,84],[796,80.5],[802,77],[807,81],[814,88],
+ [819,94.5],[823,94],[827,97],[831,96],[835,99.5],[841,106],
+ [846,111],[850,109],[854,110],[859,104.5],[863,106],[869,114],
+ [874,117],[878,117],[885,123],[894,131],[901,126],[908,125],
+ [918,120],[922,121],[929,128],[935,133],[943,129],[948,131],[954,126]
+]
+let cloudEarthSky=null
+function cloudSkyPath(){
+ if(s.c.world!==0)return starfallSkyPath()
+ if(cloudEarthSky)return cloudEarthSky
+ const edge=skyFlybyRidge.map(([x,y])=>[x*1536/W,Math.max(0,y-1.6)*1024/H])
+ const first=cloudSummitContour[0][0],last=cloudSummitContour.at(-1)[0]
+ const p=new Path2D()
+ p.moveTo(0,0);p.lineTo(W,0)
+ const ridge=[...rainbowEarthRidge.filter(([x])=>x<first),...cloudSummitContour,...rainbowEarthRidge.filter(([x])=>x>last)]
+ const xs=[...new Set([...edge.map(([x])=>x),...ridge.map(([x])=>x),300,328,354,1226,1268,1310])].sort((a,b)=>a-b)
+ const sample=(points,x)=>{
+  const i=points.findIndex(([u])=>u>=x)
+  if(i<1)return i===0?points[0][1]:points.at(-1)[1]
+  const [u,a]=points[i-1],[v,b]=points[i]
+  return a+(b-a)*(x-u)/(v-u)
+ }
+ for(let i=xs.length-1;i>=0;i--){
+  const x=xs[i],base=sample(edge,x)
+  // Use registered mountains, while blending back to the existing tree
+  // silhouettes where the meadow's skyline climbs off the left/right edge.
+  const blend=seasonEase(clamp01(Math.min((x-300)/54,(1310-x)/84)))
+  const y=base+(sample(ridge,x)-.45-base)*blend
+  p.lineTo(x*W/1536,y*H/1024)
+ }
+ p.closePath();return cloudEarthSky=p
+}
 function paintMovingClouds(t,code,night,q=ctx){
- const sky=starfallSkyPath()
+ const sky=cloudSkyPath()
  if(!sky)return
  const quiet=movingCloudQuiet.matches,s=stepMovingClouds(t,movingCloudWeather(code),quiet)
  const opacity=q.globalAlpha,lit=seasonEase(clamp01((night-.21)/.62))
