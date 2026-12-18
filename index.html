@@ -14795,20 +14795,96 @@ function countryWalkways(){
  }
  return countryFootways
 }
+/* On the village's shared path, ordinary walkers yield to slow traffic.
+   The city has a separate sidewalk and crossing controller. */
+let valleyYieldFrame=null
+function valleyVehicleFrame(t){
+ const key=plotKey+'/'+epoch+'/'+aspect
+ if(valleyYieldFrame?.t===t&&valleyYieldFrame.key===key)return valleyYieldFrame
+ const car=valleyTownVehicle(t),segments=[]
+ if(car?.moving&&car.horizonAlpha>.12){
+  const {lane,d,sign,speed}=car.trailMotion
+  const rear=16,front=24+speed*1.55,pose={}
+  let from=null,a=0
+  for(let i=0;i<=15;i++){
+   const k=-rear+(front+rear)*i/15
+   const distance=d+sign*k
+   const v=onRoute(lane,distance,sign,pose),point=[v.x,v.y]
+   if(from&&Math.hypot(point[0]-from[0],point[1]-from[1])>.001)segments.push({from,point,a,b:k})
+   from=point;a=k
+  }
+ }
+ return valleyYieldFrame={t,key,car,segments}
+}
+function valleyYieldThreat(x,y,frame){
+ if(!frame?.segments.length)return null
+ let nearest=null
+ for(const {from,point,a,b} of frame.segments){
+  const ux=(point[0]-from[0])/aspect,uy=(point[1]-from[1])/ROAD_SLOPE
+  const vx=(x-from[0])/aspect,vy=(y-from[1])/ROAD_SLOPE,len=Math.hypot(ux,uy)
+  if(!len)continue
+  const u=clamp01((ux*vx+uy*vy)/(len*len))
+  const dist=Math.hypot(vx-u*ux,vy-u*uy)
+  if(nearest&&dist>=nearest.dist)continue
+  nearest={dist,along:a+(b-a)*u,nx:-uy/len,ny:ux/len,side:(vx*-uy+vy*ux)/len}
+ }
+ return nearest
+}
+function valleyWalkerFrame(p,v,frame,t,dt){
+ const q=valleyYieldThreat(v.x,v.y,frame)
+ const body=(frame?.car?.spriteType==='vintage'?20:16)*(frame?.car?.scale??.6)
+ const danger=3.15+body*.33,clearance=6.2+body*.39
+ const threatened=q&&q.dist<danger&&q.along<frame.car.trailMotion.speed*1.55+10
+ let shelter=p.trailShelter
+ if(!shelter&&threatened&&(q.along>=-1.6||q.along>-7&&q.dist<danger*.66)){
+  const preferred=Math.abs(q.side)>.65?Math.sign(q.side):(p.j%2?1:-1)
+  const distance=clearance-Math.abs(q.side)
+  // At a bend a perpendicular step can land on the next part of the road.
+  // Choose the closest clear shoulder against the entire local lane curve.
+  let score=-Infinity,dx=0,dy=0
+  for(const side of [preferred,-preferred])for(const angle of [0,.48,-.48,.93,-.93])for(const length of [distance,distance+3.4]){
+   const sin=Math.sin(angle),cos=Math.cos(angle)
+   const sx=(q.nx*cos-q.ny*sin)*side*length*aspect,sy=(q.nx*sin+q.ny*cos)*side*length*ROAD_SLOPE
+   const x=v.x+sx,y=v.y+sy
+   if(x<3||x>W-3||y<3||y>H-3)continue
+   const space=valleyYieldThreat(x,y,frame)?.dist??clearance
+   const rank=Math.min(clearance*.91,space)-Math.abs(angle)*.62-(length-distance)*.095-(side===preferred?0:.45)
+   if(rank>score){score=rank;dx=sx;dy=sy}
+  }
+  if(score>-Infinity)shelter=p.trailShelter={dx,dy,born:t,last:t,back:null,lapse:0}
+ }
+ if(!shelter)return null
+ if(threatened&&q.along>-12.5&&shelter.back===null)shelter.last=t
+ if(shelter.back===null&&t-shelter.last>.31)shelter.back=t
+ if(shelter.back!==null&&t-shelter.back>=.56){p.trailShelter=null;return null}
+ const inStep=clamp01((t-shelter.born)/.41),outStep=shelter.back===null?0:clamp01((t-shelter.back)/.56)
+ const amount=seasonEase(inStep)*(1-seasonEase(outStep)),running=inStep<1||outStep>0
+ if(running)shelter.lapse+=dt*(outStep>0?9:13)
+ const sign=outStep>0?-1:1,dx=shelter.dx,dy=shelter.dy
+ return {x:v.x+dx*amount,y:v.y+dy*amount,yaw64:unisAngle(dx*sign,dy*sign),moving:running,
+  dir:dx*sign<0?-1:1,walk:shelter.lapse,say:running?(outStep>0?'Возвращается на тропу':'Отбегает к обочине'):'Пропускает транспорт'}
+}
 function citizens(t){
  const changed=citizenKey!==plotKey,previous=locals,footways=countryWalkways(),n=footways.length,[hx,hy]=hearthPlace()
  citizenKey=plotKey
+ const shared=valleyFootTraffic(),vehicle=shared?valleyVehicleFrame(t):null
  const count=n?Math.min(10,n,Math.max(1,Math.ceil(Math.sqrt(popCount)*.36))):1
  locals=[];walkers=[]
  for(let j=0;j<count;j++){
   const p=previous.find(v=>v.j===j)||{j,walk:0,rest:0,phase:0,job:[0,1],social:0}
-  const path=footways[j],travel=t*(4.9+j%4*.44)+(path?.length??0)*(j*.618%1)
-  if(path&&!(p===offer?.who&&!changed)){
+  const path=footways[j],canWalk=path&&!(p===offer?.who&&!changed)
+  const dt=changed||p.trailAt==null?0:Math.min(.10,Math.max(0,t-p.trailAt))
+  if(changed||!shared||!canWalk){p.trailShelter=null;p.trailDelay=0}
+  if(shared&&p.trailShelter)p.trailDelay=(p.trailDelay??0)+dt
+  p.trailAt=t
+  const travel=(t-(p.trailDelay??0))*(4.9+j%4*.44)+(path?.length??0)*(j*.618%1)
+  if(canWalk){
    // Take a breath at stops instead of rapidly flipping the walking loop.
    const rest=valleyFootTraffic()?4.4+j%3:0,leg=path.length+rest
    const u=travel%(leg*2),rev=u>=leg,d=u%leg,moving=d<path.length
    const v=UrbanMotion.sample(path,rev?path.length-Math.min(path.length,d):Math.min(path.length,d),rev)
-   Object.assign(p,{x:v.x,y:v.y,yaw64:unisAngle(v.xDir,v.yDir),moving,walk:(rest?(rev?path.length:0)+Math.min(path.length,d):travel)*1.55,dir:v.xDir<0?-1:1,say:moving?'Идёт по тропе':'Остановился на тропе'})
+   const dodge=shared?valleyWalkerFrame(p,v,vehicle,t,dt):null
+   Object.assign(p,dodge??{x:v.x,y:v.y,yaw64:unisAngle(v.xDir,v.yDir),moving,walk:(rest?(rev?path.length:0)+Math.min(path.length,d):travel)*1.55,dir:v.xDir<0?-1:1,say:moving?'Идёт по тропе':'Остановился на тропе'})
   }else if(!path)Object.assign(p,{x:hx-19,y:hy+15,moving:false,dir:1,say:'У костра'})
   else p.moving=false
   p.onCrosswalk=false;locals.push(p)
@@ -16563,11 +16639,11 @@ function valleyTownVehicle(t){
  const scale=roadDepth(p.y)*(.24+.76*depth*depth*(3-2*depth))*trailFit
  const moving=f<1
  const travel=loop*(lanes.up.len+lanes.down.len)+(toTown?0:lanes.up.len)+f*lane.len
- return {...p,moving,scale,horizonAlpha:alpha,wagonTravel:travel/9.6,spriteType}
+ return {...p,moving,scale,horizonAlpha:alpha,wagonTravel:travel/9.6,spriteType,trailMotion:{lane,d,sign:toTown?-1:1,speed}}
 }
 function traffic(t){
  if(historicalEarth()){
-  const p=valleyTownVehicle(t)
+  const p=valleyVehicleFrame(t).car
   if(p)roadActors.push({p,id:-1})
   return
  }
