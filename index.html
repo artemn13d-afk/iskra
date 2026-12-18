@@ -3686,7 +3686,28 @@ function heirYield(i){
  return k>=0&&archive().sagaEnds?.includes(k)?1.05:1
 }
 // The reset multiplier, completed runs and prestige rank are distinct values.
-const prestigeMultiplier=(m=s.m)=>1+Math.log2(m)
+const LATE_PRESTIGE_ERA=10 // display position 11: the first era after the original ten
+function latePrestigeCredit(levels,earned){
+ // Only developed civilizations leave a legacy. No credit for repeatedly
+ // resetting a token camp; no playtime or prestige requirement to open an era.
+ const reward=Math.max(0,Math.floor(Math.log10(earned/1000)))
+ return levels>=575&&reward>=10?Math.min(28,reward):0
+}
+function latePrestigePoints(save=s){
+ const m=save.c.long
+ if(!Number.isSafeInteger(m.prestigePoints)||m.prestigePoints<0||m.prestigePoints>1e9){
+  // Migrate old saves once. Use previous cycle earnings and the current
+  // ordinary multiplier, whichever carries more existing progress.
+  m.prestigePoints=Math.min(1e9,Math.max(save.m-1,...Object.values(save.c.park).map(v=>v.m-1),m.history.reduce((sum,row)=>sum+latePrestigeCredit(row[2],row[3]),0)))
+ }
+ return m.prestigePoints
+}
+function prestigeMultiplier(m=s.m,era=epoch,points){
+ const ordinary=1+Math.log2(m)
+ if(era<LATE_PRESTIGE_ERA)return ordinary
+ points??=latePrestigePoints()
+ return Math.max(ordinary,1+Math.log2(1+points))*(1+.9*Math.log2(1+points/12))
+}
 const prestigeLabel=(m=s.m)=>'×'+ru.format(prestigeMultiplier(m))
 const clickLabel=n=>n<1e6?ru.format(n):fmt(n,true)
 function clickBreakdown(at=clockNow()){
@@ -3697,13 +3718,14 @@ function clickBreakdown(at=clockNow()){
  return {total:scale(hearth+linked),hearth:scale(hearth),linked:scale(linked)}
 }
 function prestigeSummary(){
- return '<p class="prestige-stats"><b>Множитель перерождения: '+prestigeLabel()+'</b><br>Перерождений всего: '+fmt(s.c.runs)+' · Ранг престижа: '+fmt(heritage().depth)+'</p>'
+ const late=epoch>=LATE_PRESTIGE_ERA?'Накопленный опыт поздних эпох: '+fmt(latePrestigePoints())+'.':'С 11-й эпохи накопленный опыт развитых цивилизаций усиливает выработку.'
+ return '<p class="prestige-stats"><b>Множитель перерождения: '+prestigeLabel()+'</b><br>Перерождений всего: '+fmt(s.c.runs)+' · Ранг престижа: '+fmt(heritage().depth)+'<br>'+late+'</p>'
 }
 function hearthBreakdown(){
  const d=clickBreakdown()
  return '<p><b>Костёр: +'+clickLabel(d.hearth)+' ϟ</b>'+(d.linked>0?' · вклад источников: +'+clickLabel(d.linked)+' ϟ':'')+'<br>Итого за клик с действующими бонусами: <b>+'+clickLabel(d.total)+' ϟ</b>.</p>'+prestigeSummary()
 }
-const power=(i,at=clockNow(),permanent=false,f=factors,era=epoch)=>heirYield(i)*(permanent?1:civicPower(i))*timeFactor(i,at,permanent,era)*(permanent?1:skillFactor(i,at))*f[i]*boost(i)*techFactor(i)*epicPowerFactor(i)*prestigeMultiplier()*s.l[i]*2.25**sourceLevelStage(i)*1.22**Math.max(0,tier(i)-4)*(i?base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2):1),steady=(at=clockNow())=>s.l.reduce((v,l,i)=>v+(i?power(i,at):0),0),income=()=>ridgeBonusFactor()*(steady()*(boosted(2)?2:1)*(eventAt(clockNow())?.[2]??1)+power(0)*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))),tap=()=>clickBreakdown().total
+const power=(i,at=clockNow(),permanent=false,f=factors,era=epoch)=>heirYield(i)*(permanent?1:civicPower(i))*timeFactor(i,at,permanent,era)*(permanent?1:skillFactor(i,at))*f[i]*boost(i)*techFactor(i)*epicPowerFactor(i)*prestigeMultiplier(s.m,era)*s.l[i]*2.25**sourceLevelStage(i)*1.22**Math.max(0,tier(i)-4)*(i?base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2):1),steady=(at=clockNow())=>s.l.reduce((v,l,i)=>v+(i?power(i,at):0),0),income=()=>ridgeBonusFactor()*(steady()*(boosted(2)?2:1)*(eventAt(clockNow())?.[2]??1)+power(0)*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))),tap=()=>clickBreakdown().total
 function add(x){s.e+=x;s.sum+=x}
 function tick(){
  if(!booted)return
@@ -3928,7 +3950,13 @@ onstorage=e=>{if(e.key==='iskraReset'){s={...fresh(),c:blankChronicle(),b:blankL
 function show(t,p,y=false){yes.textContent='Переродиться';modal.scrollTop=0;transfer.hidden=t!=='От искры до звёзд';title.textContent=t;info.innerHTML=p;yes.hidden=!y;modal.showModal()}
 help.onclick=()=>show('От искры до звёзд','<b>Знакомьтесь, юнисы!</b> У них есть поляна, один костёр и большие планы на Вселенную. Помогите им добыть первые 12 единиц энергии. Нажимайте на костёр, кнопку «Собрать» или пробел.<p><b>Первый путь</b><br>Постройте мельницу и отправьте юнисов в лес. Через минуту заберите находку и решите, что важнее для поселения — сильнее разжечь огонь или научиться ловить ветер.</p><p><b>Истории юнисов</b><br>Обычные прохожие не интерактивны. Если на поляне появился особый гость или знак события, его можно осмотреть. В «Заданиях» можно взять поручение, продолжить историю и перечитать её финалы. При повторном прохождении попробуйте выбрать другой путь.</p><p><b>На поляне</b><br>Костёр даёт энергию за клик. С 10-го уровня хранитель поддерживает огонь сам. Нажимайте на здания, чтобы включать их способности. Каждые 1–3 минуты на поляне появляется бонус. За 7 секунд успейте нажать на него, чтобы получить энергию или на 30 секунд усилить клики вчетверо либо выработку вдвое.</p><p><b>Развитие</b><br>Эпохи открывает устойчивая выработка в секунду. Для Стойбища нужно 5 энергии/с, для Деревни 30 энергии/с. Серой кнопкой «Новая эпоха» проверьте условия. Когда они выполнены, нажмите «Начать эпоху». Новые источники открываются по цепочкам построек: например, водяной мельнице нужны мельница 4-го и костёр 3-го уровней. Требования видны на карточках. Временные усиления не считаются, а достигнутая эпоха сохраняется до перерождения. Каждый уровень связанного объекта добавляет 1% к выработке его партнёра. Нажмите на название города, чтобы увидеть связи и выбрать модель развития. Постройки меняют облик только при переходе в новую эпоху. Уровни повышают мощность, но не меняют спрайт. Расписание обликов есть в карточке. Условия эпохи можно закрепить через «Новая эпоха»; цель будет видна в «Событиях».</p><p><b>Открытия</b><br>Первое открытие доступно на 10-м уровне источника. Изучите его за энергию, чтобы узнать название. Обычные открытия действуют до перерождения. Доступный предел уровней и условия его повышения смотрите в разделе «Время».</p><p><b>Хроника юнисов</b><br>Откройте «Цивилизацию» над поляной. В обзоре видно, что нужно юнисам и как их счастье влияет на выработку. В «Долине» вас ждут соседи, раскопки и эволюция. В «Автоматике» настройте расходы. Знак ✶ подскажет, когда пора принять решение или забрать награду.</p><p><b>Будущее юнисов</b><br>Нажмите на шкалу Кардашёва, чтобы увидеть цели и мегапроекты. За цикл нужно накопить 10 000 энергии, чтобы открыть перерождение. В новом мире юнисы снова соберутся у костра.</p>'+(saveOK?'Игра сохраняется в этом браузере. Энергия за время отсутствия начисляется только при подтверждённом времени.':'Сохранение недоступно в этом браузере.'))
 const bonus=()=>Math.max(0,Math.floor(Math.log10(s.sum/1000)))
-reset.onclick=()=>{tick();let n=bonus();show('Перерождение',prestigeSummary()+'Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Советники, экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Энергия, постройки, открытия и временные бонусы обнулятся. Постоянный множитель кликов и выработки вырастет с <b>'+prestigeLabel()+' до '+prestigeLabel(s.m+n)+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.':'Наберите 10 000 энергии за цикл, чтобы поднять множитель до '+prestigeLabel(s.m+1)+'.'),!!n);yes.onclick=()=>cycleReset()}
+function latePrestigePreview(depth,n=bonus()){
+ const before=latePrestigePoints(),credit=latePrestigeCredit(score,s.sum)
+ const points=Math.min(1e9,Math.max(before+credit,depth?s.m-1:0))
+ const later=prestigeMultiplier(depth?1:s.m+n,LATE_PRESTIGE_ERA,points)
+ return '<br>С 11-й эпохи постоянный множитель в следующем цикле: <b>×'+ru.format(later)+'</b>.'+(credit?' Опыт развитой цивилизации: +'+ru.format(credit)+'.':'')
+}
+reset.onclick=()=>{tick();let n=bonus();show('Перерождение',prestigeSummary()+'Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Советники, экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Энергия, постройки, открытия и временные бонусы обнулятся. В начале нового цикла обычный множитель выработки: <b>×'+ru.format(prestigeMultiplier(s.m+n,0))+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.'+latePrestigePreview(false,n):'Наберите 10 000 энергии за цикл, чтобы поднять обычный множитель до ×'+ru.format(prestigeMultiplier(s.m+1,0))+'.'),!!n);yes.onclick=()=>cycleReset()}
 const nextUpgradeLot='next',purchaseLots=[1,10,25,100,nextUpgradeLot]
 const purchasePreferenceKey='iskraPurchaseLotV1'
 function purchaseModeFrom(value){return purchaseLots.find(mode=>String(mode)===String(value))??1}
@@ -3974,9 +4002,15 @@ const sourceRank=Object.fromEntries(viewOrder.map((i,n)=>[i,n]))
 // Separate construction progression from shared cost(), which also prices research.
 const SOURCE_BUILD_PRICE_FREE_LEVELS=25
 const SOURCE_BUILD_PRICE_MAX_MULTIPLIER=3
+function sourceLateLevelPremium(level){
+ // Buying to 101 is unchanged. Later marginal price grows smoothly and
+ // faster; compounding appears gradually rather than at an era boundary.
+ const tail=Math.max(0,level-100)
+ return 1+.72*(tail/100)**2
+}
 function sourceLevelPriceMultiplier(level){
  const progress=Math.max(0,Math.min(1,(level-SOURCE_BUILD_PRICE_FREE_LEVELS)/(ISKRA_MAX_SOURCE_LEVEL-SOURCE_BUILD_PRICE_FREE_LEVELS)))
- return 1+(SOURCE_BUILD_PRICE_MAX_MULTIPLIER-1)*progress*progress
+ return (1+(SOURCE_BUILD_PRICE_MAX_MULTIPLIER-1)*progress*progress)*sourceLateLevelPremium(level)
 }
 function sourceBuildUnitCost(i,level,total){
  return cost(i,level)*scaleCost(total)*latePrice(i,level)*sourceLevelPriceMultiplier(level)
@@ -6326,8 +6360,9 @@ function roadLanePose(p,amount){
  return {...p,x:p.x+n[0]*z*amount*aspect,y:p.y+n[1]*z*amount*ROAD_SLOPE}
 }
 function paintUrbanVehicle(p,t,flood=null){
- if(!flood){paintUrbanVehicleArt(p,t);return}
- ctx.save();clipFloodBuilding(flood,p.groundY??p.y,p.x)
+ if(!flood&&p.horizonAlpha===undefined){paintUrbanVehicleArt(p,t);return}
+ ctx.save();ctx.globalAlpha*=p.horizonAlpha??1
+ if(flood)clipFloodBuilding(flood,p.groundY??p.y,p.x)
  paintUrbanVehicleArt(p,t)
  ctx.restore()
 }
@@ -7450,7 +7485,7 @@ function cityVehicleLamps(p,x,y,size,level){
  if(level<.08||p.altitude>2||p.spriteType==='plane')return
  const vx=p.xDir||0,vy=p.yDir||0
  const L=Math.hypot(vx/aspect,vy/.44)||1,ux=vx/L,uy=vy/L
- ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=level*.86
+ ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha*=level*.86
  const front=size*.29,back=size*.25
  glow(x+ux*front*1.6,y+uy*front*1.6,size*.33*aspect,size*.13,'#ffcc7b72')
  glow(x-ux*back,y-uy*back,size*.12*aspect,size*.08,p.speed<1?'#ff3e59a0':'#ff623e70')
@@ -8434,7 +8469,9 @@ function paintStrategySkyline(visual,q=ctx,lit=true){
  if(s.c.world!==0)return
  const {kind,stage,variant}=strategySkyState();if(!stage)return
  const {a,b,t}=visual,alt=isEarthBlend(visual)?b.key:null
- const dest=[327*W/1536,191*H/1024,840*W/1536,188*H/1024]
+ // Keep the town's foot in the distant meadow, centred over the same access road.
+ const scale=.69,anchorX=726,baseY=355,sourceFoot=362
+ const dest=[(anchorX+(327-anchorX)*scale)*W/1536,(baseY+(191-sourceFoot)*scale)*H/1024,840*scale*W/1536,188*scale*H/1024]
  const sprite=(season,night)=>wholeSeasonSprite(strategySkyCanvas(kind,stage,season,night,variant))
  q.save();q.globalAlpha*=.92
  const phase=lit?clamp01(darkness):0
@@ -8472,6 +8509,60 @@ const citySpriteByFeet=([a,b])=>a.source[1]+a.foot[1]-(b.source[1]+b.foot[1])
 function citySheetTile(q,im,a){
  q.drawImage(im,a.x,a.y,a.w,a.h,...a.source)
 }
+// Shared native-plate projection of the remote access. The old row and the
+// rendered row agree exactly at the start; the crossing and signals are outside
+// this interval. Physical traffic still uses the surveyed native lanes.
+const cityHorizonRoad={left:665,right:820,top:357,end:432,stretch:13,center:[
+ [357,728],[365,721],[375,710],[385,706],[395,709],[406,721],[414,731],[423,743],[432,754]
+]}
+function cityHorizonRoadRow(y){
+ const h=cityHorizonRoad,t=clamp01((h.end-y)/(h.end-h.top)),c=h.center
+ let i=0
+ while(i<c.length-2&&y>c[i+1][0])i++
+ const a=c[i],b=c[i+1],f=clamp01((y-a[0])/(b[0]-a[0]))
+ return {center:a[1]+(b[1]-a[1])*f,y:y-h.stretch*t*t,scale:1-.81*t*t*(3-2*t)}
+}
+function cityHorizonRoadTile(q,im,a,ringSidewalk=false){
+ const h=cityHorizonRoad,[rx,ry,rw,rh]=a.source
+ q.save()
+ const clip=new Path2D()
+ clip.rect(rx,ry,rw,rh);clip.rect(h.left,h.top,h.right-h.left,h.end-h.top)
+ // The second rectangle may protrude past the atlas bounds, but citySheetTile
+ // never paints outside the first rectangle.
+ q.clip(clip,'evenodd')
+ if(ringSidewalk)districtMinorTile(q,im,a);else citySheetTile(q,im,a)
+ q.restore()
+ const start=Math.max(h.top,ry),end=Math.min(h.end,ry+rh)
+ const left=Math.max(h.left,rx),right=Math.min(h.right,rx+rw),width=right-left
+ if(width<=0||end<=start)return
+ const alpha=q.globalAlpha
+ q.save();q.imageSmoothingEnabled=true
+ for(let y=start;y<end;y++){
+  const z=cityHorizonRoadRow(y+.5),top=cityHorizonRoadRow(y).y,bottom=cityHorizonRoadRow(y+1).y
+  const p=clamp01((y-358)/13)
+  q.globalAlpha=alpha*p*p*(3-2*p)
+  q.drawImage(im,a.x+left-rx,a.y+y-ry,width,1,
+   z.center+(left-z.center)*z.scale,top,width*z.scale,bottom-top+.10)
+ }
+ q.restore()
+}
+function cityHorizonCar(p){
+ const h=cityHorizonRoad,[x,y]=cityTrainRef([p.x,p.y])
+ if(y>=h.end||x<h.left||x>h.right)return p
+ const f=clamp01((y-366)/54),alpha=f*f*(3-2*f)
+ if(alpha<.006)return null
+ const pose=(u,v)=>{
+  const z=cityHorizonRoadRow(v)
+  return [z.center+(u-z.center)*z.scale,z.y]
+ }
+ const z=cityHorizonRoadRow(y),a=pose(x,y)
+ // Project a small tangent too, so art headings follow the narrowing lane.
+ const del=[p.xDir*1536/W,p.yDir*1024/H],b=pose(x+del[0],y+del[1]),xy=uxy(a),uv=uxy(b)
+ const dx=uv[0]-xy[0],dy=uv[1]-xy[1],n=Math.hypot(dx,dy)||1
+ return {...p,x:xy[0],y:xy[1],xDir:dx/n,yDir:dy/n,heading:Math.atan2(dy,dx),
+  scale:p.scale*z.scale, horizonAlpha:alpha}
+}
+
 /* Season packs only replace art. Collision hulls, clicks, paths and sprite anchors stay canonical. */
 const earthSeasonNames=['spring','summer','autumn','winter']
 const earthSeasonFiles=[
@@ -9767,8 +9858,9 @@ function cityComposition(art=activeEarthSet()){
  for(const name of plan.roads){
   if(name==='bridge'){q.drawImage(art.back,...bridgeSource);q.drawImage(art.front,...bridgeSource)}
   else if(name==='rail')continue
-  else if(plan.roads.includes('minor-asphalt')&&(name==='sidewalk'||name==='minor-asphalt'))
-   districtMinorTile(q,art.roads,citySpriteManifest.roads.assets[name])
+  else if(name==='sidewalk'||name==='main-asphalt')
+   cityHorizonRoadTile(q,art.roads,citySpriteManifest.roads.assets[name],name==='sidewalk'&&plan.roads.includes('minor-asphalt'))
+  else if(name==='minor-asphalt')districtMinorTile(q,art.roads,citySpriteManifest.roads.assets[name])
   else citySheetTile(q,art.roads,citySpriteManifest.roads.assets[name])
  }
  districtPaving(q,art.key,plan.roads)
@@ -10395,7 +10487,10 @@ function liveUrbanTraffic(t,flood=null){
  cityControl.railClosed=cityRailShut
  const active=advanceCityControl(t)
  cityPedestrians(active)
- for(const p of active.vehicles)if(p.visible&&p.y>118)roadActors.push({p:{...p,cityRoad:true,spriteType:p.sprite},id:-1})
+ for(const p of active.vehicles)if(p.visible&&p.y>118){
+  const distant=cityHorizonCar(p)
+  if(distant)roadActors.push({p:{...distant,cityRoad:true,spriteType:p.sprite},id:-1})
+ }
  cityCurrentTrain=cityTrainAt(trainTime)
  let airborne=null,flight=null
  if(epoch>=6){
@@ -11064,7 +11159,8 @@ function rainGroundMask(art,plan){
   if(name==='minor-asphalt'){
    districtMinorTile(q,art.roads,citySpriteManifest.roads.assets[name])
    districtRingRoad(q,'#ffffff','#ffffff',false,true)
-  }else citySheetTile(q,art.roads,citySpriteManifest.roads.assets[name])
+  }else if(name==='main-asphalt')cityHorizonRoadTile(q,art.roads,citySpriteManifest.roads.assets[name])
+  else citySheetTile(q,art.roads,citySpriteManifest.roads.assets[name])
  }
  // The connector crosses the centre of the original split cross-street atlas.
  if(plan.roads.includes('cross-asphalt')){
@@ -11945,7 +12041,7 @@ const epochs=['Первая искра','Стойбище','Деревня','С�
 const milestones=[0,5,25,100,210,355,520,710,920,1160,1500,1950,2500,3200,4100,5200,6600,8300,10300,12500,15000]
 // Fast opening into the Village, then substantially wider output milestones.
 // These are production goals, not timers; accepted eras are never recalculated.
-const eraOutputTargets=Object.freeze([0,18,360,40000,1500000,28000000,450000000,4e9,3e10,2e11,1.4e12,1e13,1e14,8e14,6e15,4e16,2e17,2e18,2e19,2e20,1e22])
+const eraOutputTargets=Object.freeze([0,18,360,40000,1500000,28000000,450000000,4e9,3e10,2e11,1.4e13,1.3e14,1.7e15,1.6e16,1.5e17,1.2e18,7e18,8e19,9e20,1e22,6e23])
 const eraOutputLabel=n=>fmt(n,true)+' ϟ/с'
 const eraPositionText=(e=epoch)=>'Эпоха '+(e+1)+' из '+eraOutputTargets.length
 let civilOutput=0
@@ -14053,7 +14149,7 @@ const rewards=splitWords('Клики ×5|Выработка ×3|Тройная �
 const robots=splitWords('Автоклик|Сбор бонусов|Покупка источников|Изучение открытий|Управление ИИ|Развитие колоний|Автоперерождение')
 const robotReq=[5,65,125,370,575,800,1500]
 const journalText=splitWords('Юнисы зажгли первый костёр|Смена эпохи|Открыта модификация|Юнисы выбрали путь развития|В долине появился гость|Завершены раскопки|Преодолён кризис|Кризис оставил след|Союз с соседями|Начало нового цикла|Совершено открытие|Выбор создателя|Победа в космической гонке|Экспедиция вернулась|Завершено чудо|Число юнисов достигло нового рубежа')
-function legacyTemplate(){return {cash:[0,0,0,0],levels:Array(12).fill(0),relic:[],visitors:[],solved:[],history:[],choice:-1,depth:0}}
+function legacyTemplate(){return {prestigePoints:-1,cash:[0,0,0,0],levels:Array(12).fill(0),relic:[],visitors:[],solved:[],history:[],choice:-1,depth:0}}
 function lifeTemplate(){return {start:clockNow(),strain:-1,mutated:false,artifact:-1,dug:false,rare:Array(30).fill(0),rolled:Array(30).fill(0),bots:Array(7).fill(false),budget:10,target:1,rival:1,friend:0,race:0,hazard:-1,wait:180,limit:0,loss:0,guest:-1,delay:55,seen:0,year:1,era:-1,census:0,logs:[],ruin:-1}}
 function hydrate(obj,initial){
  const out=initial
@@ -14110,11 +14206,16 @@ function longFactor(i,permanent=false){
 function cycleReset(depth=0){
  let c=s.c,m=heritage(),p=life(),n=bonus()
  if(!n||depth&&!mayReset(depth-1))return
+ const prestigeBefore=latePrestigePoints()
  archive().past.push([story().seed,story().serial,c.world,Math.floor(p.year),score,s.sum,depth,c.wins.length,c.display<0?epoch%16:c.display])
  if(archive().past.length>60)archive().past.shift()
  m.history.push([c.world,Math.floor(p.year),score,s.sum,bestRating(),p.strain])
  if(m.history.length>60)m.history.shift()
  if(depth){m.cash[depth-1]+=1+Math.floor(score/tierGates[depth-1])-1;m.depth=Math.max(m.depth,depth)}
+ const credit=latePrestigeCredit(score,s.sum)
+ // The ordinary multiplier may reset in a deeper cycle. Do not lose the
+ // accumulated late-era share when this happens.
+ m.prestigePoints=Math.min(1e9,Math.max(prestigeBefore+credit,depth?s.m-1:0))
  c.xp+=essence();c.runs++;soundFX('era_prestige',9)
  if(c.rareDiscount?.world===c.world)delete c.rareDiscount
  const oldStory=story()
@@ -14135,7 +14236,7 @@ function bestRating(){return Math.max(0,...life().rare)}
 function mayReset(i){return bonus()>0&&score>=tierGates[i]&&heritage().depth>=i}
 function prepareReset(i){
  atlas.close()
- show('Перерождение · '+strata[i],'Сбросит текущий мир до костра и ×1. Остальные миры, музей, знания и постоянные улучшения останутся. Награда · '+tokens[i]+' ×'+Math.floor(score/tierGates[i])+'.',true)
+ show('Перерождение · '+strata[i],'Сбросит текущий мир до костра и ×1. Остальные миры, музей, знания и постоянные улучшения останутся. Награда · '+tokens[i]+' ×'+Math.floor(score/tierGates[i])+'.'+latePrestigePreview(true),true)
  yes.onclick=()=>cycleReset(i+1)
 }
 const costOfPeace=()=>Math.ceil(Math.max(15,steady()*24))
@@ -15364,6 +15465,7 @@ function preserve(data){
  if(data.c.runs===s.c.runs&&data.c.world===s.c.world&&s.b.council?.serial)
   data.b.council=civicNormalize(s.b.council)
  data.c.library.highTech=highArchiveIds([...(data.c.library.highTech??[]),...(archive().highTech??[])])
+ data.c.long.prestigePoints=Math.max(latePrestigePoints(data),latePrestigePoints())
  const pastFolklore=normalizeFolklore(data.c.library.folklore), liveFolklore=archive().folklore
  data.c.library.folklore=normalizeFolklore({...liveFolklore,found:[...liveFolklore.found,...pastFolklore.found]})
  data.c.library.ridgeReward=mergeRidgeReward(mergeRidgeReward(data.c.library.ridgeReward,ridgeRecord()),ridgeJournal())
@@ -17190,6 +17292,7 @@ function updateEraChoice(){
  set(eraReqCurrent.lastElementChild,'· '+epochs[epoch])
  set(eraReqTitle,open?'Следующая эпоха: '+epochs[g.next]:'Развитие цивилизации')
  eraReqOutput.hidden=eraReqProgress.hidden=eraReqNote.hidden=!open
+ if(open)set(eraReqNote,g.next>=LATE_PRESTIGE_ERA?'Временные бонусы не считаются. Накопленное наследие перерождений усиливает позднюю выработку, но не обязательно для перехода.':'Временные бонусы к выработке не считаются.')
  if(!open){
   eraReqRoutes.hidden=eraReqAccept.hidden=eraReqPin.hidden=true
   set(eraReqState,'Вы достигли последней эпохи.')
