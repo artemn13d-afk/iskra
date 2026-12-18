@@ -4578,8 +4578,10 @@ function campKeepers(t,flood){
  if(s.c.world||epoch||activeCount!==1)return
  for(let j=0;j<2;j++){
   if(offer?.who?.j===j)continue
+  const alpha=historicStreetOpacity(civilianStreetDensity(),j+1)
+  if(alpha<=.008)continue
   const u=j?224:175,y=263+2*j
-  ctx.save();clipFloodBuilding(flood,y,u);drawWalker({j,camper:true,face:j?'left':'right',walk:0,moving:false,cargo:false},u,y,t);ctx.restore()
+  ctx.save();ctx.globalAlpha*=alpha;clipFloodBuilding(flood,y,u);drawWalker({j,camper:true,face:j?'left':'right',walk:0,moving:false,cargo:false},u,y,t);ctx.restore()
  }
 }
 
@@ -7600,6 +7602,10 @@ const UrbanTraffic=(()=>{
  }
  function trySpawn(s,a){
   if(s.time+eps<a.next||a.kind==='vehicle'&&s.activeRoadVehicles>=s.roadVehicleLimit)return;
+  // Limit new pedestrians, never hide one who is crossing, waiting or
+  // holding an intersection reservation. Existing walks clear normally.
+  if(a.kind==='pedestrian'&&Number.isFinite(s.pedestrianLimit)&&
+   (s.pedestrianLimit<=0||s.actors.filter(b=>b.kind==='pedestrian'&&b.shown).length>=s.pedestrianLimit))return;
   const dist=a.initialDistance,p=pose(s,a,dist);
   // A parked waiting entry cannot appear inside a reserved intersection.
   if(a.route.stops.some(stop=>dist>stop.stop+eps&&dist<stop.exit))return;
@@ -7965,6 +7971,7 @@ function advanceCityControl(t){
  // This gates departures only. Cars already on a route never disappear
  // during the transition from rush hour to daylight or from sunset to night.
  cityControl.roadVehicleLimit=cityTrafficSpawnLimit()
+ cityControl.pedestrianLimit=Math.floor(civilianStreetDensity()*8)
  // A slow decode/composite can leave a low-end device below 8 FPS.
  // Let the same fixed-step simulation follow wall time within bounded work.
  // A real inactive-tab gap is discarded; no signals or routes are fast-forwarded at once.
@@ -8149,20 +8156,30 @@ function cityAmbientWalkers(time){
 }
 // Audited against the common sidewalk alpha in all four city plates, with
 // roadway alpha removed. Straight joins prevent interpolation cutting corners.
-const unisPromenades=[[[188,597],[327,597],[466,597],[605,597],[631,595]],[[710,584],[729,583],[749,567],[755,558],[757,550],[758,521]],[[962,770],[955,875],[930,950]],[[826,802],[818,842],[811,857],[797,877],[717,968],[708,987],[708,988]],[[530,776],[656,779]],[[322,880],[344,895],[375,902],[421,911],[440,913],[570,912],[574,910]],[[1082,607],[1185,608],[1324,604],[1346,602],[1485,593],[1503,593]]]
+const unisPromenades=[
+ [[188,597],[327,597],[391,597]],[[710,584],[729,583],[749,567],[755,558],[757,550],[758,521]],
+ [[962,770],[955,875],[930,950]],[[826,802],[818,842],[811,857],[797,877],[717,968],[708,987],[708,988]],
+ [[530,776],[656,779]],[[322,880],[344,895],[375,902],[416,910]],[[1082,607],[1185,608],[1258,606]],
+ // Divide the longer surveyed sidewalks into separated stretches. Extra
+ // daytime walkers use these same paved lines, not parallel lanes in traffic.
+ [[422,597],[466,597],[605,597],[631,595]],[[443,913],[570,912],[574,910]],
+ [[1288,605],[1324,604],[1346,602],[1485,593],[1503,593]]
+]
+const promenadeCrowdThreshold=[.025,.25,.34,.105,.43,.48,.36,.66,.77,.71]
 let unisCityPaths=null
-function addPromenade(path,j,t){
+function addPromenade(path,j,t,alpha=1){
  const L=path.length
- if(L<3)return
+ if(L<3||alpha<=.008)return
  const d=t*(3.25+j%4*.41)+L*((j*.618)%1),u=d%(2*L),rev=u>=L
  const p=UrbanMotion.sample(path,rev?2*L-u:u,rev)
- walkers.push([p.x,p.y,j,0,{j,yaw64:unisAngle(p.xDir,p.yDir),walk:d*1.56,moving:true}])
+ walkers.push([p.x,p.y,j,0,{j,yaw64:unisAngle(p.xDir,p.yDir),walk:d*1.56,moving:true,alpha}])
 }
 function cityPedestrians(active){
  const prior=new Map(locals.map(o=>[o.j,o]))
- const shown=[]
- for(const s of active.pedestrians.concat(cityAmbientWalkers(active.signals.time))){
-  if(!s.visible)continue
+ const shown=[],density=civilianStreetDensity()
+ const strollers=cityAmbientWalkers(active.signals.time).map((p,i)=>({...p,alpha:streetOpacity(density,[.32,.56][i])}))
+ for(const s of active.pedestrians.concat(strollers)){
+  if(!s.visible||s.phase==='stroll'&&s.alpha<=.008&&s.id!==offer?.who?.j)continue
   const j=s.id,o=prior.get(j)||{j,walk:0,rest:0,phase:0,job:[0,1],social:0}
   if(o===offer?.who&&s.phase==='crossing'){offer=null;offerDelay=10}
   if(s.speed>.35||o.yaw64==null)o.yaw64=unisAngle(s.xDir,s.yDir)
@@ -8175,8 +8192,8 @@ function cityPedestrians(active){
  if(offer&&!shown.includes(offer.who)){offer=null;offerDelay=10}
  walkers=shown.filter(o=>o!==offer?.who).map(p=>[p.x,p.y,p.j,p.dir8,p])
  unisCityPaths??=unisPromenades.map(points=>UrbanMotion.path(ulist(points),{smooth:false}))
- const count=Math.min(unisCityPaths.length,4+Math.max(0,epoch-5)*2)
- for(let i=0;i<count;i++)addPromenade(unisCityPaths[i],9+i,active.signals.time)
+ const available=epoch===5?[0,1,2,3,7,9]:epoch===6?[0,1,2,3,4,5,7,8,9]:unisCityPaths.map((_,i)=>i)
+ for(const i of available)addPromenade(unisCityPaths[i],9+i,active.signals.time,streetOpacity(density,promenadeCrowdThreshold[i]))
  walkers.sort((a,b)=>a[1]-b[1])
 }
 
@@ -12070,9 +12087,9 @@ function railPlatformWalkers(t){
  return Array.from({length:4},(_,i)=>{
   const progress=(t*(11+i*1.1)+i*97)%(length*2)
   const east=progress<length,x=start+(east?progress:2*length-progress)
-  const y=railLineY(x)-18-(i%2)*7
-  return {x,y,j:28+i,yaw64:unisAngle(east?1:-1,east?-RAIL_PITCH:RAIL_PITCH),walk:t*(2.15+i*.14),moving:true}
- })
+  const y=railLineY(x)-18-(i%2)*7,alpha=streetOpacity(civilianStreetDensity(),[.09,.36,.56,.78][i])
+  return {x,y,j:28+i,yaw64:unisAngle(east?1:-1,east?-RAIL_PITCH:RAIL_PITCH),walk:t*(2.15+i*.14),moving:true,alpha}
+ }).filter(p=>p.alpha>.008)
 }
 function districtPlazaWalkers(t){
  if(s.c.world!==0||!cityRoadExists('minor-asphalt'))return []
@@ -12082,8 +12099,9 @@ function districtPlazaWalkers(t){
  return [38,43].map((r,i)=>{
   const angularSpeed=.24,a=t*angularSpeed+i*Math.PI+.48
   const [x,y]=uxy(districtRingPoint(r,a)),[nx,ny]=uxy(districtRingPoint(r,a+.012))
-  return {x,y,j:40+i,yaw64:unisAngle(nx-x,ny-y),walk:t*(2.15+i*.26),moving:true}
- })
+  return {x,y,j:40+i,yaw64:unisAngle(nx-x,ny-y),walk:t*(2.15+i*.26),moving:true,
+   alpha:streetOpacity(civilianStreetDensity(),i?.58:.33)}
+ }).filter(p=>p.alpha>.008)
 }
 function cityLayerQueue(aircraft=null,flood=null,t=0){
  occupiedParcels=Object.keys(reservedPlots).filter(i=>s.l[i])
@@ -13804,6 +13822,7 @@ function draw(ms,animate=true){
   }
  }
  stepMeteorFrame(ms)
+ updateCivilianStreetDensity(ms)
  if(urbanEnabled()){arrange();drawUrban(t);weatherVeil(t);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
@@ -15410,14 +15429,22 @@ function valleyWalkerFrame(p,v,frame,t,dt){
  return {x:v.x+dx*amount,y:v.y+dy*amount,yaw64:unisAngle(dx*sign,dy*sign),moving:running,
   dir:dx*sign<0?-1:1,walk:shelter.lapse,say:running?(outStep>0?'Возвращается на тропу':'Отбегает к обочине'):'Пропускает транспорт'}
 }
+let historicStreetExtras=[]
+function historicStreetOpacity(d,j){
+ const lo=[.07,.20,.33,.46,.55,.63,.70,.76,.82,.88][j]??.88
+ return seasonEase(clamp01((d-lo)/.11))
+}
 function citizens(t){
  const changed=citizenKey!==plotKey,previous=locals,footways=countryWalkways(),n=footways.length,[hx,hy]=hearthPlace()
  citizenKey=plotKey
  const shared=valleyFootTraffic(),vehicle=shared?valleyVehicleFrame(t):null
  const count=n?Math.min(10,n,Math.max(1,Math.ceil(Math.sqrt(popCount)*.36))):1
- locals=[];walkers=[]
- for(let j=0;j<count;j++){
-  const p=previous.find(v=>v.j===j)||{j,walk:0,rest:0,phase:0,job:[0,1],social:0}
+ const density=shared?civilianStreetDensity():1,oldExtras=historicStreetExtras
+ historicStreetExtras=[];locals=[];walkers=[]
+ const streetCount=shared?Math.max(count,Math.min(n,Math.min(10,count+3))):count
+ for(let j=0;j<streetCount;j++){
+  const ambient=j>=count
+  const p=(previous.find(v=>v.j===j)||oldExtras.find(v=>v.j===j))||{j,walk:0,rest:0,phase:0,job:[0,1],social:0}
   const path=footways[j],canWalk=path&&!(p===offer?.who&&!changed)
   const dt=changed||p.trailAt==null?0:Math.min(.10,Math.max(0,t-p.trailAt))
   if(changed||!shared||!canWalk){p.trailShelter=null;p.trailDelay=0}
@@ -15433,8 +15460,9 @@ function citizens(t){
    Object.assign(p,dodge??{x:v.x,y:v.y,yaw64:unisAngle(v.xDir,v.yDir),moving,walk:(rest?(rev?path.length:0)+Math.min(path.length,d):travel)*1.55,dir:v.xDir<0?-1:1,say:moving?'Идёт по тропе':'Остановился на тропе'})
   }else if(!path)Object.assign(p,{x:hx-19,y:hy+15,moving:false,dir:1,say:'У костра'})
   else p.moving=false
-  p.onCrosswalk=false;locals.push(p)
-  if(path&&p!==offer?.who)walkers.push([p.x,p.y,j,p.dir,p])
+  p.onCrosswalk=false;p.alpha=1;(ambient?historicStreetExtras:locals).push(p)
+  const alpha=shared?historicStreetOpacity(density,j):1
+  if(path&&p!==offer?.who&&alpha>.008)walkers.push([p.x,p.y,j,p.dir,p,alpha])
  }
  if(offer&&!locals.includes(offer.who)){offer=null;offerDelay=10}
  if(!valleyFootTraffic())for(let i=count;i<n&&i<8;i++)addPromenade(footways[i],10+i,t)
@@ -15456,6 +15484,30 @@ function cityTrafficSpawnLimit(at=clockNow()){
  const solar=mapDayCycle(at)
  return Math.round(5+5*solar.light+12*Math.max(solar.morning,solar.evening))
 }
+// A shared, unsaved population dial for Earth streets and village paths.
+const streetWeatherComfort=[1,.83,.43,.48,.13,.09,.63,.61,.71,.07,.07,.96,.04,.79,.28]
+let streetDensity=1,streetDensityAt=null,streetDensityWorld=-1
+function streetDensityTarget(now=clockNow()){
+ if(s.c.world!==0)return 1
+ const bad=lastEvent===0||lastEvent===1||lastEvent===2||lastEvent===NORDOST||lastEvent===RIDGE_WALKER||meteorHudSeconds()!==null
+ if(bad)return .055
+ const day=mapDayCycle(now)
+ const light=day.part==='night'?.13:Math.max(.26,day.light)*(day.part==='day'?1:day.part==='morning'?.87:.84)
+ return light*(streetWeatherComfort[visualWeatherTarget()]??.85)
+}
+function updateCivilianStreetDensity(ms){
+ const target=streetDensityTarget()
+ if(streetDensityAt===null||ms<streetDensityAt||ms-streetDensityAt>1800||streetDensityWorld!==s.c.world)streetDensity=target
+ else{
+  // People disperse quickly and return a little more slowly. Stable actor
+  // orders, positions and walking phases survive every density change.
+  const k=1-Math.exp(-(ms-streetDensityAt)/(target<streetDensity?680:1250))
+  streetDensity+=(target-streetDensity)*k
+ }
+ streetDensityAt=ms;streetDensityWorld=s.c.world
+}
+function civilianStreetDensity(){return streetDensity}
+function streetOpacity(density,threshold){return seasonEase(clamp01((density-threshold)/.13))}
 let darkness=0
 /* ISKRA_CELESTIAL_CLOCK_V1: one continuous game clock for the skyline and HUD. */
 const lunarPhaseMS=2*celestialDayMS
@@ -17116,7 +17168,7 @@ function people(t,until,flood=null){
   const next=Math.min(human,vehicle,prop)
   if(next>until||!Number.isFinite(next))break
   if(prop===next){const a=sceneryQueue.shift();if(a.leaf)paintPhenologyTree(a.leaf,a.flood);else if(a.valley)valleyBuilding(a.id,a.x,a.y,a.h,a.flood);else{ctx.save();clipFloodBuilding(flood,a.y);drawScenery(a);ctx.restore()}}
-  else if(human===next){const [x,y,j,dir,p]=walkers.shift();ctx.save();clipFloodBuilding(flood,y,x);drawWalker(p,x,y,t);ctx.restore()}
+  else if(human===next){const [x,y,j,dir,p,alpha=1]=walkers.shift();ctx.save();ctx.globalAlpha*=alpha;clipFloodBuilding(flood,y,x);drawWalker(p,x,y,t);ctx.restore()}
   else{const {p,id}=roadActors.shift();if(p.spriteType)paintUrbanVehicle(p,t,flood);else carriage(p,id,t)}
  }
 }
