@@ -6121,7 +6121,7 @@ if(typeof globalThis!=='undefined')globalThis.UrbanMotion=UrbanMotion;
    Coordinates are marked directly on the 1536 × 1024 reference. */
 const urbanPlate=new Image();urbanPlate.src='valley-terrain.webp'
 
-const urbanVehiclesImage=new Image();urbanVehiclesImage.src='transport8.webp?v=photo1'
+const urbanVehiclesImage=new Image();urbanVehiclesImage.src='transport8.webp?v=retired-car'
 const urbanDecorImage=new Image();urbanDecorImage.src='urban-decor.webp'
 const uxy=([x,y])=>[x*W/1536,y*H/1024]
 const ulist=a=>a.map(uxy)
@@ -6827,7 +6827,7 @@ function arrangeUrban(){
   routes.push({i,walkBySide,route:walkBySide[0],drive:[],rail:[]})
  }
 }
-const urbanTypeRow={sedan:0,truck:1,van:2,bus:3,train:4,coach:5,aircraft:6,aircraftAir:7,steam:8,hover:9,handcart:10,vintage:11,freight:12}
+const urbanTypeRow={sedan:0,truck:1,van:2,bus:3,train:4,coach:5,aircraft:6,aircraftAir:7,steam:8,hover:9,handcart:10,freight:12}
 const urbanVehicleWorld={sedan:21,truck:24,van:19,bus:26,train:25,coach:24,aircraft:27,aircraftAir:27,steam:25,hover:20,handcart:16,vintage:20,freight:24}
 function enroute(curve,t,speed,wait=0,reverse=false){
  if(t<0)return null
@@ -6856,7 +6856,7 @@ function transportAreaImage(key){
  if(!im){
   im=transportAreaImages[key]=new Image()
   im.fetchPriority='low';im.decoding='async'
-  im.src='vehicle-shadows/'+key+'.webp'
+  im.src='vehicle-shadows/'+key+'.webp'+(['legacy','specials'].includes(key)?'?v=retired-car':'')
  }
  const [w,h,cols,rows]=transportAreaLayouts[key]
  return im.naturalWidth===w*cols&&im.naturalHeight===h*rows?im:null
@@ -6880,7 +6880,7 @@ const ROAD_ATLAS_POSES=Array.from({length:8},(_,i)=>{
  const a=i*Math.PI/4,x=Math.sin(a),y=-.44*Math.cos(a);
  return [x,y,Math.hypot(x,y)];
 });
-const ROAD_ATLAS_TYPES=new Set(['sedan','truck','van','bus','hover','handcart','vintage']);
+const ROAD_ATLAS_TYPES=new Set(['sedan','truck','van','bus','hover','handcart']);
 function urbanRoadFacing(dx,dy,screenAspect){
  // The map uses nonuniform world→canvas scale; the art cancels it with
  // ctx.scale(aspect,1). Work in square device pixels to align both exactly.
@@ -6903,9 +6903,9 @@ function urbanRoadFacing(dx,dy,screenAspect){
 // ISKRA_CITY_FLEET_V1
 const cityFleetImage=new Image();cityFleetImage.src='city-vehicle-fleet.webp?v=photo1'
 // ISKRA_PHOTOREAL_ROAD
-const cityRoadSpecialImage=new Image();cityRoadSpecialImage.src='city-road-specials.webp?v=photo1'
+const cityRoadSpecialImage=new Image();cityRoadSpecialImage.src='city-road-specials.webp?v=retired-car'
 const cityRoadDefaultFleetRows={sedan:0,truck:11,van:9}
-const cityRoadSpecialRows={bus:0,vintage:1,handcart:2,hover:3}
+const cityRoadSpecialRows={bus:0,handcart:2,hover:3}
 const cityRoadSpecialWidths=[160,66.11,36.98,68.83]
 // Short passenger cars, vans and service vehicles keep their own traffic clearances.
 const cityFleetBuckets={sedan:[0,1,2,3,4,6,7],van:[8,9,10,4],truck:[11,10,5]}
@@ -7063,7 +7063,7 @@ function paintAirportPhoto(p,type,face,size,t,tone='none'){
 
 // Orthographic 3-D views. All 64 bearings share one ground pivot per model.
 const roadYawImage=new Image()
-roadYawImage.src='road-yaw.webp'
+roadYawImage.src='road-yaw.webp?v=retired-car'
 function roadYawPose(dx,dy,ratio){
  const angle=Math.atan2(dx,-dy*ratio/.44)
  return (angle*32/Math.PI+64)%64
@@ -7262,10 +7262,11 @@ function paintTourer(p,size){
  if(darkness>.16)cityVehicleLamps(p,p.x,p.y,size,darkness)
 }
 function paintUrbanVehicleArt(p,t){
- const service=p.cityRoad&&Number.isInteger(p.serviceRow)&&p.serviceRow>=0&&p.serviceRow<cityServiceLengths.length&&cityServiceImage.naturalWidth
+ // The retired atlas car is never a fallback for Tourer poses.
+ const service=p.spriteType!=='vintage'&&p.cityRoad&&Number.isInteger(p.serviceRow)&&p.serviceRow>=0&&p.serviceRow<cityServiceLengths.length&&cityServiceImage.naturalWidth
  const {spriteType:type,x,y}=p,base=(service?cityServiceSizes[p.serviceRow]:urbanVehicleWorld[type])||21,size=base*(p.cityRoad?cityRoadVisualScale:1)*(p.scale??UrbanMotion.depthScale(y,{farY:118,nearY:345,far:.50,near:1.2}))
  if(type==='handcart')return paintWagon(p,size)
- if(type==='vintage'&&!service)return paintTourer(p,size)
+ if(type==='vintage')return paintTourer(p,size)
  if(paintPhotorealBranchTrain(p,size,t))return
  const airportPhoto=(type==='aircraft'||type==='aircraftAir')&&flightViews.naturalWidth===1536&&flightViews.naturalHeight===2816
  const roadFace=ROAD_ATLAS_TYPES.has(type)?urbanRoadFacing(p.xDir||0,p.yDir||0,aspect):null
@@ -16651,7 +16652,7 @@ function traffic(t){
  const r=pathTable(routes.at(-1).drive)
  if(r.len>2){
   const p=shuttle(r,t,14,truckState),type=epoch<=3||unitHistory()===2||epoch===4&&festiveMovingActive()?'handcart':epoch<=4?'vintage':epoch===5?'truck':epoch<8?'sedan':'hover'
-  if(type==='handcart'||urbanVehiclesImage.naturalWidth||((type==='truck'||type==='sedan')?cityFleetImage.naturalWidth:cityRoadSpecialImage.naturalWidth))roadActors.push({p:{...p,spriteType:type},id:-1})
+  if(type==='handcart'||type==='vintage'||urbanVehiclesImage.naturalWidth||((type==='truck'||type==='sedan')?cityFleetImage.naturalWidth:cityRoadSpecialImage.naturalWidth))roadActors.push({p:{...p,spriteType:type},id:-1})
   else if(epoch>=5)roadActors.push({p,id:epoch===5?2:epoch<8?3:5})
  }
 }
