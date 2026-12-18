@@ -563,6 +563,20 @@ dialog>#feedback{position:static;display:grid;grid-template-columns:minmax(0,1fr
 .holiday-winter-option{display:flex;align-items:flex-start;gap:8px;margin:.6em 0;cursor:pointer}
 .holiday-winter-option input{width:18px;height:18px;flex:none;margin:1px 0 0;accent-color:#cfe4fd}
 .holiday-winter-note{font-size:.87em;opacity:.86}
+#holidayPreferences{border:1px solid #655e7d;border-radius:10px;padding:.45em .75em .65em;margin:.55em 0;min-width:0}
+#holidayPreferences legend{color:#ffe1a5;padding:0 .25em}
+#holidaySeasonNotice{position:absolute;z-index:16;right:8px;bottom:8px;max-width:min(360px,calc(100% - 16px));display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:start;padding:8px;border:1px solid #91b4d7;border-radius:10px;background:#142b43f7;color:#e8f4ff;font:600 12px/1.3 system-ui;box-shadow:0 2px 9px #0e162a80;text-align:left}
+@media(max-width:520px){#holidaySeasonNotice{top:50%;bottom:auto;transform:translateY(-50%)}}
+#holidaySeasonNotice[hidden],body:has(dialog[open]) #holidaySeasonNotice,body:has(#eventTray:not([hidden])) #holidaySeasonNotice{display:none!important}
+#holidaySeasonNotice button{min-height:36px;padding:4px 9px;font-size:12px}
+#holidaySeasonNotice .holiday-settings-link{justify-self:start;grid-column:1}
+#holidaySeasonNotice .holiday-notice-close{grid-row:1;grid-column:2;min-width:36px;width:36px;padding:0;font-size:20px;line-height:1}
+@media(max-width:365px){
+ #holidaySeasonNotice{top:3px;bottom:auto;transform:none;width:calc(100% - 16px);box-sizing:border-box;grid-template-columns:minmax(0,1fr) auto 34px;gap:4px;align-items:center;padding:4px;max-height:calc(100% - 6px);overflow:auto}
+ #holidaySeasonNotice span{font:600 10px/1.16 system-ui}
+ #holidaySeasonNotice .holiday-settings-link{grid-column:2;grid-row:1;max-width:68px;padding:3px 4px;white-space:normal;line-height:1.04;font-size:10px}
+ #holidaySeasonNotice .holiday-notice-close{grid-column:3;grid-row:1;min-width:34px;width:34px}
+}
 
 /* First-time route uses its own non-blocking grid row, never covers the map. */
 main.introVisible{grid-template-rows:auto minmax(0,1fr) max-content max-content auto}
@@ -3876,8 +3890,12 @@ function seasonClockAnchor(at=clockNow()){
  a.seasonClockVersion=2
  return a.seasonCalendar
 }
-let holidayWinterEnabled=true
-try{holidayWinterEnabled=localStorage.getItem('iskraHolidayWinterV1')!=='off'}catch{}
+let holidayWinterEnabled=true,holidaySeasonEnabled=true,holidayNoticeSeen=0
+try{
+ holidayWinterEnabled=localStorage.getItem('iskraHolidayWinterV1')!=='off'
+ holidaySeasonEnabled=localStorage.getItem('iskraHolidaySeasonV1')!=='off'
+ holidayNoticeSeen=Number(localStorage.getItem('iskraHolidayNoticeSeenV1'))||0
+}catch{}
 function holidayWinterActive(){
  return holidayWinterEnabled&&s.c.world===0&&iskraFestiveArtActive()
 }
@@ -4208,22 +4226,36 @@ help.onclick=function(e){
   if(!firstGuide.hidden)trail.focus({preventScroll:true})
  }
  p.append(b);info.prepend(p)
- const winterLabel=document.createElement('label'),winterToggle=document.createElement('input'),winterText=document.createElement('span')
- winterLabel.className='holiday-winter-option'
- winterToggle.id='holidayWinterToggle';winterToggle.type='checkbox';winterToggle.checked=holidayWinterEnabled
- winterToggle.setAttribute('aria-describedby','holidayWinterNote')
- winterText.textContent='Праздничная зима'
- winterLabel.append(winterToggle,winterText)
- const winterNote=document.createElement('div');winterNote.id='holidayWinterNote';winterNote.className='holiday-winter-note'
- const describeWinter=()=>{winterNote.textContent=holidayWinterActive()
-  ?'Сейчас на Земле зима. Отключите, чтобы вернуть обычный игровой сезон.'
-  :'С 24 декабря по 8 января на Земле будет зима. Праздничные персонажи и декорации от этой настройки не зависят.'}
- winterToggle.onchange=()=>{
-  holidayWinterEnabled=winterToggle.checked
-  try{localStorage.setItem('iskraHolidayWinterV1',holidayWinterEnabled?'on':'off')}catch{}
-  describeWinter();paintFixedMapStatus();render()
+ const holidayBox=document.createElement('fieldset'),legend=document.createElement('legend')
+ holidayBox.id='holidayPreferences';legend.textContent='Рождество и Новый год';holidayBox.append(legend)
+ const option=(id,key,text,enabled,onchange)=>{
+  const label=document.createElement('label'),input=document.createElement('input'),span=document.createElement('span')
+  label.className='holiday-winter-option';input.id=id;input.type='checkbox';input.checked=enabled
+  span.textContent=text;label.append(input,span);holidayBox.append(label)
+  input.onchange=()=>{
+   onchange(input.checked)
+   try{localStorage.setItem(key,input.checked?'on':'off')}catch{}
+   describeHoliday();syncFestive();paintFixedMapStatus();render()
+  }
+  return input
  }
- p.after(winterLabel,winterNote);describeWinter()
+ const seasonToggle=option('holidaySeasonToggle','iskraHolidaySeasonV1','Праздничный сезон',holidaySeasonEnabled,on=>{
+  holidaySeasonEnabled=on
+  if(!on&&airFlybyLive?.civilHoliday)airFlybyLive=null
+ })
+ const winterToggle=option('holidayWinterToggle','iskraHolidayWinterV1','Постоянная зима на время праздников',holidayWinterEnabled,on=>{holidayWinterEnabled=on})
+ const winterNote=document.createElement('div');winterNote.id='holidayWinterNote';winterNote.className='holiday-winter-note'
+ const describeHoliday=()=>{
+  winterNote.textContent=!holidaySeasonEnabled
+   ?'Рождественские гости, оформление и события отключены. Обычные сезоны работают как прежде.'
+   :!holidayWinterEnabled
+    ?'Обычные сезоны продолжаются. Праздничные гости, оформление и события остаются.'
+    :holidayWinterActive()
+     ?'Сейчас на Земле зима. Второй переключатель вернёт обычный игровой сезон.'
+     :'С 24 декабря по 8 января на Земле будет зима. Оба переключателя запоминаются.'
+ }
+ seasonToggle.setAttribute('aria-describedby',winterNote.id);winterToggle.setAttribute('aria-describedby',winterNote.id)
+ holidayBox.append(winterNote);p.after(holidayBox);describeHoliday()
  // Existing mature saves are not enrolled automatically, but their permanent choice
  // remains reachable independently of the introductory dock (including after Skip).
  if(timeline().finds.includes(0)&&!timeline().origin){
@@ -7324,9 +7356,9 @@ const railApproachStart=1004
 let railApproachSpline=null,railApproachSurvey=null
 function railApproachPath(){
  return railApproachSpline??=UrbanMotion.path([
-  [railApproachStart,railLineY(railApproachStart)],[1051,391],[1117,379],
-  [1170,368],[1207,356],[1222,341],[1212,327],[1176,323],
-  [1123,324],[1055,315],[986,299],[928,285]
+  [railApproachStart,railLineY(railApproachStart)],[1051,395],[1117,384],
+  [1170,373],[1205,362],[1219,354],[1214,345],[1194,340],
+  [1155,340],[1118,343],[1072,346],[1010,349]
  ],{tension:.16,samples:28})
 }
 // Integrate world distance along the projected curve. This is a camera
@@ -7362,12 +7394,25 @@ railCadence.westStart=railApproachEnd+50
 railCadence.eastEnd=railApproachEnd+railMaxTail+56
 railCadence.westEnd=-railMaxTail-60
 railSchedule=[makeRailTrip(1),makeRailTrip(-1)]
+// The return leg crosses the ground seam behind the town. Both track and
+// distant rolling stock use this same occlusion boundary, rather than painting
+// over the photographic forest canopy.
+let railHorizonClip=null
+function railHorizonPath(){
+ if(railHorizonClip)return railHorizonClip
+ const p=new Path2D()
+ p.moveTo(0,0);p.lineTo(990,0);p.lineTo(990,358)
+ for(const [x,y] of [[1032,353],[1068,353],[1092,349],[1105,346],[1117,345],
+  [1129,341],[1140,337],[1153,330],[1175,327],[1210,323],[1260,323],
+  [1260,0],[1536,0],[1536,1024],[0,1024]])p.lineTo(x,y)
+ p.closePath();return railHorizonClip=p
+}
 const railApproachLayer=new Map()
 function paintRailApproach(q,key){
  if(!railApproachLayer.has(key)){
   const c=document.createElement('canvas');c.width=350;c.height=171
-  const g=c.getContext('2d');g.translate(-902,-253)
-  const winter=key==='winter',path=railApproachPath(),samples=[]
+  const g=c.getContext('2d');g.translate(-902,-253);g.clip(railHorizonPath())
+  const winter=key==='winter',samples=[]
   for(const a of railApproachWorld().samples){
    const b=railMapPoint(a.u+1),len=Math.hypot(b.x-a.x,b.y-a.y)||1
    const nx=-(b.y-a.y)/len,ny=(b.x-a.x)/len
@@ -7393,10 +7438,6 @@ function paintRailApproach(q,key){
    g.lineWidth=1.55*a.z;g.strokeStyle=winter?'#b8bab6':'#494033';g.stroke()
   }
   for(const off of [-2.27,2.27]){ribbons(off,1.55,'#48433c');ribbons(off-.25,.66,winter?'#dce4e6':'#c6c6b8')}
-  g.globalCompositeOperation='destination-in'
-  // Only the last few metres disappear in the distant tree line.
-  const blend=g.createLinearGradient(918,0,980,0);blend.addColorStop(0,'#0000');blend.addColorStop(1,'#000')
-  g.fillStyle=blend;g.fillRect(902,253,350,171)
   railApproachLayer.set(key,c)
  }
  q.drawImage(railApproachLayer.get(key),902,253)
@@ -7511,7 +7552,7 @@ function carChain(p){
   const f=railMapPoint(x,line),r=railMapPoint(b,line),u=(x+b)/2
   const yaw=(Math.atan2(fa.x-ba.x,(ba.y-fa.y)/.47)*32/Math.PI+64)%64
   const scale=Math.max(.18,Math.min(1.13,Math.hypot(fa.x-ba.x,(fa.y-ba.y)/.47)/Math.hypot(fx-bx,(trackY(fx,line)-trackY(bx,line))/.47)))
-  const depth=railMapPoint(u,line).f,opacity=1-railEase(depth,.82,.99)
+  const depth=railMapPoint(u,line).f,opacity=1-railEase(depth,.86,.98)
   result.push({x:(fa.x+ba.x)/2,y:(fa.y+ba.y)/2,yaw,type,front:f.x,fy:f.y,back:r.x,by:r.y,scale,opacity,u,far:depth>.63})
   x=b
  }
@@ -7673,6 +7714,7 @@ function paintCityTrain(p,t,flood=null,far=false){
  if(!cars.length)return
  const base=68*Math.hypot(1,RAIL_PITCH/.47)/110
  ctx.save();clipFloodBuilding(flood,p.depth*H/1024);ctx.scale(W/1536,H/1024)
+ if(far)ctx.clip(railHorizonPath())
  for(const a of cars){
   ctx.save();ctx.globalAlpha*=a.opacity;ctx.translate(a.x,a.y);ctx.scale(a.scale,a.scale)
   const light=transportLight()
@@ -10508,7 +10550,7 @@ function paintCityDepth(t,flood,composition,aircraft){
 // or the accelerated fictional calendar. A season straddles January with the December key.
 function festiveSeasonYear(net){return skyCivilSeasonYear(net)}
 function festiveYear(){
- return clockTrusted&&s.c.world===0?festiveSeasonYear(trustedUTC+Math.max(0,performance.now()-clockStart)):0
+ return holidaySeasonEnabled&&clockTrusted&&s.c.world===0?festiveSeasonYear(trustedUTC+Math.max(0,performance.now()-clockStart)):0
 }
 const festiveHeadlines=[
  'Зимняя сводка · Ёлку зажгли. Ёлка требует перерыв на фотосессию.',
@@ -10516,7 +10558,7 @@ const festiveHeadlines=[
 ]
 let festiveBulletin=null
 function festiveNewsRows(){
- const year=festiveYear(),news=story().news
+ const year=festiveYear(),news=holidaySeasonEnabled?story().news:story().news.filter(row=>row[0]!==20)
  return year&&festiveBulletin?.year===year&&festiveBulletin.owner===archive()&&clockNow()<festiveBulletin.until
   ?[festiveBulletin.row,...news]:news
 }
@@ -12628,15 +12670,18 @@ function skyCivilLedger(raw){
 // Local device time is a cosmetic fallback, never a source of gift rewards.
 const skyCivilNow=()=>clockTrusted?trustedUTC+Math.max(0,performance.now()-clockStart):Date.now()
 // ISKRA_FESTIVE_ART_DATE_V1: the cosmetic season is independent from reward eligibility.
-function iskraFestiveArtActive(at=skyCivilNow()){
- if(!Number.isFinite(at)||at<1e12)return false
+function decorationHolidayYear(at=skyCivilNow()){
+ if(!Number.isFinite(at)||at<1e12)return 0
  const d=new Date(at),m=d.getMonth(),day=d.getDate()
- return m===11&&day>=24||m===0&&day<=8
+ return m===11&&day>=24?d.getFullYear():m===0&&day<=8?d.getFullYear()-1:0
+}
+function iskraFestiveArtActive(at=skyCivilNow()){
+ return holidaySeasonEnabled&&!!decorationHolidayYear(at)
 }
 function skyHolidaySync(a,net=skyCivilNow()){
  const world=s.c.world
  if(world)return false
- const occasion=skyCivilOccasion(net),seen=archive().skyCivilLedger
+ const occasion=holidaySeasonEnabled?skyCivilOccasion(net):null,seen=archive().skyCivilLedger
  if(occasion&&!seen.includes(occasion.key)){
   seen.push(occasion.key);if(seen.length>30)seen.shift()
   a.wait=Math.min(a.wait,8000);report(20,occasion.id);save()
@@ -12694,7 +12739,7 @@ function skyAirTick(dt){
  if(id<0){a.wait=9000;return}
  const r=airFlybys[id]
  a.last=id;a.wait=Math.round((festive?82000:115000)+Math.random()*(festive?90000:100000))
- airFlybyLive={id,world:s.c.world,festival:festivalPick>=0,elapsed:0,frame:performance.now(),dir:Math.random()<.30?-1:1,seed:Math.random()}
+ airFlybyLive={id,world:s.c.world,festival:festivalPick>=0,civilHoliday:festivalPick>=0&&iskraFestiveArtActive(),elapsed:0,frame:performance.now(),dir:Math.random()<.30?-1:1,seed:Math.random()}
  airFlybyUi=skyAirViewport()
  if(festivalPick<0&&(r[9]||Math.random()<.30)&&a.news===0&&![2,20].includes(story().news[0]?.[0])){report(19,id);a.news=420000}
  save()
@@ -13498,7 +13543,7 @@ function guestHolidayWindow(net){
 }
 // Calendar rewards, unlike decorative holidays, require the verified host clock.
 const guestHolidayClock=()=>clockTrusted?trustedUTC+Math.max(0,performance.now()-clockStart):NaN
-const guestHolidayActive=()=>guestHolidayWindow(guestHolidayClock())
+const guestHolidayActive=()=>holidaySeasonEnabled&&guestHolidayWindow(guestHolidayClock())
 function guestEligible(id,era,world,dark=night(),holiday=guestHolidayActive()){
  const d=guestNew(id),range=d?[d[1],d[2]]:guestLegacyRanges[id]
  if(!range||era<range[0]||era>range[1])return false
@@ -16531,13 +16576,42 @@ async function loadFirstScene(){
  return false
 }
 
+const holidayNotice=document.createElement('section')
+holidayNotice.id='holidaySeasonNotice';holidayNotice.hidden=true;holidayNotice.setAttribute('aria-label','Праздничный сезон')
+holidayNotice.innerHTML='<span role="status"></span><button class="holiday-notice-close" type="button" aria-label="Закрыть праздничную подсказку">×</button><button class="holiday-settings-link" type="button">Настройки праздника</button>'
+document.getElementById('scene').append(holidayNotice)
+function acknowledgeHolidayNotice(){
+ const year=Number(holidayNotice.dataset.year)
+ if(year){
+  holidayNoticeSeen=year
+  try{localStorage.setItem('iskraHolidayNoticeSeenV1',String(year))}catch{}
+ }
+ holidayNotice.hidden=true
+}
+holidayNotice.querySelector('.holiday-notice-close').onclick=acknowledgeHolidayNotice
+holidayNotice.querySelector('.holiday-settings-link').onclick=()=>{
+ acknowledgeHolidayNotice();help.click();document.getElementById('holidaySeasonToggle')?.focus()
+}
+holidayNotice.addEventListener('keydown',e=>{if(e.code==='Space')e.stopPropagation()})
+function syncHolidayNotice(){
+ const year=holidaySeasonEnabled&&s.c.world===0?decorationHolidayYear():0
+ if(!booted||!year||year===holidayNoticeSeen||document.hidden){holidayNotice.hidden=true;return}
+ const note=holidayWinterEnabled?'Начался праздничный сезон. Постоянную зиму или весь праздник можно выключить в настройках.':'Начался праздничный сезон. Постоянная зима выключена; весь праздник тоже можно отключить в настройках.'
+ const label=holidayNotice.querySelector('span')
+ if(label.textContent!==note)label.textContent=note
+ if(holidayNotice.dataset.year!==String(year)){
+  holidayNotice.dataset.year=String(year)
+  rememberHudOnce('real-holiday',String(year),note)
+ }
+ holidayNotice.hidden=false
+}
 const fixedHudParts=['hudSeason','hudDayPart','hudWeather'].map(id=>document.getElementById(id))
 const eventDock=document.getElementById('eventTray'),eventButton=document.getElementById('eventTrayToggle'),eventClose=document.getElementById('eventTrayClose')
 const eventBadge=document.getElementById('eventTrayBadge'),eventHistory=document.getElementById('eventTrayHistory'),eventEmpty=document.getElementById('eventTrayEmpty')
 const hudEventKeys=new Map()
 let hudUnread=0,hudLastEvent=''
 function paintFixedMapStatus(){
- paintMoonStatus()
+ syncHolidayNotice();paintMoonStatus()
  const season=climate(),shown=dominantWeatherVisual(),goal=weatherVisual.target
  const parts=[seasonWords[season],dayPartNames[mapDayCycle().part],clouds[shown]]
  const weatherTitle=shown===goal?clouds[shown]:clouds[shown]+' → '+clouds[goal]
