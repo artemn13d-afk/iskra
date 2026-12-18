@@ -16329,10 +16329,12 @@ function valleyTownVehicle(t){
  const gate=clamp01((p.y-lanes.gateY)/12),depth=clamp01((p.y-lanes.gateY)/64)
  const alpha=gate*gate*(3-2*gate)
  if(alpha<.006)return null
- const scale=roadDepth(p.y)*(.24+.76*depth*depth*(3-2*depth))
+ const spriteType=epoch<=3||unitHistory()===2||festiveMovingActive()?'handcart':'vintage'
+ // The early motor car shares a narrow trail with carts, not the wide asphalt lanes.
+ const trailFit=spriteType==='vintage'?.62:1
+ const scale=roadDepth(p.y)*(.24+.76*depth*depth*(3-2*depth))*trailFit
  const moving=f<1
  const travel=loop*(lanes.up.len+lanes.down.len)+(toTown?0:lanes.up.len)+f*lane.len
- const spriteType=epoch<=3||unitHistory()===2||festiveMovingActive()?'handcart':'vintage'
  return {...p,moving,scale,horizonAlpha:alpha,wagonTravel:travel/9.6,spriteType}
 }
 function traffic(t){
@@ -17016,7 +17018,7 @@ function paintThunderStrike(t,night){
  ctx.strokeStyle=quiet?'#dceafe8c':'#f3f8ff';ctx.lineWidth=quiet?.52:.76;ctx.lineJoin='round';ctx.stroke()
  ctx.restore()
 }
-function paintWeatherParticles(t,w,night,amount){
+function paintWeatherParticles(t,w,night,amount,dryAir){
  const snow=snowProfiles[w]
  ctx.save();ctx.globalAlpha*=amount
  if(w===5)paintThunderStrike(t,night)
@@ -17024,7 +17026,8 @@ function paintWeatherParticles(t,w,night,amount){
  if(snow)paintSnow(t,night,w)
  else if(rainProfiles[w])paintRain(t,night,w)
  else if(w===hailWeatherCode)paintHail(t,night,1,false)
- else if(w===6||climate()===2&&w!==12){
+ else if(dryAir>0&&(w===6||climate()===2&&w!==12)){
+  ctx.globalAlpha*=dryAir
   const dx=w===6?80:6
   if(!calamityReduced())for(let j=0;j<32;j++){
    const z=.4+(j%17)/17,x=blizzardWrap(j*173+t*dx*z+Math.sin(t+j)*2,410)-5,y=(j*91+t*z*9)%350-5
@@ -17038,11 +17041,11 @@ const volcanicAshLayers=[
  {count:48, speed:14, drift:10, size:.62, opacity:.44, day:'#6d6963', night:'#acaaa4'},
  {count:36, speed:25, drift:17, size:1.04, opacity:.61, day:'#938b80', night:'#c5beb0'}
 ]
-function paintVolcanicAsh(t,night){
- if(lastEvent!==1||s.weather!==1)return
+function paintVolcanicAsh(t,night,dryAir){
+ if(dryAir<=0||lastEvent!==1||s.weather!==1)return
  const left=(s.weatherEnd-clockNow())/1000,duration=eventSeconds(1)
  const elapsed=duration-left
- const strength=clamp01(Math.min(elapsed/2.5,left/2))
+ const strength=dryAir*clamp01(Math.min(elapsed/2.5,left/2))
  if(!strength)return
  const reduced=calamityReduced(),time=reduced?0:t
  const wrap=(v,n)=>((v%n)+n)%n
@@ -17071,8 +17074,12 @@ function weatherVeil(t){
  const weights=weatherMixAt(),night=clamp01(darkness)
  for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherAtmosphere(t,w,night,weights[w])
  paintMovingClouds(t,weatherVisual.target,night)
- for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherParticles(t,w,night,weights[w])
- paintVolcanicAsh(t,night)
+ // Wet fronts wash out dry fallout. Fade it with the rain blend instead
+ // of overlaying a second field of bright specks; the crater plume is separate.
+ const rain=weights[3]+weights[4]+weights[5]+weights[hailWeatherCode]
+ const dryAir=clamp01(1-rain/.72)
+ for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherParticles(t,w,night,weights[w],dryAir)
+ paintVolcanicAsh(t,night,dryAir)
 }
 // ISKRA_VOLCANO_RIDGE_V3 — lithic slopes graded for the distant range;
 // the transparent apron blends into foothills rather than ending as a cutout.
