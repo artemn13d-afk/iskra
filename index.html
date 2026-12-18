@@ -6901,7 +6901,7 @@ const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1
 // ISKRA_PERMANENT_EARTH_FOUNDATIONS_V1
 // One native world foundation per source, not a feature of the backdrop,
 // era, screen aspect, stage, quest, or currently unlocked set.
-const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[134,697],[1051,747],[445,973],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[288,920],[150,925],[590,708],[624,967],[1266,903],[428,702],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
+const earthSourceAnchors=Object.freeze([[708,900],[1049,972],[134,697],[1051,747],[445,973],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[288,920],[150,925],[590,708],[624,967],[1266,903],[428,702],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
 function earthSourceFoot(i){return uxy(earthSourceAnchors[i])}
 function worldSourceFoot(i){return s.c.world===0?earthSourceFoot(i):pts[i]}
 const urbanSourceLots=earthSourceAnchors.map(([x,y],i)=>[x,y,[1,0,0,1,0,0,1,0,1,1,0,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,1,0][i]])
@@ -11077,6 +11077,20 @@ function historicTreeTile(key,i){
  out.getContext('2d').drawImage(historicForegroundTrees,sx,row*112,w,h,0,0,w,h)
  historicTreeCache.set(id,out);return out
 }
+// This registered pine pair is in front of the forge, not the distant
+// backdrop. Paint it after that lot but before anything nearer to the viewer.
+const forgeConifers=new Image();forgeConifers.src='forge-front-conifers.webp'
+function paintForgeConifers(v,flood){
+ if(!forgeConifers.naturalWidth)return
+ const x=1072,y=620,w=128,h=134,[fx,fy]=uxy([1120,738])
+ const tile=set=>[forgeConifers,0,(historicTreeSeasons[set.key]??0)*h,w,h]
+ const [px,py]=uxy([x,y]),[sw,sh]=uxy([w,h])
+ ctx.save();clipFloodBuilding(flood,fy,fx)
+ const lean=treeWindLean(fx)*.52
+ ctx.transform(1,0,lean,1,-fy*lean,0)
+ seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,[px,py,sw,sh])
+ ctx.restore()
+}
 function paintHistoricForegroundTrees(v,flood){
  if(!historicForegroundTrees.naturalWidth)return
  const weather=visibleAir(),gust=!calamityReduced()&&!flood&&(weather===6||weather===9||weather===5||lastEvent===NORDOST)
@@ -13500,6 +13514,7 @@ function draw(ms,animate=true){
   }else {const art=buildingArt(i);machine(i,id,x,y,w,h,t);if(i&&art?.atelier==null)frost(art,x,y,w,h);sourceMechanism(i,a,art,x,y,w,h,t)}
   raiseDust(i,x,y,w)
   ctx.restore()
+  if(historic&&i===3)paintForgeConifers(earthVisual(),flood)
  }
  people(t,Infinity,flood);campKeepers(t,flood);renderOccasion(t);if(historic)paintHistoricForegroundTrees(earthVisual(),flood);weatherArt(t,true);lighting(t,flood);lamps();drawFestiveGrove(t,flood);drawMystic(t);visitor(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);paintGameMeteor();ctx.restore();return true
 }
@@ -15771,6 +15786,62 @@ function observe(){
  if(mark>p.census){p.census=mark;if(mark>=10)logYear(15,mark)}
  for(let i=0;i<30;i++)variant(i,s.l[i])
 }
+// Retire the baked light matte, not the roofs or smoke.
+const cleanRivalSprites=new WeakMap()
+const rivalSmokeRegions={
+ 180:[[126,171],[116,151],[120,125],[130,103],[144,88],[158,83],[173,84],[175,104],[163,111],[146,116],[141,132],[136,143],[135,158],[133,170]],
+ 182:[[79,67],[74,59],[83,49],[97,35],[114,28],[132,30],[148,39],[158,46],[151,54],[132,52],[118,51],[111,64],[99,74],[93,70],[95,59],[89,58],[86,68]]
+}
+function cleanRivalSprite(im,id){
+ if(!im||id<180||id>183)return im
+ if(cleanRivalSprites.has(im))return cleanRivalSprites.get(im)
+ const {width:w,height:h}=im,c=document.createElement('canvas'),m=document.createElement('canvas')
+ c.width=m.width=w;c.height=m.height=h
+ const q=c.getContext('2d',{willReadFrequently:true}),g=m.getContext('2d',{willReadFrequently:true})
+ q.drawImage(im,0,0)
+ const region=rivalSmokeRegions[id]
+ if(region){g.scale(w/240,h/221);g.beginPath();g.moveTo(...region[0]);for(const p of region.slice(1))g.lineTo(...p);g.closePath();g.fill()}
+ const frame=q.getImageData(0,0,w,h),a=frame.data,source=a.slice(),mask=g.getImageData(0,0,w,h).data
+ const lows=new Uint8Array(w*h),dist=new Float32Array(w*h)
+ const smooth=v=>{v=Math.max(0,Math.min(v,1));return v*v*(3-2*v)}
+ for(let i=0;i<lows.length;i++){
+  const k=i*4,lo=lows[i]=Math.min(a[k],a[k+1],a[k+2])
+  dist[i]=smooth((236-lo)/37)>.16?9:0
+ }
+ // Short chamfer distance from the matte, computed once per sprite.
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=y*w+x
+  dist[i]=Math.min(dist[i],x?dist[i-1]+1:0,y?dist[i-w]+1:0,x&&y?dist[i-w-1]+1.414:9,x<w-1&&y?dist[i-w+1]+1.414:9)
+ }
+ for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){
+  const i=y*w+x
+  dist[i]=Math.min(dist[i],x<w-1?dist[i+1]+1:0,y<h-1?dist[i+w]+1:0,x<w-1&&y<h-1?dist[i+w+1]+1.414:9,x&&y<h-1?dist[i+w-1]+1.414:9)
+ }
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=y*w+x,k=i*4,lo=lows[i],smoke=mask[k+3]/255
+  const edge=1-smooth((dist[i]-.30)/3.5),firm=smooth((209-lo)/54)
+  const body=smooth((236-lo)/37)*(1-edge*(1-firm))
+  const alpha=Math.max(body,smoke*smooth((249-lo)/49)*.93)
+  a[k+3]=source[k+3]*alpha
+  if(!a[k+3]||lo<=155||edge<=0)continue
+  const leak=Math.max((1-alpha)*.37,(1-firm)*edge*.77)*Math.max(0,Math.min(1,(lo-165)/61))
+  let nearest=-1,d2=17
+  for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){
+   const u=x+dx,v=y+dy,ds=dx*dx+dy*dy
+   if(ds>=d2||u<0||u>=w||v<0||v>=h)continue
+   const j=v*w+u;if(lows[j]>189||source[j*4+3]<120)continue
+   d2=ds;nearest=4*j
+  }
+  const mix=nearest<0?0:edge*smooth((lo-155)/53)*(1-.72*smoke)
+  for(let channel=0;channel<3;channel++){
+   const rgb=Math.max(0,(source[k+channel]-248*leak)/(1-leak))
+   a[k+channel]=rgb*(1-mix)+(nearest<0?0:source[nearest+channel]*mix)
+  }
+ }
+ q.putImageData(frame,0,0)
+ c.cityGeneratorFoot=buildingContact(im)
+ cleanRivalSprites.set(im,c);return c
+}
 function drawLegacy(t){
  let p=life(),d=ecology()
  if(d>.04){
@@ -15783,7 +15854,7 @@ function drawLegacy(t){
  }
  function grounded(id,x,y,w){
   ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
-  const im=tile(id)
+  const im=cleanRivalSprite(tile(id),id)
   if(im){shade(im,0,0,w,w);drawSeated(ctx,im,0,0,w)}
   ctx.restore()
  }
@@ -18686,6 +18757,7 @@ function firstScene(){
   add('кроны, ветки и снег текущего сезона',preloadLeafCycle(),true)
   for(const role of earthSceneRoles(city,epoch,!!s.l[10]))add(loadRoleNames[role],art[role])
   if(!city)add('три дерева перед тропой',historicForegroundTrees,true)
+  if(!city&&s.l[3])add('ели перед кузницей',forgeConifers,true)
   if(city){
    add('основные городские слои',cityHouseImage);add('маски улиц',cityRoadImage)
    add('маска моста',bridgeBackImage);add('маска настила',bridgeFrontImage)
