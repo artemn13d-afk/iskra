@@ -1021,7 +1021,6 @@ body.iskra-map-focus.iskra-map-zoom :is(#map,.quest-world-hit,#guestOnMap){touch
 }
 #ticker[data-meteor="2"]{--meteor-line:#ff846d;--meteor-label:#ffd2c5;--meteor-bg:#4b201f}
 #ticker[data-meteor="3"]{--meteor-line:#ffcd83;--meteor-label:#ffe7bc;--meteor-bg:#342820}
-#ticker[data-meteor="4"]{--meteor-line:#83cbc8;--meteor-label:#b7efec;--meteor-bg:#22363e;background:#182731}
 #ticker[data-meteor] :is(#press,#bulletin){display:none}
  main #ticker[data-meteor] #tasks{grid-column:2;grid-row:1}
 #ticker #meteorUrgent{
@@ -1035,7 +1034,7 @@ body.iskra-map-focus.iskra-map-zoom :is(#map,.quest-world-hit,#guestOnMap){touch
 #meteorUrgentBadge svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
 #meteorUrgentBadge svg[hidden]{display:none}
 #meteorUrgentClock{grid-column:1/-1;font:800 11px/1.05 system-ui,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
-#meteorUrgentHeadline{min-width:0;white-space:normal;overflow-wrap:anywhere;font:700 13px/1.14 system-ui,sans-serif}
+#meteorUrgentHeadline{min-width:0;white-space:normal;overflow-wrap:anywhere;letter-spacing:normal;text-transform:none;font:700 13px/1.14 system-ui,sans-serif}
 #ticker #meteorUrgent.meteor-arrive{animation:meteor-arrive .36s ease-out both}
 @keyframes meteor-arrive{from{opacity:.80}to{transform:none;opacity:1}}
 @media(max-width:620px){
@@ -2713,17 +2712,17 @@ function ridgeCollectionEntry(){
 // First contact triggers the normal prestige path once. The durable journal
 // survives that path and prevents both losing and duplicating the reset.
 const METEOR_NEWS=24,METEOR_BADGE=19
-const meteorReserveMS=120000,meteorNoticeMS=45000,meteorUpdateMS=22000,meteorRadioMS=60000,meteorFarewellMS=10000
+const meteorReserveMS=120000,meteorUpdateMS=22000,meteorNoticeMS=meteorUpdateMS+60000,meteorRadioMS=60000,meteorFarewellMS=10000
 const meteorPanelEvent=['Метеорит над долиной','При ударе начнётся новый цикл. Постоянные открытия и награда за престиж сохранятся.',1,1]
 const meteorHeadlines=[
- 'Экстренная газета: обсерватория обнаружила метеорит. Инженеры проверяют, хватит ли резерва для отклонения.',
+ 'Экстренный выпуск: обсерватория заметила метеорит. Астрономы уточняют его траекторию.',
  'Срочный эфир: столкновение неизбежно. Начался отсчёт до удара по горному склону.',
  'Эфир прерван. Удар пришёлся по горному склону за городом.',
  'Новый цикл: на поляне снова горит первый костёр. Кратер за горами остался.',
- 'Второй выпуск: выработка растёт, но накопители первого поколения не смогут отдать нужную мощность.',
+ 'Второй выпуск: учёные предложили отклонить метеорит. Для запуска понадобится огромный запас энергии.',
  'Последний эфир долины. Сохраняем хронику и наследие. До встречи у первого костра.',
  'План сработал: метеорит раскололся и прошёл мимо долины. В городе праздник!',
- 'Второй выпуск: новый отклонитель выдержал испытания. Инженеры просят накопить проектный резерв.',
+ 'Второй выпуск: учёные испытали новый отклонитель. Чтобы запустить его, нужен огромный запас энергии.',
  'В эфире радио: метеорит приближается. Отклонитель можно запустить до начала падения.',
  'Последние секунды! Если резерв собран, запускайте отклонитель.'
 ]
@@ -2762,8 +2761,9 @@ function meteorReserveLabel(p){
 function meteorBriefCard(){
  const p=archive().meteorImpact
  if(s.c.world!==0||!p?.goal||p.stage>=3||epoch<4)return ''
+ if(p.stage===0||p.stage===1&&p.watch<meteorUpdateMS)return ''
  const {limit,stored}=meteorReserve(p)
- const status=p.stage===0?'Подготовка резерва':p.stage===1?'Выпуски газеты':'Радио · срочное предупреждение'
+ const status=p.stage===1?'Запрос учёных на энергию':'Радио · срочное предупреждение'
  const detail=p.firstDone
   ?'Отклонитель расходует '+fmt(p.goal)+' ϟ только при запуске. Запустить его можно во время отсчёта, до появления метеорита.'
   :'Накопители первого поколения могут отдать не больше '+fmt(limit)+' ϟ. Энергия с баланса не списывается.'
@@ -2857,7 +2857,7 @@ function stepMeteorFrame(ms){
 }
 const meteorUrgentText=[
  '',
- 'Обнаружен метеорит. Удар возможен за городом.',
+ 'Обсерватория обнаружила метеорит. Астрономы уточняют его траекторию.',
  'Срочный эфир: удар неизбежен. Наследие сохранится.',
  'Новый цикл. Костёр зажжён, наследие сохранено.'
 ]
@@ -2878,10 +2878,12 @@ function syncMeteorUrgent(){
   paintMeteorUrgentUI({stage:2,seconds,headline});return
  }
  if(a.stage===1){
-  const update=a.firstDone?'Отклонитель готовится к запуску. Проверьте резерв.':'Накопители не смогут отдать нужную мощность. Ожидается срочный эфир.'
+  const {stored}=meteorReserve(a)
+  const update='Учёным нужно '+fmt(a.goal)+' ϟ. В резерве '+fmt(stored)+' ϟ.'
   paintMeteorUrgentUI({stage:1,headline:a.watch>=meteorUpdateMS?update:meteorUrgentText[1]});return
  }
- paintMeteorUrgentUI(a.goal?{stage:4,headline:meteorReserveLabel(a)}:{})
+ // No special banner, reserve display or clock during the quiet lead-in.
+ paintMeteorUrgentUI()
 }
 function meteorHudSeconds(){
  if(s.c.world!==0)return null
@@ -13917,17 +13919,17 @@ function iskraNewsSprite(key,klass){
 function paintMeteorUrgentUI({stage=0,milliseconds=null,seconds=null,headline=''}={}){
  const button=document.getElementById('meteorUrgent');if(!button)return
  const ticker=button.parentElement
- if(![1,2,3,4].includes(stage)||!headline){
+ if(![1,2,3].includes(stage)||!headline){
   if(!button.hidden){button.hidden=true;delete ticker.dataset.meteor}
   return
  }
  const changed=ticker.dataset.meteor!==String(stage)
  if(changed){
   ticker.dataset.meteor=stage
-  button.querySelector('#meteorUrgentLabel').textContent=stage===1?'Газета':stage===2?'Срочно':stage===4?'Резерв':'Итоги'
+  button.querySelector('#meteorUrgentLabel').textContent=stage===1?'Газета':stage===2?'Срочно':'Итоги'
   // SVG elements don't implement the HTMLElement.hidden property.
-  button.querySelector('[data-meteor-paper]').toggleAttribute('hidden',stage!==1&&stage!==4)
-  button.querySelector('[data-meteor-radio]').toggleAttribute('hidden',stage===1||stage===4)
+  button.querySelector('[data-meteor-paper]').toggleAttribute('hidden',stage!==1)
+  button.querySelector('[data-meteor-radio]').toggleAttribute('hidden',stage===1)
   button.hidden=false
   button.classList.remove('meteor-arrive')
   void button.offsetWidth
