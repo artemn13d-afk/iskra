@@ -7137,10 +7137,110 @@ function roadVisualPose(path,d,length){
  if(n>1e-6){center.xDir=dx/n;center.yDir=dy/n;center.heading=Math.atan2(dy,dx)}
  return {...center,scale}
 }
+// Orthographic touring car. Dimensions are local to the 100-unit wheel/bonnet layout.
+const tourerTiles=new Map()
+function tourerTile(slot,snow){
+ const key=slot+64*Number(snow)
+ if(tourerTiles.has(key))return tourerTiles.get(key)
+ const c=document.createElement('canvas');c.width=240;c.height=192
+ const q=c.getContext('2d'),a=slot*Math.PI/32,u=Math.sin(a),v=Math.cos(a)
+ q.translate(120,134);q.scale(2,2);q.lineJoin='round'
+ const project=(x,y,h)=>[x*u+y*v,.44*(y*u-x*v)-h*.898]
+ function shape(points,color,edge='#302523',w=.55){
+  q.beginPath()
+  points.forEach((p,i)=>i?q.lineTo(...project(...p)):q.moveTo(...project(...p)))
+  q.closePath()
+  if(color.length===7&&points.length===4){
+   const yy=points.map(p=>project(...p)[1]),lo=Math.min(...yy),hi=Math.max(...yy)
+   const gradient=q.createLinearGradient(0,lo,0,hi+.01)
+   const shade=k=>'rgb('+[1,3,5].map(i=>Math.min(255,Math.round(parseInt(color.slice(i,i+2),16)*k))).join(',')+')'
+   gradient.addColorStop(0,shade(1.13));gradient.addColorStop(.24,shade(1.02))
+   gradient.addColorStop(1,shade(.66));q.fillStyle=gradient
+  }else q.fillStyle=color
+  q.fill()
+  if(w){q.strokeStyle=edge;q.lineWidth=w;q.stroke()}
+ }
+ const front=v>0?-1:1,side=u<0?-1:1
+ function box(l,r,d,b,h,top,wall,end=wall){
+  const x=front>0?r:l,y=side*d
+  shape([[x,-d,b],[x,d,b],[x,d,h],[x,-d,h]],end)
+  shape([[l,y,b],[r,y,b],[r,y,h],[l,y,h]],wall)
+  shape([[l,-d,h],[r,-d,h],[r,d,h],[l,d,h]],top)
+ }
+ function disc(x,y,h,r,axis,color,w=.55){
+  shape(Array.from({length:28},(_,i)=>{
+   const t=i*Math.PI/14,k=r*Math.cos(t)
+   return [x+(axis?0:k),y+(axis?k:0),h+r*Math.sin(t)]
+  }),color,'#241e1a',w)
+ }
+ function wheels(s){
+  for(const x of [-32,32]){
+   for(let j=15;j<=20;j++)disc(x,j*s,10,10,false,'#262329',0)
+   disc(x,20*s,10,8.4,false,'#ddbf80')
+   disc(x,20*s,10,6.6,false,'#433934')
+   for(let j=0;j<10;j++){
+    const t=j*Math.PI/5
+    q.beginPath();q.moveTo(...project(x,20*s,10));q.lineTo(...project(x+6.6*Math.cos(t),20*s,10+6.6*Math.sin(t)))
+    q.lineWidth=.85;q.strokeStyle='#cb9750';q.stroke()
+   }
+   disc(x,20*s,10,2.4,false,'#ffe097')
+  }
+ }
+ wheels(-side)
+ box(-48,49,17,9,13,'#665957','#292833')
+ box(-42,10,16,13,29,'#c45b33','#972922','#672326')
+ box(10,44,12,14,27,snow?'#ded6c9':'#c14d32','#81231b')
+ for(let x=14;x<36;x+=3)shape([[x,side*12,18],[x+1,side*12,24],[x+2,side*12,24],[x+1,side*12,18]],'#512123')
+ box(-42,10,16.3,27,29,'#f1bc72','#df9949')
+ box(-41,9,15,29,44,'#704f39','#36474c','#30414a')
+ for(const l of [-40,-16]){
+  const y=15.2*side
+  shape([[l,y,30],[l+22,y,30],[l+22,y,43],[l,y,43]],'#678995','#d79757',1.25)
+  shape([[l+1,y,31],[l+7,y,31],[l+19,y,42],[l+13,y,42]],'#c5e1dc77','',0)
+ }
+ box(-43,11,17,44,48,snow?'#e4edf0':'#e4c284','#b5844a','#a67645')
+ if(front===1){
+  shape([[9,-14,30],[9,14,30],[9,14,43],[9,-14,43]],'#779cab','#edc787',1.4)
+  shape([[44,-11,13],[44,11,13],[44,11,27],[44,-11,27]],'#2a2926','#d9a24e',2)
+  for(let i=-9;i<=9;i+=3)shape([[44,i,14],[44,i+.75,14],[44,i+.75,26],[44,i,26]],'#bbb299','',0)
+  for(const d of [-15,15])disc(45,d,22,4,true,'#ffe199',1.5)
+ }else{
+  disc(-44,0,23,11,true,'#272425');disc(-44,0,23,7,true,'#bb9158')
+  disc(-44,0,23,4,true,'#624436')
+  for(const d of [-14,14])disc(-45,d,16,2,true,'#ff5533')
+ }
+ if(Math.abs(u)>.18){
+  for(const x of [-38,-14]){
+   const y=16.5*side
+   shape([[x,y,15],[x+21,y,15],[x+21,y,26],[x,y,26]],'#ae3926','#541e13',.85)
+   shape([[x+2,y,23],[x+7,y,23],[x+7,y,25],[x+2,y,25]],'#ffc479')
+  }
+ }
+ wheels(side)
+ for(const x of [-32,32]){
+  const y=21*side
+  shape([[x-13,y,14],[x-8,y,21],[x+8,y,21],[x+13,y,14],[x+8,y,23],[x-8,y,23]],'#59453e')
+ }
+ tourerTiles.set(key,c);return c
+}
+function paintTourer(p,size){
+ const yaw=roadYawPose(p.xDir||0,p.yDir||0,aspect),k=Math.floor(yaw),f=yaw-k,night=sceneNightBand()
+ const tile=n=>{
+  const c=tourerTile(n%64,climate()===3)
+  return wholeSeasonSprite(night?sceneTone(c,'moon:'+night)||c:c)
+ }
+ ctx.save();ctx.globalAlpha*=p.alpha??1
+ ctx.translate(p.x,p.y);ctx.scale(aspect,1)
+ roadShadow(19,yaw*Math.PI/32,size/66)
+ seasonalSprite(ctx,tile(k),f?tile(k+1):null,f,[-size*.6,-size*.67,size*1.2,size*.96])
+ ctx.restore()
+ if(darkness>.16)cityVehicleLamps(p,p.x,p.y,size,darkness)
+}
 function paintUrbanVehicleArt(p,t){
  const service=p.cityRoad&&Number.isInteger(p.serviceRow)&&p.serviceRow>=0&&p.serviceRow<cityServiceLengths.length&&cityServiceImage.naturalWidth
  const {spriteType:type,x,y}=p,base=(service?cityServiceSizes[p.serviceRow]:urbanVehicleWorld[type])||21,size=base*(p.cityRoad?cityRoadVisualScale:1)*(p.scale??UrbanMotion.depthScale(y,{farY:118,nearY:345,far:.50,near:1.2}))
  if(type==='handcart')return paintWagon(p,size)
+ if(type==='vintage'&&!service)return paintTourer(p,size)
  if(paintPhotorealBranchTrain(p,size,t))return
  const airportPhoto=(type==='aircraft'||type==='aircraftAir')&&flightViews.naturalWidth===1536&&flightViews.naturalHeight===2816
  const roadFace=ROAD_ATLAS_TYPES.has(type)?urbanRoadFacing(p.xDir||0,p.yDir||0,aspect):null
@@ -11906,6 +12006,85 @@ function wetCityAsphalt(t,art){
 }
 
 
+// One departure per new trip. Keep the visual clock separate from expedition rewards.
+let mountainParty=null
+function mountainDeparture(){
+ const run=mountainParty
+ if(!run)return
+ const trip=s.c.trip
+ if(trip!==run.trip||clockNow()>=trip.end||cityGeneratorMotionPreference.matches){
+  mountainParty=null;return
+ }
+ const now=performance.now()
+ if(document.hidden||modal.open||atlas.open||board.open||portalDialog.open||overlayPause||s.c.world!==0){
+  run.last=null;return
+ }
+ run.time+=Math.min(.1,(now-(run.last??now))/1000);run.last=now
+ const t=run.time
+ const urban=urbanEnabled()
+ if(!run.path){
+  // Coordinates use the map's 400 x 340 projection, independent of the viewport.
+  const approach=urban?[[399,330],[303,330],[240,330],[222,330],[231,298],[248,274],[241,253],[218,214],[219,201]]:
+   [[371,330],[271,330],[228,329],[222,327],[229,320],[240,309],[241,291],[234,282],[223,279],[201,280],[196,276],[196,247],[199,241]]
+  const rise=urban?[[245,193],[265,188]]:[[205,231],[230,222],[258,203],[265,188]]
+  run.path=UrbanMotion.path([...approach,...rise,[272,174],[283,166],[313,158],[346,140],[371,126],[382,111]],{tension:.12})
+ }
+ const route=run.path,duration=44,spacing=1.19
+ if(t>=duration+4*spacing){mountainParty=null;return}
+ const fog=clamp01(weatherMixAt()[2])
+ for(let n=0;n<5;n++){
+  const age=t-n*spacing
+  if(age<0||age>=duration)continue
+  const d=route.length*age/duration
+  const {x,y}=UrbanMotion.sample(route,d)
+  const b=UrbanMotion.sample(route,Math.max(0,d-2)),f=UrbanMotion.sample(route,Math.min(route.length,d+2))
+  const yaw=unisAngle(f.x-b.x,f.y-b.y)
+  const depth=clamp01((y-111)/218)
+  const h=(3.1+10.2*depth)*(1-.065*(n%2))
+  const smooth=v=>{const a=clamp01(v);return a*a*(3-2*a)}
+  const clear=smooth((y-111)/30)
+  // Fog attenuates the entire party member including shadow, pennant and lantern.
+  const mist=.76*smooth((y-166)/50)+.24*smooth((y-158)/8)
+  const alpha=smooth(age/.55)*(clear+(mist-clear)*fog)
+  if(alpha<.002)continue
+  const step=d*.084+age*.24+n*.37
+  walkers.push([x,y,900+n,0,{expeditionPose:{n,t,yaw,h,alpha,step}}])
+ }
+ walkers.sort((a,b)=>a[1]-b[1])
+}
+function drawExpeditionMember(x,y,{n,t,yaw,h,alpha,step}){
+  const night=clamp01(darkness),season=climate(),history=unitHistory()
+  const tile=unisTile([1,4,2,7,5][n],epoch,season,yaw,Math.floor(step*16)%16,history,false)
+  const band=sceneNightBand(),source=band?sceneTone(tile,'moon:'+band)||tile:tile
+  ctx.save()
+  ctx.globalAlpha*=alpha
+  ctx.translate(x,y);ctx.scale(aspect*h,h)
+  ctx.fillStyle='#1920216b';ctx.beginPath();ctx.ellipse(0,0,.26,.055,0,0,Math.PI*2);ctx.fill()
+  ctx.drawImage(source,-24/56,-62/56,48/56,72/56)
+  const wave=Math.sin(step*Math.PI*2),side=Math.sin(yaw*Math.PI/32)
+  ctx.translate(-.185*side,-.60-.024*wave*wave)
+  ctx.fillStyle=night>.5?'#332b2a':'#704029';ctx.fillRect(-.12,-.12,.24,.31)
+  ctx.fillStyle=night>.5?'#827461':'#e0bc81';ctx.fillRect(-.145,-.16,.29,.085)
+  ctx.fillStyle='#413024';for(const a of [-.085,.055])ctx.fillRect(a,-.16,.028,.345)
+  if(!n){
+   ctx.save();ctx.scale(side<0?-1:1,1)
+   ctx.fillStyle='#593523';ctx.fillRect(-.09,-.91,.042,1.08)
+   ctx.fillStyle=night>.45?'#ac3920':'#d13a18'
+   ctx.beginPath();ctx.moveTo(-.07,-.9)
+   for(let j=1;j<=6;j++)ctx.lineTo(-.07-j*.12,-.9+.08*Math.sin(t*7-j*.7)*j/6)
+   ctx.lineTo(-.58,-.71);ctx.lineTo(-.81,-.52+wave*.05);ctx.lineTo(-.07,-.56);ctx.fill()
+   ctx.fillStyle='#ffda78';ctx.fillRect(-.32,-.81,.12,.17)
+   ctx.restore()
+  }
+  if(n%2===0){
+   ctx.translate(.35+.065*wave,.23)
+   const light=ctx.createRadialGradient(0,0,0,0,0,.65)
+   light.addColorStop(0,'#ffec93');light.addColorStop(.24,'#ffae46ab');light.addColorStop(1,'#ff8b1500')
+   ctx.globalAlpha*=.35+.65*night;ctx.fillStyle=light;ctx.fillRect(-.65,-.65,1.3,1.3)
+   ctx.fillStyle='#fff4bf';ctx.fillRect(-.06,-.09,.12,.18)
+  }
+  ctx.restore()
+ }
 function drawUrban(t){
  const v=earthVisual(),composition={...v,base:cityComposition(v.a),overlay:isEarthBlend(v)?cityComposition(v.b):null}
  paintOpaqueSeason(ctx,composition.base,composition.overlay,composition.t)
@@ -11918,6 +12097,7 @@ function drawUrban(t){
  const flood=activeFlood()
  roadActors=[];sceneryQueue=[]
  const aircraft=liveUrbanTraffic(t,flood)
+ mountainDeparture()
  for(const train of cityCurrentTrains)paintCityTrain(train,t,flood,true)
  if(lastEvent!==RIDGE_WALKER)paintStrategySkyline(composition)
  paintSkyAirFlyby(t);paintSkyElysium(t);if(lastEvent!==4)weatherArt(t,false,composition)
@@ -12204,6 +12384,42 @@ function earthStreetRibbon(p,order){
   return {v:roadShift(v,n,jitter),w,n,fade}
  })
 }
+/* Occlusion cutouts for the two tree groups rooted on the near side
+   of the dirt branches. Remove only the road ink, not the road route. */
+const valleyTreeOcclusion=[
+ {box:[817,575,104,75],green:[[853,575],[867,580],[875,587],[882,592],[882,599],[889,602],[895,597],[902,600],[909,597],[916,605],[912,614],[908,618],[906,629],[900,633],[895,625],[888,622],[886,616],[877,617],[869,625],[868,640],[862,644],[859,629],[857,620],[850,619],[845,614],[834,613],[834,606],[825,602],[829,594],[825,590],[834,583],[844,584]],
+  bare:[[[862,640],[861,619],[859,602],[861,580],5],[[861,618],[849,611],[832,600],[821,589],3],[[860,618],[879,607],[889,598],[898,594],3],[[861,629],[872,619],[884,616],2],[[900,633],[899,618],[896,607],[887,598],3],[[899,621],[910,612],[915,606],2]]},
+ {box:[1069,668,113,84],green:[[1110,669],[1117,673],[1120,684],[1128,694],[1136,691],[1139,679],[1145,675],[1150,680],[1154,694],[1160,704],[1156,706],[1165,716],[1161,720],[1176,733],[1178,739],[1165,740],[1165,746],[1144,744],[1141,747],[1126,743],[1119,745],[1109,740],[1099,743],[1093,737],[1084,735],[1078,729],[1085,725],[1079,722],[1091,711],[1089,708],[1098,698],[1099,689],[1105,681]]}
+]
+const valleyTreeRoadMasks=new Map()
+function roadTreeMask(i,bare){
+ const key=i+':'+Number(bare)
+ if(valleyTreeRoadMasks.has(key))return valleyTreeRoadMasks.get(key)
+ const {box,green,bare:branches}=valleyTreeOcclusion[i],[x,y,w,h]=box
+ const c=document.createElement('canvas');c.width=w;c.height=h
+ const q=c.getContext('2d');q.translate(-x,-y);q.filter='blur(.8px)'
+ q.fillStyle=q.strokeStyle='#fff'
+ if(bare&&branches){
+  q.lineCap='round';q.lineJoin='round'
+  for(const branch of branches){
+   q.beginPath();q.moveTo(...branch[0]);for(const p of branch.slice(1,-1))q.lineTo(...p)
+   q.lineWidth=branch.at(-1);q.stroke()
+  }
+ }else{
+  q.beginPath();q.moveTo(...green[0]);for(const p of green.slice(1))q.lineTo(...p);q.closePath();q.fill()
+ }
+ valleyTreeRoadMasks.set(key,c);return c
+}
+function maskValleyTreeRoad(q,winter){
+ q.save();q.globalCompositeOperation='destination-out'
+ for(let i=0;i<valleyTreeOcclusion.length;i++){
+  const [x,y,w,h]=valleyTreeOcclusion[i].box,dst=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
+  const seasonal=i===0?winter:0
+  if(seasonal<.999){q.globalAlpha=1-seasonal;q.drawImage(roadTreeMask(i,false),...dst)}
+  if(seasonal>.001){q.globalAlpha=seasonal;q.drawImage(roadTreeMask(i,true),...dst)}
+ }
+ q.restore()
+}
 function drawEarthRoadNetwork(q){
  const early=epoch<3,soil=epoch<2?0:valleyRoadStyle()==='rome'?2:epoch===2||valleyRoadStyle()==='frontier'?1:2,fallback=['#a78d64','#9b8467','#938270'][soil]
  const paths=valleyRoadPaths(),ribbons=paths.map(earthStreetRibbon)
@@ -12246,6 +12462,7 @@ function drawEarthRoadNetwork(q){
    q.strokeStyle=early?'#5c492849':'#53483831';q.beginPath();q.moveTo(...x);q.lineTo(...y);q.stroke()
   }
  }
+ maskValleyTreeRoad(q,snow)
  q.restore()
 }
 
@@ -13042,6 +13259,7 @@ function draw(ms,animate=true){
  paintSkyElysium(t);monuments(t);roadActors=[];road(t);roadPlaza(t);paintFloodPuddles(t,false);sceneryGround();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  if(historic){homestead(t,flood);queueValleySettlement(flood);queueValleyLeaves(flood)}
+ mountainDeparture()
  const renderOrder=s.c.world===0?order.slice().sort((i,j)=>earthSourceAnchors[i][1]-earthSourceAnchors[j][1]):order
  for(let i of renderOrder){
   if(!s.l[i])continue
@@ -15843,6 +16061,7 @@ function command(act,i){
  if(act==='send'&&tripOK(i)&&!c.trip&&score>=gates[i]){
   const express=c.rareExpress===true
   c.trip={world:c.world,id:i,start:now,end:now+expeditionDuration(i,express)};soundFX('trip_start',6)
+  if(c.world===0)mountainParty={trip:c.trip,time:0,last:null}
   if(express){c.rareExpress=false;notice='Экспресс-груз использован · экспедиция займёт вдвое меньше времени.';explain(notice)}
  }
  if(act==='claim'&&c.trip&&now>=c.trip.end){
@@ -16201,6 +16420,7 @@ function groundedFrame(im,x,y,h,dir=1,ratio=0,shadow=true){
  ctx.restore()
 }
 function drawWalker(p,x,y,t){
+ if(p.expeditionPose)return drawExpeditionMember(x,y,p.expeditionPose)
  drawUnis(p,x,y,p.camper?16:walkerSceneH(y))
 }
 function people(t,until,flood=null){
