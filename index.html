@@ -5937,7 +5937,7 @@ const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1
 // ISKRA_PERMANENT_EARTH_FOUNDATIONS_V1
 // One native world foundation per source, not a feature of the backdrop,
 // era, screen aspect, stage, quest, or currently unlocked set.
-const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[161,697],[1051,747],[424,968],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[309,944],[231,898],[477,754],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
+const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[161,697],[1051,747],[424,968],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[309,944],[231,898],[590,748],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
 function earthSourceFoot(i){return uxy(earthSourceAnchors[i])}
 function worldSourceFoot(i){return s.c.world===0?earthSourceFoot(i):pts[i]}
 const urbanSourceLots=earthSourceAnchors.map(([x,y],i)=>[x,y,[1,0,0,1,0,0,1,0,1,1,0,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,1,0][i]])
@@ -7260,7 +7260,7 @@ function railRoadStop(path,length=13){
 // The station, platform and level crossing stay on the original survey.
 const railSplitCache=new Map()
 // One surveyed centreline in 1536 x 1024 terrain coordinates. All three
-// routes share the bridge, the level crossing and the eastern forest exit.
+// routes share the bridge, the level crossing and the eastern approach.
 function railEase(x,a,b){
  const u=clamp01((x-a)/(b-a))
  return u*u*(3-2*u)
@@ -7269,6 +7269,62 @@ function trackY(x,line=0){
  const hill=20*railEase(x,797,899)*(1-railEase(x,899,1004))
  const siding=railEase(x,195,374)*(1-railEase(x,495,692))
  return railLineY(x)+hill+line*13*siding
+}
+// Perspective approach on the east: use the surveyed crossing and platform
+// unchanged, then bend uphill and pass behind the right edge of the skyline.
+const railApproachStart=1004,railApproachEnd=1720
+let railApproachSpline=null
+function railApproachPath(){
+ return railApproachSpline??=UrbanMotion.path([
+  [railApproachStart,railLineY(railApproachStart)],[1051,391],[1117,379],
+  [1170,368],[1207,356],[1222,341],[1212,327],[1176,323],
+  [1123,324],[1055,315],[986,299],[928,285]
+ ],{tension:.16,samples:28})
+}
+function railMapPoint(u,line=0){
+ if(u<=railApproachStart)return {x:u,y:trackY(u,line),z:1}
+ const path=railApproachPath(),range=railApproachEnd-railApproachStart,t=(u-railApproachStart)/range
+ const rate=Math.hypot(1,RAIL_PITCH),endRate=2*path.length/range-rate
+ const v=clamp01(t),d=range*(rate*v+(endRate-rate)*v*v/2)
+ const pose=UrbanMotion.sample(path,d)
+ const over=Math.max(0,u-railApproachEnd)*Math.max(.16,endRate)
+ return {x:pose.x+over*pose.xDir,y:pose.y+over*pose.yDir,z:Math.max(.31,rate+(endRate-rate)*v)}
+}
+const railApproachLayer=new Map()
+function paintRailApproach(q,key){
+ if(!railApproachLayer.has(key)){
+  const c=document.createElement('canvas');c.width=350;c.height=171
+  const g=c.getContext('2d');g.translate(-902,-253)
+  const winter=key==='winter',path=railApproachPath(),samples=[]
+  for(let u=railApproachStart-2;u<=railApproachEnd;u+=2){
+   const a=railMapPoint(u),b=railMapPoint(u+1),len=Math.hypot(b.x-a.x,b.y-a.y)||1
+   const nx=-(b.y-a.y)/len,ny=(b.x-a.x)/len
+   samples.push({...a,nx,ny})
+  }
+  g.lineCap='round';g.lineJoin='round'
+  function ribbons(off,w,col){
+   g.beginPath()
+   for(const a of samples)g.lineTo(a.x+a.nx*(off+w*.5)*a.z,a.y+a.ny*(off+w*.5)*a.z)
+   for(let i=samples.length-1;i>=0;i--){
+    const a=samples[i];g.lineTo(a.x+a.nx*(off-w*.5)*a.z,a.y+a.ny*(off-w*.5)*a.z)
+   }
+   g.closePath();g.fillStyle=col;g.fill()
+  }
+  ribbons(0,13,winter?'#aab0ad':'#7b765e')
+  ribbons(0,10,winter?'#878c8b':'#625d4e')
+  for(let i=1;i<samples.length;i+=3){
+   const a=samples[i],w=4.4*a.z
+   g.beginPath();g.moveTo(a.x-a.nx*w,a.y-a.ny*w);g.lineTo(a.x+a.nx*w,a.y+a.ny*w)
+   g.lineWidth=1.55*a.z;g.strokeStyle=winter?'#b8bab6':'#494033';g.stroke()
+  }
+  for(const off of [-2.27,2.27]){ribbons(off,1.55,'#48433c');ribbons(off-.25,.66,winter?'#dce4e6':'#c6c6b8')}
+  g.globalCompositeOperation='destination-in'
+  // Only the last few metres disappear in the distant tree line.
+  const blend=g.createLinearGradient(918,0,980,0);blend.addColorStop(0,'#0000');blend.addColorStop(1,'#000')
+  g.fillStyle=blend;g.fillRect(902,253,350,171)
+  railApproachLayer.set(key,c)
+ }
+ q.drawImage(railApproachLayer.get(key),902,253)
 }
 const contourRailTiles=new WeakMap()
 // Some crowns in the terrain image have no independent depth layer. Restore
@@ -7291,7 +7347,7 @@ function railContour(im){
  const c=document.createElement('canvas');c.width=1536;c.height=277
  const g=c.getContext('2d')
  g.drawImage(im,0,0)
- g.clearRect(797,0,207,277)
+ g.clearRect(797,0,1536-797,277)
  for(let x=797;x<1004;x++){
   const dy=trackY(x)-railLineY(x)
   g.drawImage(im,x,0,1,277,x,dy,1,277)
@@ -7376,9 +7432,12 @@ function carChain(p){
   // Axles are inset from the couplers. The car body rides the secant
   // through the two bogies, not the chord between adjacent car ends.
   const inset=type===0?.19:.165
-  const fx=x+inset*dx,bx=b-inset*dx,fy=trackY(fx,line),ry=trackY(bx,line)
-  const yaw=(Math.atan2(fx-bx,(ry-fy)/.47)*32/Math.PI+64)%64
-  result.push({x:(fx+bx)/2,y:(fy+ry)/2,yaw,type,front:x,fy:y,back:b,by})
+  const fx=x+inset*dx,bx=b-inset*dx,fa=railMapPoint(fx,line),ba=railMapPoint(bx,line)
+  const f=railMapPoint(x,line),r=railMapPoint(b,line),u=(x+b)/2
+  const yaw=(Math.atan2(fa.x-ba.x,(ba.y-fa.y)/.47)*32/Math.PI+64)%64
+  const scale=Math.max(.31,Math.min(1.13,Math.hypot(fa.x-ba.x,(fa.y-ba.y)/.47)/Math.hypot(fx-bx,(trackY(fx,line)-trackY(bx,line))/.47)))
+  const opacity=1-railEase(u,1620,1710)
+  result.push({x:(fa.x+ba.x)/2,y:(fa.y+ba.y)/2,yaw,type,front:f.x,fy:f.y,back:r.x,by:r.y,scale,opacity,u,far:u>1425})
   x=b
  }
  return result
@@ -7390,7 +7449,7 @@ function cityTrainAt(t){
  if(!railTripLook||railTripLook.k!==k||railTripLook.dir!==p.dir)
   railTripLook={k,dir:p.dir,row:epoch<6?0:epoch<8?1:epoch<11?2:3}
  const tail=p.x-p.dir*railTailOffset(p),left=Math.min(p.x,tail)-40,right=Math.max(p.x,tail)+40
- if(right<-5||left>1541)return null
+ if(right<-5||left>railApproachEnd+50)return null
  const cars=carChain({...p,line})
  return {...p,line,cars,left:Math.min(...cars.map(a=>a.x))-42,right:Math.max(...cars.map(a=>a.x))+42,depth:cars.reduce((sum,c)=>sum+c.y,0)/cars.length,tile:railTripLook.row}
 }
@@ -7532,14 +7591,15 @@ function wagonView(row,type,f,season,night,fest){
  if(railTiles.size>=192)railTiles.delete(railTiles.keys().next().value)
  railTiles.set(key,tile);return tile
 }
-function paintCityTrain(p,t,flood=null){
+function paintCityTrain(p,t,flood=null,far=false){
  if(!railAtlasReady())return
  railPrint??=softTransportMask(48,160,4,g=>g.fillRect(6,10,36,140))
- const cars=p.cars||carChain(p),row=p.tile,d=sceneNightBand(),season=activeEarthSet().key,fest=festiveMovingActive()
- const k=68*Math.hypot(1,RAIL_PITCH/.47)/110
+ const consist=p.cars||carChain(p),cars=consist.filter(a=>a.far===far&&a.opacity>.005),row=p.tile,d=sceneNightBand(),season=activeEarthSet().key,fest=festiveMovingActive()
+ if(!cars.length)return
+ const base=68*Math.hypot(1,RAIL_PITCH/.47)/110
  ctx.save();clipFloodBuilding(flood,p.depth*H/1024);ctx.scale(W/1536,H/1024)
  for(const a of cars){
-  ctx.save();ctx.translate(a.x,a.y)
+  ctx.save();ctx.globalAlpha*=a.opacity;ctx.translate(a.x,a.y);ctx.scale(a.scale,a.scale)
   const light=transportLight()
   for(const [x,y,alpha] of [[light.x*18,light.y*18,light.direct],[0,0,light.contact]]){
    if(alpha<.005)continue
@@ -7547,18 +7607,28 @@ function paintCityTrain(p,t,flood=null){
    ctx.drawImage(railPrint,-10,-40,20,80);ctx.restore()
   }
   ctx.restore()
-  ctx.beginPath();ctx.moveTo(a.front,a.fy-2);ctx.lineTo(a.back,a.by-2);ctx.strokeStyle='#282725';ctx.lineWidth=3;ctx.stroke()
+  ctx.save();ctx.globalAlpha*=a.opacity;ctx.beginPath()
+  ctx.moveTo(a.front,a.fy-2*a.scale);ctx.lineTo(a.back,a.by-2*a.scale)
+  ctx.strokeStyle='#282725';ctx.lineWidth=3*a.scale;ctx.stroke();ctx.restore()
  }
- const head=cars[0]
- if(!row)paintRailSteam(t,'city-'+p.dir,head.front*.83+head.back*.17,head.fy*.83+head.by*.17-27,19,p.speed>.5)
+ const head=consist[0],tail=consist.at(-1)
+ if(!row&&cars.includes(head)){
+  ctx.save();ctx.globalAlpha*=head.opacity
+  paintRailSteam(t,'city-'+p.dir,head.front*.83+head.back*.17,head.fy*.83+head.by*.17-27*head.scale,19*head.scale,p.speed>.5)
+  ctx.restore()
+ }
  for(const a of [...cars].sort((a,b)=>a.y-b.y)){
-  const f=Math.floor(a.yaw),view=n=>wagonView(row,a.type,n%64,season,d,fest)
+  const f=Math.floor(a.yaw),view=n=>wagonView(row,a.type,n%64,season,d,fest),k=base*a.scale
+  ctx.save();ctx.globalAlpha*=a.opacity
   seasonalSprite(ctx,view(f),view(f+1),a.yaw-f,[a.x-64*k,a.y-75*k,128*k,112*k])
+  ctx.restore()
  }
  if(d){
-  for(const [x,y,col] of [[head.front,head.fy-9,'#ffe7a7'],[cars.at(-1).back,cars.at(-1).by-6,'#ff4534']]){
-   const g=ctx.createRadialGradient(x,y,0,x,y,7)
-   g.addColorStop(0,col);g.addColorStop(1,col+'00');ctx.globalAlpha=d;ctx.fillStyle=g;ctx.fillRect(x-7,y-7,14,14)
+  for(const [a,front,col] of [[head,true,'#ffe7a7'],[tail,false,'#ff4534']]){
+   if(!cars.includes(a))continue
+   const x=front?a.front:a.back,y=(front?a.fy:a.by)-(front?9:6)*a.scale,r=7*a.scale
+   const g=ctx.createRadialGradient(x,y,0,x,y,r)
+   g.addColorStop(0,col);g.addColorStop(1,col+'00');ctx.globalAlpha=d*a.opacity;ctx.fillStyle=g;ctx.fillRect(x-r,y-r,2*r,2*r)
   }
  }
  ctx.restore()
@@ -8435,15 +8505,16 @@ function railGroundArt(q,art){
  else{
   // Registration-correct fallback while the seasonal rail art decodes.
   q.save()
-  const traces=(off,color,width)=>{q.beginPath();for(let i=0;i<=1536;i+=2)q.lineTo(i,trackY(i)+off);q.strokeStyle=color;q.lineWidth=width;q.stroke()}
+  const traces=(off,color,width)=>{q.beginPath();for(let i=0;i<=railApproachStart;i+=2)q.lineTo(i,trackY(i)+off);q.strokeStyle=color;q.lineWidth=width;q.stroke()}
   traces(0,'#615f54',12);traces(0,'#4e4c45',8)
-  for(let x=0;x<1536;x+=8){
+  for(let x=0;x<railApproachStart;x+=8){
    if(x>707&&x<779)continue
    const y=trackY(x);q.beginPath();q.moveTo(x-1,y-4);q.lineTo(x+1,y+4);q.strokeStyle='#403d35';q.lineWidth=1.6;q.stroke()
   }
   for(const off of [-2.27,2.27]){traces(off,'#4b4a43',1.8);traces(off-.3,'#c7c1af',.65)}
   q.restore()
  }
+ paintRailApproach(q,art.key)
  if(cityHouseExists('station')&&platform){q.drawImage(platform,...railSceneRegistration.platform.source);paintStationAccess(q,art.key)}
 }
 let railPlaceholderStation=null
@@ -10145,8 +10216,19 @@ function paintVergeBench([left,top,yaw,facing],flood,weather){
  ctx.restore()
 }
 
-const cityLayerRank={bench:5,'rail-gate':5,train:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,'rail-tree':6,'leaf-tree':6,'rail-east-grove':6,parapet:7,'hangar-back':3,'hangar-plane':8,'hangar-front':9}
-function cityLayerQueue(aircraft=null,flood=null){
+const cityLayerRank={'platform-walker':2,bench:5,'rail-gate':5,train:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,'rail-tree':6,'leaf-tree':6,'rail-east-grove':6,parapet:7,'hangar-back':3,'hangar-plane':8,'hangar-front':9}
+function railPlatformWalkers(t){
+ if(!cityRoadExists('rail')||!cityHouseExists('station'))return []
+ const {usableX:[left,right]}=railSceneRegistration.platform
+ const start=left+30,end=right-35,length=end-start
+ return Array.from({length:4},(_,i)=>{
+  const progress=(t*(11+i*1.1)+i*97)%(length*2)
+  const east=progress<length,x=start+(east?progress:2*length-progress)
+  const y=railLineY(x)-18-(i%2)*7
+  return {x,y,j:28+i,yaw64:unisAngle(east?1:-1,east?-RAIL_PITCH:RAIL_PITCH),walk:t*(2.15+i*.14),moving:true}
+ })
+}
+function cityLayerQueue(aircraft=null,flood=null,t=0){
  occupiedParcels=Object.keys(reservedPlots).filter(i=>s.l[i])
  cityCanopyHouses=cityPlan().houses
  const q=[],add=(kind,y,id,data)=>q.push({kind,y,id,data,rank:cityLayerRank[kind]})
@@ -10190,6 +10272,12 @@ function cityLayerQueue(aircraft=null,flood=null){
   else add('car',v.p.groundY??v.p.y,v.p.id??v.p.trainRow??v.id,v)
  }
  for(const [x,y,j,,p] of walkers)add('walker',y,j,[x,p])
+ for(const p of railPlatformWalkers(t)){
+  // All feet stay on the platform, on the station side of the nearest rail.
+  const train=cityCurrentTrain,overlap=train&&train.cars.some(a=>!a.far&&p.x>=Math.min(a.front,a.back)-8&&p.x<=Math.max(a.front,a.back)+8)
+  const z=overlap?Math.min(p.y,train.depth-.3):p.y
+  add('platform-walker',z*H/1024,p.j,p)
+ }
  if(cityCurrentTrain)add('train',cityCurrentTrain.depth*H/1024,'train-consist',cityCurrentTrain)
  // Two roadside objects. The train occludes the far boom, not the near one.
  if(!flood&&epoch>=5)for(const [i,arm] of railGateArms.entries()){
@@ -10300,7 +10388,7 @@ function paintCityDepth(t,flood,composition,aircraft){
   aircraftGroundShade(aircraft,urbanVehicleWorld.aircraft*aircraft.scale)
   ctx.restore()
  }
- for(const a of cityLayerQueue(aircraft,flood)){
+ for(const a of cityLayerQueue(aircraft,flood,t)){
   const {kind,y,id,data}=a
   if(kind==='house'||kind==='hangar-back'||kind==='hangar-front'){
    const part=kind==='house'?null:kind
@@ -10329,6 +10417,8 @@ function paintCityDepth(t,flood,composition,aircraft){
   else if(kind==='car'){if(data.p.spriteType)paintUrbanVehicle(data.p,t,flood);else carriage(data.p,data.id,t)}
   else if(kind==='walker'){
    ctx.save();clipFloodBuilding(flood,y);drawWalker(data[1],data[0],y,t);ctx.restore()
+  }else if(kind==='platform-walker'){
+   const [x,y]=uxy([data.x,data.y]);ctx.save();clipFloodBuilding(flood,y);drawWalker(data,x,y,t);ctx.restore()
   }else if(kind==='bench')paintVergeBench(data,flood,benchWeather)
   else if(kind==='signal')paintSignalPole(...data,flood)
   else if(kind==='train')paintCityTrain(data,t,flood)
@@ -10555,16 +10645,17 @@ function drawUrban(t){
  if(cityRailTime!==null)paintRailBranches(cityRailTime,v)
  paintCelestialSky();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);drawZebraRoads();cityLightPools(darkness)
  if(lastEvent===4)weatherArt(t,false,composition)
+ const flood=activeFlood()
+ roadActors=[];sceneryQueue=[]
+ const aircraft=liveUrbanTraffic(t,flood)
+ if(cityCurrentTrain)paintCityTrain(cityCurrentTrain,t,flood,true)
  if(lastEvent!==RIDGE_WALKER)paintStrategySkyline(composition)
  paintSkyAirFlyby(t);paintSkyElysium(t);if(lastEvent!==4)weatherArt(t,false,composition)
  if(lastEvent===RIDGE_WALKER)paintStrategySkyline(composition)
- const flood=activeFlood()
  if(flood)paintFloodSurface(t,flood)
  paintGroundHail(t,darkness)
  paintHyperloop(t,flood)
  futureDistrict(flood)
- roadActors=[];sceneryQueue=[]
- const aircraft=liveUrbanTraffic(t,flood)
  paintCityDepth(t,flood,composition,aircraft)
  drawFestiveGrove(t,flood);weatherArt(t,true);drawMystic(t);visitor(t);overlay(t)
 }
