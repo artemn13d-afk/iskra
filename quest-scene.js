@@ -175,6 +175,19 @@ function questWorldButton(row,x,y,w,h){
    width:'max(30px,'+(w/W*100).toFixed(2)+'%)',height:'max(30px,'+(h/H*100).toFixed(2)+'%)'}
  for(const [k,v] of Object.entries(styles))if(button.style[k]!==v)button.style[k]=v
 }
+// Brightness-only palettes for procedural evidence, and matching grades for the
+// existing character frames. Never run these filters on the map canvas.
+const questWorldPalettes=new Map()
+function questWorldBrightness(color,grade){
+ if(grade===1||!color)return color
+ let palette=questWorldPalettes.get(grade)
+ if(!palette){palette=new Map();questWorldPalettes.set(grade,palette)}
+ if(palette.has(color))return palette.get(color)
+ const rgb=color.slice(1,7)
+ const toned='#'+[0,2,4].map(k=>Math.round(parseInt(rgb.slice(k,k+2),16)*grade).toString(16).padStart(2,'0')).join('')+color.slice(7)
+ palette.set(color,toned)
+ return toned
+}
 function questWorldFoot(rows,t){
  questWorldDrawn=[]
  if(!booted||document.hidden||overlayPause||vkHidden)rows=[]
@@ -203,10 +216,8 @@ function questWorldFoot(rows,t){
     const offset=hasProp?Math.max(6,personH*.68):0
     const walking=!questWorldReduced.matches&&Math.cos(t*1.6+x*.01)>.53
     const ax=x-offset+(walking?Math.sin(t*2.7)*.9:0),ay=y-(hasProp?2:0)
-    ctx.save()
-    ctx.filter='brightness('+(1-.27*darkness)+')'
-    drawWalker({j:row.resident,face:hasProp?'right':'front',moving:walking,walk:t*4,social:0,cargo:false},ax,ay,motion)
-    ctx.restore()
+    drawWalker({j:row.resident,face:hasProp?'right':'front',moving:walking,walk:t*4,social:0,cargo:false,
+     questBrightness:1-.27*sceneNightBand()},ax,ay,motion)
     if(!hasProp){px=ax;py=ay}else{px=(x+ax)/2;clickWidth+=Math.abs(x-ax)}
    }
   }
@@ -216,21 +227,20 @@ function questWorldFoot(rows,t){
  for(const [k,b] of questWorldButtons)if(!keys.has(k)){b.remove();questWorldButtons.delete(k)}
 }
 function questWorldPaintProp(kind,x,y,h,t){
- const darker=1-.18*darkness
+ const grade=1-.18*sceneNightBand(),shade=color=>questWorldBrightness(color,grade)
  const q=ctx; q.save();q.translate(x,y);q.scale(Math.min(1.35,Math.max(.7,aspect))*h,h)
  oval(.03,-.01,.63,.14,'#17151063')
- q.filter='brightness('+darker+')'
  const poly=(fill,points,edge='#352819',width=.035)=>{
   q.beginPath();q.moveTo(points[0],points[1])
   for(let i=2;i<points.length;i+=2)q.lineTo(points[i],points[i+1])
-  q.closePath();q.fillStyle=fill;q.fill()
-  if(edge){q.lineWidth=width;q.strokeStyle=edge;q.stroke()}
+  q.closePath();q.fillStyle=typeof fill==='string'?shade(fill):fill;q.fill()
+  if(edge){q.lineWidth=width;q.strokeStyle=shade(edge);q.stroke()}
  }
- const finish=(a,b)=>{const g=q.createLinearGradient(-.38,-.9,.45,0);g.addColorStop(0,a);g.addColorStop(1,b);return g}
+ const finish=(a,b)=>{const g=q.createLinearGradient(-.38,-.9,.45,0);g.addColorStop(0,shade(a));g.addColorStop(1,shade(b));return g}
  const wood=finish('#d1a26d','#654328'),cloth=finish('#d9c29b','#806343'),bronze=finish('#dcb578','#806041')
  const iron=finish('#c1c6be','#556168'),paper=finish('#f7e3b4','#b78d5a')
- const patch=(u,v,w,j,c)=>oval(u,v,w,j,c)
- const stroke=(x,y,u,v,c,w=.04)=>line(x,y,u,v,c,w)
+ const patch=(u,v,w,j,c)=>oval(u,v,w,j,shade(c))
+ const stroke=(x,y,u,v,c,w=.04)=>line(x,y,u,v,shade(c),w)
  const box=(w=.57,top=-.64)=>{
   poly('#684a31',[-w,-.15,-w,top,w*.4,top,w*.4,0]);poly('#51371f',[w*.4,top,w,top-.14,w,-.16,w*.4,0])
   poly(wood,[-w,top,-w*.45,top-.15,w,top-.14,w*.4,top])
@@ -251,7 +261,7 @@ function questWorldPaintProp(kind,x,y,h,t){
    q.restore()
   }break
  case 'lantern':
-  q.beginPath();q.arc(0,-.77,.16,3.14,6.28);q.lineWidth=.06;q.strokeStyle='#5e4d35';q.stroke()
+  q.beginPath();q.arc(0,-.77,.16,3.14,6.28);q.lineWidth=.06;q.strokeStyle=shade('#5e4d35');q.stroke()
   poly(bronze,[-.27,-.67,-.36,-.16,-.25,-.06,.25,-.06,.32,-.16,.22,-.67])
   poly(finish('#eac785','#ab692f'),[-.2,-.60,-.245,-.19,.235,-.19,.17,-.60],'#4f3a29')
   const flicker=questWorldReduced.matches?.0:.07*Math.sin(t*5+x)
@@ -262,7 +272,7 @@ function questWorldPaintProp(kind,x,y,h,t){
  case 'bucket':case 'pot':
   poly(kind==='bucket'?wood:bronze,[-.41,-.49,-.30,-.06,.28,-.04,.39,-.48])
   patch(-.01,-.49,.41,.13,'#53382b');patch(-.035,-.48,.33,.079,kind==='bucket'?'#6c939a':'#342b26')
-  q.beginPath();q.arc(-.015,-.49,.37,Math.PI,Math.PI*2);q.strokeStyle='#9a8769';q.lineWidth=.045;q.stroke()
+  q.beginPath();q.arc(-.015,-.49,.37,Math.PI,Math.PI*2);q.strokeStyle=shade('#9a8769');q.lineWidth=.045;q.stroke()
   if(kind==='bucket'){for(let i=-2;i<=2;i++)stroke(i*.14,-.38,i*.107,-.09,'#58402c');stroke(-.37,-.35,.35,-.35,'#b1aa94',.067)}
   break
  case 'gear':case 'reel':case 'lens':case 'bell':

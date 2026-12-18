@@ -1007,7 +1007,7 @@ body.iskra-map-focus.iskra-map-zoom :is(#map,.quest-world-hit,#guestOnMap){touch
 <script src="./vk-bridge.min.js"></script>
 <script src="./sound-v2/index.js"></script>
 <script src="./sound-v2/player.js"></script>
-<script src="./quest-scene.js?v=3"></script>
+<script src="./quest-scene.js?v=4"></script>
 <script>
 let sourceSave=null
 try{sourceSave=JSON.parse(localStorage.iskra3||'null')}catch{}
@@ -2755,10 +2755,81 @@ function disasterFade(u){
  return smooth(u/.13)*smooth((1-u)/.15)
 }
 const calamityReduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
+// Night storm: independent seeded particles fill the whole view rather than wrapping
+// a slanted column. Soft snow whips are small cached cutouts, not canvas filters.
+const nordostSnowSeeds=Array.from({length:3},(_,k)=>Array.from({length:[86,70,44][k]},(_,i)=>{
+ const rnd=salt=>{
+  let h=Math.imul(i+1+193*k+487*salt,0x9e3779b1);h=Math.imul(h^(h>>>16),0x85ebca6b)
+  return ((h^(h>>>13))>>>0)/4294967296
+ }
+ return [rnd(0),rnd(1),rnd(2),rnd(3),rnd(4)]
+}))
+let nordostGustTile=null
+function nordostGust(){
+ if(nordostGustTile)return nordostGustTile
+ const c=document.createElement('canvas');c.width=128;c.height=36
+ const q=c.getContext('2d'),im=q.createImageData(128,36),p=im.data
+ for(let y=0;y<36;y++)for(let x=0;x<128;x++){
+  const u=x/127,v=y/35,center=.51+.12*Math.sin(u*10-.4)
+  const taper=Math.sin(u*Math.PI)**1.5
+  const edge=Math.max(0,1-Math.abs(v-center)*2.65)
+  const noise=.68*cloudNoise(u*9,v*4,32)+.32*cloudNoise(u*31,v*9,9)
+  const i=(128*y+x)*4
+  p[i]=152+noise*37;p[i+1]=189+noise*32;p[i+2]=218+noise*25
+  p[i+3]=155*taper*edge**2.5*noise
+ }
+ q.putImageData(im,0,0);nordostGustTile=c;return c
+}
+function nordostNightArt(t,front,strength,reduced){
+ const time=reduced?0:t,alpha=ctx.globalAlpha*strength
+ const wind=time+.38*Math.sin(time*.91)+.13*Math.sin(time*1.83+.7)
+ const pulse=.59+.21*Math.cos(time*.91)+.14*Math.sin(time*2.7+.3)
+ const wrap=(v,m)=>(v%m+m)%m
+ ctx.save()
+ if(!front){
+  // Mist rides across the slopes and the low road, not as bright horizontal bands.
+  const tile=nordostGust(),n=reduced?3:7
+  const g=ctx.createLinearGradient(W,18,0,H);
+  g.addColorStop(0,'#527ba13a');g.addColorStop(.47,'#7c9fbb24');g.addColorStop(1,'#abcad115')
+  ctx.globalAlpha=alpha;ctx.fillStyle=g;ctx.fillRect(0,0,W,H)
+  for(let i=0;i<n;i++){
+   const k=i/(n-1),w=105+k*106,h=9+k*13
+   const x=W+36-wrap(i*131+wind*(18+22*k),W+w+92)
+   const y=H*(.24+k*.65)+Math.sin(i*18+time*.64)*(5+k*8)
+   ctx.save();ctx.translate(x,y);ctx.rotate(-.11-.08*(i%3))
+   ctx.globalAlpha=alpha*(.42+.32*k)*(.74+.26*pulse)
+   ctx.drawImage(tile,0,-h/2,w,h);ctx.restore()
+  }
+ }else{
+  const narrow=map.clientWidth<500
+  ctx.lineCap='round'
+  for(let k=0;k<3;k++){
+   const seeds=nordostSnowSeeds[k],n=Math.ceil(seeds.length*(reduced?.26:narrow?.78:1))
+   const speed=56+46*k,fall=13+12*k,w=W+34,h=H+30
+   ctx.beginPath()
+   ctx.strokeStyle=['#a8c8dc','#b7d3e6','#cedfed'][k]
+   ctx.lineWidth=[.26,.39,.59][k]
+   ctx.globalAlpha=alpha*(.33+.108*k)*(.73+.24*pulse)
+   for(let j=0;j<n;j++){
+    const [sx,sy,sz,p,sl]=seeds[j],z=.69+.59*sz,phase=p*6.283+time*(1.07+k*.31)
+    const x=wrap(sx*w-wind*speed*z+Math.sin(phase)*(1.3+k*2.3),w)-17
+    const y=wrap(sy*h+wind*fall*z+Math.cos(phase+x*.067)*(1.7+k*2.7),h)-15
+    const len=reduced?.10:(.55+sl*1.9)*(1+k*.76)*(.65+.57*pulse)
+    const wobble=.14+.26*p+.13*Math.cos(phase)
+    ctx.moveTo(x,y);ctx.lineTo(x+len,y-len*wobble)
+   }
+   ctx.stroke()
+  }
+ }
+ ctx.restore()
+}
 function nordostArt(t,u,front){
  const reduced=calamityReduced(),strength=disasterFade(u)
  if(strength<=0)return
- ctx.save();ctx.globalAlpha*=strength
+ const n=clamp01((darkness-.34)/.32),nightMix=n*n*(3-2*n)
+ if(nightMix>0)nordostNightArt(t,front,strength*nightMix,reduced)
+ if(nightMix>=1)return
+ ctx.save();ctx.globalAlpha*=strength*(1-nightMix)
  if(!front){
   const g=ctx.createLinearGradient(W,18,0,H);
   g.addColorStop(0,'#1c355994');g.addColorStop(.35,'#527c9576');g.addColorStop(1,'#a4ced73d');
@@ -5490,32 +5561,33 @@ function festiveMovingPine(x,y,rx,ry,ribbon=true){
  if(ribbon)festiveMovingShape([[0,.64],[-.50,.43],[-.45,.86],[0,.70],[.51,.85],[.47,.42]],'#ac4239')
  ctx.restore()
 }
-function festiveMovingResidentMark(era,seed,side=false,back=false,guest=false){
+function festiveMovingResidentMark(era,seed,side=false,back=false,guest=false,grade=1){
+ const tone=c=>grade===1?c:questWorldBrightness(c,grade)
  const green=(Number(seed)+era)%4===1,shade=green?'#2d473c':'#692d2e',cloth=green?'#567e58':'#ae4538',trim='#ebd9b4'
  if(era<3){
-  festiveMovingShape([[-.17,-.94],[-.12,-1.033],[-.038,-1.083],[.09,-1.066],[.17,-.95]],shade)
-  festiveMovingShape([[-.11,-.957],[-.07,-1.049],[.038,-1.054],[.11,-1.021],[.13,-.950]],cloth)
+  festiveMovingShape([[-.17,-.94],[-.12,-1.033],[-.038,-1.083],[.09,-1.066],[.17,-.95]],tone(shade))
+  festiveMovingShape([[-.11,-.957],[-.07,-1.049],[.038,-1.054],[.11,-1.021],[.13,-.950]],tone(cloth))
  }else if(era<5){
   const k=side?1:-1
-  festiveMovingShape([[-.18,-.948],[-.105,-1.047],[.015,-1.084],[.15*k,-1.056],[.24*k,-.999],[.14,-.946]],shade)
-  festiveMovingShape([[-.122,-.959],[-.06,-1.037],[.022,-1.063],[.15*k,-1.049],[.20*k,-.991],[.11,-.949]],cloth)
-  oval(.235*k,-1.002,.041,.039,trim)
+  festiveMovingShape([[-.18,-.948],[-.105,-1.047],[.015,-1.084],[.15*k,-1.056],[.24*k,-.999],[.14,-.946]],tone(shade))
+  festiveMovingShape([[-.122,-.959],[-.06,-1.037],[.022,-1.063],[.15*k,-1.049],[.20*k,-.991],[.11,-.949]],tone(cloth))
+  oval(.235*k,-1.002,.041,.039,tone(trim))
  }else{
-  festiveMovingShape([[-.16,-.951],[-.127,-1.017],[-.07,-1.066],[.078,-1.057],[.16,-.952]],shade)
-  line(-.119,-1.009,.095,-1.023,cloth,.064)
-  line(-.10,-1.01,.07,-1.022,'#babe91',.012)
+  festiveMovingShape([[-.16,-.951],[-.127,-1.017],[-.07,-1.066],[.078,-1.057],[.16,-.952]],tone(shade))
+  line(-.119,-1.009,.095,-1.023,tone(cloth),.064)
+  line(-.10,-1.01,.07,-1.022,tone('#babe91'),.012)
  }
- line(-.152,-.955,.160,-.948,trim,.036)
- line(-.107,-.773,.121,-.766,shade,.061)
- line(-.102,-.777,.117,-.771,cloth,.044)
+ line(-.152,-.955,.160,-.948,tone(trim),.036)
+ line(-.107,-.773,.121,-.766,tone(shade),.061)
+ line(-.102,-.777,.117,-.771,tone(cloth),.044)
  if(!back){
   const k=side?-.045:.078
-  line(k,-.76,k+.018,-.647,cloth,.039)
-  line(k-.004,-.653,k+.034,-.65,trim,.015)
+  line(k,-.76,k+.018,-.647,tone(cloth),.039)
+  line(k-.004,-.653,k+.034,-.65,tone(trim),.015)
  }
  if(!back&&guest&&seed%3===0){
-  festiveMovingShape([[.102,-.545],[.247,-.583],[.302,-.541],[.280,-.413],[.106,-.397]],'#9e4f37')
-  line(.109,-.486,.29,-.514,trim,.018);line(.192,-.553,.194,-.407,'#e8c99a',.017)
+  festiveMovingShape([[.102,-.545],[.247,-.583],[.302,-.541],[.280,-.413],[.106,-.397]],tone('#9e4f37'))
+  line(.109,-.486,.29,-.514,tone(trim),.018);line(.192,-.553,.194,-.407,tone('#e8c99a'),.017)
  }
 }
 function festiveMovingPerson(x,y,h,seed,side=false,back=false,guest=false,dir=1){
@@ -6070,13 +6142,16 @@ function drawUnis(p,x,y,h){
  const yaw=p.yaw64??(p.dir8??({back:0,right:2,front:4,left:6}[p.face]??4))*8
  const tile=unisTile(p.j,epoch,climate(),yaw,p.moving?Math.floor(p.walk*2.7)%16:16,unitHistory())
  ctx.save();ctx.globalAlpha*=p.alpha??1;ctx.translate(x,y);ctx.scale(aspect,1)
- oval(0,0,h*.23,h*.048,'#1c1c1277')
+ const grade=p.questBrightness??1,tone=c=>grade===1?c:questWorldBrightness(c,grade)
+ oval(0,0,h*.23,h*.048,tone('#1c1c1277'))
  const z=h/56,dark=urbanEnabled()&&darkness>.16?sceneNightBand():0
- drawTonedCrop(ctx,tile,0,0,tile.width,tile.height,-24*z,-62*z,48*z,72*z,dark?'moon:'+dark*.72:'none')
+ const source=dark?sceneTone(tile,'moon:'+dark*.72)||tile:tile
+ const sprite=grade===1?source:sceneTone(source,sceneBrightness(grade))||source
+ ctx.drawImage(sprite,-24*z,-62*z,48*z,72*z)
  ctx.scale(h,h)
- if(epoch>=2&&!noelData&&festiveMovingActive())festiveMovingResidentMark(eraSkin(),p.j,Math.abs(Math.sin(yaw*Math.PI/32))>.7,yaw<8||yaw>56)
- if(p.cargo)oval(.16,-.44,.115,.1,'#b07b47')
- if(p.social>21)oval(.12,-1.12,.14,.08,'#fff5d5')
+ if(epoch>=2&&!noelData&&festiveMovingActive())festiveMovingResidentMark(eraSkin(),p.j,Math.abs(Math.sin(yaw*Math.PI/32))>.7,yaw<8||yaw>56,false,grade)
+ if(p.cargo)oval(.16,-.44,.115,.1,tone('#b07b47'))
+ if(p.social>21)oval(.12,-1.12,.14,.08,tone('#fff5d5'))
  ctx.restore()
 }
 const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1024],"atlas":"urban-decor.webp","atlasSize":[950,398],"appearanceSet":"industrial-to-near-future Earth (reference mask; not an era unlock)","assets":{"station":{"x":2,"y":2,"w":230,"h":110,"foot":[105,97],"source":[245,369,230,110]},"rail-shed":{"x":234,"y":2,"w":78,"h":54,"foot":[33,48],"source":[488,371,78,54]},"bus-depot":{"x":314,"y":2,"w":268,"h":97,"foot":[122,87],"source":[857,430,268,97]},"hangar":{"x":584,"y":2,"w":137,"h":61,"foot":[84,57],"source":[1167,378,137,61]},"control-tower":{"x":723,"y":2,"w":80,"h":91,"foot":[36,87],"source":[1104,371,80,91]},"utility":{"x":805,"y":2,"w":124,"h":77,"foot":[79,71],"source":[384,497,124,77]},"corner-shop":{"x":2,"y":114,"w":115,"h":87,"foot":[57,85],"source":[597,496,115,87]},"furnace":{"x":119,"y":114,"w":194,"h":158,"foot":[85,150],"source":[909,552,194,158]},"observatory":{"x":315,"y":114,"w":212,"h":144,"foot":[76,138],"source":[350,782,212,144]},"greenhouse":{"x":529,"y":114,"w":152,"h":138,"foot":[54,125],"source":[139,708,152,138]},"science-shop":{"x":683,"y":114,"w":172,"h":141,"foot":[111,141],"source":[355,626,172,141]},"solar-array":{"x":2,"y":274,"w":130,"h":101,"foot":[77,94],"source":[1217,677,130,101]},"solar-shop":{"x":134,"y":274,"w":166,"h":118,"foot":[90,112],"source":[1065,700,166,118]},"campfire":{"x":302,"y":274,"w":64,"h":52,"foot":[32,44],"source":[633,693,64,52]},"tree-autumn-a":{"x":368,"y":274,"w":117,"h":122,"foot":[52,119],"source":[523,619,117,122]},"tree-autumn-b":{"x":487,"y":274,"w":91,"h":100,"foot":[35,97],"source":[1377,647,91,100]},"bench":{"x":580,"y":274,"w":61,"h":28,"foot":[30,25],"source":[679,874,61,28]},"lamp":{"x":643,"y":274,"w":19,"h":65,"foot":[8,62],"source":[809,734,19,65]},"station-sign":{"x":664,"y":274,"w":37,"h":30,"foot":[19,25],"source":[646,649,37,30]}}};
@@ -8843,8 +8918,20 @@ function crossConnectorY(x){
  const l=b[0]-a[0],t=clamp01((x-a[0])/l),k=(b[1]-u[1])/(b[0]-u[0]),m=(v[1]-a[1])/(v[0]-a[0])
  return (2*t*t*t-3*t*t+1)*a[1]+(3*t*t-2*t*t*t)*b[1]+(t*t*t-2*t*t+t)*k*l+(t*t*t-t*t)*m*l
 }
+const citySoftConnector=new WeakMap()
+function softenCrossConnector(im){
+ let tile=citySoftConnector.get(im);if(tile)return tile
+ const [x,y,w,h]=cityCrossConnector.source
+ tile=document.createElement('canvas');tile.width=w;tile.height=h
+ const q=tile.getContext('2d');q.drawImage(im,0,0)
+ const a=q.createLinearGradient(0,0,w,0)
+ for(const [at,v] of [[0,0],[.03,.16],[.09,.77],[.14,1],[.85,1],[.91,.73],[.97,.16],[1,0]])
+  a.addColorStop(at,'rgba(255,255,255,'+v+')')
+ q.globalCompositeOperation='destination-in';q.fillStyle=a;q.fillRect(0,0,w,h)
+ citySoftConnector.set(im,tile);return tile
+}
 function paintCrossConnector(q,art,im){
- if(im){q.drawImage(im,...cityCrossConnector.source);return}
+ if(im){const [x,y]=cityCrossConnector.source;q.drawImage(softenCrossConnector(im),x,y);return}
  // Keep the road driveable-looking on the first frame and on optional-file errors.
  // This shape stays behind building/person layers and is replaced atomically by art.
  const x0=799,x1=1142,N=343,road=cityCrossConnector.fallbackMedianRGB[art.key]??[105,100,107]
@@ -9461,6 +9548,35 @@ function districtRingRoad(q,edge,base,snow,maskOnly=false){
  }
  q.restore()
 }
+// Shared painted and wet masks. The registered lane keeps its original trajectory.
+function cityBusRoadMouth(){
+ const p=new Path2D()
+ p.moveTo(811,479);p.bezierCurveTo(825,478,828,485,835,493)
+ p.bezierCurveTo(848,508,867,494,904,497);p.lineTo(904,531)
+ p.bezierCurveTo(875,530,856,523,845,539);p.bezierCurveTo(837,549,829,551,822,549)
+ p.closePath();return p
+}
+const cityMouthTextures=new Map()
+function softRoadMouthTile(season,left,right,mask=false){
+ const key=[season,left,right,mask].join('/');if(cityMouthTextures.has(key))return cityMouthTextures.get(key)
+ const c=document.createElement('canvas');c.width=right-left;c.height=64
+ const q=c.getContext('2d'),im=q.createImageData(c.width,64)
+ const rgb=(cityRepairColor[season]||cityRepairColor.autumn)[0]
+ let z=193839
+ for(let y=0;y<64;y++)for(let x=0;x<c.width;x++){
+  const t=x/(c.width-1),f=seasonEase(clamp01(Math.min(t/.27,(1-t)/.27)))
+  z=(Math.imul(z,1664525)+1013904223)|0
+  const i=4*(y*c.width+x),grain=((z>>>24)/255-.50)*13+3.1*Math.sin(y*.08+x*.12)+1.4*Math.cos(x*.44-y*.27)
+  for(let k=0;k<3;k++)im.data[i+k]=mask?255:rgb[k]+grain
+  im.data[i+3]=255*f
+ }
+ q.putImageData(im,0,0);cityMouthTextures.set(key,c);return c
+}
+function drawSoftRoadMouth(q,p,season,left,right,mask=false){
+ q.save();q.clip(p)
+ const tile=softRoadMouthTile(season,left,right,mask)
+ q.drawImage(tile,left,474,tile.width,80);q.restore()
+}
 // Paved connections in the same native coordinates as the road atlas.
 function districtPaving(q,season,roads){
  const snow=season==='winter',edge=snow?'#b9bfca':'#c6af92',base=snow?'#626c80':'#625d60'
@@ -9474,13 +9590,8 @@ function districtPaving(q,season,roads){
  if(roads.includes('minor-asphalt'))districtRingRoad(q,edge,base,snow)
  if(roads.includes('bus-apron')){
   // Flared curb cuts, including the sidewalk gap and two separate guide lines.
-  q.beginPath();q.moveTo(829,487);q.bezierCurveTo(847,507,865,496,893,496)
-  q.lineTo(893,530);q.bezierCurveTo(860,527,846,528,837,547)
-  q.closePath()
-  const paving=q.createLinearGradient(826,0,893,0)
-  paving.addColorStop(0,base+'00');paving.addColorStop(.24,base)
-  paving.addColorStop(.66,base);paving.addColorStop(1,base+'00')
-  q.fillStyle=paving;q.fill()
+  const mouth=cityBusRoadMouth()
+  drawSoftRoadMouth(q,mouth,season,810,902)
   q.beginPath();q.moveTo(835,486);q.bezierCurveTo(847,503,866,493,891,493)
   q.moveTo(842,549);q.bezierCurveTo(851,531,866,531,891,534)
   stroke(blend('#363235',873,891),9);stroke(blend(edge,873,891),7);stroke(blend('#675e5366',873,891),7,[1,6])
@@ -10161,8 +10272,8 @@ function liveUrbanTraffic(t,flood=null){
 
 // The service spur meets the shoulder of main-asphalt-mask.png. All points below are source pixels.
 const cityPlantAccess={
- origin:[789,334],size:[192,136],
- path:[[804,453],[818,450],[837,445],[859,444],[881,437],[899,429],[912,419],[921,409],[926,402],[934,387],[941,372],[946,359]],
+ origin:[777,334],size:[204,136],
+ path:[[786,451],[804,453],[818,450],[837,445],[859,444],[881,437],[899,429],[912,419],[921,409],[926,402],[934,387],[941,372],[946,359]],
  // Half-alpha east boundary of the actual carriageway, not the traffic spline centre.
  roadEdge:[[774.5,418],[777.5,420],[780.5,422],[782.5,424],[785.5,426],[788.5,428],[791.5,430],[794.5,432],[796.5,434],[798.5,436],[801.5,438],[803.5,440],[805.5,442],[807.5,444],[810.5,446],[812.5,448],[814.5,450],[816.5,452],[818.5,454],[820.5,456],[821.5,458],[823.5,460],[825.5,462],[827.5,464],[829.5,466],[830.5,468],[832.5,470]],
 }
@@ -10187,6 +10298,13 @@ function makeCityPlantRoad(era=epoch,season=climate()){
   dark=['#8f857a','#676b72','#5a6975'][type]
   grain='#465661';stone='#e5edf1'
  }
+ if(type>0){
+  // Warm-grey aggregate closer to the adjoining seasonal asphalt.
+  const rgb=(cityRepairColor[earthSeasonNames[season]]||cityRepairColor.autumn)[0]
+  const hex=(bias)=>'#'+rgb.map(v=>Math.max(0,Math.min(255,v+bias)).toString(16).padStart(2,'0')).join('')
+  light=hex(type===1?4:0);dark=hex(type===1?-8:-10);grain=hex(-34)
+  shoulder=season===3?'#aab0bc':type===1?'#8f8277':'#898781'
+ }
  const path=UrbanMotion.path(points,{tension:.13,samples:24}),sections=[]
  const ease=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
  const section=d=>{
@@ -10209,11 +10327,12 @@ function makeCityPlantRoad(era=epoch,season=climate()){
   o.quadraticCurveTo(v.x-v.xDir*(v.width+add),v.y-v.yDir*(v.width+add),...edge(v,-1,add))
   o.closePath();return o
  }
- // No paint at all left of the mask edge: the centre lane and its markings stay intact.
- const right=new Path2D();right.moveTo(roadEdge[0][0],oy)
- for(const p of roadEdge)right.lineTo(...p)
- right.lineTo(roadEdge.at(-1)[0],oy+h);right.lineTo(ox+w,oy+h);right.lineTo(ox+w,oy);right.closePath()
- q.clip(right)
+ // The cut crosses the curb, not the driver's lane. Feather the lip over
+ // the old road so pale sidewalk bricks cannot bisect the driveway.
+ const right=new Path2D();right.moveTo(roadEdge[0][0]-23,oy)
+ for(const [x,y] of roadEdge)right.lineTo(x-23,y)
+ right.lineTo(ox+w,oy+h);right.lineTo(ox+w,oy);right.closePath()
+ q.save();q.clip(right)
  for(const [extra,opacity] of [[2.10,.28],[1.45,.62],[.90,.92]]){
   q.globalAlpha=opacity;q.fillStyle=shoulder;q.fill(shape(extra))
  }
@@ -10222,9 +10341,6 @@ function makeCityPlantRoad(era=epoch,season=climate()){
  gradient.addColorStop(0,light);gradient.addColorStop(1,dark)
  q.fillStyle=gradient;q.fill(core)
  q.save();q.clip(core)
- const join=q.createLinearGradient(801,447,840,444)
- join.addColorStop(0,season===3?'#747f88b8':'#777071b8');join.addColorStop(1,'#71666f00')
- q.fillStyle=join;q.fillRect(ox,oy,w,h)
  let seed=910337
  const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)|0;return (seed>>>0)/4294967296}
  if(type===0){
@@ -10254,6 +10370,13 @@ function makeCityPlantRoad(era=epoch,season=climate()){
   }
  }
  q.restore()
+ // A thin alpha ramp blends only the first metres; the lane stays in place.
+ q.restore()
+ q.globalCompositeOperation='destination-in'
+ const entrance=q.createLinearGradient(786,0,805,0)
+ entrance.addColorStop(0,'#ffffff00');entrance.addColorStop(1,'#ffffff')
+ q.fillStyle=entrance;q.fillRect(ox,oy,w,h)
+ q.globalCompositeOperation='source-over'
  cityPlantRoad.set(key,c);return c
 }
 function urbanBuilding(i,x,y,baked,t,flood=null){
@@ -10785,7 +10908,7 @@ function rainGroundCanvas(w,h){
  const c=document.createElement('canvas');c.width=w;c.height=h;return c
 }
 function rainGroundMask(art,plan){
- const key=plan.roads.join('/')
+ const key=plan.roads.join('/')+'|plant:'+Number(!!s.l[10])+'|era:'+epoch
  if(rainGround.mask&&rainGround.roads===art.roads&&rainGround.planKey===key)return rainGround.mask
  if(!art.roads.naturalWidth)return null
  const c=rainGround.mask||rainGroundCanvas(1536,1024),q=c.getContext('2d')
@@ -10807,6 +10930,11 @@ function rainGroundMask(art,plan){
   for(let x=left;x<=right;x+=3){const y=crossConnectorY(x)-half;if(x===left)q.moveTo(x,y);else q.lineTo(x,y)}
   for(let x=right;x>=left;x-=3)q.lineTo(x,Math.min(crossConnectorY(x)+half,x>=947&&x<=1084?648:656))
   q.closePath();q.fill()
+ }
+ if(plan.roads.includes('bus-apron'))drawSoftRoadMouth(q,cityBusRoadMouth(),art.key,810,902,true)
+ if(plan.roads.includes('main-asphalt')&&s.l[10]){
+  const spur=makeCityPlantRoad(epoch,earthSeasonNames.indexOf(art.key))
+  q.drawImage(spur,...cityPlantAccess.origin)
  }
  // Alpha follows the actual asphalt cutouts, not a second road layout.
  q.globalCompositeOperation='source-in';q.fillStyle='#192737';q.fillRect(0,0,1536,1024);q.restore()
