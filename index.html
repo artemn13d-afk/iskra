@@ -5694,6 +5694,25 @@ function drawObservatory(q,im,g,t){
  if(front)q.drawImage(litHouse(front,19),0,0)
  q.restore()
 }
+// Source smoke follows the photographed chimney opening, not the lot center.
+function drawLocalSteam(q,g,art,t){
+ if(!art.localSteam?.length||cityGeneratorMotionPreference.matches)return
+ const night=clamp01(darkness),puff=foundryPuff(night),air=visibleAir()
+ const wind=air===9||air===6?1.38:air===4||air===5?1.18:1
+ const dx=g.w/320,dy=g.h/320,opacity=q.globalAlpha
+ q.save()
+ for(const [j,[cx,cy,z]] of art.localSteam.entries()){
+  const period=3.6+j*.29
+  for(let k=6;k>=0;k--){
+   const f=((t/period+k/7+j*.19)%1+1)%1,e=Math.pow(f,.69),wave=Math.sin(f*9+t*1.1+j)
+   const u=cx+z*(96*f*wind+wave*e*7),v=cy-z*(64*e+wave*e*4)
+   const d=(7+e*36)*z
+   q.globalAlpha=opacity*Math.min(1,f*22)*Math.pow(1-f,.82)*(.82-.09*night)
+   q.drawImage(puff,g.x+(u-d/2)*dx,g.y+(v-d*.42)*dy,d*dx,d*.84*dy)
+  }
+ }
+ q.restore()
+}
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
@@ -5702,6 +5721,7 @@ function placeHouse(i,x,y,side,t){
  ctx.save();ctx.filter='none'
  if(im.instruments&&!cityGeneratorMotionPreference.matches)drawObservatory(ctx,im,g,t)
  else ctx.drawImage(litHouse(im,i),g.x,g.y,g.w,g.h)
+ if(i===6)drawLocalSteam(ctx,g,im,t)
  if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
  if(im.fieldTower){
   ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/288,g.h/288)
@@ -5741,6 +5761,16 @@ function valleyFrame(id){
  const xs=page===2?[0,365,726,1086,1448]:[0,313,626,942,1254]
  const c=document.createElement('canvas');c.width=xs[col+1]-xs[col]-2;c.height=ys[row+1]-ys[row]-2
  const q=c.getContext('2d');q.drawImage(img,-xs[col]-1,-ys[row]-1)
+ if(id===4){
+  // Remove only the baked plume above the rim, preserving the lip and wheel.
+  q.save();q.globalCompositeOperation='destination-out'
+  q.beginPath();q.moveTo(50,0);q.lineTo(198,0);q.lineTo(193,57);q.lineTo(160,70);q.lineTo(131,78);q.lineTo(111,79)
+  q.lineTo(94,80);q.lineTo(88,80);q.lineTo(64,78);q.lineTo(58,74);q.lineTo(50,60)
+  q.closePath();q.fill();q.restore()
+  q.save();q.globalCompositeOperation='source-atop'
+  q.fillStyle='#21160f';q.beginPath();q.ellipse(74.5,82.1,13.2,3.8,-.05,0,Math.PI*2);q.fill();q.restore()
+  c.steamMouth=[74.5,79.8]
+ }
  valleyFrames.set(id,c);return c
 }
 // Landmark and ancillary structures grow together within a fixed footprint.
@@ -5762,8 +5792,9 @@ function valleyModel(i,a){
  let q=c.getContext('2d');q.imageSmoothingQuality='high'
  // Axes surveyed from the reference, with a forward corner at the bottom.
  const draw=(tile,x,y,side)=>{
-  const z=side/Math.max(tile.width,tile.height)
-  q.drawImage(tile,x-tile.width*z/2,y-tile.height*z,tile.width*z,tile.height*z)
+  const z=side/Math.max(tile.width,tile.height),dx=x-tile.width*z/2,dy=y-tile.height*z
+  q.drawImage(tile,dx,dy,tile.width*z,tile.height*z)
+  if(i===6&&tile.steamMouth)(c.localSteam??=[]).push([dx+tile.steamMouth[0]*z,dy+tile.steamMouth[1]*z,z])
  }
  if(a){
   draw(aux,72,232,138)
@@ -12795,7 +12826,7 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
  case 6:
   if(a===0&&art.atelier==null)rotor(.69,.66,.079,2.4,6,'#cf8e65')
   if(a>0){const u=.44+.052*sw(3.1);stroke(.32,.68,u,.68,steel,.74,.015);rect(u,.66,.09,.04,steel,.67)}
-  smoke(.64,.44,a<3?'#e1e4dc':cold);break
+  if(!art.localSteam?.length)smoke(.64,.44,a<3?'#e1e4dc':cold);break
  case 7: {
   const v=.018+.04*sw(2.25);stroke(.38,.47-v,.63,.45+v,steel,.76,.011)
   stroke(.42,.47-v,.42,.67-v,steel,.66,.009);dot(.63,.45+v,.012,a<3?warm:blue,.78);break
@@ -16169,7 +16200,12 @@ function monuments(t){
 }
 const expeditionBadge=document.getElementById('expeditionBadge')
 const expeditionBadgeValue=expeditionBadge.lastElementChild
-expeditionBadge.onclick=()=>book(2)
+expeditionBadge.onclick=()=>{
+ const trip=s.c.trip
+ if(!trip||trip.end>clockNow())return book(2)
+ command('claim',0)
+ if(!s.c.trip&&notice)explain(notice)
+}
 function expeditionClock(ms){
  const n=Math.max(0,Math.ceil(ms/1000)),hours=Math.floor(n/3600),minutes=Math.floor(n/60)%60
  const two=v=>String(v).padStart(2,'0')
