@@ -297,7 +297,16 @@ class Runner:
           if(!res.ok)throw Error('Не загружен звуковой банк');
           const b=await res.arrayBuffer(), clip=await audio.decodeAudioData(b.slice(offset,offset+size));
           if(!clip.getChannelData(0).some(x=>Math.abs(x)>.01))throw Error('Файл клика пуст');
-          return {tracks:songs.length,effects:Object.keys(ISKRA_SOUND_INDEX).length};
+          // The hosted target may still serve the previous score while Pages deploys.
+          const score=globalThis.IskraSoundtrack;
+          const tracks=score?.tracks?.length??(typeof songs==='undefined'?0:songs.length);
+          if(!tracks)throw Error('Музыкальные треки не найдены');
+          if(score&&!epochs.every((_,i)=>{
+            const playlist=score.eraTracks(i,historyId(i,0));
+            return playlist.length&&playlist.every(t=>score.tracks.includes(t));
+          }))
+            throw Error('Для эпохи не назначена композиция');
+          return {tracks,effects:Object.keys(ISKRA_SOUND_INDEX).length};
         }""")
         p.locator("#sound").click()
         p.wait_for_function("!gameSfx.ready()")
