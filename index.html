@@ -2704,6 +2704,86 @@ function floodState(elapsed){
  return level>0?{level,shore:H+1-(H-142)*level,elapsed}:null
 }
 function activeFlood(){return lastEvent===0?floodState(22-(s.weatherEnd-clockNow())/1000):null}
+// Surveyed depressions, not a second water plane. Positions stay fixed
+// through the recession and are clear of the permanent building footprints.
+const floodPuddleSites=[
+ [[227,650,55,18,-.12],[329,802,76,23,-.19],[486,716,62,18,.03],
+  [919,763,69,21,-.19],[1162,668,62,18,.16],[735,966,62,20,-.08]],
+ [[245,630,44,11,-.04],[509,632,53,13,.02],[825,686,41,12,.54],
+  [979,801,52,15,-.10],[950,943,54,17,-.23],[1333,632,44,12,-.10]]
+]
+const floodPuddleSprites=new Map()
+function floodPuddleTexture(variant,night,road){
+ const key=variant+4*night+8*road
+ if(floodPuddleSprites.has(key))return floodPuddleSprites.get(key)
+ const c=document.createElement('canvas'),fringe=document.createElement('canvas'),w=128,h=58
+ c.width=fringe.width=w;c.height=fringe.height=h
+ const q=c.getContext('2d'),g=fringe.getContext('2d'),seed=variant*3.93
+ const outline=new Path2D()
+ for(let j=0;j<=48;j++){
+  const a=j/48*Math.PI*2,r=1+.095*Math.sin(a*3+seed)+.072*Math.sin(a*5+.6*seed)+.038*Math.cos(a*8-seed)
+  const x=64+50*r*Math.cos(a),y=29+17*r*Math.sin(a)
+  if(j===0)outline.moveTo(x,y);else outline.lineTo(x,y)
+ }
+ outline.closePath()
+ // Feathered damp soil survives a little while after the free water dries.
+ g.lineJoin='round';g.lineCap='round';g.fillStyle=night?'#192d37a0':road?'#26363f90':'#3e412b99';g.fill(outline)
+ for(const [width,a] of [[2,.48],[4,.29],[8,.11],[13,.06]]){
+  g.globalAlpha=a;g.strokeStyle=night?'#182d32':road?'#31424d':'#3d4730';g.lineWidth=width;g.stroke(outline)
+ }
+ q.save();q.clip(outline)
+ const reflect=q.createLinearGradient(0,7,0,50)
+ const colors=night?['#263b4b9c','#4f677bb0','#5f7c908f','#243b4fa8','#172d3a9c']
+  :road?['#667d87bb','#9dafb9ce','#a4bac4ba','#6f8998ad','#475d68ac']
+  :['#657c80be','#a1b7b9d1','#b2c3c4b8','#788d8ba1','#536355bc']
+ ;[0,.21,.53,.74,1].forEach((stop,j)=>reflect.addColorStop(stop,colors[j]))
+ q.fillStyle=reflect;q.fillRect(0,0,w,h)
+ // Broken reflections, not a sharp blue fill or a ring above the ground.
+ for(let j=0;j<19;j++){
+  const x=10+(j*43+variant*17)%90,y=13+(j*19+variant*5)%31,len=4+j*7%26
+  const glint=q.createLinearGradient(x,y,x+len,y),rgb=j%4===0?(night?'19,35,48':'45,67,70'):(night?'129,157,179':'206,225,222')
+  glint.addColorStop(0,'rgba('+rgb+',0)');glint.addColorStop(.47,'rgba('+rgb+','+(j%3===0?.34:.17)+')');glint.addColorStop(1,'rgba('+rgb+',0)')
+  q.strokeStyle=glint;q.lineWidth=.55+j%4*.19;q.beginPath();q.moveTo(x,y);q.quadraticCurveTo(x+len*.48,y+(j%3-1)*.52,x+len,y+.2);q.stroke()
+ }
+ q.restore()
+ q.strokeStyle=night?'#7896a850':'#c6d6c867';q.lineWidth=.86;q.stroke(outline)
+ const pair={water:c,fringe};floodPuddleSprites.set(key,pair);return pair
+}
+function floodPuddleStrength(tail,index){
+ const lifetime=[39,54,43,48,42,55][index]
+ const f=clamp01((tail-5)/(lifetime-5))
+ const surface=1-f*f*(3-2*f)
+ const wet=1-seasonEase(clamp01((tail-13)/(lifetime+1-13)))
+ return {surface,wet}
+}
+function paintFloodPuddles(t,city){
+ // The finished disaster remains in save data until the next event. Using
+ // its end time works across reloads without creating a new gameplay timer.
+ const end=s.weatherEnd,tail=(clockNow()-end)/1000
+ if(s.c.world!==0||s.weather!==0||!(end>0)||tail<-5.5||tail>=56)return
+ const flood=tail<0?floodState(eventSeconds(0)+tail):null
+ const list=floodPuddleSites[Number(city)],alpha=ctx.globalAlpha
+ const dark=clamp01(darkness),night=dark>.55,quiet=calamityReduced()
+ for(let j=0;j<list.length;j++){
+  const [nx,ny,nw,nh,angle]=list[j],x=nx*W/1536,y=ny*H/1024,w=nw*W/1536,h=nh*H/1024
+  const emerge=flood?seasonEase(clamp01((floodShoreY(flood,x)-y-h*.53)/8)):1
+  const {surface,wet}=floodPuddleStrength(tail,j)
+  if(emerge<.006||Math.max(surface,wet)<.006)continue
+  const {water,fringe}=floodPuddleTexture(j%4,Number(night),Number(city))
+  ctx.save();ctx.translate(x,y);ctx.rotate(angle)
+  ctx.globalAlpha=alpha*emerge*wet*.76
+  ctx.drawImage(fringe,-w*.58,-h*.59,w*1.16,h*1.18)
+  const spread=.49+.51*surface
+  ctx.globalAlpha=alpha*emerge*surface*(.87+.09*dark)
+  ctx.drawImage(water,-w*spread*.5,-h*spread*.5,w*spread,h*spread)
+  if(!quiet&&tail<12&&j%3===1&&surface>.44){
+   const f=((t*.46+j*.389)%1+1)%1,rx=(.05+.24*f)*w*spread
+   ctx.globalAlpha*=.24*Math.sin(Math.PI*f)
+   oval(-w*.03,h*.024,rx,rx*.26,night?'#bbd2dea4':'#e0eae4b2',false,.02,.38)
+  }
+  ctx.restore()
+ }
+}
 function floodShoreY(flood,x){
  const u=clamp01(x/W),a=flood.level
  // Water reaches the brook and the low road verge before the raised meadow.
@@ -11424,7 +11504,7 @@ function drawUrban(t){
  darkness=urbanNightLevel()
  drawNightBase(darkness,composition.base,composition.overlay,composition.t)
  if(cityRailTime!==null)paintRailBranches(cityRailTime,v)
- paintCelestialSky();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);drawZebraRoads();cityLightPools(darkness)
+ paintCelestialSky();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);paintFloodPuddles(t,true);drawZebraRoads();cityLightPools(darkness)
  if(lastEvent===4)weatherArt(t,false,composition)
  const flood=activeFlood()
  roadActors=[];sceneryQueue=[]
@@ -11945,7 +12025,7 @@ function drawScenery(p){
 
 function foundation(i,x,y,w,t){
  const im=buildingArt(i),g=im&&seatGeometry(im,x,y,w)
- if(i===0&&stage(i)===0){glow(x,y-w*.028,w*.48,w*.098,'#201309bd');return}
+ if(i===0&&stage(i)===0)return // contact shading travels with the stone ring
  if(!g)return
  if(s.c.world===1){
   for(let n=-4;n<=4;n++)oval(x+n*w*.069,y+w*.012*Math.sin(n*i),w*.064,w*.023,darkness>.6?'#637b98':'#d7efff')
@@ -12385,16 +12465,39 @@ function campfireTextures(){
  })
  return hearthParticleTextures
 }
+const hearthWoodTiles=new WeakMap()
+function hearthWoodTile(im){
+ if(hearthWoodTiles.has(im))return hearthWoodTiles.get(im)
+ const c=document.createElement('canvas'),q=c.getContext('2d',{willReadFrequently:true})
+ c.width=im.width;c.height=im.height
+ const valley=im.atelier===300
+ const edge=valley?[[.08,.67],[.17,.575],[.24,.532],[.323,.50],[.388,.482],[.426,.478],[.455,.443],[.480,.432],[.511,.467],[.554,.489],[.592,.487],[.675,.503],[.757,.554],[.856,.623],[.925,.692]]
+  :[[0,.77],[.18,.74],[.33,.68],[.49,.62],[.64,.68],[.83,.74],[1,.77]]
+ q.save();q.beginPath();q.moveTo(0,edge[0][1]*c.height)
+ for(const [x,y] of edge)q.lineTo(x*c.width,y*c.height)
+ q.lineTo(c.width,edge.at(-1)[1]*c.height);q.lineTo(c.width,c.height);q.lineTo(0,c.height);q.closePath()
+ q.clip();q.drawImage(im,0,0);q.restore()
+ if(valley){
+  // The atlas registration included transparent gutter below the rock ring.
+  // Place its actual opaque contact on the terrain, not the cell boundary.
+  c.cityGeneratorFoot={x:c.width*.50,y:c.height*.881,half:c.width*.31}
+ }else c.cityGeneratorFoot=buildingContact(c)
+ hearthWoodTiles.set(im,c);return c
+}
 function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
- const hearthArt=buildingArt(0,0),im=hearthArt?litHouse(hearthArt,0):tile(0)
+ const im=buildingArt(0,0)||tile(0)
+ let base=y-h*.25
  if(im){
-  const split=Math.floor(im.height*.70)
-  ctx.drawImage(im,0,split,im.width,im.height-split,x-w/2,y-.30*h,w,.30*h)
+  const fuel=hearthWoodTile(im),g=seatGeometry(fuel,x,y,w,h),light=sceneNightBand()
+  // Tight contact shadow directly underneath the foreground stones; no floating disk.
+  oval(x,y-h*.017,w*.31,h*.027,'#231b136e')
+  drawTonedSprite(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-.48*light))
+  base=g.y+g.h*(im.atelier===300?.572:.70)
  }
  const water=floodCutY(flood,worldY,worldX)
  const wet=water===null?1:clamp01(1-(worldY-water)/Math.max(2,h*.065))
  if(wet<=.002)return
- const still=calamityReduced(),time=still?8.23:t,base=y-h*.25
+ const still=calamityReduced(),time=still?8.23:t
  const tex=campfireTextures(),flicker=.90+.064*Math.sin(time*8)+.036*Math.sin(time*17)
  const damp=(lastEvent===0||lastEvent===1)?.76:1,wind=(lastEvent===NORDOST)?.20:lastEvent===0?.077:.034
  const small=map.clientWidth<520
@@ -12402,9 +12505,9 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
  const op=ctx.globalAlpha
  glow(x,base+h*.023,w*.54,h*.17,'rgba(255,131,32,'+(.34+darkness*.22)+')')
  if(!still)for(let j=0;j<(small?3:5);j++){
-  const u=(time*(.17+j*.023)+j*.377)%1,k=Math.sin(Math.PI*u),z=.12+.26*u
-  const px=x+w*(wind*u*u*2+.088*Math.sin(2.5*u+j)*u),py=base-h*(.41+u*.44)*damp
-  ctx.globalAlpha=op*k*.62
+  const u=(time*(.17+j*.023)+j*.377)%1,k=Math.sin(Math.PI*u),z=.076+.147*u
+  const px=x+w*(wind*u*u*2+.088*Math.sin(2.5*u+j)*u),py=base-h*(.34+u*.52)*damp
+  ctx.globalAlpha=op*k*.42
   ctx.drawImage(tex[3],px-w*z/2,py-h*z*.50,w*z,h*z)
  }
  for(let j=0;j<(small?13:19);j++){
@@ -12413,7 +12516,7 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
   const angle=time*4+j*2.39+u*5,px=x+w*(side*.09*(1-u)+.038*Math.sin(angle)*(.35+u)+wind*u*u)
   const py=base-h*u*(.42+.069*(j%3))*damp*flicker
   const span=w*(.064+.082*(1-u))*(j%4===0?1.32:1),rise=h*(.107+.122*(1-u))
-  ctx.globalAlpha=op*life*(j%3===0?.67:.85)
+  ctx.globalAlpha=Math.min(op,op*life*(j%3===0?.67:.85)*(1+.25*darkness))
   ctx.drawImage(tex[u>.57?1:j%3===0?2:0],px-span/2,py-rise*.55,span,rise)
  }
  if(!still){
@@ -12454,7 +12557,7 @@ function draw(ms,animate=true){
  paintSkyAirFlyby(t);mountScene(t);if(!historic&&s.c.world!==1)stream(t)
  if(lastEvent!==2)weatherArt(t,false);drawLegacy(t)
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
- paintSkyElysium(t);monuments(t);roadActors=[];road(t);roadPlaza(t);sceneryGround();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
+ paintSkyElysium(t);monuments(t);roadActors=[];road(t);roadPlaza(t);paintFloodPuddles(t,false);sceneryGround();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  if(historic){homestead(t,flood);queueValleySettlement(flood);queueValleyLeaves(flood)}
  const renderOrder=s.c.world===0?order.slice().sort((i,j)=>earthSourceAnchors[i][1]-earthSourceAnchors[j][1]):order
@@ -12478,14 +12581,13 @@ function draw(ms,animate=true){
    if(i===1&&rank>=4)glow(x,y-w*.62,w*.56,w*.54,'#ffc12599')
   }
   if(id===0){
-   const seatY=y;y+=w*.032
-   drawStoneCampfire(t,x,y,w,h,flood,x,seatY)
+   drawStoneCampfire(t,x,y,w,h,flood,x,y)
    if(iskraFestiveArtActive())festiveStaticPaint(ctx,'hearth',x-w*.45,y-h,w*.90,h,festiveStaticMode(),darkness>.32,7)
   }else {const art=buildingArt(i);machine(i,id,x,y,w,h,t);if(i&&art?.atelier==null)frost(art,x,y,w,h);sourceMechanism(i,a,art,x,y,w,h,t)}
   raiseDust(i,x,y,w);if(i===2&&climate()!==3)for(let n=0;n<18;n++)oval(x-w*.2+Math.sin(n*3+t)*3,y-w*.09+Math.cos(n+t*flowSpeed()*3)*.65,.43,.21,'#cde9ffff')
   ctx.restore()
  }
- people(t,Infinity,flood);campKeepers(t,flood);renderOccasion(t);weatherArt(t,true);lighting(t);lamps();drawFestiveGrove(t,flood);drawMystic(t);visitor(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);ctx.restore();return true
+ people(t,Infinity,flood);campKeepers(t,flood);renderOccasion(t);weatherArt(t,true);lighting(t,flood);lamps();drawFestiveGrove(t,flood);drawMystic(t);visitor(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);ctx.restore();return true
 }
 function pop(str,x,y){let area=document.getElementById('float')
  if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
@@ -14118,7 +14220,7 @@ function shade(im,x,y,w,h){
  }
  ctx.save();ctx.globalAlpha*=.38*(1-darkness);ctx.translate(x,y-h*.035);ctx.transform(1,0,-.52,-.22,0,0);ctx.drawImage(q,-w*.5,-h,w,h);ctx.restore()
 }
-function lighting(t){
+function lighting(t,flood=null){
  if(darkness<.001)return
  ctx.save();ctx.globalAlpha=darkness
  let grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#000b2c63');grad.addColorStop(.4,'#102450a0');grad.addColorStop(1,'#091734a6')
@@ -14128,8 +14230,8 @@ function lighting(t){
   let [x,y,w,h]=targets[i]
   let col=epoch>=7?'#55e8ff':sector[i]===2?'#ff8b38':'#ffce77'
   if(!i&&!stage(i)){
-   glow(x,y-2,w*.95,h*.34,'#ff7839ca');glow(x,y-h*.35,w*.32,h*.42,'#ffaf31')
-   let flame=tile(0);if(flame){ctx.globalAlpha=darkness*.82;ctx.drawImage(flame,x-w/2,y-h,w,h);ctx.globalAlpha=darkness}
+   const cut=floodCutY(flood,y,x)
+   if(cut===null||y-cut<2)glow(x,y-h*.013,w*.42,h*.082,'#f28a3248')
   }else{
    glow(x,y-h*.24,w*.4,h*.3,col+'61')
    if(craftArt(i,stage(i))){
@@ -16801,7 +16903,7 @@ function validateQuest(){
  }
 }
 function roadPlaza(t){
- if(s.c.world===1)return
+ if(s.c.world===1||stage(0)===0)return
  const [x,y]=hearthPlace()
  ctx.save()
  const radius=epoch<2?29:epoch<6?31:34, face=timeline().look
