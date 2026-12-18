@@ -263,9 +263,16 @@ class Runner:
         ]
         for trigger, dialog in opened:
             self.stop.check()
+            if trigger in ("#timeline", "#openBoard") and not p.locator(trigger).is_visible():
+                pocket = p.locator("#pocketSources")
+                if pocket.is_visible():
+                    pocket.click()
             p.locator(trigger).click()
             p.locator(dialog).wait_for(state="visible")
             close_top(p, dialog)
+            rail_close = p.locator("#mobileRailClose")
+            if rail_close.is_visible():
+                rail_close.click()
         p.locator("#chronicle").click()
         outside(p, "#atlas")
         return {"меню": len(opened), "закрытие_снаружи": "Хроника"}
@@ -289,6 +296,9 @@ class Runner:
 
     def audio(self):
         p = self.page
+        pocket = p.locator("#pocketMore")
+        if not p.locator("#sound").is_visible() and pocket.is_visible():
+            pocket.click()
         p.locator("#sound").click()
         p.wait_for_function("gameSfx.ready()")
         data = p.evaluate("""async()=>{
@@ -310,6 +320,8 @@ class Runner:
         }""")
         p.locator("#sound").click()
         p.wait_for_function("!gameSfx.ready()")
+        if pocket.is_visible() and pocket.get_attribute("aria-expanded") == "true":
+            pocket.click()
         return data
 
     def save_reload(self):
