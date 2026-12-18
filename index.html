@@ -3934,9 +3934,7 @@ function weatherArt(t,front,visual=null){
  }
  const duration=eventSeconds(m),elapsed=duration-(s.weatherEnd-clockNow())/1000
  ctx.save();ctx.globalAlpha=Math.max(0,Math.min(1,elapsed*2,duration-elapsed))
- if(m===1&&!front){
-  vent(t)
- }else if(m===2){
+ if(m===2){
   quakeArt(elapsed,front)
  }else if(m===3&&front){
   let x=200+128*Math.sin(t*.58),y=112+9*Math.sin(t*2)
@@ -11053,7 +11051,7 @@ function drawValleyTerrain(t){
  const v=earthVisual(),base=leafCleanTerrain(v.a),alt=isEarthBlend(v)?leafCleanTerrain(v.b):null
  setEarthSkyScene(v)
  paintOpaqueSeason(ctx,base,alt,v.t);paintForegroundWind(base,alt,v.t)
- darkness=urbanNightLevel();paintCelestialSky();paintGameMeteorCrater()
+ darkness=urbanNightLevel();paintCelestialSky();paintSummit();paintGameMeteorCrater()
  const mix=previous<0?1:clamp01((performance.now()-changedAt)/1200)
  if(mix<1&&previous<5)drawHistoricBackdrop(v,1-mix,previous,oldLeader,t)
  const route=typeof cityDevelopmentRoute==='function'?cityDevelopmentRoute():null
@@ -12255,7 +12253,7 @@ function drawUrban(t){
  darkness=urbanNightLevel()
  drawNightBase(darkness,composition.base,composition.overlay,composition.t)
  if(cityRailTime!==null)paintRailBranches(cityRailTime,v)
- paintCelestialSky();paintGameMeteorCrater();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);paintFloodPuddles(t,true);drawZebraRoads();cityLightPools(darkness)
+ paintCelestialSky();paintSummit();paintGameMeteorCrater();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);paintFloodPuddles(t,true);drawZebraRoads();cityLightPools(darkness)
  if(lastEvent===4)weatherArt(t,false,composition)
  const flood=activeFlood()
  roadActors=[];sceneryQueue=[]
@@ -15205,6 +15203,7 @@ function paintCleanCelestialTerrain(q,source,season){
   cleanCelestialSkies.set(source,patch)
  }
  q.drawImage(patch,552,0)
+ cutSummit(q,source)
 }
 let moonHudLast=-1
 function paintMoonStatus(at=clockNow()){
@@ -17017,7 +17016,9 @@ function setEarthSkyScene(v){earthSkySceneKey=(v.t>=.5?v.b:v.a).key}
 function earthSkyPath(key=earthSkySceneKey){
  if(!earthSkyPaths.has(key)){
   const shape=new Path2D()
-  shape.addPath(new Path2D(earthSkyMasks[key]??earthSkyMasks.autumn),new DOMMatrix().scale(W/1536,H/1024))
+  const ridge=(earthSkyMasks[key]??earthSkyMasks.autumn).replace(
+   '805 78.5 798 76.5 790 80.5 783 82.5','805 84 798 83 790 84 783 85')
+  shape.addPath(new Path2D(ridge),new DOMMatrix().scale(W/1536,H/1024))
   earthSkyPaths.set(key,shape)
  }
  return earthSkyPaths.get(key)
@@ -17487,52 +17488,188 @@ function weatherVeil(t){
  for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherParticles(t,w,night,weights[w],dryAir)
  paintVolcanicAsh(t,night,dryAir)
 }
-// ISKRA_VOLCANO_RIDGE_V3 — lithic slopes graded for the distant range;
-// the transparent apron blends into foothills rather than ending as a cutout.
-const ventArt={}
-for(const [role,file] of [['rock','rock'],['ashSun','ash-day'],['ashNight','ash-night']]){
- const a=new Image();a.src='sky-art/volcano-'+file+'.webp';ventArt[role]=a
+// Fixed summit in the shared 1536 x 1024 terrain. Only surface layers change.
+// Fixed summit in the shared 1536 x 1024 terrain. Only surface layers change.
+const summitSmoke=['day','night'].map(key=>{
+ const im=new Image();im.src='sky-art/volcano-ash-'+key+'.webp';return im
+})
+const summitFlows=[
+ [[0,0],[-4,1],[-6,3],[-5,5],[-5,10],[-13,14],[-16,19],[-24,22],[-29,30],[-38,32],[-42,38],[-52,42]],
+ [[1,0],[4,1],[5,4],[5,11],[11,17],[12,21],[21,27],[24,32],[32,36]],
+ [[-4,9],[-6,17],[-12,23],[-14,29],[-23,36],[-25,42],[-33,48]],
+ [[6,12],[5,17],[8,23],[7,28],[11,33]]
+]
+// Vary channel widths and banks without resampling terrain every frame.
+for(const flow of summitFlows){
+ const pts=[flow[0]]
+ for(let j=1;j<flow.length;j++){
+  const [x,y]=flow[j-1],[u,v]=flow[j]
+  for(let k=1;k<4;k++){
+   const a=k/4,b=Math.sin(47*x+31*j+k*13.8)*.89
+   pts.push([x+(u-x)*a+b,y+(v-y)*a-b*.32])
+  }
+  pts.push(flow[j])
+ }
+ flow.splice(0,flow.length,...pts)
 }
-function vent(t){
- const city=urbanEnabled(),x=s.c.world?W*.57:city?W*.569:W*.555,y=s.c.world?59:city?34:37
- const reduced=calamityReduced(),age=clamp01(1-(s.weatherEnd-clockNow())/(eventSeconds(1)*1000))
- const motion=reduced?.42:age*2.9
- const night=clamp01(city?darkness:dusk())
- const wind=reduced?10:Math.max(-27,Math.min(27,-windLean(x)*625))
- const a=ventArt.rock,ash=night>.53?ventArt.ashNight:ventArt.ashSun
- if(!a.naturalWidth)return
- const alpha=ctx.globalAlpha
- ctx.save();ctx.translate(x,y)
- // Always ground the complete silhouette in the ridge. A night boost affects only molten rock.
- ctx.filter='brightness('+(1-.62*night)+') saturate('+(1-.24*night)+')'
- ctx.drawImage(a,-47,-9,93,65);ctx.filter='none'
- if(ash.naturalWidth){
-  const clouds=Array.from({length:reduced?14:23},(_,j)=>({j,f:(j*.381966+motion)%1})).sort((a,b)=>b.f-a.f)
-  for(const {j,f} of clouds){
-   const h=12+f*(31+j%4*2.7),w=h*(.77+.22*Math.sin(j*4.4))
-   const rise=76*f,dx=wind*f*f+Math.sin(j*8.367)*h*.19+Math.sin(f*5+j*.75)*f*6
-   ctx.save();ctx.translate(dx,-3-rise);ctx.rotate(.47*Math.sin(j*1.77)+wind*f*.009)
-   ctx.globalAlpha=alpha*Math.sin(Math.PI*f)*(.47-.18*f)+alpha*.32*(1-f)
-   ctx.drawImage(ash,j%4*128,0,128,128,-w/2,-h/2,w,h);ctx.restore()
+// Expose sky in place of the old point before the sky and weather passes.
+function cutSummit(q,source){
+ const strip=q.getImageData(772,67,50,21),p=strip.data
+ for(let y=0;y<18;y++){
+  const left=4*(50*y+1),right=4*(50*y+48)
+  for(let x=2;x<48;x++){
+   const j=4*(50*y+x),f=(x-1)/47
+   const blend=Math.min(1,y/7,(x-1)/6,(48-x)/6)
+   for(let b=0;b<3;b++)p[j+b]+=blend*(p[left+b]*(1-f)+p[right+b]*f-p[j+b])
   }
  }
- const pulse=.83+.17*Math.sin(motion*10.4),lava=alpha*(.60+.35*night)*pulse
- ctx.globalAlpha=lava
- glow(-.15,.42,4.4+night*2.6,2.4+night*1.6,'#ef6d29a4')
- for(let j=0;j<7;j++){
-  const u=(j-3)*.65,v=.43+Math.sin(j*4.7)*.34
-  oval(u,v,.53,.27,j%3?'#ee7726':'#ffc663')
+ q.putImageData(strip,772,67)
+}
+// Relief maps share the same rock strata, snow pockets and eroded lip.
+const summitRelief=(()=>{
+ const tiles=[]
+ const sat=x=>Math.min(1,Math.max(0,x))
+ const hash=(x,y)=>{const a=Math.sin(x*63.149+y*89.63)*4387.2;return a-Math.floor(a)}
+ function noise(x,y){
+  const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j
+  return (hash(i,j)*(1-u)+hash(i+1,j)*u)*(1-v)+(hash(i,j+1)*(1-u)+hash(i+1,j+1)*u)*v
  }
- if(!reduced)for(let j=0;j<10;j++){
-  const f=(j*.618033+motion*1.07)%1,dx=Math.sin(j*9.421)*(9+j%4*2.1)*f+wind*.26*f
-  const dy=-(baseImpulse(j)*f)+(13+j%3*3)*f*f
-  ctx.globalAlpha=lava*(1-f)*.64
-  oval(dx,dy,.31,.39,j%3?'#eb6a26':'#ffb86b')
+ for(let k=0;k<4;k++){
+  const c=document.createElement('canvas');c.width=288;c.height=144
+  const q=c.getContext('2d'),im=q.createImageData(288,144),p=im.data
+  for(let j=0;j<144;j++)for(let i=0;i<288;i++){
+   const x=i/4-36,y=j/4-10,dx=x+.16*y
+   const grit=noise(x*2,y*2),slab=noise((x-Math.sign(x)*y*.78)*.55,y*.15)
+   const ridge=slab*.57+grit*.17+noise(x*.22,y*.27)*.26
+   const r=Math.hypot(dx/13,(y+.36)/3.58)+.23*(ridge-.5)
+   const top=-4.5+Math.pow(Math.abs(x)/14,2)*2.6+(ridge-.5)*3
+   const flank=Math.max(-x-15-y*1.49,x-13-y*.99)
+   const edge=Math.max(top-y,flank)
+   if(edge>0&&r>1.17)continue
+   let alpha=sat((23-y)/14)*sat((32-Math.abs(x))/10)
+   if(r>1.22)alpha*=sat(1-edge)
+   const lit=sat(.5-dx*.052+(ridge-.5)*1.3)
+   let rock=55+lit*79+grit*27+slab*22
+   let snow=sat((ridge-.32)*3.3+lit*.28)
+   if(r<.87){
+    const wall=sat((r-.4)*2.4)
+    rock=27+wall*(20+42*slab+14*grit)+9*ridge
+    snow=0
+   }else if(r<1.17){
+    rock=80+lit*63+grit*36
+    snow=sat((ridge-.29)*4+.29)
+   }
+   if(k%2){snow=0;rock=rock*.57+grit*9}
+   const channel=4*(j*288+i)
+   for(let b=0;b<3;b++){
+    const daylight=(rock+b*15)*(1-snow)+(147+lit*89+b*12+grit*10)*snow
+    p[channel+b]=k<2?daylight:daylight*(.15+.04*b)+6+b*8
+   }
+   p[channel+3]=255*alpha
+  }
+  q.putImageData(im,0,0);tiles.push(c)
+ }
+ return tiles
+})()
+const summitFace=(()=>{
+ const c=document.createElement('canvas');c.width=200;c.height=100
+ const q=c.getContext('2d'),im=q.createImageData(200,100),p=im.data
+ for(let j=0;j<100;j++)for(let i=0;i<200;i++){
+  const x=i-100,y=j-14,k=(j*200+i)*4
+  const ridge=y-1-(x<0?-.50*x:.91*x)
+  const grain=Math.sin(x*23.87+y*91.23)*4135.94
+  const grit=grain-Math.floor(grain)
+  const fissure=Math.sin(x*.52+y*(x>0?-.57:.69))+Math.sin(x*.21+y*.32)
+  const d=Math.hypot(x*.72,y*1.05)+fissure*3+grit*6
+  const shade=40+grit*27+fissure*7+(x<0?13:0)
+  p[k]=shade;p[k+1]=shade+6;p[k+2]=shade+17
+  p[k+3]=225*Math.min(1,Math.max(0,ridge*.35))*Math.max(0,Math.min(1,(63-d)/45))
+ }
+ q.putImageData(im,0,0);return c
+})()
+let summitCoolingEnd=0
+function paintSummit(){
+ if(s.c.world!==0)return
+ const now=clockNow(),duration=eventSeconds(1)
+ if(lastEvent===1&&s.weather===1)summitCoolingEnd=s.weatherEnd+26000
+ const remaining=(summitCoolingEnd-now)/1000
+ const age=summitCoolingEnd>0&&remaining>0?duration+26-remaining:-1
+ const ease=v=>{v=clamp01(v);return v*v*(3-2*v)}
+ const cooling=Math.max(0,age-duration),night=clamp01(darkness),reduced=calamityReduced()
+ const soot=ease(age/4)*(1-ease(cooling/26))
+ const heat=ease(age/2.6)*(1-ease(cooling/12))
+ const smoke=ease(age/3)*(1-ease((age-duration+2)/11))
+ const time=reduced?0:age,base=ctx.globalAlpha
+ ctx.save();ctx.scale(W/1536,H/1024);ctx.translate(798,87)
+ function halo(x,y,w,h,alpha){
+  ctx.save();ctx.translate(x,y);ctx.scale(w,h)
+  const g=ctx.createRadialGradient(0,0,0,0,0,1)
+  g.addColorStop(0,'#ffb341');g.addColorStop(.38,'#ff531ab3');g.addColorStop(1,'#ff391000')
+  ctx.globalAlpha=base*alpha;ctx.fillStyle=g;ctx.fillRect(-1,-1,2,2);ctx.restore()
+ }
+ if(soot>0){
+  ctx.globalAlpha=base*soot*(1-.64*night)
+  ctx.drawImage(summitFace,-100,-14)
+ }
+ let coverage=0
+ for(let k=0;k<4;k++){
+  const a=(k<2?1-night:night)*(k%2?soot:1-soot)
+  if(a<.001)continue
+  coverage+=a
+  ctx.globalAlpha=base*a/coverage
+  ctx.drawImage(summitRelief[k],-36,-10,72,36)
+ }
+ ctx.lineJoin='round';ctx.lineCap='round'
+ if(heat>0)halo(0,4,18,10,heat*(.4+night*.44))
+ for(let i=0;i<summitFlows.length&&soot>0;i++){
+  const pts=summitFlows[i],count=pts.length-1
+  const head=ease((age-[1.4,3.8,6.1,9][i])/(8+i))*count
+  for(let j=0;j<head;j++){
+   const [x,y]=pts[j],[u,v]=pts[j+1],f=Math.min(1,head-j)
+   const width=(i<2?2.65:1.45)*(1-.65*j/count)*(.83+.32*Math.sin(j*1.72+i))
+   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+(u-x)*f,y+(v-y)*f)
+   const stroke=(color,w,a)=>{ctx.strokeStyle=color;ctx.lineWidth=w;ctx.globalAlpha=base*a;ctx.stroke()}
+   stroke('#232536',width+1.05,soot*.56*(1-heat))
+   const hot=heat*(1-ease((cooling+j/count*5-3)/8))
+   if(hot<=0)continue
+   stroke('#ff4115',width+2.25,hot*(.22+night*.23))
+   stroke('#ff6819',width,hot)
+   const pulse=.5+.5*Math.cos(time*3.6-j*.66-i)
+   stroke('#fff2a1',width*.49,hot*(.12+.88*pulse))
+   if(!reduced){
+    const t=(time*4.2+i*.39+count-j)%7
+    if(t<f)halo(x+(u-x)*t,y+(v-y)*t,width*1.35,width,.58*hot)
+   }
+  }
+ }
+ if(smoke>0){
+  const wind=reduced?8:Math.max(-46,Math.min(46,-windLean(798*W/1536)*840))
+  const ash=summitSmoke[Number(night>.55)]
+  if(ash.naturalWidth)for(let j=0;j<32;j++){
+   const k=j,f=((j+time*5.4)%32)/32
+   const rise=117*f,dx=wind*f*f+Math.sin(k*7.37+f*3)*(.9+f*12)
+   const size=13+f*(63+15*Math.cos(k*1.4))
+   ctx.save();ctx.translate(dx,-rise);ctx.rotate(.32*Math.sin(k+f*4)+wind*f*.009)
+   ctx.globalAlpha=base*smoke*.58*ease((1-f)*3)*ease(f*36)
+   ctx.drawImage(ash,(k&3)*128,0,128,128,-size*.61,-size*.52,size*1.22,size)
+   ctx.restore()
+  }
+ }
+ if(heat>0){
+  halo(0,-3,11+night*8,9+night*8,heat*(.63+.1*Math.sin(time*5)))
+  ctx.globalAlpha=base*heat;ctx.fillStyle='#ffcd49';ctx.beginPath()
+  ctx.moveTo(-10,0);ctx.lineTo(-7,-1.7);ctx.lineTo(-3,-1.3);ctx.lineTo(2,-2)
+  ctx.lineTo(7,-1.3);ctx.lineTo(10,.2);ctx.lineTo(5,1.65);ctx.lineTo(-4,1.8);ctx.closePath();ctx.fill()
+  for(const sign of [-1,1]){
+   const f=ease((age-(sign<0?1.4:3.8))*3)
+   if(!f)continue
+   ctx.beginPath();ctx.moveTo(sign*3,0);ctx.lineTo(sign*(3+2*f),4*f)
+   ctx.lineWidth=2.3;ctx.strokeStyle='#ff9828';ctx.stroke()
+  }
+  ctx.fillStyle='#fff5bd';ctx.fillRect(-2.8,-.6,5.6,.98)
  }
  ctx.restore()
 }
-function baseImpulse(i){return 9+i%7*2.15}
-
 let historicLampLayoutKey='',historicLampSpots=[]
 function historicTrailLamps(){
  const key=plotKey+'/'+epoch+'/'+Math.round(aspect*1000)
