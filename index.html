@@ -4238,7 +4238,7 @@ function homestead(t,flood){
   ctx.globalAlpha=1-.91*darkness
   oval(0,-.6,w*.49,w*.083,'#2a180c8c')
   ctx.globalAlpha=1
-  drawSeated(ctx,im,0,0,w,w)
+  drawSeated(ctx,im,0,0,w,w,'normal',id+40,sceneBrightness(1+sceneNightBand()*.15))
   if(darkness>.18)glow(0,-w*.31,w*.24,w*.17,'rgba(255,157,58,'+darkness*.45+')')
   ctx.restore()
  }
@@ -4949,7 +4949,7 @@ let sceneToneNext=0,sceneTonePixels=0
 const sceneNightBand=()=>Math.round(darkness*20)/20
 const sceneBrightness=k=>k===1?'none':'brightness('+k+')'
 // Moonlight on cached sprite surfaces. Keep opacity and light sources independent.
-function moonSurface(q,w,h,mix=1,native=false){
+function moonSurface(q,w,h,mix=1,native=false,architecture=false){
  const frame=q.getImageData(0,0,w,h),p=frame.data
  for(let j=0;j<p.length;j+=4){
   if(!p[j+3])continue
@@ -4961,8 +4961,17 @@ function moonSurface(q,w,h,mix=1,native=false){
   p[j]+=weight*(10+.143*L+.087*(r-Y)-r)
   p[j+1]+=weight*(16+.204*L+.115*(g-Y)-g)
   p[j+2]+=weight*(29+.302*L+.164*(b-Y)-b)
+  if(architecture)buildingMoonBounce(p,j,mix)
  }
  q.putImageData(frame,0,0)
+}
+// Cold fill on architecture only. Emissive windows and already bright pixels
+// keep their original colour; alpha and the surrounding landscape are unchanged.
+function buildingMoonBounce(p,j,amount=1){
+ const l=.25*p[j]+.61*p[j+1]+.14*p[j+2]
+ const support=clamp01(l/29)*clamp01((158-l)/97)
+ const lift=amount*support*(14+.23*l)
+ p[j]+=lift*.84;p[j+1]+=lift*.96;p[j+2]+=lift*1.04
 }
 function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalHeight??im.height){
  const width=Math.ceil(w),height=Math.ceil(h),area=width*height
@@ -4977,11 +4986,11 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
   sceneTonePixels-=drop.width*drop.height;sceneToneTiles.delete(first)
  }
  const c=document.createElement('canvas');c.width=width;c.height=height
- const lunar=filter.startsWith('moon:')
+ const architecture=filter.startsWith('archMoon:'),lunar=architecture||filter.startsWith('moon:')
  const q=c.getContext('2d',{willReadFrequently:lunar})
  if(!lunar)q.filter=filter
  q.drawImage(im,sx,sy,w,h,0,0,width,height)
- if(lunar)moonSurface(q,width,height,+filter.split(':')[1],filter.endsWith(':native'))
+ if(lunar)moonSurface(q,width,height,+filter.split(':')[1],filter.endsWith(':native'),architecture)
  sceneToneTiles.set(key,c);sceneTonePixels+=area
  return c
 }
@@ -5371,7 +5380,7 @@ function litHouse(im,i){
  const [sat,soil,hold]=plotPalettes[mat]
  const palette=[[8,15,4],[12,13,2],[23,11,2],[7,13,23]]
  const tint=palette[season].map((a,k)=>a+(palette[next][k]-a)*shift)
- const sky=[202,216,230],warm=[11,2,-9],ambient=[10,16,28],moon=[.172,.237,.338]
+ const sky=[202,216,230],warm=[11,2,-9],ambient=[19,26,35],moon=[.36,.41,.49]
  // Sample the upper silhouette in three columns. Narrow antennae and
  // transparent smoke must not turn into tall white streaks.
  const cap=new Int16Array(w).fill(h)
@@ -5403,7 +5412,7 @@ function litHouse(im,i){
     let a=(base*.84+12)*light*(1-lamp*(hot?.11:.32))
     a+=tint[k]*soil*(.38+ground*.77)*(1-Y/300)+warm[k]*Math.abs(sun)
     a+=(sky[k]-a)*cover
-    const reflected=ambient[k]+moon[k]*(a*.48+Y*.52)
+    const reflected=ambient[k]+moon[k]*(a*.57+Y*.43)+.12*(base-Y)
     a+=(reflected-a)*night
     const lit=emission*(night*.92+(1-night)*(hearth?.96:hot?.47:.05))
     p[j+k]=a+(p[j+k]-a)*lit
@@ -6456,7 +6465,7 @@ const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1
 // ISKRA_PERMANENT_EARTH_FOUNDATIONS_V1
 // One native world foundation per source, not a feature of the backdrop,
 // era, screen aspect, stage, quest, or currently unlocked set.
-const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[161,697],[1051,747],[424,968],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[309,944],[171,921],[590,748],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
+const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[134,697],[1051,747],[424,968],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[309,944],[150,925],[590,748],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
 function earthSourceFoot(i){return uxy(earthSourceAnchors[i])}
 function worldSourceFoot(i){return s.c.world===0?earthSourceFoot(i):pts[i]}
 const urbanSourceLots=earthSourceAnchors.map(([x,y],i)=>[x,y,[1,0,0,1,0,0,1,0,1,1,0,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,1,0][i]])
@@ -9443,7 +9452,7 @@ function cityGeneratorNightTile(art,frame,g){
  let moving=Number.isInteger(frame.cityGeneratorMotionSlot),im=cityGeneratorNightPass(moving)
  if(!im)return false
  const d=cityGeneratorTile,k=moving?frame.cityGeneratorMotionSlot:art.cityGeneratorSlot,cols=moving?6:cityGeneratorColumns
- const tile=sceneTone(im,'moon:0.86:native',(k%cols)*d,Math.floor(k/cols)*d,d,d)
+ const tile=sceneTone(im,'archMoon:0.86:native',(k%cols)*d,Math.floor(k/cols)*d,d,d)
  const lit=tile?wholeSeasonSprite(tile):[im,(k%cols)*d,Math.floor(k/cols)*d,d,d]
  seasonalSprite(ctx,wholeSeasonSprite(frame),lit,dark,[g.x,g.y,g.w,g.h])
  return true
@@ -10130,7 +10139,7 @@ const cityFloodNames=Object.keys(citySpriteManifest.houses.assets)
 const cityNightTiles=new WeakMap()
 function cityNightSprite(p,source){
  const native=p.airportNight||((p.nightIm?.naturalWidth??p.nightIm?.width)===p.w&&(p.nightIm.naturalHeight??p.nightIm.height)===p.h?p.nightIm:null)
- if(native)return sceneTone(native,'moon:0.81:native')||native
+ if(native)return sceneTone(native,'archMoon:0.81:native')||native
  let tiles=cityNightTiles.get(source);if(!tiles){tiles=new Map();cityNightTiles.set(source,tiles)}
  let tile=tiles.get(p.id);if(tile)return tile
  tile=document.createElement('canvas');tile.width=p.w;tile.height=p.h
@@ -10138,6 +10147,10 @@ function cityNightSprite(p,source){
  q.drawImage(source,...p.source,0,0,p.w,p.h)
  q.globalCompositeOperation='destination-in'
  q.drawImage(p.im,p.x,p.y,p.w,p.h,0,0,p.w,p.h)
+ q.globalCompositeOperation='source-over'
+ const data=q.getImageData(0,0,p.w,p.h)
+ for(let j=0;j<data.data.length;j+=4)if(data.data[j+3])buildingMoonBounce(data.data,j,.66)
+ q.putImageData(data,0,0)
  tiles.set(p.id,tile);return tile
 }
 function paintCityOcclusion(night,flood=null,names=cityOcclusionNames,visual=null,onlyPart=null){
@@ -10172,7 +10185,14 @@ function earlyVisualSide(i){
  if(i===1||i===8||i===21)return cityReadableSide(i,earthSourceAnchors[i][1]*H/1024,buildingArt(i))
  if(i===0)return Math.min(sizes[i]*(activeCount<=5?1.12:1.03),[20,21,20,25][depth[i]]*Math.max(1,aspect))
  const art=buildingArt(i),fill=art?Math.max(.63,cityVisibleSpan(art)):.88
- if(i===16&&!stage(i))return 50/Math.max(.68,fill)
+ if(!stage(i)&&(i===2||i===16)){
+  // Compare occupied silhouettes in plate pixels. A hand-drawn well is
+  // below the cottage roof; the mill's working building and wheel are larger.
+  // Keep one water-side foundation for the mill and all its later forms.
+  const native=i===16?84:159
+  const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
+  return native*Math.min(W/1536/sx,H/1024/sy)/fill
+ }
  // Historic distant buildings stay smaller; the two foreground sources are
  // intentionally in the same visual size class as the central hut.
  return (28+16*clamp01((earthSourceAnchors[i][1]-390)/565))/fill
@@ -10186,7 +10206,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1){
  const dst=[x-w/2,y-h,w,h]
  const band=sceneNightBand()
  if(band){
-  const tile=set=>{const im=sceneTone(set.village,'moon:'+band,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
+  const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else paintSeasonRole(ctx,'village',frame,dst,v)
  if(iskraFestiveArtActive())festiveStaticMasked(ctx,[v.a.village,...frame],isEarthBlend(v)?[v.b.village,...frame]:null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)
@@ -10893,7 +10913,7 @@ function urbanBuilding(i,x,y,baked,t,flood=null){
   // Keep the new daytime material albedo at noon; fade in the physically lit evening render once loaded.
   const blend=clamp01((darkness-.08)/.76),nightMotion=Number.isInteger(frame.cityGeneratorMotionSlot)
   const haveNativeNight=blend>.004&&!!cityGeneratorNightPass(nightMotion)
-  const palette=haveNativeNight||blend<=.004?'none':'brightness('+(1-.43*lightBand)+') saturate('+(1-.17*lightBand)+')'
+  const palette=haveNativeNight||blend<=.004?'none':'brightness('+(1-.32*lightBand)+') saturate('+(1-.17*lightBand)+')'
   if(!haveNativeNight||!cityGeneratorNightTile(art,frame,g))drawTonedSprite(ctx,frame,g.x,g.y,g.w,g.h,palette)
   const snow=winterBlend(),snowTone=sceneBrightness(1-.53*lightBand)
   if(snow>.006&&!cityGeneratorWeatherTile(art,'snow',g,.82*snow,snowTone))frost(frame,0,0,side,side,g,snowTone)
