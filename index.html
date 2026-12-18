@@ -5619,6 +5619,75 @@ function litHouse(im,i){
  if(cache.size>=2)cache.delete(cache.keys().next().value)
  cache.set(key,c);lightingCache.set(im,cache);return c
 }
+// Outlet centres in watermill-cube's 288px cells. Last two stages use turbine basins.
+const millWaterLayout=[
+ [[103,244,20,0]],
+ [[99,182,17,48],[151,167,18,48],[205,152,17,48]],
+ [[116,187,13,39],[165,173,13,39],[214,159,13,39]],
+ [[95,173,33],[208,140,30]],
+ [[74,151,28],[100,175,29],[214,140,28]]
+]
+const millWaterCache=new Map()
+function millWaterFrame(a,k,night){
+ const key=k+32*night
+ if(millWaterCache.stage!==a){millWaterCache.clear();millWaterCache.stage=a}
+ if(millWaterCache.has(key))return millWaterCache.get(key)
+ const c=document.createElement('canvas');c.width=216;c.height=144
+ const q=c.getContext('2d'),tau=2*Math.PI,t=k/32
+ q.translate(-36,-116);q.lineCap='round'
+ const [deep,blue,ice]=night?['#091c36','#30617b','#82abc5']:['#043b4c','#5ec1cb','#f1ffff']
+ const frac=x=>x-Math.floor(x)
+ function drop(x,y,r,h,alpha,color){
+  q.fillStyle=color;q.globalAlpha=alpha;q.beginPath();q.ellipse(x,y,r,h,-.25,0,tau);q.fill()
+ }
+ millWaterLayout[a].forEach(([x,y,r,h],j)=>{
+  const phase=t+j*.317
+  if(a>=3){
+   q.save();q.translate(x,y);q.scale(1,.51)
+   for(let i=0;i<32;i++){
+    const u=frac(i*.618+phase),angle=tau*(u+i*.38)
+    q.beginPath();q.arc(0,0,r*(.96-.55*u),angle,angle+.12+i%4*.085)
+    q.strokeStyle=[ice,deep,blue][i%3];q.globalAlpha=.78*Math.sin(u*Math.PI)
+    q.lineWidth=1+i%3;q.stroke()
+   }
+   q.restore();return
+  }
+  if(h){
+   // Accelerate down the face, then spread at the waterline.
+   for(let i=0;i<48;i++){
+    const b=2*frac(i*.618)-1,u=frac(phase*(2+i%2)+i*.371)
+    const point=v=>{
+     const d=v*(.64+.36*v)
+     return [x+r*b*(.84+.16*d)+12*d+2*Math.sin(d*Math.PI),y+h*d-r*b*.27]
+    }
+    const p=point(u),e=point(Math.min(1,u+.09+.045*(i%4)))
+    q.beginPath();q.moveTo(...p);q.lineTo(...e)
+    q.strokeStyle=[deep,blue,ice,blue][i%4];q.lineWidth=1.3+i%4
+    q.globalAlpha=.68*Math.sin(Math.PI*u);q.stroke()
+   }
+   x+=12;y+=h
+  }
+  for(let i=0;i<42;i++){
+   const u=frac(phase*(2+i%2)+i*.619),b=2*frac(i*.38197)-1
+   const spray=i%3===0,dx=r*b*(1+.33*u)-u*4
+   const dy=spray?-34*u*(1-u):u*9
+   drop(x+dx,y-.27*dx+dy,spray?1:2+i%5,spray?1.4:1+i%3*.63,
+    .86*Math.sin(u*Math.PI),i%4?ice:blue)
+  }
+ })
+ millWaterCache.set(key,c);return c
+}
+function drawMillWater(q,g,a,t,night,winter){
+ if(cityGeneratorMotionPreference.matches||!millWaterLayout[a])return
+ const k=Math.floor(t*24)%32,parentAlpha=q.globalAlpha,alpha=parentAlpha*(1-.18*winter)
+ for(const n of [0,1]){
+  const weight=n?night:1-night
+  if(weight<=0)continue
+  q.globalAlpha=alpha*weight
+  q.drawImage(millWaterFrame(a,k,n),g.x+36*g.w/288,g.y+116*g.h/288,g.w*.75,g.h*.5)
+ }
+ q.globalAlpha=parentAlpha
+}
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
@@ -5626,6 +5695,7 @@ function placeHouse(i,x,y,side,t){
  const g=seatGeometry(im,x,y,side)
  ctx.save();ctx.filter='none'
  ctx.drawImage(litHouse(im,i),g.x,g.y,g.w,g.h)
+ if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
  if(im.fieldTower){
   ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/288,g.h/288)
   fieldRotor(ctx,cityGeneratorMotionPreference.matches?.32:t*1.65,darkness,winterBlend())
@@ -12386,15 +12456,6 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
   if(a<3)rotor(.50,.37,.135,-1.8,4,a?steel:'#cfa87a',.017)
   else {let u=bp(.32);stroke(.43,.64,.59+u*.14,.38-u*.11,cold,.5);dot(.59+u*.14,.38-u*.11,.013,white,.71)}
   break
- case 2: {
-  const flow=art.waterMillFlow;if(!flow)break
-  for(let j=0;j<flow.length;j++){
-   const [u,v]=flow[j],f=mod(j*.33+p*.98),w=a===0?.025:.014
-   const dy=a<3?.049:.013
-   stroke(u-w*f,v+dy*f,u-w*f-.013,v+dy*f+.006,cold,.55*Math.sin(f*Math.PI),.004)
-  }
-  break
- }
  case 3: {
   const f=bp(.96),strike=f<.37
   if(a<2){const u=.55+.018*sw(1.3);stroke(u,.41,u-.02,.53+.14*Math.min(1,f*3),steel,.67,.013)}
@@ -12881,7 +12942,7 @@ function draw(ms,animate=true){
    drawStoneCampfire(t,x,y,w,h,flood,x,y)
    if(iskraFestiveArtActive())festiveStaticPaint(ctx,'hearth',x-w*.45,y-h,w*.90,h,festiveStaticMode(),darkness>.32,7)
   }else {const art=buildingArt(i);machine(i,id,x,y,w,h,t);if(i&&art?.atelier==null)frost(art,x,y,w,h);sourceMechanism(i,a,art,x,y,w,h,t)}
-  raiseDust(i,x,y,w);if(i===2&&climate()!==3)for(let n=0;n<18;n++)oval(x-w*.2+Math.sin(n*3+t)*3,y-w*.09+Math.cos(n+t*flowSpeed()*3)*.65,.43,.21,'#cde9ffff')
+  raiseDust(i,x,y,w)
   ctx.restore()
  }
  people(t,Infinity,flood);campKeepers(t,flood);renderOccasion(t);weatherArt(t,true);lighting(t,flood);lamps();drawFestiveGrove(t,flood);drawMystic(t);visitor(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);paintGameMeteor();ctx.restore();return true
