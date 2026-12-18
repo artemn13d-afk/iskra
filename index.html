@@ -8844,18 +8844,34 @@ function disableLeafCycle(){return sealLeafCycle(false)}
 function leafCycleVisible(){return s.c.world===0&&sealLeafCycle()}
 const leafCycleLookup=Object.fromEntries(leafCycleManifest.trees.map((a,i)=>[a.id,{...a,index:i}]))
 const earthGroundPatchCache=new WeakMap()
-function paintLeafGround(q,key){
+function paintWestMeadowGround(q,art){
+ // The old birch clean plate has radial smears instead of meadow texture.
+ // Borrow real grass from the adjacent area of the same seasonal plate;
+ // retain the original shrubs/rocks around the edges of this small repair.
+ const x=499,y=407,w=125,h=120
+ const tile=document.createElement('canvas');tile.width=w;tile.height=h
+ const g=tile.getContext('2d')
+ g.drawImage(art.terrain,676,407,w,h,0,0,w,h)
+ g.globalCompositeOperation='destination-in'
+ g.translate(w*.48,h*.51);g.scale(w*.48,h*.48)
+ const fade=g.createRadialGradient(0,0,.67,0,0,1)
+ fade.addColorStop(0,'#000');fade.addColorStop(.85,'#000a');fade.addColorStop(1,'#0000')
+ g.fillStyle=fade;g.fillRect(-1,-1,2,2)
+ q.drawImage(tile,x,y)
+}
+function paintLeafGround(q,art){
  if(!leafCycleVisible())return
  for(const a of Object.values(leafCycleLookup)){
-  const tile=a.tiles['ground-'+key];if(!tile)continue
+  const tile=a.tiles['ground-'+art.key];if(!tile)continue
   const [x,y,w,h]=a.source
   q.drawImage(leafCycleImage,...tile,w,h,x,y,w,h)
+  if(art.key==='autumn'&&a.id==='west-meadow-birch')paintWestMeadowGround(q,art)
  }
 }
 function leafCleanTerrain(art){
  if(earthGroundPatchCache.has(art.terrain))return earthGroundPatchCache.get(art.terrain)
  const c=document.createElement('canvas');c.width=1536;c.height=1024
- const q=c.getContext('2d');paintCleanCelestialTerrain(q,art.terrain);paintLeafGround(q,art.key)
+ const q=c.getContext('2d');paintCleanCelestialTerrain(q,art.terrain);paintLeafGround(q,art)
  earthGroundPatchCache.set(art.terrain,c);return c
 }
 const leafRamp=(x,l,h)=>{const a=clamp01((x-l)/(h-l));return a*a*(3-2*a)}
@@ -10116,7 +10132,7 @@ function cityComposition(art=activeEarthSet()){
  if(cityPaintedPlans.has(key))return cityPaintedPlans.get(key)
  const c=document.createElement('canvas');c.width=1536;c.height=1024
  const q=c.getContext('2d');paintCleanCelestialTerrain(q,art.terrain)
- paintLeafGround(q,art.key)
+ paintLeafGround(q,art)
  if(plan.roads.includes('rail'))prepareRailVerge(q,art.terrain)
  drawMiniLotsGround(q,art.key)
  if(useConnector)repairAsphaltFootprint(q,art)
@@ -16444,13 +16460,37 @@ function paintGroundHail(t,night){
  const amount=weatherMixAt()[hailWeatherCode]
  if(amount>.004)paintHail(t,night,amount,true)
 }
+// Keep each discharge on a fixed path for its whole flash; advance to a
+// different, non-adjacent part of the valley on each eleven-second cycle.
+function thunderStrikePose(t){
+ const cycle=Math.floor(t/11),age=t-11*cycle
+ if(age>=.19)return null
+ const hash=i=>((Math.imul(i^0x9e3779b9,0x45d9f3b)>>>0)%997)/997
+ const lane=(cycle*3+2)%8
+ return {cycle,age,x:34+lane*47+(hash(cycle*17)-.5)*18,y:120+hash(cycle*29+7)*34,
+  drift:(hash(cycle*31+1)-.5)*37}
+}
+function paintThunderStrike(t,night){
+ const p=thunderStrikePose(t)
+ if(!p)return
+ const quiet=calamityReduced(),{cycle,age,x,y,drift}=p,base=ctx.globalAlpha
+ const fade=(1-age/.19)**.54
+ ctx.save();ctx.globalAlpha=base*fade
+ if(!quiet)glow(x,y*.49,110,115,'#d7eaff'+(night>.55?'89':'68'))
+ else glow(x,y*.55,43,51,'#bbcfe831')
+ ctx.beginPath();ctx.moveTo(x+drift,0)
+ for(let i=1;i<=12;i++){
+  const u=i/12
+  const fork=i===12?0:Math.sin(i*8+cycle*.739)*(2+3*Math.sin(u*Math.PI))
+  ctx.lineTo(x+drift*(1-u)+fork,y*u)
+ }
+ ctx.strokeStyle=quiet?'#dceafe8c':'#f3f8ff';ctx.lineWidth=quiet?.52:.76;ctx.lineJoin='round';ctx.stroke()
+ ctx.restore()
+}
 function paintWeatherParticles(t,w,night,amount){
  const snow=snowProfiles[w]
  ctx.save();ctx.globalAlpha*=amount
- if(w===5&&t%11<.19){
-  for(let i=0;i<11;i++)line(112+Math.sin(i*8)*4,5+i*10,112+Math.sin((i+1)*8)*4,15+i*10,'white',.7)
-  glow(112,60,130,140,'#d7eaffaa')
- }
+ if(w===5)paintThunderStrike(t,night)
  if(w===RAINBOW_WEATHER)paintDistantRainbow()
  if(snow)paintSnow(t,night,w)
  else if(rainProfiles[w])paintRain(t,night,w)
