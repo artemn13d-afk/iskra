@@ -11877,12 +11877,12 @@ function arrange(){
  }
 }
 function road(t){
- if(!streets.length){citizens(t);return}
+ if(!streets.length&&!(historicalEarth()&&valleyRoadStyle())){citizens(t);return}
  const v=historicalEarth()?earthVisual():null
- const key=[plotKey,epoch,v?v.a.key+':'+v.b.key+':'+Math.round(v.t*64):climate(),map.width,map.height,Number(!!earthRoadMaterials.naturalWidth)].join('/')
+ const key=[plotKey,epoch,v&&valleyRoadStyle(),v?.a.materials?.naturalWidth,v?.b.materials?.naturalWidth,v?v.a.key+':'+v.b.key+':'+Math.round(v.t*64):climate(),map.width,map.height,Number(!!earthRoadMaterials.naturalWidth)].join('/')
  if(key!==roadKey){
   roadKey=key;pavement=document.createElement('canvas')
-  pavement.width=Math.min(1920,map.width);pavement.height=Math.min(1440,map.height)
+  pavement.width=Math.min(1920,Math.max(v?1200:0,map.width));pavement.height=Math.min(1440,Math.max(v?1020:0,map.height))
   paintStreetNetwork(pavement.getContext('2d'))
  }
  ctx.drawImage(pavement,0,0,W,H)
@@ -11919,8 +11919,78 @@ function earthRoadPattern(q,material,im=activeEarthSet().materials){
  pattern.setTransform(new DOMMatrix().scale(material===2?.42:.58,material===2?.29:.48))
  return pattern
 }
+// Extend only the painted surface. The simulation owns streets and delivery routes.
+function valleyRoadStyle(){
+ const group=cityDevelopmentRoute().group
+ return historicBackdropStyle(epoch,group)
+}
+function valleyRoadPaths(){
+ const style=valleyRoadStyle(),frame=historicBackdropFrames[style]
+ const paths=streets.filter(p=>p.length>1)
+ if(!frame)return paths
+ const i=paths.findIndex(p=>p.kind==='main'),main=paths[i]
+ const gateX={camp:205,egypt:188,rome:201,keep:201,frontier:196,foundry:204}[style]
+ const gate=[gateX,frame[5]-(['keep','frontier','foundry'].includes(style)?3.7:1.9)],target=main?main[0]:hearthPlace()
+ const guide=[gate,[199,143],[202,154],[196,166],[194,185],[196,201],[199,241],[196,280]]
+ const knots=guide.filter(p=>p[1]<target[1]-1)
+ knots.push(target)
+ let path=[]
+ for(let j=1;j<knots.length;j++)path=connectRoad(path,roadLink(knots[j-1],knots[j],0,true))
+ if(main)path=connectRoad(path,main)
+ path.kind='main';path.town=true
+ if(main)paths[i]=path
+ else paths.push(path)
+ return paths
+}
+// Source-atop keeps every rut and highlight inside the feathered road mask.
+function roadRelief(q,paths,ribbons,snow){
+ const style=valleyRoadStyle(),paving=epoch>=3&&style!=='frontier'||style==='rome'
+ let seed=18791
+ const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+ q.save();q.lineCap='round';q.lineJoin='round'
+ for(let k=0;k<ribbons.length;k++){
+  const rows=ribbons[k],trail=paths[k].kind==='path',stone=paving&&!trail
+  const pt=(r,f)=>roadShift(r.v,r.n,r.w*f)
+  const stroke=(f,w,color)=>{
+   q.beginPath()
+   for(const r of rows)q.lineTo(...pt(r,f))
+   q.strokeStyle=color;q.lineWidth=w;q.stroke()
+  }
+  for(const side of [-1,1]){
+   stroke(side*.94,trail?.47:.74,'rgba(48,33,22,.55)')
+   stroke(side*.79,stone?.39:.26,'rgba('+(255-8*snow)+','+(223+30*snow)+','+(170+85*snow)+',.6)')
+   if(epoch>0&&!trail){
+    stroke(side*.43,stone?.31:.58,stone?'#34291d40':'#39281762')
+    stroke(side*.32,.24,'#ffecb95c')
+   }
+  }
+  let run=0,course=0
+  for(let i=1;i<rows.length;i++){
+   const a=rows[i-1],b=rows[i],len=roadDistance(a.v,b.v)
+   if(len<.001)continue
+   const z=roadDepth(b.v[1]),step=(stone?1.42:.88)*z
+   for(;run<len;run+=step){
+    const t=run/len,r={v:[a.v[0]+(b.v[0]-a.v[0])*t,a.v[1]+(b.v[1]-a.v[1])*t],n:b.n,w:a.w+(b.w-a.w)*t}
+    if(stone&&r.w>1){
+     const joint=course++%2?.28:-.23
+     const [jx,jy]=pt(r,joint)
+     q.beginPath();q.moveTo(jx,jy);q.lineTo(jx+r.n[1]*step*aspect,jy-r.n[0]*step*ROAD_SLOPE)
+     q.moveTo(...pt(r,-.8));q.lineTo(...pt(r,.8))
+     q.strokeStyle='#37291f78';q.lineWidth=.25*z;q.stroke()
+     q.save();q.translate(.07*z,.18*z);q.strokeStyle='#fff0ce73';q.stroke();q.restore()
+    }
+    const f=(random()>.5?1:-1)*(.65+random()*.5),[x,y]=pt(r,f)
+    const size=z*(.14+.45*random())
+    q.fillStyle=random()>.42?'#35281999':'#ffe6b492'
+    q.beginPath();q.ellipse(x,y,size*aspect,size*.56,0,0,Math.PI*2);q.fill()
+   }
+   run-=len
+  }
+ }
+ q.restore()
+}
 function earthStreetRibbon(p,order){
- const old=epoch<2,scale=[.7,.76,1,1.10,1.23][Math.max(0,epoch)]||1
+ const old=epoch<2,scale=[.96,1.14,1.23,1.30,1.35][Math.max(0,epoch)]||1
  const width=(p.kind==='main'?(old?2.45:3.36):p.kind==='branch'?(old?1.52:2.24):1.23)*scale
  let dist=0
  const rows=p.map((v,i)=>{
@@ -11929,7 +11999,7 @@ function earthStreetRibbon(p,order){
  })
  return rows.map(({v,d,n})=>{
   const q=d/Math.max(1,dist),phase=order*1.14
-  const start=p.kind==='main'?Math.min(1,d/12):.94
+  const start=p.town?.83+.17*Math.min(1,d/12):p.kind==='main'?Math.min(1,d/12):.94
   const end=p.kind==='main'?1:Math.min(1,(dist-d)/(p.kind==='path'?3.2:7))
   const fade=.13+.87*Math.min(start,end)
   const w=width*fade*(1+.11*Math.sin(d*.18+phase)+.055*Math.sin(d*.93-phase)+.07*Math.sin(q*5))
@@ -11938,8 +12008,8 @@ function earthStreetRibbon(p,order){
  })
 }
 function drawEarthRoadNetwork(q){
- const early=epoch<3,soil=Math.min(2,Math.max(0,epoch-2)),fallback=['#a78d64','#9b8467','#938270'][soil]
- const ribbons=streets.filter(p=>p.length>1).map(earthStreetRibbon)
+ const early=epoch<3,soil=epoch<2?0:valleyRoadStyle()==='rome'?2:epoch===2||valleyRoadStyle()==='frontier'?1:2,fallback=['#a78d64','#9b8467','#938270'][soil]
+ const paths=valleyRoadPaths(),ribbons=paths.map(earthStreetRibbon)
  q.save()
  function mask(spread,alpha){
   q.beginPath()
@@ -11955,7 +12025,7 @@ function drawEarthRoadNetwork(q){
   }
   q.globalAlpha=alpha;q.fillStyle='#fff';q.fill()
  }
- mask(1.20,.14);mask(.69,.31);mask(.19,.56);mask(-.20,.62)
+ mask(1.24,.23);mask(.72,.49);mask(.24,.79);mask(-.18,.92)
  const v=earthVisual()
  q.globalAlpha=1;q.globalCompositeOperation='source-in';q.fillStyle=earthRoadPattern(q,soil,v.a.materials)||fallback
  q.fillRect(0,0,W,H)
@@ -11964,12 +12034,13 @@ function drawEarthRoadNetwork(q){
   q.globalAlpha=v.t;q.fillStyle=earthRoadPattern(q,soil,v.b.materials)||fallback
   q.fillRect(0,0,W,H);q.globalAlpha=1
  }
- q.fillStyle=early?'#9a805439':'#917f6430';q.fillRect(0,0,W,H)
+ q.fillStyle=['#ad79482b','#c9975829','#c5a16c34','#79808921','#8d78672c'][epoch]||'#917f6430';q.fillRect(0,0,W,H)
  const snow=winterBlend(v)
- if(snow>0){q.globalAlpha=snow;q.fillStyle='#bdcad54a';q.fillRect(0,0,W,H);q.globalAlpha=1}
+ if(snow>0){q.globalAlpha=snow;q.fillStyle='#bdcad528';q.fillRect(0,0,W,H);q.globalAlpha=1}
+ roadRelief(q,paths,ribbons,snow)
  // Weathered wheel ruts are short, broken bands; the road has no painted borders.
  if(epoch>=2)for(let k=0;k<ribbons.length;k++){
-  if(streets[k]?.kind==='path')continue
+  if(paths[k]?.kind==='path')continue
   const a=ribbons[k]
   for(const side of [-1,1])for(let i=2;i<a.length;i++){
    if((i+k*7)%13>=9||Math.sin(i*.39+k)<-.77)continue
