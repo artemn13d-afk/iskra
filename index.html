@@ -4400,9 +4400,6 @@ function homestead(t,flood){
  function place(id,x,y,w){
   const im=craftTile(id);if(!im)return
   ctx.save();clipFloodBuilding(flood,y,x,68);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
-  ctx.globalAlpha=1-.91*darkness
-  oval(0,-.6,w*.49,w*.083,'#2a180c8c')
-  ctx.globalAlpha=1
   drawSeated(ctx,im,0,0,w,w,'normal',id+40,sceneBrightness(1+sceneNightBand()*.38))
   if(darkness>.18)glow(0,-w*.31,w*.24,w*.17,'rgba(255,157,58,'+darkness*.45+')')
   ctx.restore()
@@ -9818,11 +9815,6 @@ function cityMiniTrace(q,pts,group,snow,w=3.0){
  stroke(w*.35,snow?'#e7ecec49':p.detail+'4a')
 }
 // ISKRA_CITY_LANDSCAPED_LOTS_V3 — the painted verge remains visible around each working plot.
-const cityMiniSoil=[
- ['#968568','#939069','#a38761','#b5bbba'],
- ['#8c8672','#888872','#928571','#b0b9ba'],
- ['#949285','#8b8b79','#9d8e75','#b8c2c2']
-]
 const cityMiniVerge=[
  ['#354f2f','#626f3d','#9ca86b'],['#37482a','#60613c','#999352'],
  ['#49432b','#726938','#b09b53'],['#49545a','#747f7c','#c1ccce']
@@ -9835,38 +9827,6 @@ function cityMiniBed(i,im,w){
  const g=im?seatGeometry(im,0,0,w):null
  return [Math.max(18,Math.min(35,(g?.half??w*.23)*1536/W+4)),Math.max(5,Math.min(8.7,w*.217))]
 }
-function cityMiniGravel(q,i,season){
- const [x,y]=urbanSourceLots[i],group=cityMiniLots[i][0],p=cityMiniFamily[group],im=cityMiniArt(+i)
- const [half,deep]=cityMiniBed(i,im,cityMiniWidth(+i,urbanBuildingWidth(y*H/1024)))
- const k=Math.max(0,earthSeasonNames.indexOf(season)),snow=k===3,seed=+i*937+1301
- const rnd=n=>sceneryRandom(seed,n)
- const ground=cityMiniSoil[group][k],verge=cityMiniVerge[k]
- function oval(px,py,a,b,color){
-  q.beginPath();q.ellipse(px,py,a,b,0,0,Math.PI*2);q.fillStyle=color;q.fill()
- }
- function field(scale,fill){
-  q.beginPath()
-  for(let n=0;n<36;n++){
-   const a=n*Math.PI/18,r=.92+rnd(n)*.17
-   const x=Math.cos(a)*half*scale*r,y=Math.sin(a)*deep*scale*r
-   if(n===0)q.moveTo(x,y);else q.lineTo(x,y)
-  }
-  q.closePath();q.fillStyle=fill;q.fill()
- }
- q.save();q.translate(x,y+1.6);q.transform(1,im?.cityGeneratorFoot?Math.max(-.15,Math.min(.15,(cityGeneratorPlacement[i]?.[2]??0)*.36)):-.059,0,1,0,0)
- oval(4.5,2.4,half*1.13,deep*1.17,snow?'#4c687049':p.shadow+'3d')
- field(1.09,verge[0]+'47');field(.97,ground+'83');field(.82,ground+'72')
- // The scattered gravel and grass break up the edge instead of tracing a tidy baseplate.
- for(let n=0;n<92;n++){
-  const a=rnd(211+n)*Math.PI*2,r=Math.sqrt(rnd(341+n)),u=Math.cos(a)*half*1.16*r,v=Math.sin(a)*deep*1.15*r
-  const shade=snow?(n%3===0?'#e1e9e9ab':'#89999c62'):(r>.71?verge[n%3]+'a4':n%4===0?p.detail+'6a':p.edge+'65')
-  oval(u,v,.38+rnd(550+n)*1.24,.23+rnd(650+n)*.51,shade)
- }
- // The firmest shadow sits at the contact point; the rest is broken by vegetation.
- oval(4.3,.7,half*.89,deep*.48,snow?'#43576669':p.shadow+'64')
- oval(1.2,-.4,half*.66,deep*.29,snow?'#3f505c72':p.shadow+'88')
- q.restore()
-}
 function cityMiniFront(q,i,bed,season,dark){
  const sites=cityMiniPlanting[i];if(!sites)return
  const k=Math.max(0,earthSeasonNames.indexOf(season)),snow=k===3,seed=i*329+897
@@ -9877,12 +9837,10 @@ function cityMiniFront(q,i,bed,season,dark){
   const rgb=Number.parseInt(color.slice(1),16)
   return '#'+[rgb>>16,(rgb>>8)&255,rgb&255].map(n=>Math.round(n*shade).toString(16).padStart(2,'0')).join('')
  }
- const palette=cityMiniVerge[k].map(tint),soil=tint(snow?'#465963':'#362e21')
+ const palette=cityMiniVerge[k].map(tint)
  const [half,deep]=bed,rnd=n=>sceneryRandom(seed,n)
  for(const [j,side] of sites.entries()){
   const x=half*side,y=deep*(.38+.16*j)+1.4
-  q.fillStyle=soil+'60'
-  q.beginPath();q.ellipse(x,y,5.9,1.58,0,0,Math.PI*2);q.fill()
   for(let n=0;n<19;n++){
    const px=x+(rnd(j*79+n)-.5)*12,py=y+(rnd(j*122+n+6)-.5)*2.7
    const h=1.6+rnd(j*53+n+188)*(snow?3.2:7.6),bend=(rnd(j*73+n+231)-.5)*4.1
@@ -9898,14 +9856,12 @@ function cityMiniFront(q,i,bed,season,dark){
 function drawMiniLotsGround(q,season){
  const snow=season==='winter'
  q.save()
- // Build the lanes and yards on the terrain, BEFORE roads, railway, and structures.
- // Their existing masks automatically cover any apron pixels beyond the curb.
+ // Retain narrow entrances; let the terrain show beneath the actual structures.
  for(const [a,b,g,route] of cityMiniLinks)if(s.l[a]&&s.l[b])cityMiniTrace(q,route,g,snow,4.0)
  for(const i of Object.keys(cityMiniLots)){
   if(!s.l[i])continue
   const route=cityPlotEntrances[i]??(+i===26?[[347,565],[348,561],[352,558]]:null)
   if(route)cityMiniTrace(q,route,cityMiniLots[i][0],snow,3.6)
-  cityMiniGravel(q,i,season)
  }
  q.restore()
 }
@@ -12050,20 +12006,6 @@ function drawSeated(q,im,x,y,w,h=w,kind='normal',seed=1,tone='none'){
  if(!im)return
  const g=seatGeometry(im,x,y,w,h);drawTonedSprite(q,im,g.x,g.y,g.w,g.h,tone);if(q===ctx)festiveSeated(im,g,kind,seed)
 }
-function lotSurface(x,y,half,w,i){
- const ice=s.c.world===1||climate()===3&&!s.c.world,built=epoch>=3||s.c.world
- const width=Math.max(w*.15,Math.min(w*.38,half+w*.038)),rim=Math.max(.85,w*.067)
- // Soft perimeter meets the terrain, with a much narrower contact shadow beneath the walls.
- glow(x+w*.025,y+.36,width*1.18,rim*1.45,ice?'#4b626384':'#28301aab')
- oval(x,y+rim*.30,width*.98,rim*.79,ice?'#aab5ac':built?'#796d52':'#856940')
- oval(x,y+rim*.16,width*.88,rim*.63,ice?'#c3cdbf':built?'#9c8b6a':'#a48b5a')
- oval(x,y-.22,width*.89,rim*.39,'#25241a8b')
- for(let j=0;j<6;j++){
-  const u=(j-2.5)*width*.295,v=y+rim*(.46+.2*Math.sin(j*2.7+i))
-  line(x+u,v,x+u+width*.065,v-.13,ice?'#e4e6d9a8':'#c6b2947e',Math.max(.16,w*.012))
- }
-}
-
 const sceneryColors=[
  ['#3d572d','#567538','#7c9a43','#b5bb58'],
  ['#345832','#507d36','#81a54a','#c0c36b'],
@@ -12244,19 +12186,14 @@ function drawScenery(p){
  ctx.restore()
 }
 
-function foundation(i,x,y,w,t){
- const im=buildingArt(i),g=im&&seatGeometry(im,x,y,w)
- if(i===0&&stage(i)===0)return // contact shading travels with the stone ring
- if(!g)return
- if(s.c.world===1){
-  for(let n=-4;n<=4;n++)oval(x+n*w*.069,y+w*.012*Math.sin(n*i),w*.064,w*.023,darkness>.6?'#637b98':'#d7efff')
-  return
- }
+function foundation(i,x,y,w){
+ const im=buildingArt(i)
+ if(!im||i===0&&stage(i)===0||s.c.world===1)return
+ // Project the sprite silhouette, never a generic disk.
  if(im.atelier==null&&darkness<.8)shade(im,x,y,w,w)
- if(darkness<.6)lotSurface(x,y,g.half,w,i)
  if(stage(i)>=3&&i%3===0){
   const u=x+(i%2?1:-1)*w*.32,v=y-w*.025
-  oval(u,v,w*.215,w*.052,'#37392b80');landmark(model,u,v,w*.38)
+  landmark(model,u,v,w*.38)
  }
 }
 // ISKRA_SOURCE_MECHANISMS_V1 — individual processes, sized to seated artwork.
@@ -12604,7 +12541,6 @@ function town(n,opacity,g){
    let i=built[side<0?0:1]??groups[g][side<0?1:3]
    const art=buildingArt(i,Math.min(4,Math.floor(n/2)))
    const x=200+side*w*.41
-   if(art){const seat=seatGeometry(art,x,y,sz*.6);lotSurface(x,y,seat.half,sz*.6,i)}
    drawSeated(ctx,art,x,y,sz*.6)
   }
   glow(200,y-3,w*.42,4,tones[g]+'33')
@@ -14530,7 +14466,6 @@ function lighting(t,flood=null){
    if(craftArt(i,stage(i))){
     const pulse=.75+.15*Math.sin(t*1.6+i)
     glow(x,y-h*.19,w*.24,h*.135,'rgba(255,174,68,'+pulse*.59+')')
-    glow(x,y,w*.38,h*.08,'#ffb2554a')
    }else for(let j=-1;j<2;j++)oval(x+j*w*.07,y-h*.23,w*.012,h*.018,col)
   }
  }
@@ -15016,7 +14951,7 @@ function drawLegacy(t){
  function grounded(id,x,y,w){
   ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
   const im=tile(id)
-  if(im){shade(im,0,0,w,w);if(id!==188)lotSurface(0,0,seatGeometry(im,0,0,w).half,w,-1);drawSeated(ctx,im,0,0,w)}
+  if(im){shade(im,0,0,w,w);drawSeated(ctx,im,0,0,w)}
   ctx.restore()
  }
  // The atlas tree had a bright fringe that resembled an interactive highlight.
@@ -15701,9 +15636,7 @@ function monuments(t){
  if(id<0||id===elysiumWonderId)return
  let h=40,f=a?Math.max(.05,Math.min(1,(clockNow()-a.start)/(a.end-a.start))):1
  ctx.save();ctx.translate(s.c.world===1?181:70,s.c.world===1?160:187);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
- ctx.save();ctx.globalAlpha*=1-darkness;glow(0,-1,24,3,'#20120aca');ctx.restore()
  const im=tile(id===48?94:id===49?92:128+id)
- if(im)lotSurface(0,0,seatGeometry(im,0,0,h).half,h,-1)
  ctx.save();ctx.beginPath();ctx.rect(-26,-h*f,52,h*f+3);ctx.clip();drawSeated(ctx,im,0,0,h);ctx.restore()
  if(a){
   for(let j=-18;j<=18;j+=9)line(j,0,j,-40,'#59422e',.58)
@@ -16728,11 +16661,46 @@ function paintWeatherParticles(t,w,night,amount){
  }
  ctx.restore()
 }
+// Light, dry fallout. Two depths, no ground coating or persistent weather state.
+const volcanicAshLayers=[
+ {count:48, speed:14, drift:10, size:.62, opacity:.44, day:'#6d6963', night:'#acaaa4'},
+ {count:36, speed:25, drift:17, size:1.04, opacity:.61, day:'#938b80', night:'#c5beb0'}
+]
+function paintVolcanicAsh(t,night){
+ if(lastEvent!==1||s.weather!==1)return
+ const left=(s.weatherEnd-clockNow())/1000,duration=eventSeconds(1)
+ const elapsed=duration-left
+ const strength=clamp01(Math.min(elapsed/2.5,left/2))
+ if(!strength)return
+ const reduced=calamityReduced(),time=reduced?0:t
+ const wrap=(v,n)=>((v%n)+n)%n
+ const wind=reduced?1:Math.max(-2,Math.min(2,-windLean(W*.56)*54))
+ const alpha=ctx.globalAlpha
+ ctx.save()
+ for(const layer of volcanicAshLayers){
+  ctx.fillStyle=night>.5?layer.night:layer.day
+  const n=reduced?Math.ceil(layer.count/3):layer.count
+  for(let i=0;i<n;i++){
+   const k=i+layer.count,seed=k*.61803398875%1,phase=k*.41421356237%1
+   const speed=layer.speed*(.68+seed*.68)
+   const bottom=H*(.74+.28*seed),span=bottom+16
+   const y=wrap(phase*span+time*speed,span)-8
+   const x=wrap(seed*(W+24)+time*(layer.drift+wind)*(phase+.62)+3*Math.sin(time*(1.15+seed)+k),W+24)-12
+   const edge=clamp01((y+5)/12)*clamp01((bottom-y-8)/30)
+   if(edge<=0)continue
+   const flake=layer.size*(.72+phase*.70),flutter=.68+.32*Math.sin(time*2.7+k)
+   ctx.globalAlpha=alpha*strength*layer.opacity*edge*(.66+.34*phase)*(reduced?.65:1)
+   ctx.fillRect(x,y,flake*(1+.35*flutter),flake*(.65+.32*flutter))
+  }
+ }
+ ctx.restore()
+}
 function weatherVeil(t){
  const weights=weatherMixAt(),night=clamp01(darkness)
  for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherAtmosphere(t,w,night,weights[w])
  paintMovingClouds(t,weatherVisual.target,night)
  for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherParticles(t,w,night,weights[w])
+ paintVolcanicAsh(t,night)
 }
 // ISKRA_VOLCANO_RIDGE_V3 — lithic slopes graded for the distant range;
 // the transparent apron blends into foothills rather than ending as a cutout.
