@@ -74,8 +74,25 @@ def outside(page, selector):
 
 STATE = """()=>({epoch, era:epochs[epoch], energy:s.e, generated:s.sum,
     output:civilOutput, levels:[...s.l], researched:s.tech.length,
-    trips:s.c.trips, pending:s.c.trip?.id??null,
+    trips:s.c.trips, pending:s.c.trip?.id??null, runs:s.c.runs,
+    meteor_stage:s.c.library?.meteorImpact?.stage??0,
     weather:clouds[dominantWeatherVisual()], day:mapDayCycle().part, season:seasonWords[climate()]})"""
+
+
+
+def check_progress(before, after):
+    """Recognize the first scripted meteor prestige, not any lost progress."""
+    meteor_prestige = (
+        after["runs"] == before["runs"] + 1
+        and before["meteor_stage"] in (1, 2, 3)
+        and after["meteor_stage"] == 4
+        and after["epoch"] < before["epoch"]
+    )
+    if not meteor_prestige:
+        require(after["runs"] == before["runs"] and after["epoch"] >= before["epoch"]
+                and after["generated"] >= before["generated"],
+                "Откат прогресса без подтверждённого престижа от метеорита")
+    return meteor_prestige
 
 
 class Runner:
@@ -293,11 +310,12 @@ class Runner:
         p.reload(wait_until="domcontentloaded", timeout=45000)
         p.wait_for_function("booted && !document.querySelector('main').inert", timeout=45000)
         after = p.evaluate(STATE)
-        require(before["levels"] == after["levels"] and before["epoch"] == after["epoch"],
-                "Перезагрузка изменила эпоху или уровни")
-        require(after["pending"] == before["pending"] and after["generated"] >= before["generated"],
-                "При перезагрузке потеряна экспедиция или прогресс")
-        return {"сцена": self.picture("03-reload")}
+        meteor_prestige = check_progress(before, after)
+        if not meteor_prestige:
+            require(before["levels"] == after["levels"] and before["epoch"] == after["epoch"],
+                    "Перезагрузка изменила эпоху или уровни")
+        require(after["pending"] == before["pending"], "При перезагрузке потеряна экспедиция")
+        return {"сцена": self.picture("03-reload"), "метеоритный_престиж": meteor_prestige}
 
     def soak(self):
         p = self.page
@@ -343,11 +361,15 @@ class Runner:
             current = p.evaluate(STATE)
             require(all(math.isfinite(current[k]) and current[k] >= 0 for k in ("energy","generated","output")),
                     "Энергия или выработка стала отрицательной либо нечисловой")
-            require(current["epoch"] >= last["epoch"] and current["generated"] >= last["generated"],
-                    "Откат прогресса без престижа")
+            meteor_prestige = check_progress(last, current)
             last = current
             elapsed = monotonic()-start
             data["elapsed"] = elapsed
+            if meteor_prestige:
+                data["meteor_prestige_at"] = round(elapsed, 1)
+                last_action, gap_context = elapsed, None
+                mark = elapsed  # Record the new cycle even between regular samples.
+                print(f"[{self.profile}] Метеорит: штатный престиж, продолжаю прогон.", flush=True)
             if turn.get("paused"):
                 # Deliberate UI pauses are not a pacing penalty.
                 data["paused_seconds"] = data.get("paused_seconds",0)+max(0,elapsed-data.get("last_clock",0))
@@ -445,6 +467,10 @@ def write_report(folder, report):
             lines.append("  - "+" ".join(c["detail"].split()))
             if c["screenshot"]:
                 lines.append(f"  - [Скриншот]({c['screenshot']})")
+    for profile, data in report.get("observed", {}).items():
+        at = (data.get("soak") or {}).get("meteor_prestige_at")
+        if at is not None:
+            lines.append(f"- **{profile}:** штатный престиж после метеорита на {at/60:.1f} мин. Прогон продолжен.")
     if report["samples"]:
         lines += ["", "## Замеры длительного прогона", "",
                   "| Профиль | Мин. | Эпоха | Выработка/с | Уровни | Открытия | Экспедиции |",
