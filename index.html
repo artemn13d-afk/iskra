@@ -5409,9 +5409,13 @@ function paintEnergyReadout(rateValue,clickValue){
  const balanceText=fmt(s.e),rateText=fmt(rateValue,true),clickText=clickLabel(clickValue)
  const balance=s.e>=1e6?balanceText.replace(' ',' <span>')+'</span>':balanceText
  const line=(r,k)=>'<b>+'+r+'</b> / сек · <b>+'+k+'</b> / клик'
- total.innerHTML='<em>ϟ</em> <span class="energyFull">'+(s.e>=1e42?shortEnergyNumber(s.e):balance)+'</span><span class="energyShort">'+shortEnergyNumber(s.e)+'</span>'
- rate.innerHTML='<span class="energyFull">'+line(rateValue>=1e42?shortEnergyNumber(rateValue,true):rateText,clickValue>=1e42?shortEnergyNumber(clickValue):clickText)+'</span><span class="energyShort">'+line(shortEnergyNumber(rateValue,true),shortEnergyNumber(clickValue))+'</span>'
- total.title='Энергия: '+balanceText;rate.title='Выработка: +'+rateText+' / сек · +'+clickText+' / клик'
+ const totalMarkup='<em>ϟ</em> <span class="energyFull">'+(s.e>=1e42?shortEnergyNumber(s.e):balance)+'</span><span class="energyShort">'+shortEnergyNumber(s.e)+'</span>'
+ const rateMarkup='<span class="energyFull">'+line(rateValue>=1e42?shortEnergyNumber(rateValue,true):rateText,clickValue>=1e42?shortEnergyNumber(clickValue):clickText)+'</span><span class="energyShort">'+line(shortEnergyNumber(rateValue,true),shortEnergyNumber(clickValue))+'</span>'
+ if(total.energyMarkup!==totalMarkup){total.innerHTML=totalMarkup;total.energyMarkup=totalMarkup}
+ if(rate.energyMarkup!==rateMarkup){rate.innerHTML=rateMarkup;rate.energyMarkup=rateMarkup}
+ const balanceTitle='Энергия: '+balanceText,rateTitle='Выработка: +'+rateText+' / сек · +'+clickText+' / клик'
+ if(total.title!==balanceTitle)total.title=balanceTitle
+ if(rate.title!==rateTitle)rate.title=rateTitle
 }
 function render(){advance();updateEraChoice();clockLabels();paintWallet();syncFestive();updateChronicle();guideUpdate();updateNextGoal();arrange();updateTech();paintChargeControls();let v=income(),clickValue=tap(),hearthGain=clickLabel(clickValue);townUpdate();updateBoard(hearthGain)
 paintEnergyReadout(v,clickValue);mult.textContent=prestigeLabel();reset.title='Множитель перерождения: '+prestigeLabel()+' · Перерождений: '+fmt(s.c.runs)+' · Ранг: '+fmt(heritage().depth);reset.setAttribute('aria-label',reset.title);bulk.dataset.size=qty===nextUpgradeLot?'До апгр.':'×'+qty;hint.hidden=true;hint.textContent=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии';bulk.textContent=qty===nextUpgradeLot?'До апгр.':'Купить ×'+qty
@@ -8640,18 +8644,31 @@ function nightCityPlate(source=urbanPlate){
  const c=document.createElement('canvas');c.width=w;c.height=h
  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(source,0,0)
  const raster=q.getImageData(0,0,w,h),a=raster.data
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  const k=(y*w+x)*4,R=a[k],G=a[k+1],B=a[k+2],Y=.26*R+.61*G+.13*B
-  const u=x*1536/w,v=y*1024/h,sky=Math.max(0,1-v/300)
-  let warm=0
-  if(v>210&&R>130&&R-B>32&&R>=G)for(const [X,Y,w,h] of cityWindows){
-   const d=((u-X)/w)**2+((v-Y)/h)**2
-   if(d<1)warm=Math.max(warm,Math.max(0,1-d)*Math.min(.88,(R-130)/90))
+ // Only the small surveyed window rectangles can contribute warm light.
+ // Work one row at a time; don't scan every window for each terrain pixel.
+ const warmRow=new Float64Array(w)
+ const windows=cityWindows.map(([cx,cy,rw,rh])=>[cx,cy,rw,rh,Math.max(0,Math.floor((cx-rw)*w/1536)),Math.min(w-1,Math.ceil((cx+rw)*w/1536))])
+ for(let y=0;y<h;y++){
+  const v=y*1024/h,sky=Math.max(0,1-v/300),row=y*w*4
+  warmRow.fill(0)
+  if(v>210)for(const [cx,cy,rw,rh,left,right] of windows){
+   const dy=((v-cy)/rh)**2
+   if(dy>=1)continue
+   for(let x=left;x<=right;x++){
+    const k=row+x*4,R=a[k],G=a[k+1],B=a[k+2]
+    if(R<=130||R-B<=32||R<G)continue
+    const d=((x*1536/w-cx)/rw)**2+dy
+    if(d<1)warmRow[x]=Math.max(warmRow[x],Math.max(0,1-d)*Math.min(.88,(R-130)/90))
+   }
   }
-  const ambient=0.147+sky*.016,blue=.267+sky*.016,mid=.203+sky*.016,highlights=Math.max(0,(Y-155)/100)
-  a[k]=Math.min(255,10+R*ambient+Y*.018+warm*(R*.63)+highlights*5)
-  a[k+1]=Math.min(255,15+G*mid+Y*.022+warm*(G*.55)+highlights*8)
-  a[k+2]=Math.min(255,26+B*blue+Y*.045+warm*(B*.40)+highlights*11)
+  const ambient=0.147+sky*.016,blue=.267+sky*.016,mid=.203+sky*.016
+  for(let x=0;x<w;x++){
+   const k=row+x*4,R=a[k],G=a[k+1],B=a[k+2],Y=.26*R+.61*G+.13*B
+   const warm=warmRow[x],highlights=Math.max(0,(Y-155)/100)
+   a[k]=Math.min(255,10+R*ambient+Y*.018+warm*(R*.63)+highlights*5)
+   a[k+1]=Math.min(255,15+G*mid+Y*.022+warm*(G*.55)+highlights*8)
+   a[k+2]=Math.min(255,26+B*blue+Y*.045+warm*(B*.40)+highlights*11)
+  }
  }
  q.putImageData(raster,0,0)
  cityNightCache.set(source,c);return c
@@ -9756,8 +9773,12 @@ const cityHouseExists=(name,era=epoch,levels=s.l)=>{
  return !!a&&era>=(cityHouseEpoch[name]??Math.max(3,a.epoch))&&(!(name in cityHouseOwner)||!!levels[cityHouseOwner[name]])
 }
 const cityRoadExists=(name,era=epoch)=>era>=(cityRoadEpoch[name]??5)
+const cityPlanCache=new Map()
 function cityPlan(era=epoch,levels=s.l){
- return {roads:citySpriteManifest.roads.drawOrder.filter(n=>cityRoadExists(n,era)),houses:Object.keys(citySpriteManifest.houses.assets).filter(n=>!(n in cityHouseOwner)&&n!=='rail-shed'&&n!=='solar-storage'&&!(levels[10]&&n==='skyline-logistics')&&cityHouseExists(n,era,levels))}
+ const key=era*2+Number(Boolean(levels[10]))
+ if(cityPlanCache.has(key))return cityPlanCache.get(key)
+ const plan={roads:citySpriteManifest.roads.drawOrder.filter(n=>cityRoadExists(n,era)),houses:Object.keys(citySpriteManifest.houses.assets).filter(n=>!(n in cityHouseOwner)&&n!=='rail-shed'&&n!=='solar-storage'&&!(levels[10]&&n==='skyline-logistics')&&cityHouseExists(n,era,levels))}
+ cityPlanCache.set(key,plan);return plan
 }
 const cityLayersReady=()=>urbanPlate.naturalWidth&&cityHouseImage.naturalWidth&&cityRoadImage.naturalWidth&&bridgeReady()
 const citySpriteByFeet=([a,b])=>a.source[1]+a.foot[1]-(b.source[1]+b.foot[1])
@@ -11504,7 +11525,7 @@ function riverSource(art){
  const tex=q.getImageData(0,0,w,h).data
  q.clearRect(0,0,w,h);q.drawImage(riverSheet,(riverSeasonIndex[art.key]??0)*w,0,w,h,0,0,w,h)
  const mask=q.getImageData(0,0,w,h).data
- const frame=q.createImageData(w,h),pixels=[]
+ const frame=q.createImageData(w,h),pixels=[],ripple=[],weights=[],coords=[]
  for(let k=0;k<w*h;k++){
   if(mask[k*4+3]<12)continue
   const X=k%w+x,Y=Math.floor(k/w)+y
@@ -11517,40 +11538,50 @@ function riverSource(art){
   }
   const eddy=Math.sin(X*.113+Y*.078)*.17,depth=(Y-y)/h
   const speed=(.55+.67*depth)*(1+.18*Math.sin(X*.16-Y*.07))
-  pixels.push(k,(dx-dy*eddy)*speed,(dy+dx*eddy)*speed,.12*Math.sin(X*.06+Y*.07)+.10*Math.cos(Y*.14-X*.04),X*.17+Y*.24+Math.sin(Y*.16)*2)
+  const phaseShift=.12*Math.sin(X*.06+Y*.07)+.10*Math.cos(Y*.14-X*.04)
+  const wave=Math.fround(X*.17+Y*.24+Math.sin(Y*.16)*2),angle=Math.fround(phaseShift)*2*Math.PI
+  pixels.push((dx-dy*eddy)*speed,(dy+dx*eddy)*speed,phaseShift)
+  ripple.push(Math.sin(wave),Math.cos(wave));weights.push(Math.sin(angle),Math.cos(angle))
+  coords.push(k,X-x,Y-y)
  }
- const out={c,q,frame,mask,tex,points:new Float32Array(pixels)}
+ const out={c,q,frame,mask,tex,points:new Float32Array(pixels),coords:new Uint32Array(coords),ripple:new Float64Array(ripple),weights:new Float64Array(weights)}
  riverSources.set(image,out);return out
 }
 function flowingWater(art,phase,night,shore,cycle){
- const {w,h,y}=riverTile,{c,q,frame,mask,tex,points}=riverSource(art),p=frame.data
+ const {w,h,y}=riverTile,{c,q,frame,mask,tex,points,coords,ripple,weights}=riverSource(art),p=frame.data
  const winter=art.key==='winter',pace={spring:10,summer:8,autumn:7,winter:4}[art.key]||8
- const drift=winter?6:11,omega=phase*Math.PI*2
+ const drift=winter?6:11,omega=phase*Math.PI*2,flow=phase*pace
+ const waveSin=Math.sin(omega*3),waveCos=Math.cos(omega*3)
+ const flowSin=Math.sin(flow*2*Math.PI),flowCos=Math.cos(flow*2*Math.PI)
+ const surfaceAlpha=winter?.60:.87
  const warm=cycle.evening+.48*cycle.morning
  const tint=[1+warm*.095-night*.78,1+warm*.025-night*.72,1-warm*.095-night*.63]
- for(let j=0;j<points.length;j+=5){
-  const k=points[j],b=k*4,col=k%w,row=(k-col)/w
+ // Precompute the per-texel phase constants. The two samples still use
+ // the original continuous clock, bilinear weights and full native tile.
+ for(let j=0,u=0;j<points.length;j+=3,u+=2){
+  const b=coords[j]*4,col=coords[j+1],row=coords[j+2]
   if(row+y>=shore){p[b+3]=0;continue}
-  const dx=points[j+1],dy=points[j+2],z=phase*pace+points[j+3]+1
+  const dx=points[j],dy=points[j+1],z=flow+points[j+2]+1
   const a=z-Math.floor(z),b2=a<.5?a+.5:a-.5
-  const m=.5-.5*Math.cos(a*Math.PI*2)
-  const ripple=Math.sin(points[j+4]-omega*3)
+  const m=.5-.5*(flowCos*weights[u+1]-flowSin*weights[u])
+  const wave=ripple[u]*waveCos-ripple[u+1]*waveSin
   let r=0,g=0,blue=0
   for(let n=0;n<2;n++){
    const d=((n?b2:a)-.5)*drift
-   const sx=Math.max(0,Math.min(w-1.001,col-d*dx+dy*ripple*.65))
-   const sy=Math.max(0,Math.min(h-1.001,row-d*dy-dx*ripple*.65))
+   const sx=Math.max(0,Math.min(w-1.001,col-d*dx+dy*wave*.65))
+   const sy=Math.max(0,Math.min(h-1.001,row-d*dy-dx*wave*.65))
    const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,base=(x0+w*y0)*4
-   for(let l=0;l<4;l++){
-    let ix=base+(l&1)*4+(l>>1)*w*4
-    if(mask[ix+3]<104)ix=b
-    const weight=(n?1-m:m)*(l&1?fx:1-fx)*(l>1?fy:1-fy)
-    r+=tex[ix]*weight;g+=tex[ix+1]*weight;blue+=tex[ix+2]*weight
-   }
+   const topLeft=mask[base+3]<104?b:base,topRight=mask[base+7]<104?b:base+4
+   const bottom=base+w*4,bottomLeft=mask[bottom+3]<104?b:bottom,bottomRight=mask[bottom+7]<104?b:bottom+4
+   const weight=n?1-m:m,left=weight*(1-fx),right=weight*fx
+   const tl=left*(1-fy),tr=right*(1-fy),bl=left*fy,br=right*fy
+   r+=tex[topLeft]*tl;r+=tex[topRight]*tr;r+=tex[bottomLeft]*bl;r+=tex[bottomRight]*br
+   g+=tex[topLeft+1]*tl;g+=tex[topRight+1]*tr;g+=tex[bottomLeft+1]*bl;g+=tex[bottomRight+1]*br
+   blue+=tex[topLeft+2]*tl;blue+=tex[topRight+2]*tr;blue+=tex[bottomLeft+2]*bl;blue+=tex[bottomRight+2]*br
   }
-  const cap=clamp01((g-105)/110)*Math.max(0,ripple)*17
+  const cap=clamp01((g-105)/110)*Math.max(0,wave)*17
   p[b]=(r+cap)*tint[0]+night*9;p[b+1]=(g+cap)*tint[1]+night*12;p[b+2]=(blue+cap)*tint[2]+night*20
-  p[b+3]=mask[b+3]*(winter?.60:.87)
+  p[b+3]=mask[b+3]*surfaceAlpha
  }
  q.putImageData(frame,0,0);return c
 }
@@ -12594,14 +12625,13 @@ const vergeIronwork=(()=>{
  run([[781,758],[796,786],[817,829],[799,869],[748,921],[706,978],[684,1025]],5,6)
  return runs
 })()
-function paintVergeIronwork(piece,flood,visual){
+function paintVergeIronwork(piece,flood,snow,light,shadow){
  const {x,y,iron,trim,feet,cap,shade}=piece
  ctx.save();clipFloodBuilding(flood,y*H/1024,x*W/1536)
  ctx.scale(W/1536,H/1024)
- const snow=winterBlend(visual),light=1-clamp01(darkness)
  ctx.lineCap='round';ctx.lineJoin='round'
  const stroke=(p,c,w)=>{ctx.lineWidth=w;ctx.strokeStyle=c;ctx.stroke(p)}
- if(light>.1)stroke(shade,'rgba(40,29,25,'+.32*light+')',1.25)
+ if(shadow)stroke(shade,shadow,1.25)
  stroke(iron,'#252b30',.93)
  stroke(feet,'#181f25',1.64)
  ctx.fillStyle='#252a2b';ctx.fill(cap)
@@ -12797,7 +12827,8 @@ function paintForgeSapling(flood,v,city=true){
  ctx.restore()
 }
 function paintCityDepth(t,flood,composition,aircraft){
- const benchWeather=earthVisual()
+ const benchWeather=earthVisual(),snow=winterBlend(benchWeather),light=1-clamp01(darkness)
+ const fenceShadow=light>.1?'rgba(40,29,25,'+.32*light+')':null
  if(aircraft&&aircraft.altitude>0&&flightViews.naturalWidth===1536){
   ctx.save();clipFloodBuilding(flood,aircraft.groundY,aircraft.x)
   ctx.translate(aircraft.x,aircraft.groundY);ctx.scale(aspect,1)
@@ -12840,7 +12871,7 @@ function paintCityDepth(t,flood,composition,aircraft){
    ctx.save();clipFloodBuilding(flood,y,data[0]);drawWalker(data[1],data[0],y,t);ctx.restore()
   }else if(kind==='platform-walker'){
    const [x,y]=uxy([data.x,data.y]);ctx.save();clipFloodBuilding(flood,y,x);drawWalker(data,x,y,t);ctx.restore()
-  }else if(kind==='ironwork')paintVergeIronwork(data,flood,benchWeather)
+  }else if(kind==='ironwork')paintVergeIronwork(data,flood,snow,light,fenceShadow)
   else if(kind==='bench')paintVergeBench(data,flood,benchWeather)
   else if(kind==='signal')paintSignalPole(...data,flood)
   else if(kind==='train')paintCityTrain(data[0],t,flood,false,data[1])
@@ -14358,10 +14389,11 @@ for(const area of [list,lab]){
  area.addEventListener('touchmove',scrolling,{passive:true})
 }
 function draw(ms,animate=true){
- if(animate){requestAnimationFrame(draw);if(rotatePhone.matches||ms-last<(performance.now()<sidebarScrollUntil?72:32))return}last=ms
+ if(animate){requestAnimationFrame(draw);if(document.hidden||rotatePhone.matches||ms-last<(performance.now()<sidebarScrollUntil?72:32))return}last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2)
- if(document.body.classList.contains('iskra-map-zoom')||innerHeight>=innerWidth||mobileRailLayout.matches)dpr=Math.max(1,Math.min(dpr,1536/Math.max(1,map.clientWidth)))
- const targetW=Math.round(map.clientWidth*dpr),targetH=Math.round(map.clientHeight*dpr)
+ const cssW=map.clientWidth,cssH=map.clientHeight
+ if(document.body.classList.contains('iskra-map-zoom')||innerHeight>=innerWidth||mobileRailLayout.matches)dpr=Math.max(1,Math.min(dpr,1536/Math.max(1,cssW)))
+ const targetW=Math.round(cssW*dpr),targetH=Math.round(cssH*dpr)
  if(!targetW||!targetH)return
  const [width,height]=stableMeadowRaster(targetW,targetH,performance.now(),animate)
  airInspectTargets=[]
@@ -17594,11 +17626,12 @@ function entry(k,tech){
  return r
 }
 function pay(r,v,c,on){
- let b=r.lastChild;b.disabled=!on
+ let b=r.lastChild;if(b.disabled===Boolean(on))b.disabled=!on
  if(b.classList.contains('purchase')){
   let costLabel=v==='Максимум'?'Макс.':c
-  r.children[2].querySelector('span').textContent=costLabel
-  b.setAttribute('aria-label',v+' · '+(r.dataset.sourceLabel||r.children[1].textContent)+' · '+costLabel)
+  const cost=r.children[2].querySelector('span'),label=v+' · '+(r.dataset.sourceLabel||r.children[1].textContent)+' · '+costLabel
+  if(cost.textContent!==costLabel)cost.textContent=costLabel
+  if(b.getAttribute('aria-label')!==label)b.setAttribute('aria-label',label)
   return
  }
  if(b.dataset.price!==v+c){b.innerHTML=v+'<br>'+c;b.dataset.price=v+c}
