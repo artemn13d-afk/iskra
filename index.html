@@ -9010,6 +9010,10 @@ function cityHorizonRoadRow(y){
  const a=c[i],b=c[i+1],f=clamp01((y-a[0])/(b[0]-a[0]))
  return {center:a[1]+(b[1]-a[1])*f,y:y-h.stretch*t*t,scale:1-.81*t*t*(3-2*t)}
 }
+function cityGateOpacity(y){
+ const p=clamp01((y-358)/13)
+ return p*p*(3-2*p)
+}
 function cityHorizonRoadTile(q,im,a,ringSidewalk=false){
  const h=cityHorizonRoad,[rx,ry,rw,rh]=a.source
  q.save()
@@ -9027,8 +9031,7 @@ function cityHorizonRoadTile(q,im,a,ringSidewalk=false){
  q.save();q.imageSmoothingEnabled=true
  for(let y=start;y<end;y++){
   const z=cityHorizonRoadRow(y+.5),top=cityHorizonRoadRow(y).y,bottom=cityHorizonRoadRow(y+1).y
-  const p=clamp01((y-358)/13)
-  q.globalAlpha=alpha*p*p*(3-2*p)
+  q.globalAlpha=alpha*cityGateOpacity(y)
   q.drawImage(im,a.x+left-rx,a.y+y-ry,width,1,
    z.center+(left-z.center)*z.scale,top,width*z.scale,bottom-top+.10)
  }
@@ -9037,7 +9040,7 @@ function cityHorizonRoadTile(q,im,a,ringSidewalk=false){
 function cityHorizonCar(p){
  const h=cityHorizonRoad,[x,y]=cityTrainRef([p.x,p.y])
  if(y>=h.end||x<h.left||x>h.right)return p
- const f=clamp01((y-366)/54),alpha=f*f*(3-2*f)
+ const f=clamp01((y-h.top)/36),alpha=cityGateOpacity(y)*f*f*(3-2*f)
  if(alpha<.006)return null
  const pose=(u,v)=>{
   const z=cityHorizonRoadRow(v)
@@ -11989,7 +11992,7 @@ function earthRoadPattern(q,material,im=activeEarthSet().materials){
  pattern.setTransform(new DOMMatrix().scale(material===2?.42:.58,material===2?.29:.48))
  return pattern
 }
-// Extend only the painted surface. The simulation owns streets and delivery routes.
+// The historical town approach is shared by the road painter and its dedicated traffic.
 function valleyRoadStyle(){
  const group=cityDevelopmentRoute().group
  return historicBackdropStyle(epoch,group)
@@ -16169,7 +16172,47 @@ function tracks(t){
  let [x,y]=r.path[Math.floor(r.path.length*.72)]
  line(x,y,x+(Math.hypot(x-trainState.x,y-trainState.y)<12?4:1),y-3,'#da6947',.65)
 }
+let valleyTownDriveKey='',valleyTownDrive=null
+function valleyTownLanes(){
+ const style=valleyRoadStyle()
+ if(!style)return null
+ const key=plotKey+'/'+epoch+'/'+style+'/'+aspect
+ if(valleyTownDriveKey===key)return valleyTownDrive
+ valleyTownDriveKey=key;valleyTownDrive=null
+ const roads=valleyRoadPaths(),i=roads.findIndex(p=>p.town),road=roads[i]
+ if(!road||road.length<2)return null
+ // Use the very same ribbon, and preserve its perspective through each curve.
+ let rows=earthStreetRibbon(road,i)
+ // A short early trail ends at the square, not on the hearth or its feathered cap.
+ if(road.at(-1)[1]<H){const end=road.at(-1);while(rows.length>2&&roadDistance(rows.at(-1).v,end)<5)rows.pop()}
+ const lane=side=>pathTable(rows.map(r=>roadShift(r.v,r.n,side*r.w*.34*clamp01((r.v[1]-road[0][1])/11))))
+ valleyTownDrive={up:lane(-1),down:lane(1),gateY:road[0][1]}
+ return valleyTownDrive
+}
+function valleyTownVehicle(t){
+ const lanes=valleyTownLanes()
+ if(!lanes||lanes.up.len<2||lanes.down.len<2)return null
+ const speed=epoch>=4?12.7:8.3,up=lanes.up.len/speed,down=lanes.down.len/speed,period=up+down+5
+ const loop=Math.floor(t/period),phase=t-loop*period,toTown=phase<up+3
+ const lane=toTown?lanes.up:lanes.down
+ const f=clamp01(toTown?phase/up:(phase-up-3)/down)
+ const d=lane.len*(toTown?1-f:f)
+ const p=onRoute(lane,d,toTown?-1:1,truckState)
+ const gate=clamp01((p.y-lanes.gateY)/12),depth=clamp01((p.y-lanes.gateY)/64)
+ const alpha=gate*gate*(3-2*gate)
+ if(alpha<.006)return null
+ const scale=roadDepth(p.y)*(.24+.76*depth*depth*(3-2*depth))
+ const moving=f<1
+ const travel=loop*(lanes.up.len+lanes.down.len)+(toTown?0:lanes.up.len)+f*lane.len
+ const spriteType=epoch<=3||unitHistory()===2||festiveMovingActive()?'handcart':'vintage'
+ return {...p,moving,scale,horizonAlpha:alpha,wagonTravel:travel/9.6,spriteType}
+}
 function traffic(t){
+ if(historicalEarth()){
+  const p=valleyTownVehicle(t)
+  if(p)roadActors.push({p,id:-1})
+  return
+ }
  if(epoch<2||!routes.length)return
  const r=pathTable(routes.at(-1).drive)
  if(r.len>2){
