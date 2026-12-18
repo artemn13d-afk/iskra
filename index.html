@@ -755,9 +755,19 @@ main.introVisible{grid-template-rows:auto 60px minmax(0,1fr) var(--guide-track,6
  #disasterCountdown{font-variant-numeric:tabular-nums}
  #disasterBadge:focus-visible{outline:2px solid #fff4c2;outline-offset:1px}
  #eventTrayBadge{font-size:10px;font-variant-numeric:tabular-nums}
- #readouts #hud{width:100%!important;max-width:none!important;min-width:0;grid-column:1/-1;grid-row:2;display:flex;flex-flow:row wrap;align-items:baseline;justify-content:flex-start;gap:1px 5px;text-align:left;padding:0}
- #readouts #hud #total,#readouts #hud #rate{display:block;max-width:100%;min-width:0;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.05}
- #readouts #hud #rate{padding:1px 4px}
+ #readouts #hud{width:100%!important;max-width:none!important;min-width:0;grid-column:1;grid-row:2;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;align-content:center;justify-content:start;justify-items:start;gap:0;text-align:left;padding:0;container:energy-readout / inline-size}
+ #readouts #hud #total,#readouts #hud #rate{display:block;max-width:100%;min-width:0;white-space:nowrap;line-height:1!important;margin:0!important;justify-self:start}
+ #readouts #hud #total{padding:0!important}
+ #readouts #hud #rate{padding:0 4px!important;backdrop-filter:none}
+ #readouts #hud sup{line-height:0}
+ #readouts #hud .energyFull,#readouts #hud .energyShort{font-size:inherit;line-height:inherit;color:inherit}
+ #readouts #hud .energyFull>span{line-height:inherit}
+ #readouts #hud .energyFull,#readouts #hud .energyFull>span{display:inline}
+ #readouts #hud .energyShort{display:none}
+ @container energy-readout (max-width:275px){
+  #readouts #hud .energyFull{display:none}
+  #readouts #hud .energyShort{display:inline}
+ }
  #eventTray[hidden]{display:none!important}
  #eventTray{position:absolute;inset:5px 5px 6px;z-index:16;display:grid;grid-template-rows:auto minmax(0,1fr);background:#15263a;border:1px solid #708baa;border-radius:10px;box-shadow:0 6px 20px #000b;padding:8px;min-height:0;min-width:0;overflow:hidden;color:#f6ead4}
  #eventTrayTitle{font-size:14px;margin:0}
@@ -814,7 +824,7 @@ main.introVisible{grid-template-rows:auto 60px minmax(0,1fr) var(--guide-track,6
  @media(max-width:620px){
  main,main.introVisible{grid-template-rows:auto 75px minmax(0,1fr) 52px auto!important}
  main.introVisible{grid-template-rows:auto 75px minmax(0,1fr) var(--guide-track,62px) 52px auto!important}
- #readouts #hud #rate{white-space:normal;line-height:1.12}
+ #readouts #hud #rate{line-height:1.12}
  }
 
  #cityRoutesDialog{box-sizing:border-box;width:min(610px,94vw);max-height:min(700px,91dvh);overflow:auto;border-radius:14px;border:1px solid #718aab;background:#182839;color:#f5eee0;padding:13px;font-size:13px}
@@ -4641,8 +4651,25 @@ nextGoalHud.onclick=()=>{
  else if(nextGoalRoute==='epics'){switchTab(true);selectMode('epic')}
 }
 
-function render(){advance();updateEraChoice();clockLabels();paintWallet();syncFestive();updateChronicle();guideUpdate();updateNextGoal();arrange();updateTech();paintChargeControls();let v=income(),hearthGain=clickLabel(tap());townUpdate();updateBoard(hearthGain)
-total.innerHTML='<em>ϟ</em> '+(s.e>=1e6?fmt(s.e).replace(' ',' <span>'):fmt(s.e))+(s.e>=1e6?'</span>':'');rate.innerHTML='<b>+'+fmt(v,true)+'</b> / сек　 ·　 <b>+'+hearthGain+'</b> / клик';mult.textContent=prestigeLabel();reset.title='Множитель перерождения: '+prestigeLabel()+' · Перерождений: '+fmt(s.c.runs)+' · Ранг: '+fmt(heritage().depth);reset.setAttribute('aria-label',reset.title);bulk.dataset.size=qty===nextUpgradeLot?'До апгр.':'×'+qty;hint.hidden=true;hint.textContent=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии';bulk.textContent=qty===nextUpgradeLot?'До апгр.':'Купить ×'+qty
+const energyUnitsShort=['млн','млрд','трлн','квадр.','квинт.','секст.','септ.','окт.','нон.','дец.']
+function shortEnergyNumber(value,decimal=false){
+ if(value<1e6)return fmt(value,decimal)
+ let power=Math.floor(Math.log10(value)/3)*3
+ let scaled=Math.round(value/10**power*100)/100
+ if(scaled>=1000){scaled=1;power+=3}
+ const unit=energyUnitsShort[(power-6)/3]
+ return ru.format(scaled)+(unit?' '+unit:'×10<sup>'+power+'</sup>')
+}
+function paintEnergyReadout(rateValue,clickValue){
+ const balanceText=fmt(s.e),rateText=fmt(rateValue,true),clickText=clickLabel(clickValue)
+ const balance=s.e>=1e6?balanceText.replace(' ',' <span>')+'</span>':balanceText
+ const line=(r,k)=>'<b>+'+r+'</b> / сек · <b>+'+k+'</b> / клик'
+ total.innerHTML='<em>ϟ</em> <span class="energyFull">'+(s.e>=1e42?shortEnergyNumber(s.e):balance)+'</span><span class="energyShort">'+shortEnergyNumber(s.e)+'</span>'
+ rate.innerHTML='<span class="energyFull">'+line(rateValue>=1e42?shortEnergyNumber(rateValue,true):rateText,clickValue>=1e42?shortEnergyNumber(clickValue):clickText)+'</span><span class="energyShort">'+line(shortEnergyNumber(rateValue,true),shortEnergyNumber(clickValue))+'</span>'
+ total.title='Энергия: '+balanceText;rate.title='Выработка: +'+rateText+' / сек · +'+clickText+' / клик'
+}
+function render(){advance();updateEraChoice();clockLabels();paintWallet();syncFestive();updateChronicle();guideUpdate();updateNextGoal();arrange();updateTech();paintChargeControls();let v=income(),clickValue=tap(),hearthGain=clickLabel(clickValue);townUpdate();updateBoard(hearthGain)
+paintEnergyReadout(v,clickValue);mult.textContent=prestigeLabel();reset.title='Множитель перерождения: '+prestigeLabel()+' · Перерождений: '+fmt(s.c.runs)+' · Ранг: '+fmt(heritage().depth);reset.setAttribute('aria-label',reset.title);bulk.dataset.size=qty===nextUpgradeLot?'До апгр.':'×'+qty;hint.hidden=true;hint.textContent=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии';bulk.textContent=qty===nextUpgradeLot?'До апгр.':'Купить ×'+qty
 bulk.title=qty===nextUpgradeLot?'До следующего улучшения · сменить режим покупки':'Сменить режим покупки'
 rows.forEach((r,i)=>{let [n,c,discount]=deal(i),l=s.l[i],locked=required(i),a=stage(i),next=sourceNextDiscovery(i,l)
 r.dataset.level=l;r.hidden=!nearby(i)||focusGroup!==-1&&sector[i]!==focusGroup
@@ -7720,7 +7747,9 @@ function railApproachPath(){
 // projection rather than an arbitrary animation speed: cars, bogies, gauge,
 // spacing and apparent velocity use the same depth curve.
 function railDepthScale(f){
- const v=Math.max(0,Math.min(1,(f-.02)/.41))
+ // Ease through the whole distant approach, not just its first bend.
+ // Track gauge, travel distance and car size all use this same depth.
+ const v=Math.max(0,Math.min(1,(f-.02)/.92))
  return 1-.77*v*v*(3-2*v)
 }
 function railApproachWorld(){
@@ -7895,8 +7924,10 @@ function carChain(p){
   const fx=x+inset*dx,bx=b-inset*dx,fa=railMapPoint(fx,line),ba=railMapPoint(bx,line)
   const f=railMapPoint(x,line),r=railMapPoint(b,line),u=(x+b)/2
   const yaw=(Math.atan2(fa.x-ba.x,(ba.y-fa.y)/.47)*32/Math.PI+64)%64
-  const scale=Math.max(.18,Math.min(1.13,Math.hypot(fa.x-ba.x,(fa.y-ba.y)/.47)/Math.hypot(fx-bx,(trackY(fx,line)-trackY(bx,line))/.47)))
-  const depth=railMapPoint(u,line).f,opacity=1-railEase(depth,.56,.91)
+  // The bogies determine the heading, not the size. Their projected
+  // chord changes on the turn and used to make each wagon swell and shrink.
+  const projected=railMapPoint(u,line),scale=projected.z
+  const depth=projected.f,opacity=1-railEase(depth,.56,.91)
   result.push({x:(fa.x+ba.x)/2,y:(fa.y+ba.y)/2,yaw,type,front:f.x,fy:f.y,back:r.x,by:r.y,scale,opacity,u,far:depth>.63})
   x=b
  }
