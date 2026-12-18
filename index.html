@@ -10633,6 +10633,148 @@ function districtRingLinks(q,color,eastWidth,southWidth){
  q.lineCap='butt';q.lineJoin='round';q.strokeStyle=south;q.lineWidth=southWidth
  q.beginPath();q.moveTo(363,785);q.bezierCurveTo(370,806,354,817,331,842);q.stroke()
 }
+// The island ends at r=50. Use the traffic circle projection for every joint.
+function districtPlaza(q,season){
+ const winter=season==='winter',autumn=season==='autumn',tau=Math.PI*2
+ let seed=34127
+ const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+ q.save()
+ districtRingBand(q,50.2,0,winter?'#8896a7':'#665b53')
+ const stone=(r,a,b,c)=>{
+  q.beginPath()
+  for(const [d,t] of [[r,a],[r,(a+b)/2],[r,b],[r-4.1,b],[r-4.1,(a+b)/2],[r-4.1,a]])q.lineTo(...districtRingPoint(d,t))
+  q.closePath();q.fillStyle=c;q.fill()
+ }
+ for(let row=0;row<8;row++){
+  const r=49.6-4.45*row,n=Math.round(tau*r/7.1),step=tau/n
+  for(let i=0;i<n;i++){
+   const a=(i+.5*(row%2))*step,b=a+step-.46/r
+   const inset=row===1||row===6,l=(inset?110:157)+rand()*41
+   const ice=winter?clamp01((r-21)/32+.21*Math.cos(4*a)+rand()*.32):0
+   const rgb=[l+14,l+(autumn?0:4),l-(inset?13:7)]
+   stone(r,a,b,'rgb('+rgb.map((v,k)=>Math.round(v*(1-ice)+(213+9*k)*ice))+')')
+   q.strokeStyle='#fff5d972';q.lineWidth=.52;q.beginPath()
+   q.moveTo(...districtRingPoint(r-3.85,a));q.lineTo(...districtRingPoint(r-3.85,b));q.stroke()
+  }
+ }
+ for(let i=0;i<390;i++){
+  const [x,y]=districtRingPoint(21+rand()*28,rand()*tau)
+  q.fillStyle=i%2?'#36211428':'#ffffff41';q.fillRect(x,y,.9,.55)
+ }
+ for(let i=0;i<(autumn?26:winter?40:season==='spring'?10:0);i++){
+  const a=rand()*tau,[x,y]=districtRingPoint(35+rand()*13,a)
+  q.fillStyle=winter?'#f4fcff99':autumn?(i%2?'#c16b21':'#f3bb51'):'#f4d3bf'
+  q.beginPath();q.ellipse(x,y,winter?2.9:1.55,.8,a*.26,0,tau);q.fill()
+ }
+ q.restore()
+}
+function districtFountain(q,t,era,night,snow){
+ const style=era<9?0:era<14?1:2,tau=Math.PI*2
+ const clock=cityGeneratorMotionPreference.matches?1.5:t
+ const hue=['#ffd488','#58eaff','#93aaff'][style]
+ const water=['#75bbc1','#5ebdd2','#77b6ed'][style]
+ const mix=(a,b,f)=>a+(b-a)*f
+ const tone=(r,g,b)=>'rgb('+[r,g,b].map((v,i)=>Math.round(mix(v,9+i*9+v*.21,night)))+')'
+ const ellipse=(x,y,r,h,ink)=>{
+  q.beginPath();q.ellipse(x,y,r,h,0,0,tau);q.fillStyle=ink;q.fill()
+ }
+ const lit=(x,y,r,h,color,strength)=>{
+  q.save();q.translate(x,y);q.scale(r,h)
+  const g=q.createRadialGradient(0,0,0,0,0,1)
+  g.addColorStop(0,color);g.addColorStop(1,color+'00')
+  q.globalAlpha*=strength;q.fillStyle=g;q.fillRect(-1,-1,2,2);q.restore()
+ }
+ const wall=(r,y,h)=>{
+  const g=q.createLinearGradient(-r,0,r,0)
+  const palette=style===0?[[95,70,50],[211,181,125],[158,121,82],[81,65,58],[139,112,83]]:
+   [[72,86,99],[221,223,218],[152,165,170],[68,80,98],[127,140,151]]
+  palette.forEach((v,i)=>g.addColorStop([0,.24,.52,.9,1][i],tone(...v)))
+  ellipse(0,y,r,r*.49,g)
+  q.fillStyle=g;q.fillRect(-r,y-h,2*r,h)
+  ellipse(0,y-h,r,.49*r,tone(224,211,182))
+ }
+ q.save();q.translate(390,750)
+ ellipse(1,2,25,11,'#1e18246b')
+ if(night)lit(0,0,42,21,hue,night*.28)
+ wall(23,0,2);wall(21,-2,4)
+ ellipse(0,-6,19.5,9.5,tone(94,94,83))
+ ellipse(0,-5.6,18.6,8.85,tone(47,113,128))
+ const level=-5.6
+ q.save();q.beginPath();q.ellipse(0,level,18.6,8.85,0,0,tau);q.clip()
+ for(let i=0;i<8;i++){
+  const a=tau*i/8,x=Math.cos(a)*13,y=level+Math.sin(a)*6.35
+  lit(x,y,9,5,hue,night*(.78+.12*Math.sin(clock*4+i)))
+  if(night){
+   q.save();q.globalAlpha*=night
+   ellipse(x,y,1.3,.57,'#fffada')
+   q.restore()
+  }
+ }
+ for(let i=0;i<39;i++){
+  const a=i*2.4,r=4+i%15
+  ellipse(r*Math.cos(a)+Math.sin(clock*2+i),level+r*.48*Math.sin(a),1.2+.65*Math.sin(i+clock*3),.2,'#d7ffff92')
+ }
+ q.restore()
+ if(snow){
+  q.save();q.globalAlpha*=snow;q.strokeStyle=tone(241,246,255);q.lineWidth=1.65
+  q.beginPath();q.ellipse(0,-6,21,10.18,0,.2,2.7);q.stroke();q.restore()
+ }
+ if(style===2){
+  for(const r of [20.4,22.7]){
+   q.lineWidth=.95;q.strokeStyle=night>.5?'#b9ccff':tone(58,113,142)
+   q.beginPath();q.ellipse(0,-6,r,r*.49,0,0,tau);q.stroke()
+  }
+ }
+ const jets=style===0?6:style===1?10:12
+ function spray(i){
+  const a=tau*(i+.33)/jets,ca=Math.cos(a),sa=Math.sin(a)
+  const lift=style===0?7:style===1?12:15
+  const top=lift*(.88+.15*Math.sin(clock*2+i*1.7))
+  const start=style===0?6:3,fall=style===0?9:2
+  const pos=u=>{
+   const r=mix(start,16,u)
+   return [r*ca,level+r*.48*sa-fall*(1-u)-4*top*u*(1-u)]
+  }
+  const [x,y]=pos(1)
+  if(night)lit(x,y-2,3.8,6.4,hue,.45*night)
+  q.save();q.globalAlpha*=.78
+  q.lineWidth=.9;q.strokeStyle=water;q.beginPath();q.moveTo(...pos(0))
+  q.quadraticCurveTo(ca*(start+16)/2,level+(start+16)*.24*sa-fall/2-2*top,x,y);q.stroke()
+  q.strokeStyle='#e2ffff';q.lineWidth=.43;q.stroke()
+  for(let k=0;k<6;k++){
+   const u=(clock*1.23+k/6+i*.317)%1,[px,py]=pos(u)
+   ellipse(px+.46*Math.sin(i*17+k*5),py,.43,.65,'#ecffff')
+  }
+  ellipse(x,y,1.1+.6*Math.sin(i+clock*7),.61,'#defbff')
+  q.restore()
+ }
+ for(let i=jets/2;i<jets;i++)spray(i)
+ if(style===0){wall(3,level,8);wall(7,level-7,2);ellipse(0,level-9,6,2.8,water)}
+ else{wall(4,level,2);if(style===2)ellipse(0,level-2,3.8,1.8,hue)}
+ if(style===0){
+  for(let j=0;j<9;j++){
+   const a=j*.34+.21,x=6.4*Math.cos(a),y=level-9+3*Math.sin(a)
+   const f=(clock*1.6+j*.61)%1
+   q.strokeStyle='#baf7ff9a';q.lineWidth=.72;q.beginPath();q.moveTo(x,y)
+   q.quadraticCurveTo(x*1.38,y+.6,x*1.43,y+8.8);q.stroke()
+   ellipse(x*(1+.43*f),y+8.7*f*f,.42,.71,'#ffffffcd')
+  }
+ }
+ const base=level-(style===0?9:2)
+ if(night)lit(0,base,10,15,hue,night*.68)
+ for(let j=0;j<7;j++){
+  const size=(j===0?1:.64)*(style===0?10:style===1?19:24)*(1+.11*Math.sin(clock*2.3))
+  const end=(j-3)*1.46
+  q.strokeStyle=j%2?'#eaffffcf':water;q.lineWidth=j===0?1.55:.8
+  q.beginPath();q.moveTo(0,base);q.quadraticCurveTo(end*.3,base-size*2,end,base);q.stroke()
+  for(let k=0;k<4;k++){
+   const u=(clock*1.37+k*.25+j*.153)%1
+   ellipse(end*u*(.6+.4*u),base-4*size*u*(1-u),.48,.76,'#ffffffdb')
+  }
+ }
+ for(let i=0;i<jets/2;i++)spray(i)
+ q.restore()
+}
 function districtRingRoad(q,edge,base,snow,maskOnly=false){
  q.save()
  if(!maskOnly){
@@ -10715,7 +10857,7 @@ function districtPaving(q,season,roads){
  }
  const stroke=(color,width,dash=[])=>{q.strokeStyle=color;q.lineWidth=width;q.setLineDash(dash);q.stroke()}
  q.lineCap='butt';q.lineJoin='round'
- if(roads.includes('minor-asphalt'))districtRingRoad(q,edge,base,snow)
+ if(roads.includes('minor-asphalt')){districtRingRoad(q,edge,base,snow);districtPlaza(q,season)}
  if(roads.includes('bus-apron')){
   // Flared curb cuts, including the sidewalk gap and two separate guide lines.
   const mouth=cityBusRoadMouth()
@@ -11920,7 +12062,7 @@ function paintVergeBench([left,top,yaw,facing],flood,weather){
  ctx.restore()
 }
 
-const cityLayerRank={'platform-walker':2,bench:5,'rail-gate':5,train:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,'rail-tree':6,'leaf-tree':6,'rail-east-grove':6,parapet:7,'hangar-back':3,'hangar-plane':8,'hangar-front':9}
+const cityLayerRank={fountain:3,'platform-walker':2,bench:5,'rail-gate':5,train:0,car:1,walker:2,house:3,building:4,signal:5,tree:6,'rail-tree':6,'leaf-tree':6,'rail-east-grove':6,parapet:7,'hangar-back':3,'hangar-plane':8,'hangar-front':9}
 function railPlatformWalkers(t){
  if(!cityRoadExists('rail')||!cityHouseExists('station'))return []
  const {usableX:[left,right]}=railSceneRegistration.platform
@@ -11932,10 +12074,22 @@ function railPlatformWalkers(t){
   return {x,y,j:28+i,yaw64:unisAngle(east?1:-1,east?-RAIL_PITCH:RAIL_PITCH),walk:t*(2.15+i*.14),moving:true}
  })
 }
+function districtPlazaWalkers(t){
+ if(s.c.world!==0||!cityRoadExists('minor-asphalt'))return []
+ // Fixed projected loops inside the innermost curb: fountain=r23;
+ // paved plaza through r50.2, roadway outside r61. No crossing or spawn
+ // transitions: these are ambient walkers already inside the island.
+ return [38,43].map((r,i)=>{
+  const angularSpeed=.24,a=t*angularSpeed+i*Math.PI+.48
+  const [x,y]=uxy(districtRingPoint(r,a)),[nx,ny]=uxy(districtRingPoint(r,a+.012))
+  return {x,y,j:40+i,yaw64:unisAngle(nx-x,ny-y),walk:t*(2.15+i*.26),moving:true}
+ })
+}
 function cityLayerQueue(aircraft=null,flood=null,t=0){
  occupiedParcels=Object.keys(reservedPlots).filter(i=>s.l[i])
  cityCanopyHouses=cityPlan().houses
  const q=[],add=(kind,y,id,data)=>q.push({kind,y,id,data,rank:cityLayerRank[kind]})
+ if(cityRoadExists('minor-asphalt'))add('fountain',750*H/1024,'west-fountain',null)
  let doorDepth=null
  for(const name of cityPlan().houses){
   const a=registeredHouseBounds(name)
@@ -11976,6 +12130,8 @@ function cityLayerQueue(aircraft=null,flood=null,t=0){
   else add('car',v.p.groundY??v.p.y,v.p.id??v.p.trainRow??v.id,v)
  }
  for(const [x,y,j,,p] of walkers)add('walker',y,j,[x,p])
+ // Sort feet normally, so the fountain hides the walkers on its far side.
+ for(const p of districtPlazaWalkers(t))add('walker',p.y,p.j,[p.x,p])
  for(const p of railPlatformWalkers(t)){
   // All feet stay on the platform, on the station side of the nearest rail.
   let z=p.y
@@ -12114,6 +12270,11 @@ function paintCityDepth(t,flood,composition,aircraft){
     }
     ctx.restore()
    }
+  }else if(kind==='fountain'){
+   ctx.save();clipFloodBuilding(flood,y,390*W/1536)
+   ctx.scale(W/1536,H/1024)
+   districtFountain(ctx,t,epoch,clamp01(darkness),winterBlend(composition))
+   ctx.restore()
   }else if(kind==='leaf-tree')paintPhenologyTree(data,flood,true)
   else if(kind==='tree')paintCityDepthProp(...data,composition,flood)
   else if(kind==='rail-tree')paintRailTree(data,composition,flood)
