@@ -4238,7 +4238,7 @@ function homestead(t,flood){
   ctx.globalAlpha=1-.91*darkness
   oval(0,-.6,w*.49,w*.083,'#2a180c8c')
   ctx.globalAlpha=1
-  drawSeated(ctx,im,0,0,w,w,'normal',id+40,sceneBrightness(1+sceneNightBand()*.15))
+  drawSeated(ctx,im,0,0,w,w,'normal',id+40,sceneBrightness(1+sceneNightBand()*.38))
   if(darkness>.18)glow(0,-w*.31,w*.24,w*.17,'rgba(255,157,58,'+darkness*.45+')')
   ctx.restore()
  }
@@ -5368,8 +5368,9 @@ function litHouse(im,i){
  const shift=Math.round(v.t*4)/4,next=Math.max(0,earthSeasonNames.indexOf(v.b.key))
  const snow=Math.round(winterBlend(v)*4)/4
  const night=Math.round(clamp01(darkness)*8)/8
+ const underBlueWash=s.c.world===0&&epoch<5
  const sun=Math.round((cycle.morning*.68-cycle.evening)*3)/3
- const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth].join('/')
+ const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)].join('/')
  const cache=lightingCache.get(im)||new Map()
  if(cache.has(key))return cache.get(key)
  const c=document.createElement('canvas');c.width=im.width;c.height=im.height
@@ -5412,7 +5413,14 @@ function litHouse(im,i){
     let a=(base*.84+12)*light*(1-lamp*(hot?.11:.32))
     a+=tint[k]*soil*(.38+ground*.77)*(1-Y/300)+warm[k]*Math.abs(sun)
     a+=(sky[k]-a)*cover
-    const reflected=ambient[k]+moon[k]*(a*.57+Y*.43)+.12*(base-Y)
+    let reflected=ambient[k]+moon[k]*(a*.57+Y*.43)+.12*(base-Y)
+    if(underBlueWash&&night){
+     // Lift actual roof/facade midtones before the shared atmospheric pass,
+     // preserving crevices/material contrast rather than tinting grass.
+     const support=.24+.76*clamp01(Y/57)
+     const fill=(29+.29*Y)*support*(1-.89*emission)
+     reflected+=fill*(k===0?1.04:k===1?1.0:.95)
+    }
     a+=(reflected-a)*night
     const lit=emission*(night*.92+(1-night)*(hearth?.96:hot?.47:.05))
     p[j+k]=a+(p[j+k]-a)*lit
@@ -10206,7 +10214,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1){
  const dst=[x-w/2,y-h,w,h]
  const band=sceneNightBand()
  if(band){
-  const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
+  const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*.63,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else paintSeasonRole(ctx,'village',frame,dst,v)
  if(iskraFestiveArtActive())festiveStaticMasked(ctx,[v.a.village,...frame],isEarthBlend(v)?[v.b.village,...frame]:null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)
@@ -14018,9 +14026,44 @@ function mountScene(t){
  let r=3+Math.sin(t*5);line(x-r,y,x+r,y,'#fff2a1',.8);line(x,y-r,x,y+r,'#fff2a1',.8)
 }
 let countryFootKey='',countryFootways=[]
+const stoneTrailTraffic=()=>historicalEarth()&&epoch<2
+function stoneTrailItineraries(){
+ // The early main and branch ribbons are footpaths, not car lanes. Use
+ // the exact painted centerline (including joins) rather than the isolated
+ // last few units of each plot driveway or an unpainted sidewalk offset.
+ const branches=routes.filter(r=>r.route.length>1).map(r=>r.route)
+ const choices=[]
+ const add=(points,both)=>{
+  const path=UrbanMotion.path(points,{smooth:false})
+  const start=both?1.8:Math.min(11,path.length*.22),end=path.length-1.8
+  if(end-start<15)return
+  const sliced=[[UrbanMotion.sample(path,start).x,UrbanMotion.sample(path,start).y]]
+  for(let i=1;i<path.points.length-1;i++){
+   const d=path.lookup[i].d
+   if(start<d&&d<end)sliced.push(path.points[i])
+  }
+  const last=UrbanMotion.sample(path,end)
+  const route=UrbanMotion.path([...sliced,[last.x,last.y]],{smooth:false})
+  route.betweenPlots=both
+  choices.push(route)
+ }
+ for(const branch of branches)add(branch,false)
+ for(let i=0;i<branches.length;i++)for(let j=i+1;j<branches.length;j++){
+  const a=branches[i],b=branches[j]
+  let k=0
+  while(k+1<Math.min(a.length,b.length)&&Math.hypot(a[k+1][0]-b[k+1][0],a[k+1][1]-b[k+1][1])<.04)k++
+  if(k===0||k>=Math.min(a.length,b.length)-2)continue
+  add([...a.slice(k).reverse(),...b.slice(k+1)],true)
+ }
+ // Lead with the through trip, then use long alternative paths as buildings
+ // appear. These paths are created once per land layout, not per frame.
+ return choices.sort((a,b)=>Number(b.betweenPlots)-Number(a.betweenPlots)||b.length-a.length)
+}
 function countryWalkways(){
- if(countryFootKey===plotKey)return countryFootways
- countryFootKey=plotKey;countryFootways=[]
+ const stone=stoneTrailTraffic(),key=plotKey+':'+Number(stone)
+ if(countryFootKey===key)return countryFootways
+ countryFootKey=key;countryFootways=[]
+ if(stone)return countryFootways=stoneTrailItineraries()
  const roads=streets.filter(p=>p.kind!=='path'&&p.length>1)
  const onLane=(x,y)=>roads.some(road=>{
   const radius=(historicalEarth()?(road.kind==='main'?3.9:2.7):roadSpec[road.kind].lane+roadSpec[road.kind].curb+.35)*roadDepth(y)
@@ -14048,16 +14091,18 @@ function citizens(t){
   const p=previous.find(v=>v.j===j)||{j,walk:0,rest:0,phase:0,job:[0,1],social:0}
   const path=footways[j],travel=t*(4.9+j%4*.44)+(path?.length??0)*(j*.618%1)
   if(path&&!(p===offer?.who&&!changed)){
-   const u=travel%(path.length*2),rev=u>=path.length
-   const v=UrbanMotion.sample(path,rev?2*path.length-u:u,rev)
-   Object.assign(p,{x:v.x,y:v.y,yaw64:unisAngle(v.xDir,v.yDir),moving:true,walk:travel*1.55,dir:v.xDir<0?-1:1,say:'Идёт по тропе'})
+   // Take a breath at stops instead of rapidly flipping the walking loop.
+   const rest=stoneTrailTraffic()?4.4+j%3:0,leg=path.length+rest
+   const u=travel%(leg*2),rev=u>=leg,d=u%leg,moving=d<path.length
+   const v=UrbanMotion.sample(path,rev?path.length-Math.min(path.length,d):Math.min(path.length,d),rev)
+   Object.assign(p,{x:v.x,y:v.y,yaw64:unisAngle(v.xDir,v.yDir),moving,walk:(rest?(rev?path.length:0)+Math.min(path.length,d):travel)*1.55,dir:v.xDir<0?-1:1,say:moving?'Идёт по тропе':'Остановился на тропе'})
   }else if(!path)Object.assign(p,{x:hx-19,y:hy+15,moving:false,dir:1,say:'У костра'})
   else p.moving=false
   p.onCrosswalk=false;locals.push(p)
   if(path&&p!==offer?.who)walkers.push([p.x,p.y,j,p.dir,p])
  }
  if(offer&&!locals.includes(offer.who)){offer=null;offerDelay=10}
- for(let i=count;i<n&&i<8;i++)addPromenade(footways[i],10+i,t)
+ if(!stoneTrailTraffic())for(let i=count;i<n&&i<8;i++)addPromenade(footways[i],10+i,t)
  walkers.sort((a,b)=>a[1]-b[1]||a[2]-b[2])
 }
 const clamp01=v=>Math.min(1,Math.max(0,v))
