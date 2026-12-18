@@ -3296,6 +3296,7 @@ function paintDistantStarfall(age,light=dusk(),clear=skyWeatherVisibility()){
    if(m.bolide&&moving){ctx.globalAlpha*=.25;line(x0,y0,x,y,g,2.4)}
   }
   if(moving&&off>0){
+   if(on*off>.35)airTarget(m.bolide?'Болид':'Метеор','Короткая вспышка над долиной. Светящийся след исчезает чуть позже.',x,y,3,2,sky)
    const hot=visibility*on*off,r=m.width*(1.5+2.2*peak)
    ctx.globalAlpha=layer*hot*(.46+.47*peak)
    glow(x,y,r,r,'rgba('+m.tint+',.63)')
@@ -3330,6 +3331,7 @@ function weatherArt(t,front,visual=null){
   for(let i of order)if(s.l[i]){const [x,y]=worldSourceFoot(i);glow(x+Math.sin(t*2+i)*3,y-1,10,3,'#e7ce9944')}
  }else if(m===3&&front){
   let x=200+128*Math.sin(t*.58),y=112+9*Math.sin(t*2)
+  airTarget('Неопознанный объект','Над долиной замечен неизвестный аппарат. Источник сигнала пока не установлен.',x,y,28,12)
   let beam=ctx.createLinearGradient(0,y,0,264);beam.addColorStop(0,'#84ffeec9');beam.addColorStop(1,'#68ffce11')
   ctx.fillStyle=beam;ctx.beginPath();ctx.moveTo(x-6,y);ctx.lineTo(x+6,y);ctx.lineTo(x+34,264);ctx.lineTo(x-34,264);ctx.fill()
   glow(x,263,42,10,'#7dffcf99');glow(x,y,44,22,'#76ffe28a')
@@ -9789,6 +9791,7 @@ function paintSkyElysium(t){
  const earth=s.c.world===0,x=W*.796+Math.sin(t*.12)*.33*motion
  const y=H*(earth?.120:.098)+Math.sin(t*.24)*.27*motion
  const size=earth?45:50,z=size/Math.max(im.width,im.height),w=im.width*z,h=im.height*z
+ airTarget('Элизиум','Орбитальный город. С Земли виден его серп, подсвеченный солнцем.',x,y,w*.46,h*.40,earth?rainbowSkyPath():null)
  ctx.save();if(earth)clipElysiumRidge()
  ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  ctx.globalAlpha=earth?.74+.11*darkness:.88
@@ -10094,6 +10097,10 @@ function liveUrbanTraffic(t,flood=null){
  if(epoch>=6){
   const f=flight=cityAirportAt(t)
   if(f.visible){
+   if(!f.hangarInside&&!(f.altitude>=8&&airportFrontMasks(f).length)){
+    const stage=f.leg==='arrival'?(f.altitude>0?'Заходит на посадку.':'Освободил полосу и рулит к ангару.'):(f.altitude>0?'Набирает высоту.':'Готовится к взлёту.')
+    airTarget('Самолёт долины',stage,f.x,f.y-2,9*f.scale,5*f.scale)
+   }
    if(f.altitude>0)airborne=f
    else roadActors.push({p:{...f,spriteType:'aircraft'},id:-1})
   }
@@ -11715,6 +11722,7 @@ function fly(t,j,orbit){
  let p=(t/(orbit?14+j*3:17+j*4)+.48*j)%1,dir=j%2?-1:1
  let x=dir>0?-50+500*p:450-500*p,y=orbit?113-j*23-67*p:147-j*17-38*p
  let w=(orbit?37:16)+j*3
+ airTarget(orbit?'Орбитальный корабль':'Небесный корабль','На борту записывают наблюдения о долине и дальних мирах.',x,y,w*.43,w*.18)
  ctx.save();ctx.translate(x,y);ctx.scale(dir,1);ctx.rotate(orbit?-.14:-.08)
  let tail=ctx.createLinearGradient(-w*1.6,0,-w*.4,0)
  tail.addColorStop(0,'#83deff00');tail.addColorStop(1,'#93e4ffcc')
@@ -11742,6 +11750,7 @@ function colonies(t){
   const angle=(j/10+t*.007)*Math.PI*2
   const x=200+165*Math.cos(angle),y=58+27*Math.sin(angle)-20*Math.cos(angle),d=6.8+1.6*Math.sin(angle)
   orbitalRelay(x,y,d,angle,col)
+  airTarget('Орбитальный ретранслятор','Маяк связи передаёт сигналы между долиной и орбитальными станциями.',x,y,d*.70,d*.42)
  }
 }
 function skyline(t){
@@ -11763,6 +11772,7 @@ let last=-100
 function draw(ms,animate=true){
  if(animate){requestAnimationFrame(draw);if(ms-last<32)return}last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2),width=Math.round(map.clientWidth*dpr),height=Math.round(map.clientHeight*dpr)
+ airInspectTargets=[]
  if(!width||!height)return
  if(map.width!==width||map.height!==height){map.width=width;map.height=height}
  ctx.setTransform(width/W,0,0,height/H,0,0);ctx.clearRect(0,0,W,H)
@@ -11839,7 +11849,7 @@ let hoveredLot=-1
 map.onmouseleave=()=>{hoveredLot=-1}
 map.onmousemove=e=>{
  let p=point(e);hoveredLot=p?.[2]==='cast'?p[3]:-1;map.style.cursor=p?'pointer':'default'
- map.title=p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Исследовать горы':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
+ map.title=p?.[2]==='air'?'Осмотреть: '+p[3].title:p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Исследовать горы':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
 }
 map.onclick=e=>{
  let p=point(e);if(!p)return
@@ -11847,6 +11857,7 @@ map.onclick=e=>{
  if(type==='ridge'){if(e.isTrusted)claimRidgeReward(x,y);return}
  if(type==='quest')book(12)
  if(type==='visitor')guestDialog()
+ if(type==='air')return inspectAir(i)
  if(type==='peak')mountainPrize()
  if(type==='cast')trigger(i,x,y)
 }
@@ -12830,7 +12841,11 @@ function airFlybyPose(r,u,side,city,seed=0){
   case 'hover':y=30-16*ss;return {x:airMix(left,right,side===1?p+.11*Math.sin(p*pi*2):1-p-.11*Math.sin(p*pi*2)),y,turn:.035,z,visible}
   case 'glide':y=41-26*ss;turn=.23*(p-.55);break
   case 'jet':y=25-10*p;turn=-.08*side;break
-  case 'rocket':return {x:airMix(city?94:263,city?202:350,p*p),y:57-112*p,turn:-1.02,z:1-.49*p,visible}
+  case 'rocket':{
+   const distance=.46*p+.54*p*p,dx=city?108:87
+   return {x:(city?94:263)+dx*distance*distance,y:58-117*distance,
+    turn:Math.atan2(-117,2*dx*distance),z:1.04-.62*distance,visible}
+  }
   case 'orbit':y=12-5*ss;turn=-.03;z=.70;break
   case 'sail':y=21-9*ss;turn=.17*Math.sin(p*pi);z=.77+.37*ss;break
   case 'shuttle':y=34-27*ss;turn=.20*(p-.55);break
@@ -12840,7 +12855,7 @@ function airFlybyPose(r,u,side,city,seed=0){
 }
 function airFlybyTraces(r,p,u,v,city,quiet){
  if(quiet)return
- const mode=r[5],len=mode==='rocket'?20:mode==='streak'?13:mode==='jet'?19:0
+ const mode=r[5],len=mode==='streak'?13:mode==='jet'?19:0
  for(let j=len;j>=1;j--){
   const w=Math.max(0,u-j*(mode==='rocket'?.007:.005))
   if(w===u||w===0)continue
@@ -12920,16 +12935,63 @@ function paintSeasonalFlocks(){
  ctx.save();ctx.clip(rainbowSkyPath());ctx.lineCap='round';ctx.lineJoin='round'
  const shade=clamp01(darkness),ink=shade>.4?'#253647':'#303a3e'
  ctx.strokeStyle=ink
- for(const f of active)for(const [x,y,z,wing,alpha] of flockParticles(f)){
+ for(const f of active){
+  const flock=flockParticles(f),visible=flock.filter(([x,y,,,a])=>a>.22&&x>0&&x<W)
+  if(visible.length){
+   const [x,y]=visible[Math.floor(visible.length/2)]
+   airTarget(f.kind==='murmuration'?'Мурмурация':'Перелётная стая',f.kind==='murmuration'?'Стая меняет форму прямо в полёте.':'Юнисы следят за сезонным перелётом птиц.',x,y,14,7,rainbowSkyPath())
+  }
+  for(const [x,y,z,wing,alpha] of flock){
   if(x<-4||x>W+4)continue
   const spread=z*(.72+.28*Math.sin(f.p*108+wing)),bend=z*(.28+.49*Math.sin(f.p*115+wing))
   ctx.globalAlpha=alpha*(1-shade*.45);ctx.lineWidth=.28+z*.48
   ctx.beginPath();ctx.moveTo(x-spread*aspect,y-bend);ctx.quadraticCurveTo(x-.23*aspect,y-.05,x,y+.10)
   ctx.quadraticCurveTo(x+.23*aspect,y-.05,x+spread*aspect,y-bend);ctx.stroke()
+  }
  }
  ctx.restore()
 }
 
+function paintRocketArt(w,t,u,quiet){
+ // A purely visual sky sprite: a rim-lit hull, shaded markings and soft plume.
+ const outline=(d,paint)=>{ctx.fillStyle=paint;ctx.fill(new Path2D(d))}
+ ctx.save();ctx.scale(w,w)
+ const pulse=quiet?1:.92+.055*Math.sin(t*7)+.035*Math.sin(t*12)
+ const flame=ctx.createLinearGradient(-1.22,0,-.40,0)
+ flame.addColorStop(0,'#a8c6df00');flame.addColorStop(.38,'#f4af655e')
+ flame.addColorStop(.78,'#ffd484dc');flame.addColorStop(1,'#fdf2d5')
+ ctx.save();ctx.scale(pulse,1)
+ outline('M -.40 -.067 Q -.57 -.13 -1.13 -.055 Q -1.24 -.025 -1.25 0 Q -1.09 .043 -.71 .075 Q -.51 .088 -.40 .044 Z',flame)
+ outline('M -.40 -.038 Q -.65 -.065 -.87 0 Q -.64 .062 -.40 .034 Z','#fff2c6e5')
+ ctx.restore()
+ const metal=ctx.createLinearGradient(0,-.13,0,.13)
+ metal.addColorStop(0,'#f6efe0');metal.addColorStop(.31,'#ccd5dc');metal.addColorStop(.66,'#718697');metal.addColorStop(1,'#2d4258')
+ const cap=ctx.createLinearGradient(0,-.10,0,.11)
+ cap.addColorStop(0,'#e89c79');cap.addColorStop(.40,'#b55b45');cap.addColorStop(1,'#522e3a')
+ outline('M -.39 -.061 L -.47 -.165 -.29 -.112 -.16 -.065 Z','#788b9f')
+ outline('M -.39 .061 L -.47 .144 -.28 .113 -.17 .061 Z','#536778')
+ outline('M -.43 -.094 L .13 -.105 Q .37 -.083 .49 0 Q .37 .083 .13 .105 L -.43 .094 Q -.49 0 -.43 -.094 Z',metal)
+ outline('M .16 -.104 Q .37 -.083 .49 0 Q .37 .083 .16 .104 Q .22 0 .16 -.104 Z',cap)
+ outline('M -.31 -.100 L -.247 -.102 L -.247 .101 -.31 .099 Z','#af604c')
+ outline('M -.43 -.085 L -.48 -.071 -.48 .071 -.43 .085 Z','#44556b')
+ ctx.strokeStyle='#425669a8';ctx.lineWidth=.011;ctx.beginPath()
+ ctx.moveTo(-.07,-.101);ctx.quadraticCurveTo(-.03,0,-.07,.102);ctx.stroke()
+ ctx.strokeStyle='#fff4dcba';ctx.lineWidth=.014;ctx.beginPath()
+ ctx.moveTo(-.395,-.065);ctx.quadraticCurveTo(.12,-.097,.35,-.049);ctx.stroke()
+ oval(.095,-.024,.033,.027,'#41576d');oval(.089,-.033,.013,.009,'#d7e8ee')
+ ctx.restore()
+}
+function paintRocketWake(r,u,v,city,quiet){
+ if(quiet)return
+ // The old fixed dots looked like debris; use drifting, fading vapor instead.
+ for(let j=25;j>=1;j--){
+  const at=u-j*.009;if(at<=0)continue
+  const p=airFlybyPose(r,at,v.dir,city,v.seed),age=j/25
+  const x=p.x+(Math.sin(j*.37+v.seed*4)*2+2.7)*age,y=p.y+13*p.z+Math.cos(j*.46)*age
+  const radius=1.5+5*age
+  glow(x,y,radius*(.88+.12*Math.sin(j)),radius*.63,'rgba(200,218,225,'+(.185*(1-age)**1.36)+')')
+ }
+}
 function paintSkyAirFlyby(t){
  paintSeasonalFlocks()
  const v=airFlybyLive,r=airFlybys[v?.id]
@@ -12949,19 +13011,21 @@ function paintSkyAirFlyby(t){
   ctx.beginPath();ctx.rect(0,0,W,H);ctx.rect(...rect);ctx.clip('evenodd')
  }
  ctx.globalAlpha*=alpha
- airFlybyTraces(r,p,u,v,city,quiet)
+ if(r[5]==='rocket')paintRocketWake(r,u,v,city,quiet);else airFlybyTraces(r,p,u,v,city,quiet)
  ctx.translate(p.x,p.y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  const mirror=v.dir<0&&!['rocket','portal','burst','signal','lantern','balloon'].includes(r[5])
- ctx.rotate(quiet?0:p.turn);if(mirror)ctx.scale(-1,1)
+ ctx.rotate(quiet&&r[5]!=='rocket'?0:p.turn);if(mirror)ctx.scale(-1,1)
  // ISKRA_SKY_PHOTOREAL_V1: airframes receive the same nightfall as the valley;
  // visible sources of light keep their own luminance instead of dimming like paint.
- const w=r[7]*p.z*(r[5]==="hover"?1.17:1),h=w*.75
+ const w=r[7]*p.z*(r[5]==="hover"?1.17:r[5]==='rocket'?.77:1),h=w*.75
+ if(alpha>.15)airTarget(r[1],r[8],p.x,p.y,w*.43,h*.53,s.c.world===0?starfallSkyPath():null)
  const emissive=['streak','lantern','burst','rocket','portal','orbit'].includes(r[5])
  const dark=clamp01(darkness),haze=clamp01(p.y/68)*.12
  if(!emissive)ctx.filter='brightness('+(1-.49*dark+haze*.10)+') saturate('+(1-.13*dark-haze)+')'
  const atlas=v.festival?festiveAirArt(airFlybyAtlas,'./sky-art/flybys-festive.webp',1280,768):airFlybyAtlas
  const sprite=r[12]??v.id
- transitPaint(atlas,(sprite%5)*256,Math.floor(sprite/5)*192,256,192,-w*.5,-h*.5,w,h,true)
+ if(r[5]==='rocket')paintRocketArt(w,t,u,quiet)
+ else transitPaint(atlas,(sprite%5)*256,Math.floor(sprite/5)*192,256,192,-w*.5,-h*.5,w,h,true)
  if(sprite===12&&atlas===airFlybyAtlas){
   ctx.save()
   ctx.translate(.133*w,-.19*h)
@@ -13457,17 +13521,36 @@ function overlay(t){
    oval(x,y-1,w*p,h*p*.24,col,false,0,.8)
    for(let n=0;n<9;n++){let a=n*2.4+i;glow(x+w*Math.sin(a)*p*.66,y-h*p*(.8+.4*Math.cos(a)),1.6,2,col)}
    if(i===18)for(let n=0;n<8;n++)line(x+Math.sin(n*8)*3,y-n*9,x+Math.sin((n+1)*8)*3,y-(n+1)*9,'#d7faff',1)
-   if(i===24)picture(ctx,85,x,y-p*90,15,15)
+   if(i===24){picture(ctx,85,x,y-p*90,15,15);airTarget('Старт с космодрома','Запуск отмечен в журнале космодрома.',x,y-p*90-5,8,9)}
    ctx.restore()
   }
  }
  questWorldFoot(questWorldCatalogue(),t)
 }
+// Hit areas follow the final rendered positions, never the transient exhaust.
+let airInspectTargets=[]
+function airTarget(title,story,x,y,rx,ry,clip=null){
+ if(!Number.isFinite(x+y)||x+rx<0||x-rx>W||y+ry<0||y-ry>H)return
+ airInspectTargets.push({title,story,x,y,rx,ry,clip})
+}
+function airTargetAt(x,y,w,h){
+ const q=ridgeSampleContext();q.setTransform(1,0,0,1,0,0)
+ let candidate=null,best=Infinity
+ for(const a of airInspectTargets){
+  if(a.clip&&!q.isPointInPath(a.clip,x,y))continue
+  const dx=(x-a.x)/Math.max(a.rx,18*W/w),dy=(y-a.y)/Math.max(a.ry,18*H/h)
+  const d=dx*dx+dy*dy
+  if(d<=1&&d<best){best=d;candidate=a}
+ }
+ return candidate
+}
+function inspectAir(a){if(a)show(a.title,'<p>'+a.story+'</p>')}
 function graphClick(e){
  let r=map.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width,y=(e.clientY-r.top)*H/r.height
  let dist=(u,v)=>Math.hypot((x-u)*r.width/W,(y-v)*r.height/H)
  if(apparition&&dist(apparition.x,apparition.y-6)<24)return [x,y,"secret"]
  if(guestPoint&&dist(...guestPoint)<19)return [x,y,'visitor']
+ const aerial=airTargetAt(x,y,r.width,r.height);if(aerial)return [x,y,'air',aerial]
  if(ridgeRewardEligible()&&ridgeHitAt(x,y))return [x,y,'ridge']
  if(mountain&&dist(mountain.x,mountain.y)<18)return [x,y,'peak']
  let found=-1,best=Infinity
