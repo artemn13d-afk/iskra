@@ -6638,7 +6638,7 @@ const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1
 // ISKRA_PERMANENT_EARTH_FOUNDATIONS_V1
 // One native world foundation per source, not a feature of the backdrop,
 // era, screen aspect, stage, quest, or currently unlocked set.
-const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[134,697],[1051,747],[424,968],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[309,944],[150,925],[590,748],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
+const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[134,697],[1051,747],[486,973],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[288,920],[150,925],[590,748],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
 function earthSourceFoot(i){return uxy(earthSourceAnchors[i])}
 function worldSourceFoot(i){return s.c.world===0?earthSourceFoot(i):pts[i]}
 const urbanSourceLots=earthSourceAnchors.map(([x,y],i)=>[x,y,[1,0,0,1,0,0,1,0,1,1,0,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,1,0][i]])
@@ -11822,9 +11822,10 @@ function arrange(){
    const border=[direction<0?-24:W+24,anchor[1]+(direction<0?-6:4)]
    addStreet(row===3&&!earlyGround&&!polar?connectRoad(branch,roadLink(branch.at(-1),border,2.2)) : branch,'branch')
    for(const i of ids){
-    const [x,y]=pts[i],run=roadToPlot(branch,x),join=run.at(-1)
-    const door=i===0?[x,y+6]:[x+Math.sin(i*2)*1.25,y+Math.max(4,sizes[i]*.15)]
-    const entry=addStreet(roadLink(join,door,Math.sign(x-205)*.6),'path')
+    const historicFarm=earlyGround&&i===15,historicSawmill=earlyGround&&i===4
+    const [x,y]=historicFarm?earthSourceFoot(i):pts[i],run=roadToPlot(branch,x),join=run.at(-1)
+    const door=i===0?[x,y+6]:[x+Math.sin(i*2)*1.25,y+(historicFarm?3:Math.max(4,sizes[i]*.15))]
+    const entry=historicSawmill?[]:addStreet(roadLink(join,door,Math.sign(x-205)*.6),'path')
     const walkBySide=[-1,1].map(side=>{
      const sideSpine=streetSide(prefix,sidewalk(main,side))
      const branchWalk=streetSide(run,sidewalk(branchSize,-direction))
@@ -11838,6 +11839,17 @@ function arrange(){
    }
   }
   if(hasBranch&&row<3)junctions.push({p:anchor,lower:previous.at(-1)||anchors[0]})
+ }
+ if(earlyGround&&s.l[4]){
+  // Both doors join the existing lower trail; only the short approach
+  // changes when the left-hand parcels are moved.
+  const approach=routes.find(r=>r.i===4)
+  const lower=streets.find(r=>r.kind==='branch'&&Math.abs(r[0][1]-anchors[4][1])<.01&&r.at(-1)[0]<r[0][0])
+  if(approach&&lower){
+   const [x,y]=earthSourceFoot(4),run=roadToPlot(lower,x)
+   const entry=addStreet(roadLink(run.at(-1),[x,y+3],-.38),'path')
+   approach.route=connectRoad(connectRoad(spine,run),entry)
+  }
  }
 }
 function road(t){
@@ -16768,13 +16780,50 @@ function vent(t){
 }
 function baseImpulse(i){return 9+i%7*2.15}
 
+let historicLampLayoutKey='',historicLampSpots=[]
+function historicTrailLamps(){
+ const key=plotKey+'/'+epoch+'/'+Math.round(aspect*1000)
+ if(key===historicLampLayoutKey)return historicLampSpots
+ historicLampLayoutKey=key;historicLampSpots=[]
+ const ribbons=streets.filter(r=>r.length>1).map(earthStreetRibbon),blocked=[]
+ for(const i of order){
+  if(!s.l[i])continue
+  const [x,y]=earthSourceFoot(i),art=buildingArt(i),w=earlyVisualSide(i),sx=Math.min(1,aspect)
+  const rx=(art?cityVisibleSpan(art):.8)*w*sx*.52
+  blocked.push({x,y,rx:Math.max(4,rx),top:y-w*.62,bottom:y+3})
+ }
+ for(const tree of Object.values(leafCycleLookup)){
+  if(!Array.isArray(tree.foot))continue
+  const [x,y]=uxy(tree.foot)
+  blocked.push({x,y,rx:3.3,top:y-9,bottom:y+2})
+ }
+ let j=0
+ for(const street of streets.filter(r=>r.kind!=='path'&&r.length>14)){
+  const rows=ribbons[streets.indexOf(street)]
+  if(!rows)continue
+  const prefers=street.kind==='main'?-1:(j++%2?-1:1)
+  for(const [f,k] of [[.72,1],[.36,1],[.63,-1],[.44,-1],[.81,1],[.24,-1]]){
+   const row=rows[Math.floor(rows.length*f)]
+   const [x,y]=roadShift(row.v,row.n,(row.w+2.35)*k*prefers),h=14.5*roadDepth(y)
+   if(x<8||x>W-8||y>H-8)continue
+   if(blocked.some(p=>Math.abs(p.x-x)<p.rx+3&&y>p.top-1&&y-h<p.bottom+1))continue
+   if(historicLampSpots.some(p=>roadDistance(p,[x,y])<13))continue
+   if(ribbons.some(r=>r.some((b,i)=>i&&sceneryPointSegment(x,y,r[i-1].v,b.v)<(b.w+.85)*roadDepth(y))))continue
+   historicLampSpots.push([x,y]);break
+  }
+ }
+ return historicLampSpots
+}
 function lamps(){
  if(epoch<1)return
- for(let r of streets)if(r.kind!=='path'&&r.length>14){
- const k=Math.floor(r.length*.57),{lane,curb,walk}=roadSpec[r.kind]
- const [x,y]=roadShift(r[k],roadNormal(r[k-1],r[k+1]),lane+curb+walk-.15)
+ const historical=historicalEarth()
+ const spots=historical?historicTrailLamps():streets.filter(r=>r.kind!=='path'&&r.length>14).map(r=>{
+  const k=Math.floor(r.length*.57),{lane,curb,walk}=roadSpec[r.kind]
+  return roadShift(r[k],roadNormal(r[k-1],r[k+1]),lane+curb+walk-.15)
+ })
+ for(const [x,y] of spots){
  const h=14.5*roadDepth(y),c=epoch<7?'#ffb251':'#83f5ff'
- if(order.some(i=>{if(!s.l[i])return false;const [u,v]=worldSourceFoot(i);return Math.hypot(x-u,y-v)<sizes[i]*.42}))continue
+ if(!historical&&order.some(i=>{if(!s.l[i])return false;const [u,v]=worldSourceFoot(i);return Math.hypot(x-u,y-v)<sizes[i]*.42}))continue
  if(darkness){ctx.save();ctx.globalAlpha=darkness;ctx.globalCompositeOperation='screen';glow(x,y,10*aspect,3,c+'a0');glow(x,y-h*.78,8*aspect,9,c+'88');ctx.restore()}
  ctx.save();if(!darkness)ctx.filter="saturate(.35) brightness(.77)"
  sprite(actors,24+eraSkin(),x,y,h);ctx.restore()
