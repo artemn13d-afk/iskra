@@ -7821,7 +7821,9 @@ function nightCityPlate(source=urbanPlate){
 }
 function drawNightBase(level,source=urbanPlate,overlay=null,mix=0){
  if(level<.015)return
- paintOpaqueSeason(ctx,nightCityPlate(source),overlay?nightCityPlate(overlay):null,mix,level)
+ const night=nightCityPlate(source),alt=overlay?nightCityPlate(overlay):null
+ paintOpaqueSeason(ctx,night,alt,mix,level)
+ paintForegroundWind(night,alt,mix,level)
 }
 function cityLightPools(level){
  if(level<.02)return
@@ -9108,7 +9110,7 @@ function paintPhenologyTree(a,flood,city=false){
   ctx.restore()
  }
  if(!city&&[1,2,3,4,5,9,10,heavySnowCode].includes(air()))ctx.filter='brightness(.88) saturate(.86)'
- const lean=windLean(f[0]);ctx.transform(1,0,lean,1,-lean*anchor,0);drawTreeLight(wholeSeasonSprite(tile),null,0,dest,darkness*(city?1:.53))
+ const lean=treeWindLean(f[0]);ctx.transform(1,0,lean,1,-lean*anchor,0);drawTreeLight(wholeSeasonSprite(tile),null,0,dest,darkness*(city?1:.53))
   if(iskraFestiveArtActive()){
   ctx.globalAlpha=festiveAlpha;ctx.filter='none'
   festiveStaticMasked(ctx,wholeSeasonSprite(tile),null,0,dest,'grove',festiveStaticSeed(a.id),darkness>.32)
@@ -9536,6 +9538,7 @@ function paintRailTree(prop,visual,flood){
  const anchor=prop.foot[1]*H/1024,alt=b?[b,ax,ay,w,h]:null
  const festiveAlpha=ctx.globalAlpha
  ctx.save();clipFloodBuilding(flood,anchor)
+ const lean=treeWindLean(prop.foot[0]*W/1536);ctx.transform(1,0,lean,1,-lean*anchor,0)
  drawTreeLight([pic,ax,ay,w,h],alt,v.t,to)
   if(iskraFestiveArtActive()){
   ctx.globalAlpha=festiveAlpha;ctx.filter='none'
@@ -10529,8 +10532,71 @@ function drawHistoricBackdrop(v,opacity,n,g){
  if(iskraFestiveArtActive())festiveStaticMasked(ctx,frame,null,0,dst,'skyline',['camp','egypt','rome','keep','frontier','foundry'].indexOf(style)+560,darkness>.32)
  ctx.restore()
 }
+// Near trees painted on the terrain: fixed soft crown masks, with motion anchored at the roots.
+const foregroundWindCrowns=[
+ [0,811,184,158,78,978],[237,856,95,162,291,1023],
+ [337,940,140,84,409,1024],[537,919,169,105,624,1024],
+ [932,847,122,127,985,970],[1102,842,235,148,1218,994],
+ [1371,847,165,177,1503,1024],[1437,732,99,118,1491,868]
+]
+const foregroundWindCache=new WeakMap(),foregroundWindMasks=[]
+function treeWindLean(x){
+ if(calamityReduced())return 0
+ return windLean(x)
+}
+function foregroundWindPatch(source,k,lean){
+ const [x,y,w,h,footX,footY]=foregroundWindCrowns[k]
+ const pose=Math.round(lean*190)
+ if(!pose)return null
+ let bank=foregroundWindCache.get(source)
+ if(!bank){bank=[];foregroundWindCache.set(source,bank)}
+ let patch=bank[k]
+ if(patch?.pose===pose)return patch.im
+ if(!patch){
+  const im=document.createElement('canvas');im.width=w;im.height=h
+  patch=bank[k]={im,q:im.getContext('2d'),pose:null}
+ }
+ let mask=foregroundWindMasks[k]
+ if(!mask){
+  mask=document.createElement('canvas');mask.width=w;mask.height=h
+  const p=mask.getContext('2d')
+  p.translate(Math.max(w*.36,Math.min(w*.64,footX-x)),h*.43)
+  p.scale(w*.56,h*.58)
+  const g=p.createRadialGradient(0,0,.37,0,0,1.04)
+  g.addColorStop(0,'#fff');g.addColorStop(.63,'#fffe');g.addColorStop(.84,'#fff7');g.addColorStop(1,'#fff0')
+  p.fillStyle=g;p.fillRect(-2,-2,4,4)
+  // Feather the lowest few pixels so stones, grass and the root remain stationary.
+  p.setTransform(1,0,0,1,0,0);p.globalCompositeOperation='destination-in'
+  const f=p.createLinearGradient(0,h*.68,0,h);f.addColorStop(0,'#fff');f.addColorStop(.62,'#fff8');f.addColorStop(1,'#fff0')
+  p.fillStyle=f;p.fillRect(0,0,w,h)
+  foregroundWindMasks[k]=mask
+ }
+ const q=patch.q,pad=30,start=Math.max(0,x-pad),end=Math.min(1536,x+w+pad)
+ // The clamp at the edge uses a backing copy so no transparent sliver appears at screen edges.
+ q.globalCompositeOperation='copy';q.drawImage(source,x,y,w,h,0,0,w,h)
+ q.globalCompositeOperation='source-over'
+ q.save();q.transform(1,0,pose/190,1,(y-footY)*pose/190,0)
+ q.drawImage(source,start,y,end-start,h,start-x,0,end-start,h);q.restore()
+ q.globalCompositeOperation='destination-in';q.drawImage(mask,0,0)
+ q.globalCompositeOperation='source-over';patch.pose=pose
+ return patch.im
+}
+function paintForegroundWind(a,b,mix,degree=1){
+ const weather=visibleAir()
+ if(calamityReduced()||lastEvent===0||!(weather===6||weather===9||weather===5||lastEvent===NORDOST))return
+ const alpha=ctx.globalAlpha
+ ctx.save()
+ for(let k=0;k<foregroundWindCrowns.length;k++){
+  const [x,y,w,h,f]=foregroundWindCrowns[k],lean=treeWindLean(f*W/1536)*1.13
+  const p=foregroundWindPatch(a,k,lean),q=b&&foregroundWindPatch(b,k,lean)
+  if(p){ctx.globalAlpha=alpha*degree*(q?1-mix:1);ctx.drawImage(p,x*W/1536,y*H/1024,w*W/1536,h*H/1024)}
+  if(q){ctx.globalAlpha=alpha*degree*mix;ctx.drawImage(q,x*W/1536,y*H/1024,w*W/1536,h*H/1024)}
+ }
+ ctx.restore()
+}
 function drawValleyTerrain(t){
- const v=earthVisual();paintOpaqueSeason(ctx,leafCleanTerrain(v.a),isEarthBlend(v)?leafCleanTerrain(v.b):null,v.t)
+ const v=earthVisual(),base=leafCleanTerrain(v.a),alt=isEarthBlend(v)?leafCleanTerrain(v.b):null
+ paintOpaqueSeason(ctx,base,alt,v.t);paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();paintCelestialSky();paintGameMeteorCrater()
  const mix=previous<0?1:clamp01((performance.now()-changedAt)/1200)
  if(mix<1&&previous<5)drawHistoricBackdrop(v,1-mix,previous,oldLeader)
@@ -11167,6 +11233,7 @@ function paintCityDepthProp(pack,prop,visual,flood){
  if(cut!==null&&cut<=to[1])return
  const festiveAlpha=ctx.globalAlpha
  ctx.save();clipFloodBuilding(flood,anchor)
+ const lean=treeWindLean(prop.foot[0]*W/1536);ctx.transform(1,0,lean,1,-lean*anchor,0)
  drawTreeLight([pack.im,ax,ay,w,h],alt?[next.im,...alt.atlas,w,h]:null,v.t,to)
   if(iskraFestiveArtActive()){
   ctx.globalAlpha=festiveAlpha;ctx.filter='none'
@@ -11666,6 +11733,7 @@ function wetCityAsphalt(t,art){
 function drawUrban(t){
  const v=earthVisual(),composition={...v,base:cityComposition(v.a),overlay:isEarthBlend(v)?cityComposition(v.b):null}
  paintOpaqueSeason(ctx,composition.base,composition.overlay,composition.t)
+ paintForegroundWind(composition.base,composition.overlay,composition.t)
  darkness=urbanNightLevel()
  drawNightBase(darkness,composition.base,composition.overlay,composition.t)
  if(cityRailTime!==null)paintRailBranches(cityRailTime,v)
@@ -12130,7 +12198,7 @@ function gardenTree(x,y,h,variant,ice,colors){
  const k=Math.min(3,Math.floor(variant*4)),p=atelierTile(2,k),q=atelierTile(2,k+4)
  if(!p||!q)return
  const f=clamp01(winterBlend()),w=h*[.8,.87,.48,.76][k]
- ctx.save();ctx.translate(x,y);ctx.transform(1,0,windLean(x),1,0,0)
+ ctx.save();ctx.translate(x,y);ctx.transform(1,0,treeWindLean(x),1,0,0)
  drawTreeLight(wholeSeasonSprite(p),wholeSeasonSprite(q),f,[-w/2,-h,w,h],darkness*.53);ctx.restore()
 
 }
