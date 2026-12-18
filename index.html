@@ -2527,9 +2527,10 @@ function ridgeSampleContext(){
 }
 function ridgeCityCovers(x,y,v){
  const q=ridgeSampleContext(),blend=isEarthBlend(v),repair=transitRepairPack(v.a),other=blend?transitRepairPack(v.b):null
- if(x>327*W/1536&&x<1167*W/1536&&y>191*H/1024&&y<379*H/1024){
+ const [sx,sy,sw,sh]=strategySkyRect()
+ if(x>sx&&x<sx+sw&&y>sy&&y<sy+sh){
   q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,1,1);q.setTransform(2,0,0,2,.5-x*2,.5-y*2)
-  paintStrategySkyline(v,q,false);q.setTransform(1,0,0,1,0,0)
+  paintStrategySkyline(v,q,false,false);q.setTransform(1,0,0,1,0,0)
   if(q.getImageData(0,0,1,1).data[3]>149)return true
  }
  // Houses are replayed in the foreground. Test registered image alpha, not their rectangles.
@@ -2552,7 +2553,7 @@ function ridgeCityCovers(x,y,v){
 function ridgeHitAt(x,y,frame=ridgeFrame){
  const f=frame
  if(!f||f.event!==s.weatherEnd||f.alpha<.24||f.width!==map.width||f.height!==map.height||
-   x<f.x-145||x>f.x+86||y<f.y-90||y>f.y+(x<f.x-20?8:10))return false
+   x<f.x-145*f.scale||x>f.x+86*f.scale||y<f.y-90*f.scale||y>f.ground)return false
  const q=ridgeSampleContext();q.setTransform(1,0,0,1,0,0)
  if(!f.paths.some(p=>q.isPointInPath(p,x,y))||!q.isPointInPath(f.clip,x,y))return false
  return ridgePointClearByHUD(x,y)&&!ridgeCityCovers(x,y,f.visual)
@@ -2569,10 +2570,10 @@ function ridgeAvailablePoint(){
  }
  let p=null
  search:for(const dy of [-34,-46,-26,-55,-16])for(const dx of [0,20,-28,43,-49,55,-12]){
-  if(ridgeHitAt(f.x+dx,f.y+dy,f)){p=[f.x+dx,f.y+dy];break search}
+  if(ridgeHitAt(f.x+dx*f.scale,f.y+dy*f.scale,f)){p=[f.x+dx*f.scale,f.y+dy*f.scale];break search}
  }
  if(!p){
-  fringe:for(let y=f.y-61;y<f.y+5;y+=7)for(let x=f.x-64;x<f.x+77;x+=7){
+  fringe:for(let y=f.y-61*f.scale;y<f.y+5*f.scale;y+=5)for(let x=f.x-64*f.scale;x<f.x+77*f.scale;x+=5){
    if(ridgeHitAt(x,y,f)){p=[x,y];break fringe}
   }
  }
@@ -2862,6 +2863,24 @@ function ridgeWalkerPose(u){
  u=clamp01(u);
  const reduced=calamityReduced(),k=reduced?.52:u,wave=k*2*Math.PI*4.4
  return {x:116+k*153,y:109+.85*Math.cos(wave*2),wave,gait:reduced?0:1,alpha:disasterFade(u)}
+}
+// The walker is one layer farther back than the meadow town. Reuse the
+// existing articulation at a smaller apparent distance and clip its feet
+// behind the forest contour; the interaction path uses the same geometry.
+function ridgeScenePose(u){
+ const p=ridgeWalkerPose(u),scale=.69
+ const ground=104+1.5*Math.sin((p.x-116)/153*Math.PI)
+ const y=ground+(p.y-115)*scale,dx=p.x*(1-scale),dy=ground-115*scale
+ const clip=new Path2D()
+ clip.moveTo(p.x-145*scale,y-90*scale);clip.lineTo(p.x+86*scale,y-90*scale)
+ clip.lineTo(p.x+86*scale,ground-1.6);clip.quadraticCurveTo(p.x+8,ground+.6,p.x-24,ground-1.4)
+ clip.lineTo(p.x-145*scale,ground-2.8);clip.closePath()
+ return {...p,y,scale,dx,dy,ground:ground+.6,clip}
+}
+function ridgePaintScene(u,p){
+ ctx.save();ctx.clip(p.clip)
+ ctx.translate(p.dx,p.dy);ctx.scale(p.scale,p.scale)
+ try{ridgeWalkerArt(u)}finally{ctx.restore()}
 }
 function ridgeStoneMesh(){
  const c=document.createElement('canvas');c.width=208;c.height=175
@@ -3469,13 +3488,11 @@ function weatherArt(t,front,visual=null){
   const u=1-(s.weatherEnd-clockNow())/(eventSeconds(m)*1000)
   if(m===NORDOST)nordostArt(t,u,front)
   else if(!front){
+   const p=ridgeScenePose(u)
    if(visual&&ridgeRewardEligible()){
-    const p=ridgeWalkerPose(u),{x,y}=p
-    const clip=new Path2D();clip.moveTo(x-145,y-90);clip.lineTo(x+86,y-90)
-    clip.lineTo(x+86,y+10);clip.lineTo(x+28,y+9);clip.lineTo(x-20,y+11);clip.lineTo(x-145,y+6);clip.closePath()
-    ridgeCapture={...p,clip,paths:[],event:s.weatherEnd,visual,width:map.width,height:map.height}
-    try{ridgeWalkerArt(u);ridgeFrame=ridgeCapture}finally{ridgeCapture=null}
-   }else{ridgeFrame=null;ridgeWalkerArt(u)}
+    ridgeCapture={...p,paths:[],event:s.weatherEnd,visual,width:map.width,height:map.height}
+    try{ridgePaintScene(u,p);ridgeFrame=ridgeCapture}finally{ridgeCapture=null}
+   }else{ridgeFrame=null;ridgePaintScene(u,p)}
   }
   return
  }
@@ -3856,7 +3873,7 @@ function syncGameSound(){
  const flash=visual===5&&weather===5?Math.floor(performance.now()/11000):-1
  const trip=s.c.trip?.end<=now?s.c.trip:null
  const news=game.news[0],localEvent=eventAt(now)?s.weatherEnd:0
- const trainKey=train?train.consist:null
+ const trainKey=train?train.id:null
  const flyby=airFlybyLive,ghost=apparition,folk=archive().folklore.pending
  const roads=new Map(vehicles.filter(p=>p.visible).map(p=>[p.id,p])),siren=traffic.find(p=>p.serviceAlert&&p.serviceHorn&&p.serviceAge<=9.2)
  const sirenKey=siren?siren.id+':'+siren.serviceTrip:null
@@ -7528,83 +7545,110 @@ const cityTrainRef=([x,y])=>[x*1536/W,y*1024/H]
 const RAIL_ORIGIN=544.337126,RAIL_PITCH=.145230485,RAIL_CROSSING_X=756
 const railLineY=x=>RAIL_ORIGIN-RAIL_PITCH*x
 const railGaugeHalf=2.27
-const railCadence={speed:85,brake:173,dwell:7.2,blank:3.8,westStart:0,eastStart:-180,westEnd:0,eastEnd:0,westStop:272,eastStop:544}
-function makeRailTrip(dir){
- const a=railCadence,from=dir>0?a.eastStart:a.westStart,to=dir>0?a.eastEnd:a.westEnd,stop=dir>0?a.eastStop:a.westStop
- const enter=(Math.abs(stop-from)-a.brake)/a.speed,exit=(Math.abs(to-stop)-a.brake)/a.speed,ramp=2*a.brake/a.speed
- return {dir,from,to,stop,enter,exit,ramp,total:enter+exit+2*ramp+a.dwell+a.blank}
-}
-let railSchedule
+const railCadence={speed:85,brake:173,dwell:7.2,blank:3.8,westStop:272,eastStop:544}
 // Each era has a locomotive, a coach and two freight types.
 const CITY_RAIL_CONSISTS=[
  [0,1,1,1],[0,2],[0,3,2,3,2],[0,1,2],
  [0,3,3,2],[0,1,1,1,1],[0,2,3],[0,1],
  [0,2,2,3,3],[0,3,2,2],[0,1,1],[0,3]
 ].map(a=>Object.freeze(a))
-const CITY_RAIL_LONG_CONSISTS=[
- [0,2,2,3,2,2,3,3,2,2],
- [0,3,2,3,2,2,2,3,2,2,3,2,3],
-].map(a=>Object.freeze(a))
-const railMaxTail=(Math.max(...CITY_RAIL_LONG_CONSISTS.map(a=>a.length))-1)*68
-function railConsistAt(t){
- const span=railSchedule[0].total+railSchedule[1].total,q=t+2,cycle=Math.floor(q/span)
- const west=q-cycle*span>=railSchedule[0].total,k=2*cycle+Number(west)
- const rare=((k%29)+29)%29
- if(rare===9||rare===23)return CITY_RAIL_LONG_CONSISTS[Number(rare===23)]
- const n=CITY_RAIL_CONSISTS.length
- return CITY_RAIL_CONSISTS[((k%n)+n)%n]
+const CITY_RAIL_LONG_CONSISTS=[10,13,25,33].map((n,j)=>Object.freeze([
+ 0,...Array.from({length:n-1},(_,i)=>(i*7+Math.floor(i/4)+j*3)%11<6?2:3)
+]))
+const railShuttleConsist=Object.freeze([0,1])
+// Conservative along-track tail bound even where the diagonal flattens.
+function railTailOffset(p){return ((p?.consist?.length??1)-1)*68*Math.hypot(1,RAIL_PITCH/.47)}
+let railSchedule,railScheduleTotal
+function makeRailTrip(dir,consist,line,stop=null,speed=railCadence.speed,fromWest=-180){
+ const tail=railTailOffset({consist}),from=dir>0?fromWest:railApproachEnd+50
+ const to=dir>0?railApproachEnd+tail+62:-tail-62
+ const c={dir,from,to,stop,consist,line,speed,tail}
+ if(stop===null)return {...c,move:Math.abs(to-from)/speed}
+ const brake=railCadence.brake,ramp=2*brake/speed
+ const enter=(Math.abs(stop-from)-brake)/speed,dwellAt=enter+ramp
+ const depart=dwellAt+railCadence.dwell
+ return {...c,enter,ramp,dwellAt,depart,move:depart+ramp+(Math.abs(to-stop)-brake)/speed}
 }
-function railTailOffset(p){return Math.max(0,((p?.consist?.length??5)-1)*68)}
+function railSlotPlan(){
+ let cursor=0
+ const flights=Array.from({length:24},(_,i)=>{
+  const dir=i%2?-1:1,rare=({5:3,11:0,16:2,20:1})[i]
+  const meet=i%6===1
+  const consist=rare===undefined?CITY_RAIL_CONSISTS[(i*5)%CITY_RAIL_CONSISTS.length]:CITY_RAIL_LONG_CONSISTS[rare]
+  const line=meet||rare!==undefined?0:i%3
+  const main=makeRailTrip(dir,consist,line,rare===undefined?(dir>0?railCadence.eastStop:railCadence.westStop):null)
+  let shuttle=null
+  if(meet){
+   shuttle=makeRailTrip(1,railShuttleConsist,2,478,76,-126)
+   // Arrive from the west before the main train reaches the loop. Wait in
+   // the clear siding until the opposite train's tail has left the shared lead.
+   const cleared=main.move-Math.abs(185-main.tail-42-main.to)/main.speed
+   const wait=Math.max(0,cleared-shuttle.depart)
+   shuttle={...shuttle,depart:shuttle.depart+wait,move:shuttle.move+wait}
+  }
+  const span=Math.max(main.move,shuttle?.move??0)+railCadence.blank
+  const slot={start:cursor,span,main,shuttle,index:i};cursor+=span;return slot
+ })
+ return [flights,cursor]
+}
+function railTripAt(t){
+ const cycle=Math.floor(t/railScheduleTotal),clock=t-cycle*railScheduleTotal
+ let lo=0,hi=railSchedule.length-1
+ while(lo<hi){const md=(lo+hi+1)>>1;if(railSchedule[md].start<=clock)lo=md;else hi=md-1}
+ const slot=railSchedule[lo]
+ return {slot,time:clock-slot.start,index:cycle*railSchedule.length+lo}
+}
+function railTripPose(c,u,id){
+ const {dir,speed,stop}=c,base={id,consist:c.consist,line:c.line,dir}
+ if(u>=c.move)return {...base,x:c.to,speed:0,state:'outside'}
+ if(stop===null)return {...base,x:c.from+dir*speed*u,speed,state:'through'}
+ if(u<c.enter)return {...base,x:c.from+dir*speed*u,speed,state:'approach'}
+ if(u<c.dwellAt){
+  const n=(u-c.enter)/c.ramp
+  return {...base,x:stop-dir*railCadence.brake*(1-n)**2,speed:speed*(1-n),state:'approach'}
+ }
+ if(u<c.depart)return {...base,x:stop,speed:0,state:'platform'}
+ const d=u-c.depart
+ if(d<c.ramp)return {...base,x:stop+dir*railCadence.brake*(d/c.ramp)**2,speed:speed*d/c.ramp,state:'departure'}
+ return {...base,x:stop+dir*(railCadence.brake+speed*(d-c.ramp)),speed,state:'departure'}
+}
 function railPhase(t){
- const consist=railConsistAt(t)
- const a=railCadence,span=railSchedule[0].total+railSchedule[1].total
- let u=((t+2)%span+span)%span
- const order=u<railSchedule[0].total?0:1,c=railSchedule[order],dir=c.dir
- if(order)u-=railSchedule[0].total
- if(u<c.enter)return {consist,x:c.from+dir*a.speed*u,dir,speed:a.speed,state:'approach'}
- u-=c.enter
- if(u<c.ramp){
-  const n=u/c.ramp
-  return {consist,x:c.stop-dir*a.brake*(1-n)**2,dir,speed:a.speed*(1-n),state:'approach'}
- }
- u-=c.ramp
- if(u<a.dwell)return {consist,x:c.stop,dir,speed:0,state:'platform'}
- u-=a.dwell
- if(u<c.ramp){
-  const n=u/c.ramp
-  return {consist,x:c.stop+dir*a.brake*n*n,dir,speed:a.speed*n,state:'departure'}
- }
- u-=c.ramp
- if(u<c.exit)return {consist,x:c.stop+dir*(a.brake+a.speed*u),dir,speed:a.speed,state:'departure'}
- return {consist,x:c.to,dir,speed:0,state:'outside'}
+ const a=railTripAt(t)
+ return railTripPose(a.slot.main,a.time,a.index+':main')
 }
-let cityRailTime=null,cityRailLast=null,cityRailBlocked=false,cityRailShut=false
+function railPhases(t){
+ const a=railTripAt(t),out=[railTripPose(a.slot.main,a.time,a.index+':main')]
+ if(a.slot.shuttle)out.push(railTripPose(a.slot.shuttle,a.time,a.index+':shuttle'))
+ return out
+}
+let cityRailTime=null,cityRailLast=null,cityRailBlocked=false,cityRailShut=false,railOpenedAt=null
 function railCrossingAhead(p){return (RAIL_CROSSING_X-p.x)*p.dir}
 function railCrossingClosed(p){
  if(p.state==='outside')return false
  const d=railCrossingAhead(p)
- return d<345&&d>-(railTailOffset(p)+75)
+ return d<345&&d>=-(railTailOffset(p)+75)
 }
 function updateRailTime(t){
  if(cityRailTime===null||t<cityRailLast){
-  cityRailTime=Math.max(0,t);cityRailLast=t
-  const p=railPhase(cityRailTime),active=railCrossingClosed(p),inBrakingZone=active&&railCrossingAhead(p)<=69
-  // Existing train on screen at a scene activation: match its gate immediately.
+  cityRailTime=Math.max(0,t);cityRailLast=t;railOpenedAt=cityRailTime
+  const passes=railPhases(cityRailTime),active=passes.some(railCrossingClosed)
+  const inBrakingZone=passes.some(p=>railCrossingClosed(p)&&railCrossingAhead(p)<=69)
   crossingGate={drop:inBrakingZone?1:0,target:active,warning:inBrakingZone?2:0,
    strikes:inBrakingZone?7:0,next:t+.3}
  }
  const dt=Math.max(0,Math.min(.24,t-cityRailLast));cityRailLast=t
- const next=railPhase(cityRailTime+dt),before=railPhase(cityRailTime),d=railCrossingAhead(next)
- // Red signals exclude new road vehicles. Already admitted vehicles keep priority;
- // do not let the nose enter while any road reservation is clearing the tracks.
+ const next=railPhases(cityRailTime+dt),before=railPhases(cityRailTime)
+ // One crossing interlock for both directions. Existing road reservations
+ // clear first; the gates remain down to the last wagon of every train.
  const inside=cityControl?.zones.get('rail-road')?.size>0
- const want=railCrossingClosed(before)||railCrossingClosed(next)
+ const want=before.some(railCrossingClosed)||next.some(railCrossingClosed)
  moveRailGate(want,inside,dt,t)
- cityRailBlocked=(inside||crossingGate.drop<.999)&&want&&next.state!=='outside'&&d<=69&&d>5&&railCrossingAhead(before)>5
+ cityRailBlocked=(inside||crossingGate.drop<.999)&&want&&next.some(p=>{
+  const d=railCrossingAhead(p),old=before.find(a=>a.id===p.id)
+  return p.state!=='outside'&&d<=69&&d>5&&(!old||railCrossingAhead(old)>5)
+ })
  if(!cityRailBlocked)cityRailTime+=dt
- // Admissions are blocked through the lifting animation, but a vehicle already
- // clearing the tracks retains its existing reservation.
- cityRailShut=railCrossingClosed(railPhase(cityRailTime))||crossingGate.drop>.001
+ cityRailShut=railPhases(cityRailTime).some(railCrossingClosed)||crossingGate.drop>.001
  return cityRailTime
 }
 // ISKRA_RAIL_BOOM_STOPLINE_V2: the barrier mesh and path share one physical ground line.
@@ -7692,11 +7736,8 @@ function railMapPoint(u,line=0){
  return {x:a.x+(b.x-a.x)*k,y:a.y+(b.y-a.y)*k,z:a.z+(b.z-a.z)*clamp01(k),f:clamp01(a.f+(b.f-a.f)*k)}
 }
 const railApproachEnd=railApproachWorld().end
-// Long consists clear the far end and the west map edge before the next departure.
-railCadence.westStart=railApproachEnd+50
-railCadence.eastEnd=railApproachEnd+railMaxTail+56
-railCadence.westEnd=-railMaxTail-60
-railSchedule=[makeRailTrip(1),makeRailTrip(-1)]
+// Each slot reserves the entire time needed for both tails to clear the shared track.
+;[railSchedule,railScheduleTotal]=railSlotPlan()
 // The return leg crosses the ground seam behind the town. Both track and
 // distant rolling stock use this same occlusion boundary, rather than painting
 // over the photographic forest canopy.
@@ -7811,11 +7852,12 @@ function railTurnout(q,line,season,night){
 }
 function paintRailBranches(t,v){
  if(!cityRoadExists('rail'))return
- const light=clamp01(darkness),span=railSchedule[0].total+railSchedule[1].total
+ const light=clamp01(darkness),phases=railPhases(t)
  ctx.save();ctx.scale(W/1536,H/1024)
  const alpha=ctx.globalAlpha
  for(let line=1;line<=2;line++){
-  const show=clamp01((t-railOpenedAt-(line===1?railSchedule[railFirstTrip%2].total:span)+3.5)/2.5)
+  const occupied=phases.some(p=>p.line===line&&p.state!=='outside')
+  const show=occupied?1:clamp01((t-(railOpenedAt??t)-line*5+2.5)/2.5)
   if(!show)continue
   for(const [night,k] of [[false,1-light],[true,light]]){
    if(!k)continue
@@ -7825,16 +7867,7 @@ function paintRailBranches(t,v){
  }
  ctx.restore()
 }
-let railOpenedAt=null,railFirstTrip=0
-function trainLine(t){
- const span=railSchedule[0].total+railSchedule[1].total
- const trip=x=>2*Math.floor((x+2)/span)+Number(((x+2)%span+span)%span>=railSchedule[0].total)
- if(railOpenedAt===null||t<railOpenedAt){
-  railFirstTrip=trip(t)
-  railOpenedAt=Math.floor(railFirstTrip/2)*span-2+(railFirstTrip%2)*railSchedule[0].total
- }
- return (trip(t)-railFirstTrip)%3
-}
+function trainLine(t){return railTripAt(t).slot.main.line}
 // Use consecutive shared couplers. The projected bogie spacing is constant
 // even on curved segments and independent of the direction of travel.
 function carChain(p){
@@ -7861,17 +7894,25 @@ function carChain(p){
  }
  return result
 }
-let railTripLook=null
-function cityTrainAt(t){
- const line=trainLine(t),p=railPhase(t),k=CITY_RAIL_CONSISTS.indexOf(p.consist)
- if(p.state==='outside'){railTripLook=null;return null}
- if(!railTripLook||railTripLook.k!==k||railTripLook.dir!==p.dir)
-  railTripLook={k,dir:p.dir,row:epoch<6?0:epoch<8?1:epoch<11?2:3}
- const tail=p.x-p.dir*railTailOffset(p),left=Math.min(p.x,tail)-40,right=Math.max(p.x,tail)+40
- if(right<-5||left>railApproachEnd+50)return null
- const cars=carChain({...p,line})
- return {...p,line,cars,left:Math.min(...cars.map(a=>a.x))-42,right:Math.max(...cars.map(a=>a.x))+42,depth:cars.reduce((sum,c)=>sum+c.y,0)/cars.length,tile:railTripLook.row}
+const railTripLooks=new Map()
+function railCarVisible(a){return a.opacity>.005&&Math.max(a.front,a.back)>-55&&Math.min(a.front,a.back)<1585}
+function cityTrainsAt(t){
+ const phases=railPhases(t),out=[],keys=new Set(phases.map(p=>p.id))
+ for(const id of railTripLooks.keys())if(!keys.has(id))railTripLooks.delete(id)
+ for(const p of phases){
+  if(p.state==='outside')continue
+  if(!railTripLooks.has(p.id))railTripLooks.set(p.id,epoch<6?0:epoch<8?1:epoch<11?2:3)
+  const tail=p.x-p.dir*railTailOffset(p)
+  if(Math.max(p.x,tail)+45<-5||Math.min(p.x,tail)-45>railApproachEnd+50)continue
+  const cars=carChain(p),visible=cars.filter(railCarVisible)
+  if(!visible.length)continue
+  out.push({...p,cars,visible,left:Math.min(...visible.map(a=>Math.min(a.front,a.back)))-16,
+   right:Math.max(...visible.map(a=>Math.max(a.front,a.back)))+16,
+   depth:visible.reduce((sum,c)=>sum+c.y,0)/visible.length,tile:railTripLooks.get(p.id)})
+ }
+ return out
 }
+function cityTrainAt(t){return cityTrainsAt(t)[0]??null}
 // ISKRA_RAIL_GATE_V1
 let crossingGate={drop:0,target:false,warning:0,strikes:0,next:0}
 function moveRailGate(want,occupied,dt,t){
@@ -7919,12 +7960,21 @@ function paintRailSignal(arm,red,t){
  }
  ctx.restore()
 }
-function railSortDepth(x,foot,left,right,train=cityCurrentTrain){
- if(!train||train.right<left||train.left>right)return foot
- // Relative to the local diagonal track, not the sprite midpoint: a single
- // consist can be behind a near tree and in front of a far tree at once.
- const local=trackY(x,train.line||0),delta=foot-local
- return delta>1?Math.max(foot,train.depth+.85):Math.min(foot,train.depth-.85)
+function railSortDepth(x,foot,left,right){
+ let below=-Infinity,above=Infinity
+ for(const train of cityCurrentTrains){
+  if(train.right<left||train.left>right)continue
+  let nearest=null
+  for(const car of train.visible){
+   if(car.far||Math.max(car.front,car.back)<left||Math.min(car.front,car.back)>right)continue
+   if(!nearest||Math.abs(car.x-x)<Math.abs(nearest.x-x))nearest=car
+  }
+  if(!nearest)continue
+  const local=trackY(x,train.line),delta=foot-local
+  if(delta>1)below=Math.max(below,nearest.y+.7)
+  else above=Math.min(above,nearest.y-.7)
+ }
+ return Math.max(below,Math.min(above,foot))
 }
 const cityTrainImage=new Image();cityTrainImage.src='rail-yaw.webp'
 const railAtlasReady=()=>cityTrainImage.naturalWidth===4096&&cityTrainImage.naturalHeight===3584
@@ -8010,13 +8060,13 @@ function wagonView(row,type,f,season,night,fest){
  if(railTiles.size>=192)railTiles.delete(railTiles.keys().next().value)
  railTiles.set(key,tile);return tile
 }
-function paintCityTrain(p,t,flood=null,far=false){
+function paintCityTrain(p,t,flood=null,far=false,only=null){
  if(!railAtlasReady())return
  railPrint??=softTransportMask(48,160,4,g=>g.fillRect(6,10,36,140))
- const consist=p.cars||carChain(p),cars=consist.filter(a=>a.far===far&&a.opacity>.005),row=p.tile,d=sceneNightBand(),season=activeEarthSet().key,fest=festiveMovingActive()
+ const consist=p.cars||carChain(p),cars=only?[only]:(p.visible??consist.filter(railCarVisible)).filter(a=>a.far===far),row=p.tile,d=sceneNightBand(),season=activeEarthSet().key,fest=festiveMovingActive()
  if(!cars.length)return
  const base=68*Math.hypot(1,RAIL_PITCH/.47)/110
- ctx.save();clipFloodBuilding(flood,p.depth*H/1024);ctx.scale(W/1536,H/1024)
+ ctx.save();clipFloodBuilding(flood,(only?.y??p.depth)*H/1024);ctx.scale(W/1536,H/1024)
  if(far)ctx.clip(railHorizonPath())
  for(const a of cars){
   ctx.save();ctx.globalAlpha*=a.opacity;ctx.translate(a.x,a.y);ctx.scale(a.scale,a.scale)
@@ -8034,7 +8084,7 @@ function paintCityTrain(p,t,flood=null,far=false){
  const head=consist[0],tail=consist.at(-1)
  if(!row&&cars.includes(head)){
   ctx.save();ctx.globalAlpha*=head.opacity
-  paintRailSteam(t,'city-'+p.dir,head.front*.83+head.back*.17,head.fy*.83+head.by*.17-27*head.scale,19*head.scale,p.speed>.5)
+  paintRailSteam(t,'city-'+p.line+'-'+p.dir,head.front*.83+head.back*.17,head.fy*.83+head.by*.17-27*head.scale,19*head.scale,p.speed>.5)
   ctx.restore()
  }
  for(const a of [...cars].sort((a,b)=>a.y-b.y)){
@@ -8464,17 +8514,37 @@ function simpleTownCanvas(kind,stage,season,night,variant=0){
  if(strategySkyCache.size>16)strategySkyCache.delete(strategySkyCache.keys().next().value)
  return c
 }
-const townDuskLayers=[]
-function paintStrategySkyline(visual,q=ctx,lit=true){
+const townDuskLayers=[],townFoundationShadows=new WeakMap()
+function strategySkyRect(){
+ // The lowest walls now sit just into the meadow instead of above it.
+ const scale=.69,anchorX=726,baseY=361,sourceFoot=362
+ return [(anchorX+(327-anchorX)*scale)*W/1536,(baseY+(191-sourceFoot)*scale)*H/1024,840*scale*W/1536,188*scale*H/1024]
+}
+function townFoundationShadow(im){
+ let c=townFoundationShadows.get(im)
+ if(c)return c
+ const solid=document.createElement('canvas');solid.width=840;solid.height=24
+ const q=solid.getContext('2d')
+ // Project the silhouettes of the lowest walls rather than painting a band
+ // across the whole village. Gaps between districts remain open meadow.
+ q.drawImage(im,0,141,840,41,0,5,840,11)
+ q.globalCompositeOperation='source-in';q.fillStyle='#19241b';q.fillRect(0,0,840,24)
+ c=document.createElement('canvas');c.width=840;c.height=24
+ const g=c.getContext('2d');g.filter='blur(3px)';g.drawImage(solid,0,0)
+ townFoundationShadows.set(im,c);return c
+}
+function paintStrategySkyline(visual,q=ctx,lit=true,footing=true){
  if(s.c.world!==0)return
  const {kind,stage,variant}=strategySkyState();if(!stage)return
- const {a,b,t}=visual,alt=isEarthBlend(visual)?b.key:null
- // Keep the town's foot in the distant meadow, centred over the same access road.
- const scale=.69,anchorX=726,baseY=355,sourceFoot=362
- const dest=[(anchorX+(327-anchorX)*scale)*W/1536,(baseY+(191-sourceFoot)*scale)*H/1024,840*scale*W/1536,188*scale*H/1024]
+ const {a,b,t}=visual,alt=isEarthBlend(visual)?b.key:null,dest=strategySkyRect()
  const sprite=(season,night)=>wholeSeasonSprite(strategySkyCanvas(kind,stage,season,night,variant))
- q.save();q.globalAlpha*=.92
  const phase=lit?clamp01(darkness):0
+ if(footing){
+  const [x,y,w,h]=dest,s=season=>wholeSeasonSprite(townFoundationShadow(strategySkyCanvas(kind,stage,season,phase===1,variant)))
+  q.save();q.globalAlpha*=.47-.14*phase
+  seasonalSprite(q,s(a.key),alt?s(alt):null,t,[x,y+h*.89,w,24*H/1024]);q.restore()
+ }
+ q.save();q.globalAlpha*=.92
  if(!alt)seasonalSprite(q,sprite(a.key,false),phase?sprite(a.key,true):null,phase,dest)
  else if(phase===0||phase===1)seasonalSprite(q,sprite(a.key,!!phase),sprite(alt,!!phase),t,dest)
  else{
@@ -10491,7 +10561,7 @@ function cityAirportAt(t){
  return cityHangarPose(p,'hangar-parked')
 }
 
-let cityCurrentTrain=null
+let cityCurrentTrains=[]
 function liveUrbanTraffic(t,flood=null){
  createCityControl(t)
  const trainTime=updateRailTime(t)
@@ -10502,7 +10572,7 @@ function liveUrbanTraffic(t,flood=null){
   const distant=cityHorizonCar(p)
   if(distant)roadActors.push({p:{...distant,cityRoad:true,spriteType:p.sprite},id:-1})
  }
- cityCurrentTrain=cityTrainAt(trainTime)
+ cityCurrentTrains=cityTrainsAt(trainTime)
  let airborne=null,flight=null
  if(epoch>=6){
   const f=flight=cityAirportAt(t)
@@ -10515,7 +10585,7 @@ function liveUrbanTraffic(t,flood=null){
    else roadActors.push({p:{...f,spriteType:'aircraft'},id:-1})
   }
  }
- soundFrame={game:story(),vehicles:active.vehicles,train:cityCurrentTrain,flight}
+ soundFrame={game:story(),vehicles:active.vehicles,train:cityCurrentTrains.find(p=>p.speed>0)??cityCurrentTrains[0]??null,flight}
  roadActors.sort((a,b)=>a.p.y-b.p.y)
  return airborne
 }
@@ -10854,7 +10924,7 @@ function cityLayerQueue(aircraft=null,flood=null,t=0){
    add('hangar-front',(y+.8)*H/1024,name)
   }else add('house',y*H/1024,name)
  }
- if(cityRoadExists('rail'))add('rail-east-grove',Math.max(railEastCover.foot[1],(cityCurrentTrain?.depth??0)+1.2)*H/1024,railEastCover.id,null)
+ if(cityRoadExists('rail'))add('rail-east-grove',railEastCover.foot[1]*H/1024,railEastCover.id,null)
  for(const tree of railSceneRegistration.trees){
   if(treeInParcel(tree))continue
   const [x,,w]=tree.source
@@ -10884,11 +10954,15 @@ function cityLayerQueue(aircraft=null,flood=null,t=0){
  for(const [x,y,j,,p] of walkers)add('walker',y,j,[x,p])
  for(const p of railPlatformWalkers(t)){
   // All feet stay on the platform, on the station side of the nearest rail.
-  const train=cityCurrentTrain,overlap=train&&train.cars.some(a=>!a.far&&p.x>=Math.min(a.front,a.back)-8&&p.x<=Math.max(a.front,a.back)+8)
-  const z=overlap?Math.min(p.y,train.depth-.3):p.y
+  let z=p.y
+  for(const train of cityCurrentTrains)for(const car of train.visible)
+   if(!car.far&&p.x>=Math.min(car.front,car.back)-8&&p.x<=Math.max(car.front,car.back)+8)z=Math.min(z,car.y-.3)
   add('platform-walker',z*H/1024,p.j,p)
  }
- if(cityCurrentTrain)add('train',cityCurrentTrain.depth*H/1024,'train-consist',cityCurrentTrain)
+ // Sort individual wagons at their ground contact, not at a consist's
+ // average depth: a long train can pass behind one tree and in front of another.
+ for(const train of cityCurrentTrains)for(const car of train.visible)
+  if(!car.far)add('train',car.y*H/1024,train.id,[train,car])
  // Two roadside objects. The train occludes the far boom, not the near one.
  if(!flood&&epoch>=5)for(const [i,arm] of railGateArms.entries()){
   const [x,y]=arm.post,[dx]=arm.span
@@ -11031,7 +11105,7 @@ function paintCityDepth(t,flood,composition,aircraft){
    const [x,y]=uxy([data.x,data.y]);ctx.save();clipFloodBuilding(flood,y,x);drawWalker(data,x,y,t);ctx.restore()
   }else if(kind==='bench')paintVergeBench(data,flood,benchWeather)
   else if(kind==='signal')paintSignalPole(...data,flood)
-  else if(kind==='train')paintCityTrain(data,t,flood)
+  else if(kind==='train')paintCityTrain(data[0],t,flood,false,data[1])
   else if(kind==='rail-gate')paintRailSignal(data,cityRailShut,t)
   else if(kind==='parapet')paintNearBridge(flood,composition)
   else if(kind==='hangar-plane')paintHangarTransit(data,t,flood)
@@ -11267,7 +11341,7 @@ function drawUrban(t){
  const flood=activeFlood()
  roadActors=[];sceneryQueue=[]
  const aircraft=liveUrbanTraffic(t,flood)
- if(cityCurrentTrain)paintCityTrain(cityCurrentTrain,t,flood,true)
+ for(const train of cityCurrentTrains)paintCityTrain(train,t,flood,true)
  if(lastEvent!==RIDGE_WALKER)paintStrategySkyline(composition)
  paintSkyAirFlyby(t);paintSkyElysium(t);if(lastEvent!==4)weatherArt(t,false,composition)
  if(lastEvent===RIDGE_WALKER)paintStrategySkyline(composition)
