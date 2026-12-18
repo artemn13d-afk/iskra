@@ -10973,6 +10973,36 @@ function drawFoundrySmoke(dst,t,opacity){
   }
  }
 }
+// ISKRA_FRONTIER_STATION_EDGE_V1. Keep the intact roof, stair and platform
+// on the atlas's west side. Isolate the train, then merge the grass into terrain.
+const frontierStationCache=new WeakMap()
+function frontierStationFrame(image,top=198,end=296){
+ let layer=frontierStationCache.get(image)
+ if(!layer){
+  layer=document.createElement('canvas')
+  layer.width=image.naturalWidth;layer.height=Math.round((end-top)*image.naturalHeight/400)
+  const q=layer.getContext('2d',{willReadFrequently:true})
+  q.drawImage(image,0,top*image.naturalHeight/400,image.naturalWidth,(end-top)*image.naturalHeight/400,0,0,layer.width,layer.height)
+  const strip=q.getImageData(0,0,layer.width,layer.height)
+  const border=[[0,802,3],[142,802,3],[149,797,4],[174,785,8],[198,781,13],[205,822,56],[224,845,82],[243,845,82]]
+  const soft=f=>{f=Math.max(0,Math.min(1,f));return f*f*(3-2*f)}
+  for(let j=0,k=1;j<layer.height;j++){
+   const v=j*243/layer.height
+   while(k<border.length-1&&v>border[k][0])k++
+   const [lo,a,w]=border[k-1],[hi,b,r]=border[k],f=(v-lo)/(hi-lo)
+   const edge=a+(b-a)*f,fade=w+(r-w)*f
+   const bottom=1-soft((v-217)/8)
+   for(let i=0;i<layer.width;i++){
+    const u=i*990/layer.width,matte=1-soft((u-edge+fade)/fade)
+    const alpha=(j*layer.width+i)*4+3
+    strip.data[alpha]=Math.round(strip.data[alpha]*matte*(u>=746?1-(1-bottom)*soft((u-746)/28):1))
+   }
+  }
+  q.putImageData(strip,0,0)
+  frontierStationCache.set(image,layer)
+ }
+ return [layer,0,0,layer.width,layer.height]
+}
 function drawHistoricBackdrop(v,opacity,n,g,t){
  const style=historicBackdropStyle(n,g),f=historicBackdropFrames[style]
  if(!f||opacity<=0)return
@@ -10980,9 +11010,7 @@ function drawHistoricBackdrop(v,opacity,n,g,t){
  if(!image.complete||!image.naturalWidth)return
  const w=w0*(.88+.12*Math.min(1,aspect)),h=w*image.height*(end-top)/(image.width*den)
  const winter=winterBlend(v),filter='saturate('+(0.78-winter*.2)+') brightness('+(1.07-darkness*.55+winter*.07)+')'
- // The legacy Wild West strip ends in a static train; keep town only.
- const fraction=style==='frontier'?.75:1
- const frame=[image,0,top*image.height/den,image.width*fraction,(end-top)*image.height/den],dst=[x-w/2,y-h,w*fraction,h]
+ const frame=style==='frontier'?frontierStationFrame(image,top,end):[image,0,top*image.height/den,image.width,(end-top)*image.height/den],dst=[x-w/2,y-h,w,h]
  ctx.save()
  ctx.globalAlpha=opacity*(.89-darkness*.09);ctx.filter=filter
  const foundry=style==='foundry'?foundryBackdropLayers(frame):null
@@ -12540,14 +12568,45 @@ function valleyRoadPaths(){
  else paths.push(path)
  return paths
 }
+// The three surveyed confluences share one road surface. At the mouths,
+ // no shoulder, wheel rut or paving joint should run across a connecting lane.
+function valleyJunctionClips(paths,ribbons){
+ const clips=paths.map(()=>[])
+ const main=paths.findIndex(r=>r.kind==='main')
+ if(main<0)return clips
+ const marked=[[196,201],[199,241],[222,329]]
+ const core=(rows,x,y)=>{
+  const keep=rows.filter(({v})=>Math.hypot((v[0]-x)/aspect,(v[1]-y)/ROAD_SLOPE)<21)
+  if(keep.length<2)return null
+  const p=new Path2D();p.rect(-2,-2,W+4,H+4)
+  for(const side of [1,-1]){
+   const list=side===1?keep:[...keep].reverse()
+   for(let j=0;j<list.length;j++){
+    const {v,n,w}=list[j],pt=roadShift(v,n,side*(w+.15))
+    if(j===0&&side===1)p.moveTo(...pt);else p.lineTo(...pt)
+   }
+  }
+  p.closePath();return p
+ }
+ for(let k=0;k<paths.length;k++){
+  const p=paths[k]
+  if(p.kind!=='branch')continue
+  const [x,y]=p[0]
+  if(!marked.some(([u,v])=>Math.hypot(u-x,v-y)<.2))continue
+  const mouth=core(ribbons[k],x,y),through=core(ribbons[main],x,y)
+  if(mouth&&through){clips[main].push(mouth);clips[k].push(through)}
+ }
+ return clips
+}
 // Source-atop keeps every rut and highlight inside the feathered road mask.
-function roadRelief(q,paths,ribbons,snow){
+function roadRelief(q,paths,ribbons,snow,junctionClips){
  const style=valleyRoadStyle(),paving=epoch>=3&&style!=='frontier'||style==='rome'
  let seed=18791
  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
  q.save();q.lineCap='round';q.lineJoin='round'
  for(let k=0;k<ribbons.length;k++){
   const rows=ribbons[k],trail=paths[k].kind==='path',stone=paving&&!trail
+  q.save();for(const clip of junctionClips[k])q.clip(clip,'evenodd')
   const pt=(r,f)=>roadShift(r.v,r.n,r.w*f)
   const stroke=(f,w,color)=>{
    q.beginPath()
@@ -12584,6 +12643,7 @@ function roadRelief(q,paths,ribbons,snow){
    }
    run-=len
   }
+  q.restore()
  }
  q.restore()
 }
@@ -12671,17 +12731,20 @@ function drawEarthRoadNetwork(q){
  q.fillStyle=['#ad79482b','#c9975829','#c5a16c34','#79808921','#8d78672c'][epoch]||'#917f6430';q.fillRect(0,0,W,H)
  const snow=winterBlend(v)
  if(snow>0){q.globalAlpha=snow;q.fillStyle='#bdcad528';q.fillRect(0,0,W,H);q.globalAlpha=1}
- roadRelief(q,paths,ribbons,snow)
+ const junctionClips=valleyJunctionClips(paths,ribbons)
+ roadRelief(q,paths,ribbons,snow,junctionClips)
  // Weathered wheel ruts are short, broken bands; the road has no painted borders.
  if(epoch>=2)for(let k=0;k<ribbons.length;k++){
   if(paths[k]?.kind==='path')continue
   const a=ribbons[k]
+  q.save();for(const clip of junctionClips[k])q.clip(clip,'evenodd')
   for(const side of [-1,1])for(let i=2;i<a.length;i++){
    if((i+k*7)%13>=9||Math.sin(i*.39+k)<-.77)continue
    const u=a[i-1],v=a[i],x=roadShift(u.v,u.n,side*u.w*.44),y=roadShift(v.v,v.n,side*v.w*.44)
    q.lineCap='round';q.lineWidth=(early?.54:.38)*roadDepth(v.v[1])
    q.strokeStyle=early?'#5c492849':'#53483831';q.beginPath();q.moveTo(...x);q.lineTo(...y);q.stroke()
   }
+  q.restore()
  }
  maskValleyTreeRoad(q,snow)
  q.restore()
@@ -12839,8 +12902,10 @@ function sceneryAccess(x,y,r){
  return at
 }
 const historicalMeadowClearings=Object.freeze([[220,218,10,7.4],[222,237,10,7.4],[278,264,11,8.3]].map(Object.freeze))
+// Reserved meadow slots from the surveyed composition, independent of save seed.
+const historicalEmptyScenerySlots=new Set([15,23,40,44,59,72,83,112,146,176,178,202,274,276])
 function historicalPropInClearing(p){
- return historicalMeadowClearings.some(([x,y,rx,ry])=>Math.abs(p.x-x)<rx&&Math.abs(p.y-y)<ry)
+ return historicalEmptyScenerySlots.has(p.id)||historicalMeadowClearings.some(([x,y,rx,ry])=>Math.abs(p.x-x)<rx&&Math.abs(p.y-y)<ry)
 }
 function planScenery(){
  const seed=(story().seed||1)+(s.c.world+1)*15947,stage=Math.min(3,epoch<1?0:epoch<3?1:epoch<7?2:3),key=[plotKey,seed,stage].join('/')
@@ -13020,7 +13085,7 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
  }}
  switch(i){
  case 0: // Hearth/furnace: embers rise from the fire mouth.
-  for(let j=0;j<5;j++){let f=mod(p*.59+j*.21);dot(.48+.09*Math.sin(j+f*5),.67-f*.31,.005*(1.3-f),j%2?warm:hot,(1-f)*.93)}
+  for(let j=0,paint=skinPaint[timeline().look];j<5;j++){let f=mod(p*.59+j*.21);dot(.48+.09*Math.sin(j+f*5),.67-f*.31,.005*(1.3-f),paint||(j%2?warm:hot),(1-f)*.93)}
   break
  case 1: // Early mill uses actual painted rotating blades when available.
   if(a<3&&art.cityGeneratorFoot)return q.restore()
@@ -13287,7 +13352,7 @@ function town(n,opacity,g){
  let hist=historyId(n,g),scene=views[4]
  if(hist>=0&&scene.complete&&scene.naturalWidth){
   let [a,b]=[[0,103],[108,195],[198,296],[303,400]][hist],width=w*1.14,height=width*(b-a)/400
-  const f=[scene,0,a*scene.height/400,scene.width,(b-a)*scene.height/400],d=[200-width/2,y-height,width,height]
+  const f=hist===2?frontierStationFrame(scene,a,b):[scene,0,a*scene.height/400,scene.width,(b-a)*scene.height/400],d=[200-width/2,y-height,width,height]
   ctx.drawImage(...f,...d)
   festiveStaticMasked(ctx,f,null,0,d,'skyline',hist+41,darkness>.32)
   for(let side of [-1,1])landmark(model,200+side*width*.47,y,Math.min(31,width*.15))
@@ -13427,8 +13492,9 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
  const damp=(lastEvent===0||lastEvent===1)?.76:1,wind=(lastEvent===NORDOST)?.20:lastEvent===0?.077:.034
  const small=map.clientWidth<520
  ctx.save();ctx.globalAlpha*=wet
- const op=ctx.globalAlpha
- glow(x,base+h*.023,w*.54,h*.17,'rgba(255,131,32,'+(.34+darkness*.22)+')')
+ const op=ctx.globalAlpha,paint=skinPaint[timeline().look]
+ // Move the optional cosmetic glow onto the fire instead of the ground.
+ glow(x,base+(paint?-h*.11:h*.023),w*(paint?.30:.54),h*.17,paint||'rgba(255,131,32,'+(.34+darkness*.22)+')')
  if(!still)for(let j=0;j<(small?3:5);j++){
   const u=(time*(.17+j*.023)+j*.377)%1,k=Math.sin(Math.PI*u),z=.076+.147*u
   const px=x+w*(wind*u*u*2+.088*Math.sin(2.5*u+j)*u),py=base-h*(.34+u*.52)*damp
@@ -13451,7 +13517,7 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
    const px=x+w*(.079*Math.sin(j*23)+u*(wind*2+.105*Math.sin(j*71+u*4)))
    const py=base-h*(.15+.96*u)*damp
    ctx.globalAlpha=op*z*(1-u)*.87
-   ctx.strokeStyle=j%3===0?'#fff5b0':'#ffb443'
+   ctx.strokeStyle=j%3===0?'#fff5b0':paint||'#ffb443'
    ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(px-w*(.005+wind*.18),py+h*(.013+.033*u));ctx.stroke()
   }
  }
@@ -13483,7 +13549,7 @@ function draw(ms,animate=true){
  paintSkyAirFlyby(t);mountScene(t);if(!historic&&s.c.world!==1)stream(t)
  if(lastEvent!==2)weatherArt(t,false);drawLegacy(t)
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
- paintSkyElysium(t);monuments(t);roadActors=[];road(t);roadPlaza(t);paintFloodPuddles(t,false);sceneryGround();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
+ paintSkyElysium(t);monuments(t);roadActors=[];road(t);paintFloodPuddles(t,false);sceneryGround();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  if(historic){homestead(t,flood);queueValleySettlement(flood);queueValleyLeaves(flood)}
  mountainDeparture()
@@ -18281,26 +18347,6 @@ function validateQuest(){
   const target=resolveQuestSource(2)
   if(target>=0)a.target=target
  }
-}
-function roadPlaza(t){
- if(s.c.world===1||stage(0)===0)return
- const [x,y]=hearthPlace()
- ctx.save()
- const radius=epoch<2?29:epoch<6?31:34, face=timeline().look
- if(epoch<8){
-  oval(x,y+3,radius,radius*.29,epoch<3?'#3d30234e':'#26232b67')
-  oval(x,y+2,radius*.92,radius*.22,epoch<3?'#b0845853':'#d7c6ae38')
- }
- if(epoch>=3||face){
-  ctx.strokeStyle=skinPaint[face]|| (epoch>=8?'#96edff70':'#f1cc7788')
-  ctx.lineWidth=.55
-  ctx.beginPath();ctx.ellipse(x,y+2,radius*.9,radius*.21,0,0,Math.PI*2);ctx.stroke()
- }
- if(epoch>=2)for(const d of [-1,1]){
-  let xx=x+d*radius*.91;line(xx,y+2,xx,y-3,'#453121',.8)
-  glow(xx,y-5,4,3,skinPaint[face]||'#ffd78cb0')
- }
- ctx.restore()
 }
 const portalDialog=document.createElement('dialog')
 portalDialog.id='timelineDialog';portalDialog.setAttribute('aria-labelledby','timelineTitle')
