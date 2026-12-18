@@ -2063,7 +2063,7 @@ const epicOpenings=[
  ,...epicExpanded
 ]
 const epicById=new Map(epicOpenings.map(x=>[x.id,x]))
-const epicPrice=d=>Math.ceil(d.price*(d.price<1e6?24:d.price<1e9?32:44))
+const epicPrice=d=>Math.ceil(d.price*(d.price<1e6?24:d.price<1e9?32:44)*prestigePriceScale(d.price<1e6?10:d.price<1e9?40:90))
 const epicLegacy=Object.freeze({
  storm:{water:2.8},camp:{click:3.7},chorus:{industry:2.8},clock:{science:1.63,offline:2.8},heart:{global:1.9}
 })
@@ -2135,7 +2135,7 @@ function makeEpicPanel(){
   const button=card.querySelector('button')
   button.onclick=()=>learnEpic(i)
   box.append(card)
-  return {card,list:card.querySelector('ul'),button,old:''}
+  return {card,list:card.querySelector('ul'),price:card.querySelector('.epic-price'),button,old:''}
  })
  return {box,rows,empty:box.querySelector('.epic-empty')}
 }
@@ -2156,9 +2156,14 @@ function paintEpic(){
   const lines=need.map(([name,v,n])=>'<li>'+name+' · '+Math.min(v,n)+' / '+n+'</li>').join('')
   if(row.old!==lines){row.old=lines;row.list.innerHTML=lines}
   row.card.classList.toggle('owned',owned)
-  const t=owned?'Изучено':!allowed?'Условия не выполнены':s.e<epicPrice(d)?'Недостаточно энергии':'Изучить'
+  const price=epicPrice(d)
+  if(row.invoice!==price){
+   row.invoice=price
+   row.price.textContent=techPriceLabel(price);row.price.title=exactTechPrice(price)
+  }
+  const t=owned?'Изучено':!allowed?'Условия не выполнены':s.e<price?'Недостаточно энергии':'Изучить'
   if(row.button.textContent!==t){row.button.textContent=t;row.button.setAttribute('aria-label',d.title+' · '+t)}
-  row.button.disabled=owned||!allowed||s.e<epicPrice(d)
+  row.button.disabled=owned||!allowed||s.e<price
  }
  epicUI.empty.hidden=shown>0
  if(!shown)epicUI.empty.textContent=epicStatus===1?'В этой теме пока нет открытий с выполненными условиями.':'В этой теме пока ничего не изучено.'
@@ -4120,7 +4125,7 @@ function clickBreakdown(at=clockNow()){
 }
 function prestigeSummary(){
  const late=epoch>=LATE_PRESTIGE_ERA?'Накопленный опыт поздних эпох: '+fmt(latePrestigePoints())+'.':'С 11-й эпохи накопленный опыт развитых цивилизаций усиливает выработку.'
- return '<p class="prestige-stats"><b>Множитель перерождения: '+prestigeLabel()+'</b><br>Перерождений всего: '+fmt(s.c.runs)+' · Ранг престижа: '+fmt(heritage().depth)+'<br>'+late+'</p>'
+ return '<p class="prestige-stats"><b>Множитель перерождения: '+prestigeLabel()+'</b><br>Перерождений всего: '+fmt(s.c.runs)+' · Ранг престижа: '+fmt(heritage().depth)+'<br>'+late+'<br>После перерождения стройка и открытия дорожают с развитием цивилизации. Во втором цикле рост цен до защиты от метеорита мягче.</p>'
 }
 function hearthBreakdown(){
  const d=clickBreakdown()
@@ -4413,8 +4418,27 @@ function sourceLevelPriceMultiplier(level){
  const progress=Math.max(0,Math.min(1,(level-SOURCE_BUILD_PRICE_FREE_LEVELS)/(ISKRA_MAX_SOURCE_LEVEL-SOURCE_BUILD_PRICE_FREE_LEVELS)))
  return (1+(SOURCE_BUILD_PRICE_MAX_MULTIPLIER-1)*progress*progress)*sourceLateLevelPremium(level)
 }
-function sourceBuildUnitCost(i,level,total){
- return cost(i,level)*scaleCost(total)*latePrice(i,level)*sourceLevelPriceMultiplier(level)
+// One post-prestige curve for construction and discovery invoices. The
+// second cycle stays gentler until the meteor defense is resolved; after a
+// failed defense the next cycle grows normally. No timers or era locks.
+function prestigePriceScale(level=0,era=epoch){
+ const runs=s.c.runs
+ if(!runs)return 1
+ const preparingDefense=runs===1&&!archive().meteorImpact?.deflected
+ const age=Math.max(0,era)
+ const maturity=(age/(age+8)+level/(level+100))/2
+ const cycles=Math.log2(1+runs)**1.5
+ // Deflection at the first qualifying era should not double prices in a
+ // single frame. Mature industries reach the full premium by era eleven.
+ const ramp=Math.max(0,Math.min(1,(age-3)/7))
+ const matureWeight=.24+.76*ramp*ramp*(3-2*ramp)
+ const ordinary=.12+2.6*matureWeight*maturity
+ const taper=Math.max(0,Math.min(1,(age-4)/3))
+ const headroom=preparingDefense?1-taper*taper*(3-2*taper):0
+ return 1+cycles*(ordinary+headroom*(.04+.22*maturity-ordinary))
+}
+function sourceBuildUnitCost(i,level,total,era=epoch){
+ return cost(i,level)*scaleCost(total)*latePrice(i,level)*sourceLevelPriceMultiplier(level)*prestigePriceScale(level,era)
 }
 
 const rareDiscountMs=120000
@@ -16088,9 +16112,9 @@ function automation(){
   let n=sumOf(colony.l),era=colony.b.outputEra??levelAgeForMigration(n),cap=getCap()
   colony.b.outputEra=era // Parked settlements never accept an era on behalf of the player.
   const available=i=>era>=(sourceEraGates[i]??0)
-  let i=viewOrder.find(i=>i&&(Number(world)===0?earthSourceCanBuy(i,colony.l,era):unlockAt[i]<=n&&(colony.l[i]||available(i)))&&colony.l[i]<cap&&Math.ceil(sourceBuildUnitCost(i,colony.l[i],n)*buildFactor[i])<=colony.e*p.budget/100)
+  let i=viewOrder.find(i=>i&&(Number(world)===0?earthSourceCanBuy(i,colony.l,era):unlockAt[i]<=n&&(colony.l[i]||available(i)))&&colony.l[i]<cap&&Math.ceil(sourceBuildUnitCost(i,colony.l[i],n,era)*buildFactor[i])<=colony.e*p.budget/100)
   if(i!=null){
-   colony.e-=Math.ceil(sourceBuildUnitCost(i,colony.l[i],n)*buildFactor[i])
+   colony.e-=Math.ceil(sourceBuildUnitCost(i,colony.l[i],n,era)*buildFactor[i])
    colony.l[i]++;timeline().buildRecord=Math.max(timeline().buildRecord,n+1);colony.flow+=base(i)*colony.m/50
    if(Number.isFinite(colony.stableFlow))colony.stableFlow+=base(i)*colony.m/50
    if(!colony.b.life)colony.b.life=lifeTemplate()
@@ -16644,7 +16668,7 @@ const hasWonder=i=>s.c.wonders.includes(i),advisor=i=>s.c.crew.includes(i)
 const chapter=(era=epoch)=>Math.min(5,[2,3,4,6,7].filter(i=>era>=i).length)
 const climate=()=>Math.floor(seasonTime())%4
 const night=()=>dusk()>.5
-const costTech=d=>Math.ceil(d.price*researchCostScale(d)*(advisor(1)?.6:1)*(1-.06*s.c.tree[2])*(s.b.answers[1]===2?.9:1))
+const costTech=d=>Math.ceil(d.price*researchCostScale(d)*prestigePriceScale(d.level)*(advisor(1)?.6:1)*(1-.06*s.c.tree[2])*(s.b.answers[1]===2?.9:1))
 let popCount=1,joy=0,factors=[],cityFactor=1,cycleBonus=1,network=[],nextHero=0
 function economicModel(permanent=false,era=epoch){
  let c=s.c,b=s.b,a=b.answers,l=s.l,need=chapter(era)
