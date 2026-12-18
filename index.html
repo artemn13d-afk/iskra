@@ -4505,13 +4505,7 @@ function homestead(t,flood){
   if(darkness>.18)glow(0,-w*.31,w*.24,w*.17,'rgba(255,157,58,'+darkness*.45+')')
   ctx.restore()
  }
- if(epoch===0){
-  place(0,...starterHomesteadTent)
-  for(let n=0;n<5;n++){
-   const x=225+n%3*3,y=258-Math.floor(n/3)*1.6
-   ctx.save();clipFloodBuilding(flood,y,x);line(x,y,x+5,y-2,'#55321f',1.9);oval(x,y,.76,.95,'#d7a065');ctx.restore()
-  }
- }
+ if(epoch===0)place(0,...starterHomesteadTent)
  for(const [k,id,x,y,w] of [[0,12,116,158,23],[1,0,72,160,20],[2,4,282,155,22],[3,6,307,153,22]]){
   if(end.includes(k))place(id,x,y,w)
  }
@@ -9399,12 +9393,32 @@ function paintWestMeadowGround(q,art){
  g.fillStyle=fade;g.fillRect(-1,-1,2,2)
  q.drawImage(tile,x,y)
 }
+// These two atlas tiles leave stretched brown silhouettes on the historical
+// meadow. Replace the broken ground, not the separate animated canopy.
+const meadowClearGround={
+ 'crossroad-yellow-canopy':[675,591,.49,.52,.45,.48],
+ 'east-lower-copper':[1022,754,.47,.52,.48,.47]
+}
+function repairMeadowTreeGround(q,art,a,spec){
+ const [dx,dy,mx,my,rx,ry]=spec,[x,y,w,h]=a.source
+ const tile=document.createElement('canvas');tile.width=w;tile.height=h
+ const g=tile.getContext('2d')
+ g.drawImage(art.terrain,dx,dy,w,h,0,0,w,h)
+ g.globalCompositeOperation='destination-in'
+ g.translate(w*mx,h*my);g.scale(w*rx,h*ry)
+ const fade=g.createRadialGradient(0,0,.71,0,0,1.08)
+ fade.addColorStop(0,'#000');fade.addColorStop(.52,'#000d');fade.addColorStop(1,'#0000')
+ g.fillStyle=fade;g.fillRect(-1.1,-1.1,2.2,2.2)
+ q.drawImage(tile,x,y)
+}
 function paintLeafGround(q,art){
  if(!leafCycleVisible())return
  for(const a of Object.values(leafCycleLookup)){
   const tile=a.tiles['ground-'+art.key];if(!tile)continue
   const [x,y,w,h]=a.source
-  q.drawImage(leafCycleImage,...tile,w,h,x,y,w,h)
+  const repair=meadowClearGround[a.id]
+  if(repair&&historicalEarth())repairMeadowTreeGround(q,art,a,repair)
+  else q.drawImage(leafCycleImage,...tile,w,h,x,y,w,h)
   if(art.key!=='winter'&&a.id==='west-meadow-birch')paintWestMeadowGround(q,art)
  }
 }
@@ -11040,12 +11054,44 @@ function paintForegroundWind(a,b,mix,degree=1){
  const alpha=ctx.globalAlpha
  ctx.save()
  for(let k=0;k<foregroundWindCrowns.length;k++){
+  // The three cutouts below own their own wind/depth pass in the historic valley.
+  if(epoch<5&&s.c.world===0&&historicForegroundTrees.naturalWidth&&k>=2&&k<=4)continue
   const [x,y,w,h,f]=foregroundWindCrowns[k],lean=treeWindLean(f*W/1536)*1.13
   const p=foregroundWindPatch(a,k,lean),q=b&&foregroundWindPatch(b,k,lean)
   if(p){ctx.globalAlpha=alpha*degree*(q?1-mix:1);ctx.drawImage(p,x*W/1536,y*H/1024,w*W/1536,h*H/1024)}
   if(q){ctx.globalAlpha=alpha*degree*mix;ctx.drawImage(q,x*W/1536,y*H/1024,w*W/1536,h*H/1024)}
  }
  ctx.restore()
+}
+// Registered cutouts of the three bushes/trees that sit in front of the
+// lower trail. No ground or road pixels are drawn by this depth pass.
+const historicForegroundTrees=new Image();historicForegroundTrees.src='foreground-valley-trees.webp'
+const historicTreeSlots=[[0,322,926,183,98,409,1024],[183,540,914,155,110,624,1024],[338,920,941,142,83,985,1024]]
+const historicTreeSeasons={autumn:0,spring:1,summer:2,winter:3}
+const historicTreeCache=new Map()
+function historicTreeTile(key,i){
+ const row=historicTreeSeasons[key]??0,id=row*3+i
+ if(historicTreeCache.has(id))return historicTreeCache.get(id)
+ const [sx,,,w,h]=historicTreeSlots[i],out=document.createElement('canvas')
+ out.width=w;out.height=h
+ out.getContext('2d').drawImage(historicForegroundTrees,sx,row*112,w,h,0,0,w,h)
+ historicTreeCache.set(id,out);return out
+}
+function paintHistoricForegroundTrees(v,flood){
+ if(!historicForegroundTrees.naturalWidth)return
+ const weather=visibleAir(),gust=!calamityReduced()&&!flood&&(weather===6||weather===9||weather===5||lastEvent===NORDOST)
+ const alpha=ctx.globalAlpha
+ for(let i=0;i<historicTreeSlots.length;i++){
+  const [,x,y,w,h,f,fy]=historicTreeSlots[i],lean=gust?treeWindLean(f*W/1536)*.92:0
+  ctx.save()
+  clipFloodBuilding(flood,fy*H/1024,f*W/1536,45)
+  ctx.scale(W/1536,H/1024)
+  if(lean)ctx.transform(1,0,lean,1,-fy*lean,0)
+  const dst=[x,y,w,h],a=historicTreeTile(v.a.key,i),b=isEarthBlend(v)?historicTreeTile(v.b.key,i):null
+  ctx.globalAlpha=alpha*(b?1-v.t:1);ctx.drawImage(a,...dst)
+  if(b){ctx.globalAlpha=alpha*v.t;ctx.drawImage(b,...dst)}
+  ctx.restore()
+ }
 }
 function drawValleyTerrain(t){
  const v=earthVisual(),base=leafCleanTerrain(v.a),alt=isEarthBlend(v)?leafCleanTerrain(v.b):null
@@ -12778,6 +12824,10 @@ function sceneryAccess(x,y,r){
  }
  return at
 }
+const historicalMeadowClearings=Object.freeze([[220,218,10,7.4],[222,237,10,7.4],[278,264,11,8.3]].map(Object.freeze))
+function historicalPropInClearing(p){
+ return historicalMeadowClearings.some(([x,y,rx,ry])=>Math.abs(p.x-x)<rx&&Math.abs(p.y-y)<ry)
+}
 function planScenery(){
  const seed=(story().seed||1)+(s.c.world+1)*15947,stage=Math.min(3,epoch<1?0:epoch<3?1:epoch<7?2:3),key=[plotKey,seed,stage].join('/')
  if(key===sceneryKey)return sceneryPlan
@@ -12804,6 +12854,8 @@ function planScenery(){
   for(const p of candidates)if(p.kind===kind&&tryAdd(p,kind))break
  }
  for(const p of candidates)tryAdd(p,p.kind)
+ // Filter the selected lots instead of refilling them in new places.
+ if(historicalEarth())sceneryPlan=sceneryPlan.filter(p=>!historicalPropInClearing(p))
  return sceneryPlan
 }
 function sceneryShape(color,...points){
@@ -13449,7 +13501,7 @@ function draw(ms,animate=true){
   raiseDust(i,x,y,w)
   ctx.restore()
  }
- people(t,Infinity,flood);campKeepers(t,flood);renderOccasion(t);weatherArt(t,true);lighting(t,flood);lamps();drawFestiveGrove(t,flood);drawMystic(t);visitor(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);paintGameMeteor();ctx.restore();return true
+ people(t,Infinity,flood);campKeepers(t,flood);renderOccasion(t);if(historic)paintHistoricForegroundTrees(earthVisual(),flood);weatherArt(t,true);lighting(t,flood);lamps();drawFestiveGrove(t,flood);drawMystic(t);visitor(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);paintGameMeteor();ctx.restore();return true
 }
 function pop(str,x,y){let area=document.getElementById('float')
  if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
@@ -18633,6 +18685,7 @@ function firstScene(){
   add('карта долины',urbanPlate)
   add('кроны, ветки и снег текущего сезона',preloadLeafCycle(),true)
   for(const role of earthSceneRoles(city,epoch,!!s.l[10]))add(loadRoleNames[role],art[role])
+  if(!city)add('три дерева перед тропой',historicForegroundTrees,true)
   if(city){
    add('основные городские слои',cityHouseImage);add('маски улиц',cityRoadImage)
    add('маска моста',bridgeBackImage);add('маска настила',bridgeFrontImage)
