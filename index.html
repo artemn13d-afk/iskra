@@ -1071,7 +1071,7 @@ body.iskra-map-focus>main:has(#ticker[data-meteor]) #mapFocusHint{visibility:hid
  <button id="cityRouteConfirmNo" type="button">Отмена</button></div></section>
 </dialog><dialog id=modal aria-labelledby="title"><div class="menu-dismiss-head"><h2 id=title></h2><button class="menu-close" type="button" aria-label="Закрыть окно" onclick="modal.close()">×</button></div><div id=transfer hidden style="margin-top:14px"><button id=exportGame>Экспорт</button> <button id=importGame>Импорт</button> <button id=wipe style="color:#ffaaa1">Полный сброс</button>
 <p>Мелодия <select id=song aria-label="Мелодия" style="background:#1b2236;color:#ffda90;border-radius:8px;padding:7px">
-<option value="shuffle" selected>В случайном порядке</option><option value="auto">По эпохе</option><option value="0">Тлеющие угли</option><option value="1">Берега Нила</option><option value="2">Каменные своды</option><option value="3">На закате прерий</option><option value="4">Ночной эшелон</option><option value="5">Огни проспекта</option><option value="6">За орбитой</option><option value="7">Память камня</option><option value="8">Речной путь</option><option value="9">Старые мосты</option><option value="10">Северный ветер</option><option value="11">Город машин</option><option value="12">Второе солнце</option><option value="13">Иные миры</option><option value="14">Последняя искра</option><option value="15">Зола и рассвет</option><option value="16">Камни у ручья</option><option value="17">Ярмарка фонарей</option><option value="18">Стрелки над мастерской</option><option value="19">Письмо с причала</option><option value="20">Трамвай после дождя</option><option value="21">Пульс подстанции</option><option value="22">Тихая орбита</option><option value="23">Сады под чужим солнцем</option><option value="24">Тишина за горизонтом</option></select></p><p><label for="musicVolume">Громкость музыки </label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"></p><p><label for="effectsVolume">Громкость эффектов </label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"></p><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
+<option value="auto" selected>По эпохе</option><option value="shuffle">В случайном порядке</option></select></p><p><label for="musicVolume">Громкость музыки </label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"></p><p><label for="effectsVolume">Громкость эффектов </label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"></p><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
 <dialog id="board" aria-labelledby="boardLabel">
 <div id="boardTop"><h2 id="boardLabel">Все объекты</h2><output id="cash"></output><button class="menu-close" id="boardClose" type="button" aria-label="Закрыть список объектов">×</button></div>
 <div id="barTools"><span>Покупка</span><div id="lots" role="group" aria-label="Количество уровней"><button type="button" data-qty="1">×1</button><button type="button" data-qty="10">×10</button><button type="button" data-qty="25">×25</button><button type="button" data-qty="100">×100</button><button type="button" data-qty="next" title="Остановиться на ближайшем улучшении">До апгрейда</button></div>
@@ -1087,6 +1087,7 @@ body.iskra-map-focus>main:has(#ticker[data-meteor]) #mapFocusHint{visibility:hid
 <script src="./vk-bridge.min.js"></script>
 <script src="./sound-v2/index.js"></script>
 <script src="./sound-v2/player.js"></script>
+<script src="./soundtrack.js?v=1"></script>
 <script src="./quest-scene.js?v=4"></script>
 <script src="./meteor-impact.js?v=1"></script>
 <script>
@@ -3803,182 +3804,73 @@ function weatherArt(t,front,visual=null){
  }
  ctx.restore()
 }
-let musicBus,beatTimer,step=0,nextNote=0,musicStartPending=false,musicEnabled=true
+let musicEnabled=true,soundtrackPulse=0
 try{musicEnabled=localStorage.getItem('iskraMusicV1')!=='off'}catch{}
-function musicUi(){
- music.textContent=beatTimer?'♫ Пауза':musicEnabled?'♫ Музыка вкл.':'♫ Музыка выкл.'
+const soundtrackModule=window.IskraSoundtrack
+if(soundtrackModule){
+ for(const id of soundtrackModule.tracks) song.add(new Option(soundtrackModule.titles[id],id))
+}
+try{
+ const saved=localStorage.getItem('iskraMusicModeV1')
+ song.value=soundtrackModule?.trackMode(saved)||'auto'
+}catch{}
+const soundtrack=soundtrackModule?.create({
+ getContext(){
+  const AudioContext=window.AudioContext||window.webkitAudioContext
+  return audio??(AudioContext?(audio=new AudioContext()):null)
+ },
+ canPlay:()=>booted&&musicEnabled&&!document.hidden&&!vkHidden&&!overlayPause,
+ getMode:()=>song.value,
+ getEra:()=>epoch,
+ getHistory:()=>s.c.world===0?historyId(epoch,cityDevelopmentRoute().group):-1,
+ getVolume:()=>musicVolume,
+ notify:musicUi
+})
+function musicUi(value=soundtrack?.status()){
+ const active=value?.active,track=value?.track,name=soundtrackModule?.titles[track]
+ music.textContent=active?'♫ Пауза':musicEnabled?'♫ Музыка вкл.':'♫ Музыка выкл.'
  music.setAttribute('aria-pressed',String(musicEnabled))
- if(!beatTimer)music.title=musicEnabled?'Музыка начнётся после первого нажатия':'Включить музыку'
+ music.title=active?(name||'Музыка'):
+  !musicEnabled?'Включить музыку':value?.failed?'Не удалось загрузить мелодию. Нажмите, чтобы повторить.':
+  'Музыка начнётся после нажатия'
 }
 function rememberMusic(value){
  musicEnabled=value
  try{localStorage.setItem('iskraMusicV1',value?'on':'off')}catch{}
+ if(!value){clearInterval(soundtrackPulse);soundtrackPulse=0;soundtrack?.pause()}
  musicUi()
 }
-musicUi()
-function playTone(midi,start,len,vol,kind='sine'){
- let osc=audio.createOscillator(),gain=audio.createGain()
- osc.type=kind;osc.frequency.value=440*2**((midi-69)/12)
- gain.gain.setValueAtTime(.0001,start);gain.gain.exponentialRampToValueAtTime(vol,start+.08);gain.gain.exponentialRampToValueAtTime(.0001,start+len)
- osc.connect(gain);gain.connect(musicBus);osc.start(start);osc.stop(start+len+.05)
-}
-// Step duration, bass progression, lead phrase and waveform. Zero is a rest.
-const songs=[
- [.46,[45,41,48,43],[69,0,72,0,76,72,0,67,69,0,64,67,0,64,0,0],'sine'],
- [.32,[50,46,43,45],[62,63,66,69,0,70,69,66,67,0,66,63,62,0,57,0],'triangle'],
- [.39,[48,43,45,41],[72,0,67,64,0,67,71,0,69,72,76,0,77,76,72,0],'sine'],
- [.26,[43,48,43,50],[67,71,74,0,76,74,71,0,72,76,79,76,74,0,71,69],'triangle'],
- [.33,[40,45,48,47],[64,0,67,0,71,0,67,66,64,0,60,64,69,67,0,0],'triangle'],
- [.215,[41,43,40,45],[0,69,72,76,0,72,0,69,71,0,74,0,79,76,74,0],'triangle'],
- [.37,[38,46,41,48],[74,81,0,77,84,0,81,77,70,0,77,81,82,0,77,0],'sine']
-]
-songs.push(
- [.39,[45,48,41,43],[64,0,69,72,76,0,72,69,67,0,64,67,60,0,62,0],'triangle'],
- [.28,[50,43,46,48],[74,69,65,69,77,76,74,0,70,65,62,65,72,70,69,0],'sine'],
- [.35,[43,47,48,50],[67,71,74,79,0,78,74,71,72,76,79,0,81,79,78,74],'triangle'],
- [.49,[40,38,43,45],[71,0,76,78,79,0,76,0,74,0,71,67,69,71,0,0],'sine'],
- [.19,[38,38,41,45],[62,0,74,69,65,0,72,0,62,65,69,77,0,76,69,65],'triangle'],
- [.32,[41,45,48,43],[69,72,77,81,0,77,76,72,67,72,76,79,0,76,74,72],'sine'],
- [.43,[35,43,40,42],[71,78,0,83,81,78,74,0,67,74,0,79,76,0,74,0],'sine'],
- [.51,[45,41,38,40],[76,72,0,69,71,0,72,0,69,65,64,0,62,64,69,0],'triangle'])
-const baseSongsCount=songs.length
-const knownMusicTen=[{"title":"Зола и рассвет","tempo":0.44,"meter":6,"bass":[45,43,41,40],"lead":[69,0,72,74,0,72,67,0,69,67,0,64,65,0,69,72,0,69,68,67,64,0,0,0],"wave":"sine","chords":[[0,7,12],[0,7,12],[0,7,16],[0,7,16]],"hold":2.35,"feel":[1,1,1],"texture":"embers"},{"title":"Камни у ручья","tempo":0.28,"meter":8,"bass":[48,45,41,43],"lead":[76,74,72,0,67,72,0,74,76,0,81,79,76,0,72,0,77,76,72,69,0,72,77,0,74,72,71,67,74,0,71,0],"wave":"triangle","chords":[[0,7,16],[0,7,15],[0,7,16],[0,7,16]],"hold":1.55,"feel":[1.14,0.86],"texture":"stream"},{"title":"Ярмарка фонарей","tempo":0.31,"meter":6,"bass":[50,47,43,45],"lead":[74,78,81,78,74,69,71,74,78,0,74,71,67,71,74,76,74,71,73,71,69,0,76,0],"wave":"triangle","chords":[[0,7,16],[0,7,15],[0,7,16],[0,7,16]],"hold":1.35,"feel":[1.08,0.92,1],"texture":"market"},{"title":"Стрелки над мастерской","tempo":0.22,"meter":8,"bass":[43,46,48,50],"lead":[67,0,67,70,0,74,72,70,77,0,74,70,77,79,77,0,72,75,0,79,75,72,0,67,69,72,74,78,0,74,69,0],"wave":"triangle","chords":[[0,7,15],[0,7,16],[0,7,15],[0,7,16]],"hold":1.25,"feel":[1,1],"texture":"clock"},{"title":"Письмо с причала","tempo":0.36,"meter":8,"bass":[41,48,38,46],"lead":[72,0,69,65,0,67,69,0,72,74,76,0,79,0,76,74,77,0,74,69,0,72,74,0,75,74,72,70,69,0,65,0],"wave":"sine","chords":[[0,7,16],[0,7,16],[0,7,15],[0,7,16]],"hold":2.05,"feel":[1.04,0.96],"texture":"tide"},{"title":"Трамвай после дождя","tempo":0.255,"meter":8,"bass":[45,50,43,48],"lead":[0,72,76,79,0,81,79,76,77,0,76,72,69,72,0,74,71,74,77,0,79,0,77,74,76,74,72,67,0,71,72,0],"wave":"triangle","chords":[[0,7,15,22],[0,7,15,22],[0,7,16,22],[0,7,16,23]],"hold":1.55,"feel":[1.2,0.8],"texture":"tide"},{"title":"Пульс подстанции","tempo":0.205,"meter":10,"bass":[40,42,45,43],"lead":[64,0,71,67,0,76,74,71,0,67,66,73,0,76,0,78,76,73,71,0,69,76,81,79,76,0,72,74,76,0,79,74,71,0,67,74,71,67,0,0],"wave":"triangle","chords":[[0,7,15],[0,7,15],[0,7,15],[0,7,16]],"hold":1.28,"feel":[1,1],"texture":"clock"},{"title":"Тихая орбита","tempo":0.42,"meter":8,"bass":[38,46,41,43],"lead":[86,0,0,81,84,0,77,0,82,0,0,77,81,0,74,0,84,0,81,0,79,77,0,72,74,77,0,82,81,0,77,0],"wave":"sine","chords":[[0,7,15,22],[0,7,16,23],[0,7,16,23],[0,7,15,22]],"hold":2.8,"feel":[1,1],"texture":"orbit"},{"title":"Сады под чужим солнцем","tempo":0.335,"meter":6,"bass":[45,47,48,50],"lead":[76,79,81,0,77,76,74,77,79,77,71,0,72,76,81,79,76,0,74,77,83,81,77,0],"wave":"sine","chords":[[0,7,15,22],[0,6,15,22],[0,7,16,23],[0,7,15,22]],"hold":1.8,"feel":[1,0.88,1.12],"texture":"stream"},{"title":"Тишина за горизонтом","tempo":0.4,"meter":10,"bass":[44,40,47,42],"lead":[80,0,83,87,0,85,83,0,78,0,76,80,0,83,88,0,85,83,80,0,78,0,83,86,0,85,83,81,78,0,78,81,84,0,85,0,80,78,76,0],"wave":"sine","chords":[[0,7,15,22],[0,7,16,23],[0,7,15,22],[0,7,15,22]],"hold":2.3,"feel":[1,1],"texture":"orbit"}]
-songs.push(...knownMusicTen.map(t=>[t.tempo,t.bass,t.lead,t.wave,t]))
-const shuffleTrackSteps=64
-const musicTrackSteps=id=>songs[id]?.[4]?songs[id][4].lead.length*2:shuffleTrackSteps
-// ISKRA_MUSIC_TEN_V1: authored phrases, meters, rhythms and voicings use the existing gain chain.
-function composeNewTrack(d){
- const {tempo,meter,bass,lead,wave,chords,hold,feel,texture}=d
- const n=step%meter,bar=Math.floor(step/meter)%bass.length,root=bass[bar],voice=chords[bar]
- const dt=tempo*feel[step%feel.length],remaining=song.value==='shuffle'?Math.max(1,musicTrackSteps(playing)-step):Infinity
- const tone=(m,start,len,v,k='sine')=>playTone(m,nextNote+dt*start,Math.max(.09,Math.min(dt*len,dt*(remaining-start))),v,k)
- softBeat(dt,n)
- const accent=texture==='market'||texture==='clock',slow=texture==='embers'||texture==='orbit'
- if(n===0)tone(root,0,slow?4.7:3.4,.084)
- if(n===Math.floor(meter/2))tone(root+voice[1],0,2.4,.054,accent?'triangle':'sine')
- if((texture==='stream'&&n%2===0)||texture==='market'&&(n===2||n===4)||texture==='tide'&&(n===1||n===5)||texture==='clock'&&n%3===2){
-  tone(root+voice[2+(bar%Math.max(1,voice.length-2))],.06,1.68,.041,'sine')
- }
- if(slow&&n===2)for(const v of voice.slice(2))tone(root+v,0,4,.024)
- const note=lead[step%lead.length]
- if(note){
-  const second=step>=lead.length&&(texture==='stream'||texture==='market')
-  tone(note,0,hold,.068,wave)
-  if(second&&n%3===0)tone(note-12,.16,hold*.68,.023,'sine')
-  if(texture==='orbit'&&n%4===0)tone(note-12,.42,2.1,.022,'sine')
- }
- step++;nextNote+=dt
-}
-
-let playing=-1,musicBag=[],lastTrack=-1
-try{
- const seen=localStorage.getItem('iskraLastTrackV1')
- if(seen!==null&&Number.isInteger(+seen)&&+seen>=0&&+seen<songs.length)lastTrack=+seen
- const savedMode=localStorage.getItem('iskraMusicModeV1')
- if(Array.from(song.options).some(option=>option.value===savedMode))song.value=savedMode
-}catch{}
-function shuffleNextTrack(){
- if(!musicBag.length){
-  musicBag=songs.map((_,i)=>i)
-  for(let i=musicBag.length-1;i>0;i--){
-   const j=Math.floor(Math.random()*(i+1))
-   ;[musicBag[i],musicBag[j]]=[musicBag[j],musicBag[i]]
-  }
-  if(musicBag.length>1&&musicBag[0]===lastTrack){
-   const j=1+Math.floor(Math.random()*(musicBag.length-1))
-   ;[musicBag[0],musicBag[j]]=[musicBag[j],musicBag[0]]
-  }
- }
- return musicBag.shift()
-}
-function trackIndex(){
- if(song.value==='shuffle')return playing<0||step>=musicTrackSteps(playing)?shuffleNextTrack():playing
- if(song.value&&song.value!=='auto')return Number(song.value)
- if(life().strain>=0)return 7+life().strain
- if(s.c.world)return 7+(s.c.world-1)%8
- if(s.b.path>=0)return [1,5,0,4,2,6,5,6][s.b.path]
- if(epoch<2)return 0
- return [1,2,3,4][historyId(epoch,cityDevelopmentRoute().group)]??(epoch<4?2:epoch<6?4:epoch===6?5:6)
+function startMusic(){
+ if(!booted||!musicEnabled||overlayPause||document.hidden||vkHidden||!soundtrack)return
+ soundtrack.gesture()
+ if(!soundtrackPulse)soundtrackPulse=setInterval(()=>soundtrack.sync(),650)
 }
 song.onchange=()=>{
- playing=-1;musicBag=[]
  try{localStorage.setItem('iskraMusicModeV1',song.value)}catch{}
- if(musicEnabled&&!beatTimer)startMusic()
-}
-function softVoice(time,hz,end,volume,length,bus,type='sine',pan=0){
- const osc=audio.createOscillator(),gain=audio.createGain()
- osc.type=type;osc.frequency.setValueAtTime(hz,time);osc.frequency.exponentialRampToValueAtTime(end,time+length)
- gain.gain.setValueAtTime(.00001,time);gain.gain.exponentialRampToValueAtTime(volume,time+Math.min(.07,length*.16))
- gain.gain.exponentialRampToValueAtTime(.00001,time+length)
- osc.connect(gain)
- if(pan&&audio.createStereoPanner){const p=audio.createStereoPanner();p.pan.value=pan;gain.connect(p);p.connect(bus)}
- else gain.connect(bus)
- osc.start(time);osc.stop(time+length+.02)
-}
-function softBeat(dt,n){
- if(n%4===0)softVoice(nextNote,118,46,.036,Math.min(dt,.22),musicBus)
- if(n%4===2)softVoice(nextNote,1250,690,.004,.065,musicBus,'triangle')
-}
-document.addEventListener('visibilitychange',()=>{
- if(!audio)return
- if(document.hidden){soundReset();audio.suspend().catch(()=>{})}
- else if(!vkHidden&&!overlayPause&&(musicEnabled||!muted))audio.resume().catch(()=>{})
-})
-
-function compose(){
- if(overlayPause||audio.state!=='running')return
- if(nextNote<audio.currentTime)nextNote=audio.currentTime+.04
- while(nextNote<audio.currentTime+.32){
-  const id=trackIndex()
-  if(playing!==id){
-   playing=id;step=0;lastTrack=id
-   try{localStorage.setItem('iskraLastTrackV1',String(id))}catch{}
-   music.title=song.querySelector('option[value="'+id+'"]').textContent
-  }
-  if(id>=baseSongsCount){composeNewTrack(songs[id][4]);continue}
-  const [dt,bass,notes,wave]=songs[id]
-  let root=bass[Math.floor(step/8)%4]+(s.b.path>=0?s.b.path-4:0),n=step%8,note=notes[step%16]
-  const phraseLeft=song.value==='shuffle'?shuffleTrackSteps-step:Infinity
-  softBeat(dt,n)
-  if(!n||n===4)playTone(root+(n?7:0),nextNote,dt*Math.min(4,phraseLeft),.098)
-  if(n%2===0)playTone(root+[12,19,24,19][n/2],nextNote,dt*Math.min(3,phraseLeft),.046,id===3?'triangle':'sine')
-  if(note)playTone(note+(step%64>=32?12:0),nextNote,dt*Math.min(id===3?1.6:3.3,phraseLeft),.075,wave)
-  if(id>=5&&n%2)playTone(root+31,nextNote+dt*.42,dt*Math.min(2,phraseLeft-.42),.022)
-  step++;nextNote+=dt
- }
-}
-function startMusic(){
- if(!booted||!musicEnabled||beatTimer||musicStartPending||overlayPause||document.hidden||vkHidden)return
- let context
- try{
-  const Audio=window.AudioContext||window.webkitAudioContext
-  if(!Audio)return
-  context=audio??=new Audio()
-  musicStartPending=true
-  // Ask the browser inside the actual gesture. A suspended context is retried
-  // on later gestures; there is no timer while autoplay is blocked.
-  context.resume().then(()=>{
-   musicStartPending=false
-   if(!musicEnabled||beatTimer||overlayPause||context.state!=='running')return
-   if(!musicBus){musicBus=context.createGain();musicBus.gain.value=0;musicBus.connect(context.destination)}
-   musicBus.gain.setTargetAtTime(.42*musicVolume,context.currentTime,.12)
-   nextNote=context.currentTime+.05;compose();beatTimer=setInterval(compose,120);musicUi()
-  }).catch(()=>{musicStartPending=false;musicUi()})
- }catch{musicStartPending=false;musicUi()}
+ if(musicEnabled)startMusic()
 }
 function musicGesture(e){
+ if(!musicEnabled||soundtrackPulse&&!soundtrack?.status().blocked&&!soundtrack?.status().failed)return
  if(e.target instanceof Element&&e.target.closest('#music'))return
  if(e.type==='keydown'&&(e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.key==='Escape'))return
  startMusic()
 }
 document.addEventListener('pointerup',musicGesture,{capture:true,passive:true})
 document.addEventListener('keydown',musicGesture,true)
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){soundtrack?.pause();if(audio){soundReset();audio.suspend().catch(()=>{})}}
+ else if(!vkHidden&&!overlayPause){
+  if(audio&&(musicEnabled||!muted))audio.resume().catch(()=>{})
+  soundtrack?.sync()
+ }
+})
 music.onclick=()=>{
- if(beatTimer){clearInterval(beatTimer);beatTimer=0;musicBus.gain.setTargetAtTime(0,audio.currentTime,.08);rememberMusic(false);soundFX('ui_pause');return}
+ const status=soundtrack?.status()
+ if(musicEnabled&&(status?.active||soundtrackPulse&&!status?.failed&&!status?.blocked)){rememberMusic(false);soundFX('ui_pause');return}
  if(!musicEnabled)rememberMusic(true)
  startMusic()
 }
-
+musicUi()
 // Endings are unique archive keys, never stack a replay of the same ending.
 const heirSources=[15,2,1,16]
 function heirGift(k){return k<4?' · '+names[heirSources[k]][0]+' +5% навсегда':''}
@@ -4078,7 +3970,7 @@ effectSlider.oninput=()=>{
 }
 musicSlider.oninput=()=>{
  musicVolume=+musicSlider.value/100;setSoundPref('music',musicVolume)
- if(musicBus&&beatTimer)musicBus.gain.setTargetAtTime(.42*musicVolume,audio.currentTime,.12)
+ soundtrack?.volume()
 }
 function wakeGameSound(){
  if(muted||!booted||!gameSfx||document.hidden||vkHidden||overlayPause)return
@@ -17837,8 +17729,8 @@ async function startVK(){
    if(validVkChargeUser(user?.id))vkChargeUser=user.id
   }catch{}
   bridge.subscribe(({detail})=>{
-   if(detail?.type==='VKWebAppViewHide'){tick();vkHidden=true;offlineTick=true;soundReset();if(audio?.state==='running')audio.suspend().catch(()=>{});save()}
-   if(detail?.type==='VKWebAppViewRestore'){tick();vkHidden=false;offlineTick=document.hidden;if(!offlineTick&&!overlayPause&&(musicEnabled||!muted))audio?.resume().catch(()=>{});save()}
+   if(detail?.type==='VKWebAppViewHide'){tick();vkHidden=true;offlineTick=true;soundReset();soundtrack?.pause();if(audio?.state==='running')audio.suspend().catch(()=>{});save()}
+   if(detail?.type==='VKWebAppViewRestore'){tick();vkHidden=false;offlineTick=document.hidden;if(!offlineTick&&!overlayPause){if(musicEnabled||!muted)audio?.resume().catch(()=>{});soundtrack?.sync()}save()}
   })
  }catch{}
 }
@@ -17940,8 +17832,8 @@ function setOverlay(value){
  const was=overlayPause;overlayPause=value||sdkPaused
  if(was===overlayPause)return
  soundReset()
- if(overlayPause){resumeAudio=audio?.state==='running';if(resumeAudio)audio.suspend().catch(()=>{})}
- else{s.time=clockNow();if(resumeAudio&&!document.hidden&&!vkHidden)audio?.resume().catch(()=>{});resumeAudio=false}
+ if(overlayPause){soundtrack?.pause();resumeAudio=audio?.state==='running';if(resumeAudio)audio.suspend().catch(()=>{})}
+ else{s.time=clockNow();if(resumeAudio&&!document.hidden&&!vkHidden)audio?.resume().catch(()=>{});resumeAudio=false;soundtrack?.sync()}
 }
 async function buyTimelineItem(type, i){
  if(busyShop)return

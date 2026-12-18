@@ -1,0 +1,144 @@
+/* Era soundtrack. The scene requests only its current track, never a preload batch. */
+(function(root){
+ 'use strict';
+ const titles=Object.freeze({
+  'cave':'Пещера','mammoth-hunters':'Охотники на мамонтов','village':'Деревня','egypt':'Древний Египет',
+  'ancient-rome':'Древний Рим','middle-ages':'Средневековье','wild-west':'Дикий Запад','industrial':'Промышленная революция',
+  'rock-age':'Эпоха рока','megapolis':'Мегаполис','future-city':'Город будущего','internet':'Интернет',
+  'internet-2':'Интернет II','sputnik':'Спутник','space-age':'Космическая эра','interstellar':'Межзвёздные полёты',
+  'elysium':'Элизиум','charting-the-unknown':'Карты неизведанного'
+ });
+ const tracks=Object.freeze(Object.keys(titles));
+ const eras=Object.freeze([
+  ['cave'],                                //  1 Первая искра
+  ['mammoth-hunters'],                     //  2 Стойбище
+  ['village'],                             //  3 Деревня + Египет / Рим
+  ['middle-ages'],                         //  4 Средневековый город
+  ['industrial'],                          //  5 Промышленный город / Дикий Запад
+  ['rock-age','industrial'],               //  6 Электрический век
+  ['megapolis'],                           //  7 Мегаполис
+  ['future-city','internet'],              //  8 Город будущего
+  ['sputnik','space-age'],                 //  9 Космопорт
+  ['interstellar'],                        // 10 Межзвёздные полёты
+  ['elysium'],                             // 11 Элизиум
+  ['space-age','future-city'],            // 12 Автономные колонии
+  ['charting-the-unknown'],               // 13 Пояс астероидов
+  ['space-age','sputnik'],                // 14 Солнечный союз
+  ['elysium','charting-the-unknown'],     // 15 Живые планеты
+  ['internet-2','internet'],              // 16 Квантовое содружество
+  ['interstellar','space-age'],           // 17 Двойные звёзды
+  ['future-city','internet-2'],           // 18 Архив цивилизаций
+  ['charting-the-unknown','interstellar'], // 19 Перекрёсток времени
+  ['interstellar','charting-the-unknown'], // 20 Созвездия
+  ['elysium','interstellar']                // 21 Хранители галактики
+ ].map(Object.freeze));
+ function eraTracks(era,history){
+  const n=Math.max(0,Math.min(eras.length-1,Number.isInteger(era)?era:0));
+  if(n===2&&(history===0||history===1))return [history===0?'egypt':'ancient-rome','village'];
+  if(n===4&&history===2)return ['wild-west','industrial'];
+  return eras[n];
+ }
+ function trackMode(mode){
+  return mode==='auto'||mode==='shuffle'||tracks.includes(mode)?mode:'auto';
+ }
+ function create({getContext,canPlay,getMode,getEra,getHistory,getVolume,notify,directory='./music/'}){
+  let element=null,gain=null,track='',queueKey='',bag=[],lastTrack='',rotation=0;
+  let armed=false,awaiting=false,blocked=false,failed=false,serial=0;
+  const getStatus=()=>({track,active:!!(element&&!element.paused&&!failed),failed,blocked});
+  const update=()=>notify?.(getStatus());
+  const volume=()=>{
+   if(!element)return;
+   const v=Math.max(0,Math.min(1,Number(getVolume())||0))*.52;
+   if(gain){
+    const ctx=gain.context;gain.gain.setTargetAtTime(v,ctx.currentTime,.075);
+   }else element.volume=v;
+  };
+  function ensure(){
+   if(element)return;
+   element=new Audio();
+   element.preload='none';
+   element.addEventListener('ended',()=>{next(); sync();});
+   for(const name of ['playing','pause','waiting'])element.addEventListener(name,update);
+   element.addEventListener('error',()=>{
+    if(!element.error)return;
+    failed=true;
+    update();
+   });
+   // Bind the soundtrack to the same context used by game audio so the
+   // music slider also works on devices which ignore HTMLMediaElement.volume.
+   try{
+    const ctx=getContext?.();
+    if(ctx?.createMediaElementSource){
+     const bus=ctx.createGain(),source=ctx.createMediaElementSource(element);
+     bus.gain.value=(Number(getVolume())||0)*.52;source.connect(bus);bus.connect(ctx.destination);
+     gain=bus;
+    }
+   }catch{}
+   volume();
+  }
+  function shuffle(){
+   if(!bag.length){
+    bag=[...tracks];
+    for(let i=bag.length-1;i>0;i--){
+     const j=Math.floor(Math.random()*(i+1));[bag[i],bag[j]]=[bag[j],bag[i]];
+    }
+    if(bag[0]===lastTrack)[bag[0],bag[1]]=[bag[1],bag[0]];
+   }
+   return bag.shift();
+  }
+  function next(){
+   rotation++;
+   if(queueKey==='shuffle')track='';
+  }
+  function pause(){
+   if(element&&!element.paused)element.pause();
+  }
+  function sync(force=false){
+   if(!armed||!canPlay()||getVolume()<=0){pause();return}
+   ensure();
+   const mode=trackMode(getMode()),list=mode==='auto'?eraTracks(getEra(),getHistory()):null;
+   const key=mode==='auto'?'auto:'+list.join('|'):mode;
+   if(queueKey!==key){
+    const preserve=mode==='auto'&&queueKey.startsWith('auto:')&&track===list[0];
+    queueKey=key;rotation=0;
+    if(!preserve){serial++;track='';awaiting=false;blocked=false;failed=false;}
+   }
+   const id=mode==='shuffle'?(track||shuffle()):mode==='auto'?list[rotation%list.length]:mode;
+   element.loop=mode!=='shuffle'&&(!list||list.length===1);
+   if(id!==track||force&&failed){
+    pause();serial++;track=id;lastTrack=id;waitingReset();
+    element.src=directory+id+'.mp3';
+    update();
+   }
+   if((blocked&&!force)||failed||awaiting||!element.paused)return;
+   const local=serial;
+   awaiting=true;
+   // Call play directly in the gesture path; don't wait on resume(), which
+   // can consume the browser's short user-activation window.
+   try{if(gain?.context.state!=='running')gain?.context.resume().catch(()=>{});}catch{}
+   try{
+    Promise.resolve(element.play()).then(()=>{
+     if(local!==serial)return;
+     awaiting=false;blocked=false;
+     if(!armed||!canPlay()||getVolume()<=0)pause();
+     update();
+    },error=>{
+     if(local!==serial)return;
+     awaiting=false;
+     if(error?.name==='NotAllowedError')blocked=true;
+     else if(error?.name!=='AbortError')failed=true;
+     update();
+    });
+   }catch{awaiting=false;blocked=true;update()}
+  }
+  function waitingReset(){awaiting=false;blocked=false;failed=false}
+  return Object.freeze({
+   gesture(){armed=true;blocked=false;sync(true)},
+   sync:()=>sync(),
+   volume(){volume();sync()},
+   pause,
+   status:getStatus
+  });
+ }
+ root.IskraSoundtrack=Object.freeze({titles,tracks,eraTracks,trackMode,create});
+})(globalThis);
