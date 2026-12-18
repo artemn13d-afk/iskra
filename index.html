@@ -3382,6 +3382,87 @@ function paintDistantStarfall(age,light=dusk(),clear=skyWeatherVisibility()){
  ctx.restore()
 }
 
+// Short, individually damped ground impulses; keep the HUD still. Event
+// timing, production penalties and sound still use the weather controller.
+const quakePulses=[[.34,1],[2.5,.51],[6.35,.67],[10.4,.42],[14.5,.57],[19.1,.29]]
+const quakeDustTiles=new Map()
+const quakeEarthFaults=[
+ [[151,250],[154,249],[156,249.7],[159,246.9],[163,247.8],[168,246.6],[170,244.4],[175,244.8]],
+ [[241,293],[244,291.8],[245,288.4],[248,289.2],[252,286],[257,285.3],[259,283.9]],
+ [[296,235],[299,233.5],[301,234],[304,231.7],[306,231.8],[310,229]]
+]
+const quakeFrontierFaults=[
+ [[120,266],[123,265],[127,265.6],[129,262.3],[133,261.4],[136,259.9]],
+ [[243,294],[246,291],[249,291.8],[251,289.8],[256,288],[262,287],[265,285.2]],
+ [[317,243],[320,241],[322,241.7],[324,239.7],[328,238.4],[333,237]]
+]
+function quakeMotion(elapsed){
+ let x=0,y=0
+ for(const [at,volume] of quakePulses){
+  const u=elapsed-at
+  if(u<0||u>1.8)continue
+  const a=volume*Math.min(1,u/.13)*Math.exp(-u*2.35)
+  x+=a*(1.73*Math.sin(u*19)+.62*Math.sin(u*32))
+  y+=a*(.79*Math.sin(u*25+.45)+.31*Math.sin(u*14))
+ }
+ return [x,y]
+}
+function quakeDustTile(variant,night,snow){
+ const key=variant+4*night+8*snow
+ if(quakeDustTiles.has(key))return quakeDustTiles.get(key)
+ const c=document.createElement('canvas');c.width=64;c.height=40
+ const q=c.getContext('2d'),tint=snow?(night?'131,155,185':'217,228,237'):(night?'130,128,141':'184,159,125')
+ for(let j=0;j<5;j++){
+  const x=12+(j*19+variant*7)%41,y=16+(j*9+variant*13)%12,r=8+(j*11+variant*3)%10
+  const g=q.createRadialGradient(x,y,0,x,y,r)
+  g.addColorStop(0,'rgba('+tint+',.35)');g.addColorStop(.51,'rgba('+tint+',.19)');g.addColorStop(1,'rgba('+tint+',0)')
+  q.fillStyle=g;q.fillRect(x-r,y-r,2*r,2*r)
+ }
+ quakeDustTiles.set(key,c);return c
+}
+function quakeArt(elapsed,front){
+ const fade=disasterFade(elapsed/eventSeconds(2)),quiet=calamityReduced()
+ if(fade<=0)return
+ const night=darkness>.52?1:0,snow=climate()===3?1:0,alpha=ctx.globalAlpha
+ const paths=urbanEnabled()?quakeEarthFaults:quakeFrontierFaults
+ if(!front){
+  const show=Math.min(1,Math.max(0,elapsed-.48))*fade
+  if(!show)return
+  ctx.globalAlpha=alpha*show
+  ctx.lineJoin='round';ctx.lineCap='round'
+  for(let i=0;i<paths.length;i++){
+   const p=paths[i],trace=(dy)=>{ctx.beginPath();for(let j=0;j<p.length;j++)(j?ctx.lineTo(...[p[j][0],p[j][1]+dy]):ctx.moveTo(p[j][0],p[j][1]+dy))}
+   trace(.47);ctx.strokeStyle=snow?'#aab5c888':'#bfa48877';ctx.lineWidth=.85;ctx.stroke()
+   trace(0);ctx.strokeStyle=night?'#161c29c7':'#4a3a2eb9';ctx.lineWidth=.71+i*.11;ctx.stroke()
+   const [x,y]=p[3];line(x,y,x+1.5,y-2.8,night?'#161c29ba':'#4a3a2e88',.55)
+  }
+  ctx.globalAlpha=alpha
+  return
+ }
+ const sites=paths.flatMap(p=>[p[2],p[5]])
+ for(const [k,[at,power]] of quakePulses.entries()){
+  const time=elapsed-at
+  if(time<.08||time>3.5)continue
+  for(let j=0;j<sites.length;j++){
+   const u=(time-.08*(j%3))/3.25
+   if(u<=0||u>=1)continue
+   const [x,y]=sites[j],depth=(y-198)*.006+.68,sign=j%2?1:-1
+   const v=quiet?.46:u,weight=Math.sin(u*Math.PI)**.88*fade*(.51+.36*power)
+   const w=(15+23*v)*depth,h=(9+14*v)*depth
+   ctx.globalAlpha=alpha*weight*(quiet?.64:1)
+   ctx.drawImage(quakeDustTile((j+k)%4,night,snow),x-w*.5+sign*v*8,y-h*.72-v*5,w,h)
+   if(quiet||u>.35)continue
+   ctx.globalAlpha=alpha*(1-u/.35)*fade*power
+   const c=snow?(night?'#91a7c3':'#d7e5ef'):(night?'#807d8b':'#9b7955')
+   for(let r=1;r<=3;r++){
+    const f=u/.35,dx=(r*1.7+1)*f*sign,dy=-(2.3+r*2)*4*f*(1-f)
+    oval(x+dx+r-2,y+dy,.45+(r%2)*.38,.36,c)
+   }
+  }
+ }
+ ctx.globalAlpha=alpha
+}
+
 function weatherArt(t,front,visual=null){
  let m=lastEvent;if(m<0)return
  if(m===NORDOST||m===RIDGE_WALKER){
@@ -3402,8 +3483,8 @@ function weatherArt(t,front,visual=null){
  ctx.save();ctx.globalAlpha=Math.max(0,Math.min(1,elapsed*2,duration-elapsed))
  if(m===1&&!front){
   vent(t)
- }else if(m===2&&!front){
-  for(let i of order)if(s.l[i]){const [x,y]=worldSourceFoot(i);glow(x+Math.sin(t*2+i)*3,y-1,10,3,'#e7ce9944')}
+ }else if(m===2){
+  quakeArt(elapsed,front)
  }else if(m===3&&front){
   let x=200+128*Math.sin(t*.58),y=112+9*Math.sin(t*2)
   airTarget('Неопознанный объект','Над долиной замечен неизвестный аппарат. Источник сигнала пока не установлен.',x,y,28,12)
@@ -6965,6 +7046,39 @@ function cityJunctionTurn(id,inLane,outLane,incoming,outgoing,branch,join,clear,
  return {id,path,lane:inLane,laneOffset:entry-split,sharedLaneUntil:split,sharedLaneAfter:after,
   sharedLaneAfterId:outLane,sharedLaneAfterOffset:merge-after,stops,group,rightHand:true,speed:9.6,length:13,radius:2.9,gap:3}
 }
+// A quiet right-turn detour from and back to the southbound lane.
+function cityRingTraffic(south){
+ const incoming=south.path,points=[]
+ const entry=cityArc(incoming,uxy([842,754])),leave=cityArc(incoming,uxy([867,835]))
+ const at=d=>{const p=UrbanMotion.sample(incoming,d);return [p.x,p.y]}
+ const append=(a,b,c,d)=>{
+  for(let i=1;i<=20;i++){
+   const k=i/20,u=1-k
+   points.push([0,1].map(j=>u*u*u*a[j]+3*u*u*k*b[j]+3*u*k*k*c[j]+k*k*k*d[j]))
+  }
+ }
+ for(let d=0;d<entry;d+=1.3)points.push(at(d))
+ points.push(at(entry))
+ append(at(entry),at(entry+3),uxy([831,784]),uxy([805,784]))
+ points.push(...ulist([[781,784],[731,784],[668,784],[582,784],[521,784],[505,784]]))
+ const first=.20,last=1.15-Math.PI*2,r=76
+ append(uxy([505,784]),uxy([483,784]),uxy([466,773]),uxy(districtRingPoint(r,first)))
+ for(let i=1;i<=92;i++)points.push(uxy(districtRingPoint(r,first+(last-first)*i/92)))
+ const [x,y]=districtRingPoint(r,last)
+ append(uxy([x,y]),uxy([x+22,y+3]),uxy([460,798]),uxy([506,798]))
+ points.push(...ulist([[581,798],[665,798],[726,798],[779,798],[823,798]]))
+ append(uxy([823,798]),uxy([856,798]),at(leave-5),at(leave))
+ for(let d=leave+1.3;d<incoming.length;d+=1.3)points.push(at(d))
+ points.push(at(incoming.length))
+ const path=UrbanMotion.path(points,{tension:.08,samples:10})
+ const split=cityArc(path,at(entry)),returning=cityArc(path,at(leave))
+ const stop=cityArc(path,uxy(cityStopMarkers.northIn[0])),exit=split+4
+ const stops=[{zone:'plaza',stop,exit,group:'vertical'}],rail=railRoadStop(path,11)
+ if(rail&&(rail.exit+7<=stop||rail.stop>=exit+7))stops.push(rail)
+ return {id:'southByRing',path,lane:'northIn',sharedLaneUntil:split,laneOffset:entry-split,
+  sharedLaneAfter:returning,sharedLaneAfterId:'northIn',sharedLaneAfterOffset:leave-returning,
+  stops,rightHand:true,group:'vertical',speed:7.6,length:11,radius:2.55,gap:3.2}
+}
 function createCityControl(t){
  if(cityControl&&cityControlEpoch===epoch)return
  cityControlClock=t;cityControlEpoch=epoch;citySignals=null
@@ -7015,6 +7129,8 @@ function createCityControl(t){
  const busRail=railRoadStop(busPath,19)
  if(busRail&&busStops.every(z=>busRail.exit+10<=z.stop||busRail.stop>=z.exit+10))busStops.push(busRail)
  routes.push({id:'busIn',path:busPath,lane:'southIn',sharedLaneUntil:busMerge,sharedLaneAfter:busAfter,sharedLaneAfterOffset:returnCenter-busAfter,speed:8.7,length:19,radius:3.3,gap:3.8,rightHand:true,stops:busStops})
+ const ringOpen=cityRoadExists('minor-asphalt')
+ if(ringOpen)routes.push(cityRingTraffic(S))
  const crossings=[]
  for(const zebra of cityZebra)for(const rev of [false,true]){
   const trace=zebraWalk(zebra,rev)
@@ -7055,6 +7171,9 @@ function createCityControl(t){
   {id:'crosstown-bus',route:'westIn',sprite:'bus',start:45,pause:47,jitter:14,speed:10.7,length:19,radius:3.23,gap:4.2,accel:6.2},
   light('night-shift','eastIn',67,22,12.7),light('north-shuttle','northIn',53,24,11.5,lightWork)
  )
+ // One occasional district car. Its ordinary main-lane entry and exit share
+ // spacing, traffic signals and the train barrier with the through vehicles.
+ if(ringOpen)vehicles.push({...light('ring-car','southByRing',9,66,8.2,personal.filter(x=>x!=='van')),length:11,radius:2.55,jitter:19})
  // Keep emergency vehicles rare and subject to the same rules as everyone.
  vehicles.push(
   {id:'service-police',serviceRow:3,route:'eastIn',sprite:'sedan',start:72,pause:262,jitter:40,speed:11.5,length:15,radius:2.9,gap:3.8},
@@ -7071,7 +7190,12 @@ function createCityControl(t){
   {id:8,crossing:'east-out',start:18,pause:23,speed:5.6}
  ]
  // Railway and apron have separate trajectories. Public road admissions use this one controller.
- const obstacles=cityObstructionShapes.filter((_,i)=>i!==2) // the bus depot driveway itself is open
+ const obstacles=cityObstructionShapes.flatMap((shape,i)=>{
+  if(i===2)return [] // the bus depot driveway itself is open
+  // The atlas's old west-lot envelope overlapped the new surveyed paved ring;
+  // scope that legacy blocker to its original routes only.
+  return [i===6&&ringOpen?{...shape,routes:routes.filter(r=>r.id!=='southByRing').map(r=>r.id)}:shape]
+ })
  cityControl=UrbanTraffic.create({motion:UrbanMotion,routes,crossings,vehicles,pedestrians,signal,scaleAt:cityDepth,step:1/45,yieldToAllPedestrians:true,obstacles})
  cityControl.lanes={N,S,E,Q}
 }
@@ -9505,27 +9629,43 @@ function districtMinorTile(q,im,a){
  q.lineTo(491,816);q.lineTo(417,819);q.lineTo(286,821);q.closePath()
  q.clip('evenodd');citySheetTile(q,im,a);q.restore()
 }
+// Draw the same registered ring access on the dry plate and wet asphalt mask.
+// The former atlas apron stops short of the main carriageway at this junction.
+function districtRingAccess(q,color,width,fade=1){
+ const tail=q.createLinearGradient(826,0,867,0)
+ tail.addColorStop(0,color);tail.addColorStop(.38,color);tail.addColorStop(1,color.slice(0,7)+'00')
+ q.save();q.lineCap='butt';q.lineJoin='round';q.lineWidth=width
+ q.strokeStyle=fade?tail:color
+ q.beginPath();q.moveTo(420,791);q.bezierCurveTo(465,790,482,790,506,791)
+ q.lineTo(766,791);q.bezierCurveTo(806,791,833,792,867,789);q.stroke()
+ // Flare the apron into the through road rather than ending at a square curb.
+ const n=791-width/2,b=791+width/2
+ q.fillStyle=q.strokeStyle;q.beginPath();q.moveTo(793,n)
+ q.bezierCurveTo(818,n,820,n-2,830,n-10);q.lineTo(860,n-5)
+ q.lineTo(867,b+6);q.lineTo(842,b+12)
+ q.bezierCurveTo(829,b+5,823,b,795,b);q.closePath();q.fill()
+ q.lineWidth=Math.max(11,width-8);q.strokeStyle=color
+ q.beginPath();q.moveTo(510,786);q.bezierCurveTo(483,786,472,777,466,753);q.stroke()
+ q.restore()
+}
 function districtRingLinks(q,color,eastWidth,southWidth){
- const east=q.createLinearGradient(466,0,532,0),south=q.createLinearGradient(0,821,0,842)
- east.addColorStop(0,color);east.addColorStop(1,color.slice(0,7)+'00')
+ const south=q.createLinearGradient(0,821,0,842)
  south.addColorStop(0,color);south.addColorStop(1,color.slice(0,7)+'00')
- q.lineCap='butt';q.lineJoin='round'
- q.strokeStyle=east;q.lineWidth=eastWidth
- q.beginPath();q.moveTo(401,790);q.bezierCurveTo(443,790,477,790,502,792);q.lineTo(532,792);q.stroke()
- q.strokeStyle=south;q.lineWidth=southWidth
+ districtRingAccess(q,color,eastWidth)
+ q.lineCap='butt';q.lineJoin='round';q.strokeStyle=south;q.lineWidth=southWidth
  q.beginPath();q.moveTo(363,785);q.bezierCurveTo(370,806,354,817,331,842);q.stroke()
 }
 function districtRingRoad(q,edge,base,snow,maskOnly=false){
  q.save()
  if(!maskOnly){
-  districtRingLinks(q,'#302d2d90',33,31)
-  districtRingLinks(q,edge,29,27)
+  districtRingLinks(q,'#302d2d90',40,31)
+  districtRingLinks(q,edge,36,27)
   districtRingBand(q,103,50,'#302d2d90')
   districtRingBand(q,101,52,edge)
   districtRingBand(q,96,56,snow?'#9098a6':'#9d876f')
   districtRingBand(q,93,59,'#302e36')
  }
- districtRingLinks(q,base,23,20)
+ districtRingLinks(q,base,28,20)
  districtRingBand(q,91,61,base)
  if(!maskOnly){
   districtRingBand(q,89,63,snow?'#212b464a':'#24232b4a')
@@ -9537,13 +9677,18 @@ function districtRingRoad(q,edge,base,snow,maskOnly=false){
    q.fillRect(x,y,1.3,.55+.23*Math.sin(a))
   }
   for(let a=0;a<Math.PI*2;a+=.081){
-   if(a>1.02&&a<2.10)continue // no paving seams across the two mouths
+   if(a<.65||a>1.02&&a<2.10)continue // no paving seams across the mouths
    const seams=snow?'#5964744f':'#67574365'
    districtRingBand(q,100,95,seams,a,a+.010)
    districtRingBand(q,58,53,seams,a,a+.014)
   }
-  for(let a=1.69;a<Math.PI*2+1.01;a+=.173)districtRingBand(q,76.8,75.2,'#efe5d1b3',a,a+.060)
-  q.beginPath();q.moveTo(460,790.5);q.lineTo(514,791.5)
+  for(let a=1.69;a<Math.PI*2-.08;a+=.173)districtRingBand(q,88.3,87.3,'#efe5d186',a,a+.057)
+  // Aggregate on the newly painted section, matched to the existing road grain.
+  for(let n=0;n<1220;n++){
+   const x=502+(n*31%1223)*.286,y=780+(n*67%1217)*.018
+   q.fillStyle=n%2?'#ead9c91c':'#1315242e';q.fillRect(x,y,1.3,.55)
+  }
+  q.beginPath();q.moveTo(505,791);q.lineTo(822,791)
   q.strokeStyle='#efe5d1ad';q.lineWidth=1.3;q.setLineDash([6,8]);q.stroke();q.setLineDash([])
  }
  q.restore()
@@ -11949,6 +12094,7 @@ function skyline(t){
 }
 
 let last=-100
+let quakeView=[0,0,1]
 function draw(ms,animate=true){
  if(animate){requestAnimationFrame(draw);if(ms-last<32)return}last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2),width=Math.round(map.clientWidth*dpr),height=Math.round(map.clientHeight*dpr)
@@ -11957,14 +12103,24 @@ function draw(ms,animate=true){
  if(map.width!==width||map.height!==height){map.width=width;map.height=height}
  ctx.setTransform(width/W,0,0,height/H,0,0);ctx.clearRect(0,0,W,H)
  aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high"
- ctx.save();if(lastEvent===2&&!matchMedia('(prefers-reduced-motion: reduce)').matches){let a=clamp01(Math.min(s.weatherEnd-clockNow(),clockNow()-s.weatherEnd+22000)/1700);ctx.translate(Math.sin(t*23)*.2*a,Math.cos(t*26)*.15*a)}
+ ctx.save()
+ quakeView=[0,0,1]
+ if(lastEvent===2&&!calamityReduced()){
+  const elapsed=eventSeconds(2)-(s.weatherEnd-clockNow())/1000,[x,y]=quakeMotion(elapsed)
+  if(x||y){
+   // Overscan just enough to avoid revealing empty canvas at the edges.
+   const z=1+Math.max(Math.abs(x)*2/W,Math.abs(y)*2/H)
+   quakeView=[x-W*(z-1)*.5,y-H*(z-1)*.5,z]
+   ctx.translate(quakeView[0],quakeView[1]);ctx.scale(z,z)
+  }
+ }
  if(urbanEnabled()){arrange();drawUrban(t);weatherVeil(t);ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
  paintSkyAirFlyby(t);mountScene(t);if(!historic&&s.c.world!==1)stream(t)
- weatherArt(t,false);drawLegacy(t)
+ if(lastEvent!==2)weatherArt(t,false);drawLegacy(t)
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
- paintSkyElysium(t);monuments(t);roadActors=[];road(t);roadPlaza(t);sceneryGround();traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
+ paintSkyElysium(t);monuments(t);roadActors=[];road(t);roadPlaza(t);sceneryGround();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  if(historic){homestead(t);queueValleySettlement(flood);queueValleyLeaves(flood)}
  const renderOrder=s.c.world===0?order.slice().sort((i,j)=>earthSourceAnchors[i][1]-earthSourceAnchors[j][1]):order
@@ -13726,7 +13882,8 @@ function airTargetAt(x,y,w,h){
 }
 function inspectAir(a){if(a)show(a.title,'<p>'+a.story+'</p>')}
 function graphClick(e){
- let r=map.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width,y=(e.clientY-r.top)*H/r.height
+ const r=map.getBoundingClientRect(),[dx,dy,z]=quakeView
+ const x=((e.clientX-r.left)*W/r.width-dx)/z,y=((e.clientY-r.top)*H/r.height-dy)/z
  let dist=(u,v)=>Math.hypot((x-u)*r.width/W,(y-v)*r.height/H)
  if(apparition&&dist(apparition.x,apparition.y-6)<24)return [x,y,"secret"]
  if(guestPoint&&dist(...guestPoint)<19)return [x,y,'visitor']
