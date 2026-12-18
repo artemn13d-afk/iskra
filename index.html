@@ -1071,7 +1071,12 @@ body.iskra-map-focus>main:has(#ticker[data-meteor]) #mapFocusHint{visibility:hid
  <button id="cityRouteConfirmNo" type="button">Отмена</button></div></section>
 </dialog><dialog id=modal aria-labelledby="title"><div class="menu-dismiss-head"><h2 id=title></h2><button class="menu-close" type="button" aria-label="Закрыть окно" onclick="modal.close()">×</button></div><div id=transfer hidden style="margin-top:14px"><button id=exportGame>Экспорт</button> <button id=importGame>Импорт</button> <button id=wipe style="color:#ffaaa1">Полный сброс</button>
 <p>Мелодия <select id=song aria-label="Мелодия" style="background:#1b2236;color:#ffda90;border-radius:8px;padding:7px">
-<option value="auto" selected>По эпохе</option><option value="shuffle">В случайном порядке</option></select></p><p><label for="musicVolume">Громкость музыки </label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"></p><p><label for="effectsVolume">Громкость эффектов </label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"></p><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
+<option value="auto" selected>По эпохе</option><option value="shuffle">В случайном порядке</option></select></p>
+<fieldset id="musicShufflePanel" hidden style="margin:8px 0;padding:8px 10px;border:1px solid #53617b;border-radius:8px;text-align:left">
+ <legend>Случайный плейлист</legend>
+ <p id="musicShuffleHint" style="margin:0 0 7px" role="status"></p>
+ <div id="musicShuffleTracks" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:5px 9px;max-height:min(28vh,190px);overflow:auto"></div>
+</fieldset><p><label for="musicVolume">Громкость музыки </label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"></p><p><label for="effectsVolume">Громкость эффектов </label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"></p><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
 <dialog id="board" aria-labelledby="boardLabel">
 <div id="boardTop"><h2 id="boardLabel">Все объекты</h2><output id="cash"></output><button class="menu-close" id="boardClose" type="button" aria-label="Закрыть список объектов">×</button></div>
 <div id="barTools"><span>Покупка</span><div id="lots" role="group" aria-label="Количество уровней"><button type="button" data-qty="1">×1</button><button type="button" data-qty="10">×10</button><button type="button" data-qty="25">×25</button><button type="button" data-qty="100">×100</button><button type="button" data-qty="next" title="Остановиться на ближайшем улучшении">До апгрейда</button></div>
@@ -1087,7 +1092,7 @@ body.iskra-map-focus>main:has(#ticker[data-meteor]) #mapFocusHint{visibility:hid
 <script src="./vk-bridge.min.js"></script>
 <script src="./sound-v2/index.js"></script>
 <script src="./sound-v2/player.js"></script>
-<script src="./soundtrack.js?v=1"></script>
+<script src="./soundtrack.js?v=2"></script>
 <script src="./quest-scene.js?v=4"></script>
 <script src="./meteor-impact.js?v=1"></script>
 <script>
@@ -3807,6 +3812,63 @@ function weatherArt(t,front,visual=null){
 let musicEnabled=true,soundtrackPulse=0
 try{musicEnabled=localStorage.getItem('iskraMusicV1')!=='off'}catch{}
 const soundtrackModule=window.IskraSoundtrack
+const musicShufflePanel=document.getElementById('musicShufflePanel')
+const musicShuffleHint=document.getElementById('musicShuffleHint')
+const musicShuffleTracks=document.getElementById('musicShuffleTracks')
+let unlockMusicKey='',unlockedMusic=[],musicShuffleQueue=[]
+const excludedMusic=new Set()
+try{
+ const saved=JSON.parse(localStorage.getItem('iskraMusicExcludedV1')||'[]')
+ if(Array.isArray(saved))for(const id of saved)if(soundtrackModule?.tracks.includes(id))excludedMusic.add(id)
+}catch{}
+const musicTrackBoxes=new Map()
+function paintMusicShuffle(){
+ musicShufflePanel.hidden=!soundtrackModule||song.value!=='shuffle'
+ musicShuffleQueue=unlockedMusic.filter(id=>!excludedMusic.has(id))
+ const total=unlockedMusic.length,enabled=musicShuffleQueue.length
+ for(const [id,box] of musicTrackBoxes){
+  box.disabled=!unlockedMusic.includes(id)
+  box.checked=!box.disabled&&!excludedMusic.has(id)
+  box.parentElement.style.opacity=box.disabled?'.56':'1'
+  box.parentElement.title=box.disabled?'Сначала откройте нужную эпоху или историческую ветку.':''
+ }
+ musicShuffleHint.textContent=enabled?('В очереди: '+enabled+' из '+total+' открытых. Снимите отметку, чтобы исключить мелодию.'):
+  'Очередь пуста. Отметьте открытую мелодию, чтобы возобновить проигрыш.'
+}
+function knownMusicVariants(list){
+ return Array.isArray(list)?['egypt','ancient-rome','wild-west'].filter(id=>list.includes(id)):[]
+}
+function updateMusicUnlocks(){
+ if(!booted||!soundtrackModule||epoch<0)return
+ const h=archive(),history=s.c.world===0?historyId(epoch,cityDevelopmentRoute().group):-1
+ const variant=epoch===2?(history===0?'egypt':history===1?'ancient-rome':null):epoch===4&&history===2?'wild-west':null
+ const variants=h.musicVariants??=([])
+ if(variant&&!variants.includes(variant))variants.push(variant)
+ const peak=Math.max(0,epoch,...h.ages)
+ const key=peak+'/'+variants.join('|')
+ if(key===unlockMusicKey)return
+ unlockMusicKey=key
+ const available=new Set(variants)
+ // Older saves already carry their reached epochs. Restore the normal themes,
+ // without guessing which of the mutually exclusive historical towns they saw.
+ for(let i=0;i<=peak;i++)for(const id of soundtrackModule.eraTracks(i,-1))available.add(id)
+ unlockedMusic=soundtrackModule.tracks.filter(id=>available.has(id))
+ paintMusicShuffle();soundtrack?.sync()
+}
+if(soundtrackModule)for(const id of soundtrackModule.tracks){
+ const label=document.createElement('label'),box=document.createElement('input')
+ box.type='checkbox';box.value=id;box.disabled=true
+ label.style.cssText='display:flex;align-items:flex-start;gap:5px;font-size:.88em;line-height:1.25;min-width:0'
+ label.append(box,document.createTextNode(soundtrackModule.titles[id]))
+ musicShuffleTracks.append(label);musicTrackBoxes.set(id,box)
+ box.addEventListener('change',()=>{
+  if(box.disabled)return
+  if(box.checked)excludedMusic.delete(id);else excludedMusic.add(id)
+  try{localStorage.setItem('iskraMusicExcludedV1',JSON.stringify([...excludedMusic]))}catch{}
+  paintMusicShuffle()
+  if(musicEnabled)startMusic()
+ })
+}
 if(soundtrackModule){
  for(const id of soundtrackModule.tracks) song.add(new Option(soundtrackModule.titles[id],id))
 }
@@ -3824,6 +3886,7 @@ const soundtrack=soundtrackModule?.create({
  getEra:()=>epoch,
  getHistory:()=>s.c.world===0?historyId(epoch,cityDevelopmentRoute().group):-1,
  getVolume:()=>musicVolume,
+ getShuffleTracks:()=>musicShuffleQueue,
  notify:musicUi
 })
 function musicUi(value=soundtrack?.status()){
@@ -3831,7 +3894,7 @@ function musicUi(value=soundtrack?.status()){
  music.textContent=active?'♫ Пауза':musicEnabled?'♫ Музыка вкл.':'♫ Музыка выкл.'
  music.setAttribute('aria-pressed',String(musicEnabled))
  music.title=active?(name||'Музыка'):
-  !musicEnabled?'Включить музыку':value?.failed?'Не удалось загрузить мелодию. Нажмите, чтобы повторить.':
+  !musicEnabled?'Включить музыку':value?.empty?'Нет отмеченных треков в случайном плейлисте.':value?.failed?'Не удалось загрузить мелодию. Нажмите, чтобы повторить.':
   'Музыка начнётся после нажатия'
 }
 function rememberMusic(value){
@@ -3847,6 +3910,7 @@ function startMusic(){
 }
 song.onchange=()=>{
  try{localStorage.setItem('iskraMusicModeV1',song.value)}catch{}
+ paintMusicShuffle()
  if(musicEnabled)startMusic()
 }
 function musicGesture(e){
@@ -3870,7 +3934,7 @@ music.onclick=()=>{
  if(!musicEnabled)rememberMusic(true)
  startMusic()
 }
-musicUi()
+musicUi();paintMusicShuffle()
 // Endings are unique archive keys, never stack a replay of the same ending.
 const heirSources=[15,2,1,16]
 function heirGift(k){return k<4?' · '+names[heirSources[k]][0]+' +5% навсегда':''}
@@ -12685,6 +12749,7 @@ function advance(){
   if(previous>=0&&n>0&&(n>previous||!route.chosen&&leader!==oldLeader)){pop(cityTitle(n,route.group),W*.27,H*.42)}
  }
  selectArchitecture();const route=cityDevelopmentRoute();settlement.style.color=tones[route.group];settlement.title=(route.chosen?route.name:branches[g])+' · '+eraOutputLabel(civilOutput)+' · Стратегии и связи'
+ updateMusicUnlocks()
 }
 settlement.onclick=cityInfo
 const bounds=[[13,88],[95,186],[188,288],[293,390],[6,90],[92,182],[183,271],[272,379]]
@@ -13142,6 +13207,7 @@ function migrate(c,b,raw,local){
  if(p&&Number.isInteger(p.id)&&p.id>=0&&p.id<sagas.length&&[-1,0,1].includes(p.a)&&[-1,0,1].includes(p.b)&&(p.a>=0||p.b===-1)){x.saga={id:p.id,a:p.a,b:p.b,n:Math.floor(capNumber(p.n,100)),start:capNumber(p.start,20),run:capNumber(p.run??x.serial),era:capNumber(p.era,20)};if(!x.sagaSeen.includes(p.id))x.sagaSeen.push(p.id)}
  h.epic=[...new Set((Array.isArray(a.epic)?a.epic:[]).filter(id=>epicById.has(id)))]
  h.highTech=highArchiveIds(a.highTech)
+ h.musicVariants=knownMusicVariants(a.musicVariants)
  h.sagaEnds=[...new Set((Array.isArray(a.sagaEnds)?a.sagaEnds:[]).filter(k=>Number.isInteger(k)&&k>=0&&k<sagas.length*4))]
  x.lastTask=l.lastTask;x.uniqueUses=Array.isArray(l.uniqueUses)?[...new Set(l.uniqueUses.filter(n=>Number.isInteger(n)&&n>0&&n<30))]:[]
  x.comboTap=Math.min(20,capNumber(l.comboTap||0));x.comboUse=!!l.comboUse
@@ -16247,6 +16313,7 @@ function preserve(data){
  if(data.c.runs===s.c.runs&&data.c.world===s.c.world&&s.b.council?.serial)
   data.b.council=civicNormalize(s.b.council)
  data.c.library.highTech=highArchiveIds([...(data.c.library.highTech??[]),...(archive().highTech??[])])
+ data.c.library.musicVariants=knownMusicVariants([...(data.c.library.musicVariants??[]),...(archive().musicVariants??[])])
  data.c.long.prestigePoints=Math.max(latePrestigePoints(data),latePrestigePoints())
  const pastFolklore=normalizeFolklore(data.c.library.folklore), liveFolklore=archive().folklore
  data.c.library.folklore=normalizeFolklore({...liveFolklore,found:[...liveFolklore.found,...pastFolklore.found]})

@@ -41,10 +41,11 @@
  function trackMode(mode){
   return mode==='auto'||mode==='shuffle'||tracks.includes(mode)?mode:'auto';
  }
- function create({getContext,canPlay,getMode,getEra,getHistory,getVolume,notify,directory='./music/'}){
+ function create({getContext,canPlay,getMode,getEra,getHistory,getVolume,getShuffleTracks=()=>[],notify,directory='./music/'}){
   let element=null,gain=null,track='',queueKey='',bag=[],lastTrack='',rotation=0;
-  let armed=false,awaiting=false,blocked=false,failed=false,serial=0;
-  const getStatus=()=>({track,active:!!(element&&!element.paused&&!failed),failed,blocked});
+  let armed=false,awaiting=false,blocked=false,failed=false,empty=false,serial=0;
+  let shufflePool='',allowed=[];
+  const getStatus=()=>({track,active:!!(element&&!element.paused&&!failed),failed,blocked,empty});
   const update=()=>notify?.(getStatus());
   const volume=()=>{
    if(!element)return;
@@ -78,11 +79,11 @@
   }
   function shuffle(){
    if(!bag.length){
-    bag=[...tracks];
+    bag=[...allowed];
     for(let i=bag.length-1;i>0;i--){
      const j=Math.floor(Math.random()*(i+1));[bag[i],bag[j]]=[bag[j],bag[i]];
     }
-    if(bag[0]===lastTrack)[bag[0],bag[1]]=[bag[1],bag[0]];
+    if(bag.length>1&&bag[0]===lastTrack)[bag[0],bag[1]]=[bag[1],bag[0]];
    }
    return bag.shift();
   }
@@ -103,8 +104,24 @@
     queueKey=key;rotation=0;
     if(!preserve){serial++;track='';awaiting=false;blocked=false;failed=false;}
    }
+   if(mode==='shuffle'){
+    const selected=getShuffleTracks(),key=selected.join('|');
+    if(key!==shufflePool){
+     shufflePool=key;allowed=selected;bag=[];
+     if(track&&!allowed.includes(track)){serial++;track='';waitingReset();}
+    }
+    if(!allowed.length){
+     if(!empty){
+      pause();serial++;track='';waitingReset();empty=true;
+      if(element.hasAttribute('src')){element.removeAttribute('src');element.load();}
+      update();
+     }
+     return
+    }
+   }
+   empty=false;
    const id=mode==='shuffle'?(track||shuffle()):mode==='auto'?list[rotation%list.length]:mode;
-   element.loop=mode!=='shuffle'&&(!list||list.length===1);
+   element.loop=mode==='shuffle'?allowed.length===1:!list||list.length===1;
    if(id!==track||force&&failed){
     pause();serial++;track=id;lastTrack=id;waitingReset();
     element.src=directory+id+'.mp3';
