@@ -2710,15 +2710,15 @@ function floodShoreY(flood,x){
  return flood.shore+a*(-12*Math.exp(-((u-.17)**2)/.027)+6*Math.exp(-((u-.69)**2)/.015)
   +2.6*Math.sin(u*19+.42)+1.4*Math.sin(u*38+1.9))
 }
-function floodCutY(flood,baseY,baseX=W*.5){
+function floodCutY(flood,baseY,baseX=W*.5,maxDepth=31){
  if(!flood)return null
  const shore=floodShoreY(flood,baseX)
  if(baseY<=shore)return null
  const perspective=.68+.48*clamp01(baseY/H)
- return baseY-Math.min((baseY-shore)*.69,31*flood.level*perspective)
+ return baseY-Math.min((baseY-shore)*.69,maxDepth*flood.level*perspective)
 }
-function clipFloodBuilding(flood,baseY,baseX=W*.5){
- const cut=floodCutY(flood,baseY,baseX)
+function clipFloodBuilding(flood,baseY,baseX=W*.5,maxDepth=31){
+ const cut=floodCutY(flood,baseY,baseX,maxDepth)
  if(cut===null)return
  ctx.beginPath();ctx.rect(-W,-2*H,3*W,2*H+cut);ctx.clip()
 }
@@ -4149,12 +4149,12 @@ function raiseDust(i,x,y,w){
  }
  ctx.restore()
 }
-function homestead(t){
+function homestead(t,flood){
  if(s.c.world||epoch>=5)return
  const end=archive().sagaEnds||[]
  function place(id,x,y,w){
   const im=craftTile(id);if(!im)return
-  ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
+  ctx.save();clipFloodBuilding(flood,y,x,68);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
   ctx.globalAlpha=1-.91*darkness
   oval(0,-.6,w*.49,w*.083,'#2a180c8c')
   ctx.globalAlpha=1
@@ -4166,7 +4166,7 @@ function homestead(t){
   place(0,171,224,45)
   for(let n=0;n<5;n++){
    const x=225+n%3*3,y=258-Math.floor(n/3)*1.6
-   line(x,y,x+5,y-2,'#55321f',1.9);oval(x,y,.76,.95,'#d7a065')
+   ctx.save();clipFloodBuilding(flood,y,x);line(x,y,x+5,y-2,'#55321f',1.9);oval(x,y,.76,.95,'#d7a065');ctx.restore()
   }
  }
  for(const [k,id,x,y,w] of [[0,12,116,158,23],[1,0,72,160,20],[2,4,282,155,22],[3,6,307,153,22]]){
@@ -4237,12 +4237,12 @@ function villageHud(){
  }
 }
 function advisorEra(i){return [2,3,5,5,7,9,2,5,4,6][i]??[2,2,2,2,2,3,4,4,6,7][i%10]}
-function campKeepers(t){
+function campKeepers(t,flood){
  if(s.c.world||epoch||activeCount!==1)return
  for(let j=0;j<2;j++){
   if(offer?.who?.j===j)continue
-  const u=j?224:175
-  drawWalker({j,camper:true,face:j?'left':'right',walk:0,moving:false,cargo:false},u,263+2*j,t)
+  const u=j?224:175,y=263+2*j
+  ctx.save();clipFloodBuilding(flood,y,u);drawWalker({j,camper:true,face:j?'left':'right',walk:0,moving:false,cargo:false},u,y,t);ctx.restore()
  }
 }
 
@@ -5017,19 +5017,37 @@ function waterMillSprite(a){
  c.cityGeneratorFoot={x:155,y:246,half:m.half};c.bottom=42
  waterMillTiles.set(a,c);return c
 }
+// Keep the mill's siding and silhouette fixed. The atlas animates the wheel,
+// but its cropped variants do not share identical alpha or background pixels.
 function waterMillPose(base,t){
  if(cityGeneratorMotionPreference.matches)return base
  const im=preloadWaterMillWheel(),[x,y,w,h]=waterMillFrames[0].roi
  if(im.naturalWidth!==w*8||im.naturalHeight!==h)return base
- const d=(Math.floor(t*13*flowSpeed())%8+8)%8
- if(!d)return base
- if(waterMillMotionTiles.has(d))return waterMillMotionTiles.get(d)
+ const phase=((t*8)%8+8)%8,step=Math.floor(phase*2),d=step>>1,mix=(step%2)*.5
+ if(step===0)return base
+ if(waterMillMotionTiles.has(step))return waterMillMotionTiles.get(step)
  const c=document.createElement('canvas');c.width=c.height=288
- const q=c.getContext('2d',{willReadFrequently:true})
- q.drawImage(waterMillImage,0,0,288,288,0,0,288,288);q.clearRect(x,y,w,h);q.drawImage(im,d*w,0,w,h,x,y,w,h)
- finishRegisteredModel(q)
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(base,0,0)
+ const body=q.getImageData(x,y,w,h),pixels=body.data
+ const patch=document.createElement('canvas');patch.width=w;patch.height=h
+ const tmp=patch.getContext('2d',{willReadFrequently:true})
+ const read=n=>{tmp.clearRect(0,0,w,h);tmp.drawImage(im,n*w,0,w,h,0,0,w,h);return tmp.getImageData(0,0,w,h).data}
+ const first=read(0),a=d?read(d):first,b=mix?((d+1)%8?read(d+1):first):a
+ for(let v=0;v<h;v++)for(let u=0;u<w;u++){
+  const j=(v*w+u)*4
+  // Soft contour follows the oblique wheel and drum, not the rectangular crop.
+  const du=(u-51+(v-47)*.30)/34,dv=(v-47)/39
+  const edge=clamp01((1.08-Math.hypot(du,dv))*7)*clamp01((v-9)/13)
+  const cover=edge*clamp01((Math.min(a[j+3],b[j+3],pixels[j+3])-96)/155)
+  if(cover<=0)continue
+  for(let k=0;k<3;k++){
+   const n=j+k,delta=a[n]+(b[n]-a[n])*mix-first[n]
+   pixels[n]+=delta*cover*1.14
+  }
+ }
+ q.putImageData(body,x,y)
  Object.assign(c,{isBuildingVariant:true,atelier:base.atelier,waterMillFlow:base.waterMillFlow,cityGeneratorFoot:base.cityGeneratorFoot,bottom:base.bottom})
- waterMillMotionTiles.set(d,c);return c
+ waterMillMotionTiles.set(step,c);return c
 }
 // The glasshouses are planted on one surveyed plot, independent of epoch/season.
 const greenhouseFrames=[{"flow":[[0.32293,0.70017],[0.73246,0.49177]],"half":83.25,"bounds":[31,92,256,254]},{"flow":[[0.33257,0.69885],[0.72461,0.49935]],"half":83.25,"bounds":[31,106,256,254]},{"flow":[[0.32542,0.69911],[0.73043,0.49301]],"half":83.25,"bounds":[30,77,255,254]},{"flow":[[0.33102,0.70046],[0.72587,0.49953]],"half":83.25,"bounds":[31,90,256,254]},{"flow":[[0.31866,0.70001],[0.73594,0.48767]],"half":83.25,"bounds":[29,92,254,254]}]
@@ -12363,7 +12381,7 @@ function draw(ms,animate=true){
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
  paintSkyElysium(t);monuments(t);roadActors=[];road(t);roadPlaza(t);sceneryGround();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
- if(historic){homestead(t);queueValleySettlement(flood);queueValleyLeaves(flood)}
+ if(historic){homestead(t,flood);queueValleySettlement(flood);queueValleyLeaves(flood)}
  const renderOrder=s.c.world===0?order.slice().sort((i,j)=>earthSourceAnchors[i][1]-earthSourceAnchors[j][1]):order
  for(let i of renderOrder){
   if(!s.l[i])continue
@@ -12414,7 +12432,7 @@ function draw(ms,animate=true){
   raiseDust(i,x,y,w);if(i===2&&climate()!==3)for(let n=0;n<18;n++)oval(x-w*.2+Math.sin(n*3+t)*3,y-w*.09+Math.cos(n+t*flowSpeed()*3)*.65,.43,.21,'#cde9ffff')
   ctx.restore()
  }
- people(t,Infinity,flood);campKeepers(t);renderOccasion(t);weatherArt(t,true);lighting(t);lamps();drawFestiveGrove(t,flood);drawMystic(t);visitor(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);ctx.restore();return true
+ people(t,Infinity,flood);campKeepers(t,flood);renderOccasion(t);weatherArt(t,true);lighting(t);lamps();drawFestiveGrove(t,flood);drawMystic(t);visitor(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);ctx.restore();return true
 }
 function pop(str,x,y){let area=document.getElementById('float')
  if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
