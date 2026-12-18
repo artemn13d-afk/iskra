@@ -1021,6 +1021,7 @@ body.iskra-map-focus.iskra-map-zoom :is(#map,.quest-world-hit,#guestOnMap){touch
 }
 #ticker[data-meteor="2"]{--meteor-line:#ff846d;--meteor-label:#ffd2c5;--meteor-bg:#4b201f}
 #ticker[data-meteor="3"]{--meteor-line:#ffcd83;--meteor-label:#ffe7bc;--meteor-bg:#342820}
+#ticker[data-meteor="4"]{--meteor-line:#83cbc8;--meteor-label:#b7efec;--meteor-bg:#22363e;background:#182731}
 #ticker[data-meteor] :is(#press,#bulletin){display:none}
  main #ticker[data-meteor] #tasks{grid-column:2;grid-row:1}
 #ticker #meteorUrgent{
@@ -1094,7 +1095,7 @@ body.iskra-map-focus>main:has(#ticker[data-meteor]) #mapFocusHint{visibility:hid
 <script src="./sound-v2/player.js"></script>
 <script src="./soundtrack.js?v=2"></script>
 <script src="./quest-scene.js?v=4"></script>
-<script src="./meteor-impact.js?v=1"></script>
+<script src="./meteor-impact.js?v=2"></script>
 <script>
 let sourceSave=null
 try{sourceSave=JSON.parse(localStorage.iskra3||'null')}catch{}
@@ -2711,24 +2712,70 @@ function ridgeCollectionEntry(){
 // ISKRA_METEOR_FALL_V1. A once-per-world-history scene over the live world.
 // First contact triggers the normal prestige path once. The durable journal
 // survives that path and prevents both losing and duplicating the reset.
-const METEOR_NEWS=24,METEOR_BADGE=19,meteorNoticeMS=12000,meteorRadioLead=5
-const meteorPanelEvent=['Метеорит над долиной','Первый удар начнёт новый цикл. Постоянные открытия и награда за престиж сохранятся.',1,1]
+const METEOR_NEWS=24,METEOR_BADGE=19
+const meteorReserveMS=120000,meteorNoticeMS=45000,meteorUpdateMS=22000,meteorRadioMS=60000,meteorFarewellMS=10000
+const meteorPanelEvent=['Метеорит над долиной','При ударе начнётся новый цикл. Постоянные открытия и награда за престиж сохранятся.',1,1]
 const meteorHeadlines=[
- 'Обсерватория сообщила: метеорит приближается к долине. Новые наблюдения уточняют место падения.',
- 'Последний эфир: энергии для отклонения метеорита не хватит. Удар ожидается на горном склоне за городом.',
+ 'Экстренная газета: обсерватория обнаружила метеорит. Инженеры проверяют, хватит ли резерва для отклонения.',
+ 'Срочный эфир: столкновение неизбежно. Начался отсчёт до удара по горному склону.',
  'Эфир прерван. Удар пришёлся по горному склону за городом.',
- 'Новый цикл: на поляне снова горит первый костёр. Кратер за горами остался.'
+ 'Новый цикл: на поляне снова горит первый костёр. Кратер за горами остался.',
+ 'Второй выпуск: выработка растёт, но накопители первого поколения не смогут отдать нужную мощность.',
+ 'Последний эфир долины. Сохраняем хронику и наследие. До встречи у первого костра.',
+ 'План сработал: метеорит раскололся и прошёл мимо долины. В городе праздник!',
+ 'Второй выпуск: новый отклонитель выдержал испытания. Инженеры просят накопить проектный резерв.',
+ 'В эфире радио: метеорит приближается. Отклонитель можно запустить до начала падения.',
+ 'Последние секунды! Если резерв собран, запускайте отклонитель.'
 ]
+function meteorPaperNews(id){return id===0||id===4||id===7}
+function meteorDuration(v,max){return Number.isFinite(v)?Math.min(max,Math.max(0,v)):0}
 function normalizeMeteorImpact(v){
- const stage=Number.isInteger(v?.stage)&&v.stage>=0&&v.stage<=4?v.stage:0
- const watch=stage&&Number.isFinite(v?.watch)?Math.min(12000,Math.max(0,Math.floor(v.watch))):0
- return {stage,watch}
+ const oldStage=Number.isInteger(v?.stage)&&v.stage>=0&&v.stage<=4?v.stage:0
+ // Saved impacts and completed cycles are immutable; the old 12-second
+ // prelude cannot count as the new preparation or as a running alarm.
+ const current=v?.version===2,stage=current||oldStage>=3?oldStage:0
+ const goal=current&&Number.isFinite(v.goal)&&v.goal>0?Math.min(1e300,v.goal):0
+ const attempt=current&&Number.isInteger(v.attempt)?Math.min(999,Math.max(1,v.attempt)):1
+ const firstDone=oldStage===4||attempt>1||v?.firstDone===true,deflected=firstDone&&v?.deflected===true
+ return {version:2,attempt,firstDone,deflected,stage:deflected?4:stage,goal,prep:goal?meteorDuration(v.prep,meteorReserveMS):0,
+  watch:current&&stage>=1?meteorDuration(v.watch,meteorNoticeMS):0,
+  radio:current&&stage>=2?meteorDuration(v.radio,meteorRadioMS):0}
 }
 function mergeMeteorImpact(a,b){
  a=normalizeMeteorImpact(a);b=normalizeMeteorImpact(b)
- return {stage:Math.max(a.stage,b.stage),watch:Math.max(a.watch,b.watch)}
+ const firstDone=a.firstDone||b.firstDone,deflected=a.deflected||b.deflected
+ if(a.attempt!==b.attempt){
+  const next=a.attempt>b.attempt?a:b
+  return {...next,firstDone,deflected,stage:deflected?4:next.stage}
+ }
+ return {version:2,attempt:a.attempt,firstDone,deflected,stage:deflected?4:Math.max(a.stage,b.stage),goal:a.goal||b.goal,
+  prep:Math.max(a.prep,b.prep),watch:Math.max(a.watch,b.watch),radio:Math.max(a.radio,b.radio)}
 }
-let meteorScene=null,meteorLastTick=null,meteorWarmQueued=false
+function meteorReserve(p){
+ const limit=Math.floor((p?.goal??0)*(p?.firstDone?1:.88))
+ return {limit,stored:Math.min(limit,Math.max(0,Number(s.e)||0))}
+}
+function meteorReserveLabel(p){
+ const {stored}=meteorReserve(p)
+ return 'Резерв защиты: '+fmt(stored)+' / '+fmt(p.goal)+' ϟ'
+}
+function meteorBriefCard(){
+ const p=archive().meteorImpact
+ if(s.c.world!==0||!p?.goal||p.stage>=3||epoch<4)return ''
+ const {limit,stored}=meteorReserve(p)
+ const status=p.stage===0?'Подготовка резерва':p.stage===1?'Выпуски газеты':'Радио · срочное предупреждение'
+ const detail=p.firstDone
+  ?'Отклонитель расходует '+fmt(p.goal)+' ϟ только при запуске. Запустить его можно во время отсчёта, до появления метеорита.'
+  :'Накопители первого поколения могут отдать не больше '+fmt(limit)+' ϟ. Энергия с баланса не списывается.'
+ return card(status,'В резерве '+fmt(stored)+' ϟ из '+fmt(p.goal)+' ϟ. '+detail,
+  p.firstDone&&p.stage===2?button('Отклонить метеорит','meteor-deflect',0,!canDeflectMeteor(p)):'')
+}
+function meteorBulletin(id){
+ const attempt=archive().meteorImpact.attempt
+ if(story().news.some(row=>row[0]===METEOR_NEWS&&row[1]===id&&row[3]===attempt))return
+ report(METEOR_NEWS,id,attempt);rememberHudEvent(meteorHeadlines[id]);save()
+}
+let meteorScene=null,meteorLastTick=null,meteorWarmQueued=false,meteorDeflectionAt=-Infinity
 function prepareMeteor(){
  const api=window.IskraMeteorImpact
  if(!api||meteorWarmQueued)return
@@ -2753,16 +2800,36 @@ function meteorStoryTick(now,ms=performance.now()){
   if(!meteorScene)finishMeteorPrestige(p)
   return
  }
- if(epoch<4||p.stage===4)return
- if(p.stage===0){p.stage=1;report(METEOR_NEWS,0);prepareMeteor();save();return}
- if(p.stage===1){
-  p.watch=Math.min(meteorNoticeMS,p.watch+dt)
-  if(p.watch<meteorNoticeMS||epoch<5||eventAt(now)||!window.IskraMeteorImpact)return
-  p.stage=2;report(METEOR_NEWS,1);save()
+ if(epoch<4||p.deflected)return
+ if(p.stage===4){
+  if(meteorScene)return
+  Object.assign(p,{attempt:Math.min(999,p.attempt+1),firstDone:true,stage:0,goal:0,prep:0,watch:0,radio:0})
  }
- if(p.stage===2&&epoch>=5&&!eventAt(now)&&window.IskraMeteorImpact&&!meteorScene){
-  prepareMeteor()
-  meteorScene={owner:p,elapsed:-meteorRadioLead,last:null}
+ if(p.stage===0){
+  if(!p.goal){
+   p.goal=Math.ceil(Math.min(1e300,Math.max(eraOutputTargets[4],civilOutput)*(p.firstDone?360:270)))
+   if(!p.firstDone)story().news=story().news.filter(row=>row[0]!==METEOR_NEWS)
+   prepareMeteor();save();return
+  }
+  p.prep=Math.min(meteorReserveMS,p.prep+dt)
+  if(p.prep<meteorReserveMS)return
+  p.stage=1;meteorBulletin(0);return
+ }
+ if(p.stage===1){
+  const before=p.watch
+  p.watch=Math.min(meteorNoticeMS,p.watch+dt)
+  if(before<meteorUpdateMS&&p.watch>=meteorUpdateMS)meteorBulletin(p.firstDone?7:4)
+  if(p.watch<meteorNoticeMS||eventAt(now)||!window.IskraMeteorImpact)return
+  p.stage=2;meteorBulletin(p.firstDone?8:1);return
+ }
+ if(p.stage===2&&!eventAt(now)&&window.IskraMeteorImpact&&!meteorScene){
+  const lead=meteorRadioMS-window.IskraMeteorImpact.timeline.hit*1000,before=p.radio
+  p.radio=Math.min(lead,p.radio+dt)
+  if(before<meteorRadioMS-meteorFarewellMS&&p.radio>=meteorRadioMS-meteorFarewellMS)meteorBulletin(p.firstDone?9:5)
+  if(p.radio>=lead){
+   prepareMeteor();save()
+   meteorScene={owner:p,elapsed:0,last:null}
+  }
  }
 }
 function finishMeteorPrestige(owner){
@@ -2781,7 +2848,7 @@ function stepMeteorFrame(ms){
   soundWorld('event_meteor',{x:W*.56,y:H*.095},1.15,{group:'meteor-flight'})
  if(before<api.timeline.hit&&p.elapsed>=api.timeline.hit&&p.owner.stage<3){
   p.owner.stage=3
-  report(METEOR_NEWS,2)
+  report(METEOR_NEWS,2,p.owner.attempt)
   soundWorld('event_thunder',{x:W*745/960,y:H*99/540},1.35,{group:'meteor-impact'})
   save()
  }
@@ -2791,7 +2858,7 @@ function stepMeteorFrame(ms){
 const meteorUrgentText=[
  '',
  'Обнаружен метеорит. Удар возможен за городом.',
- 'Энергии для отклонения не хватит. После удара начнётся новый цикл.',
+ 'Срочный эфир: удар неизбежен. Наследие сохранится.',
  'Новый цикл. Костёр зажжён, наследие сохранено.'
 ]
 let meteorAfterNoticeUntil=0
@@ -2799,30 +2866,73 @@ function syncMeteorUrgent(){
  const a=archive().meteorImpact,active=meteorScene?.owner===a
  if(s.c.world!==0||!a){paintMeteorUrgentUI();return}
  if(a.stage===4){
-  paintMeteorUrgentUI(performance.now()<meteorAfterNoticeUntil||active?{stage:3,headline:meteorUrgentText[3]}:{})
+  paintMeteorUrgentUI(performance.now()<meteorAfterNoticeUntil||active?{stage:3,headline:a.deflected?'Метеорит отклонён. Долина празднует!':meteorUrgentText[3]}:{})
   return
  }
+ if(epoch<4&&a.stage<3){paintMeteorUrgentUI();return}
  if(a.stage===3||a.stage===2){
-  paintMeteorUrgentUI({stage:2,seconds:meteorHudSeconds(),headline:a.stage===3?'Удар за городом. Начинается новый цикл.':meteorUrgentText[2]})
-  return
+  const seconds=meteorHudSeconds()
+  const headline=a.stage===3?'Удар за городом. Начинается новый цикл.':a.firstDone?
+   canDeflectMeteor(a)?'Отклонить за '+fmt(a.goal)+' ϟ':meteorReserveLabel(a):
+   seconds<=10?'Последний эфир. До встречи у костра.':meteorUrgentText[2]
+  paintMeteorUrgentUI({stage:2,seconds,headline});return
  }
- paintMeteorUrgentUI(a.stage===1&&a.watch<meteorNoticeMS?{stage:1,headline:meteorUrgentText[1]}:{})
+ if(a.stage===1){
+  const update=a.firstDone?'Отклонитель готовится к запуску. Проверьте резерв.':'Накопители не смогут отдать нужную мощность. Ожидается срочный эфир.'
+  paintMeteorUrgentUI({stage:1,headline:a.watch>=meteorUpdateMS?update:meteorUrgentText[1]});return
+ }
+ paintMeteorUrgentUI(a.goal?{stage:4,headline:meteorReserveLabel(a)}:{})
 }
 function meteorHudSeconds(){
- if(s.c.world!==0||!meteorScene||meteorScene.owner!==archive().meteorImpact)return null
- const a=window.IskraMeteorImpact?.timeline
- if(!a)return null
- return Math.max(0,Math.ceil(a.hit-meteorScene.elapsed))
+ if(s.c.world!==0)return null
+ const p=archive().meteorImpact,a=window.IskraMeteorImpact?.timeline
+ if(meteorScene&&meteorScene.owner===p&&a)return Math.max(0,Math.ceil(a.hit-meteorScene.elapsed))
+ return p?.stage===2&&epoch>=4?Math.max(0,Math.ceil((meteorRadioMS-p.radio)/1000)):null
 }
 function paintGameMeteorCrater(){
  const api=window.IskraMeteorImpact
- if(s.c.world!==0||!api||(archive().meteorImpact?.stage??0)<3)return
+ if(s.c.world!==0||!api||!archive().meteorImpact?.firstDone&&(archive().meteorImpact?.stage??0)<3)return
  const p=meteorScene?.owner===archive().meteorImpact?meteorScene:null
  let opacity=1
- if(p){const u=Math.max(0,Math.min(1,(p.elapsed-api.timeline.hit)/.9));opacity=u*u*(3-2*u)}
- if(opacity>.004)api.paintCrater(ctx,{width:W,height:H,night:darkness,opacity})
+ if(p&&!p.owner.firstDone){const u=Math.max(0,Math.min(1,(p.elapsed-api.timeline.hit)/.9));opacity=u*u*(3-2*u)}
+ if(opacity>.004)api.paintCrater(ctx,{width:W,height:H,night:darkness,snow:winterBlend(),opacity})
+}
+function canDeflectMeteor(p=archive().meteorImpact){
+ return s.c.world===0&&epoch>=4&&p?.firstDone&&p.stage===2&&!p.deflected&&!meteorScene&&p.goal>0&&s.e>=p.goal
+}
+function deflectMeteor(){
+ const p=archive().meteorImpact
+ if(!canDeflectMeteor(p))return false
+ tick()
+ if(!canDeflectMeteor(p))return false
+ s.e=Math.max(0,s.e-p.goal)
+ p.deflected=true;p.stage=4
+ meteorDeflectionAt=performance.now();meteorAfterNoticeUntil=meteorDeflectionAt+14000
+ meteorBulletin(6);soundFX('science_wonder',8);save();render();if(atlas.open)panel()
+ syncMeteorUrgent();return true
+}
+function paintMeteorDeflection(){
+ const elapsed=(performance.now()-meteorDeflectionAt)/1000
+ if(s.c.world!==0||elapsed<0||elapsed>=3.3||calamityReduced())return
+ const q=ctx,x=W*.68,y=H*.055
+ q.save();q.clip(earthSkyPath())
+ const age=Math.max(0,elapsed-.48),fade=1-clamp01(age/2.75)
+ if(elapsed<.48){
+  const f=elapsed/.48
+  q.globalAlpha=.72;line(x+(1-f)*75,y-(1-f)*19,x+(1-f)*75+11,y-(1-f)*19-3,'#ffded1',1.8)
+ }else{
+  q.globalAlpha=fade*fade*.75;glow(x,y,5+age*7,4+age*4,'#ffdcae90')
+  for(let i=0;i<22;i++){
+   const k=i*.61803398875%1,a=(k-.57)*Math.PI*1.12,v=7+(i%6)*3.1
+   const u=x+age*v*Math.cos(a),r=y+age*v*Math.sin(a)-Math.min(age,1.3)*.65
+   q.globalAlpha=fade*(.44+(i%4)*.13)
+   line(u,r,u-Math.cos(a)*(2+3*fade),r-Math.sin(a)*(2+3*fade),i%3?'#ffc784':'#fff0c8',.36+fade*.52)
+  }
+ }
+ q.restore()
 }
 function paintGameMeteor(){
+ paintMeteorDeflection()
  const p=meteorScene,api=window.IskraMeteorImpact
  if(!p||p.elapsed<0||!api||!meteorCanPlay())return
  api.paint(ctx,{elapsed:p.elapsed,width:W,height:H,reduced:calamityReduced()})
@@ -2842,7 +2952,7 @@ function weatherTick(){
   }
  }
  if(!s.nextWeather)s.nextWeather=now+45000+Math.random()*45000
- if(!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&now>=s.nextWeather){
+ if(!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&!(s.c.world===0&&epoch>=4&&archive().meteorImpact?.stage===2)&&now>=s.nextWeather){
   tick();s.weather=rollEvent()
 
   report(2,s.weather);addUnique(archive().events,s.weather);s.weatherEnd=now+eventSeconds(s.weather)*1000;s.nextWeather=now+95000+Math.random()*85000;save()
@@ -2856,7 +2966,7 @@ function weatherTick(){
  }
  if(!e&&meteorLeft!==null){
   const line=archive().meteorImpact?.stage===4?'Новый цикл · Кратер за городом':meteorLeft?'Метеорит над долиной · '+meteorLeft+' с':'Импакт за городом'
-  document.getElementById('weatherCopy').textContent=line+(archive().meteorImpact?.stage===4?'':' · Первый удар начинает новый цикл.')
+  document.getElementById('weatherCopy').textContent=line+(archive().meteorImpact?.stage===4?'':' · Если произойдёт удар, начнётся новый цикл.')
  }
  lastEvent=e?s.weather:-1
  ridgeClaimUi()
@@ -4344,6 +4454,7 @@ function raiseDust(i,x,y,w){
  }
  ctx.restore()
 }
+const starterHomesteadTent=Object.freeze([171,193,45])
 function homestead(t,flood){
  if(s.c.world||epoch>=5)return
  const end=archive().sagaEnds||[]
@@ -4355,7 +4466,7 @@ function homestead(t,flood){
   ctx.restore()
  }
  if(epoch===0){
-  place(0,171,224,45)
+  place(0,...starterHomesteadTent)
   for(let n=0;n<5;n++){
    const x=225+n%3*3,y=258-Math.floor(n/3)*1.6
    ctx.save();clipFloodBuilding(flood,y,x);line(x,y,x+5,y-2,'#55321f',1.9);oval(x,y,.76,.95,'#d7a065');ctx.restore()
@@ -9347,13 +9458,13 @@ function queueValleyLeaves(flood){
  if(!leafCycleVisible())return
  for(const a of Object.values(leafCycleLookup))if(a.kind!=='rail'){
   const tx=a.foot[0]*W/1536,ty=a.foot[1]*H/1024
-  if(!epoch&&Math.abs(tx-151)<20&&Math.abs(ty-247)<30)continue
+  if(!epoch&&Math.abs(tx-starterHomesteadTent[0])<20&&Math.abs(ty-starterHomesteadTent[1])<30)continue
   if(archive().sagaEnds?.some(k=>k<4&&Math.abs(tx-[116,72,282,307][k])<18&&Math.abs(ty-155)<26))continue
   const [l,v,w,h]=a.source
   const hits=(x,y,d)=>l*W/1536<x+d/2+2&&(l+w)*W/1536>x-d/2-2&&v*H/1024<y+3&&(v+h)*H/1024>y-d
   if(order.some(i=>s.l[i]&&hits(...(i?earlyVisualFoot(i):hearthPlace()),i?earlyVisualSide(i):activeCount>1?sizes[i]*1.12:68)))continue
   if(valleyHistory.some(([first,id,x,y,d])=>first<=epoch&&hits(x,y,d*1.25)))continue
-  if(!epoch&&hits(151,247,44))continue
+  if(!epoch&&hits(...starterHomesteadTent))continue
   sceneryQueue.push({leaf:a,y:ty,flood})
  }
  sceneryQueue.sort((a,b)=>a.y-b.y)
@@ -13788,12 +13899,12 @@ const iskraNewsSprites={
  era:['#9de9d7','<path d="M5 24 12 17l4 3 10-12m-8 0h8v8"/><path d="M5 27h22"/>'],
  };
 function iskraNewsMediaKey(row=null){
- if(row?.[0]===METEOR_NEWS)return row[1]===0?'paper':'radio'
+ if(row?.[0]===METEOR_NEWS)return meteorPaperNews(row[1])?'paper':'radio'
  return ['rock','cuneiform',mediaName()==='Папирус'?'papyrus':'stone','scroll','paper','radio','tv','web','holo','quantum','mind'][Math.min(10,epoch)]||'valley'
 }
 function iskraNewsTopicKey(row){
  const [type,id]=row
- if(type===METEOR_NEWS)return id===0?'science':'alert'
+ if(type===METEOR_NEWS)return meteorPaperNews(id)?'science':'alert'
  if(type===2)return id===NORDOST?'wind':id===0?'flood':'alert'
  if(type===14)return [3,4,5].includes(id)?'rain':id===6?'wind':(id===10||snowWeatherCodes.includes(id))?'frost':'weather'
  return ['mountain','science','alert','valley','era','success','success','relic','time','build','alert','relic','feast','joke','weather','time','science','feast','legend','plane','feast','guest','council','edit'][type]||'valley'
@@ -13806,17 +13917,17 @@ function iskraNewsSprite(key,klass){
 function paintMeteorUrgentUI({stage=0,milliseconds=null,seconds=null,headline=''}={}){
  const button=document.getElementById('meteorUrgent');if(!button)return
  const ticker=button.parentElement
- if(![1,2,3].includes(stage)||!headline){
+ if(![1,2,3,4].includes(stage)||!headline){
   if(!button.hidden){button.hidden=true;delete ticker.dataset.meteor}
   return
  }
  const changed=ticker.dataset.meteor!==String(stage)
  if(changed){
   ticker.dataset.meteor=stage
-  button.querySelector('#meteorUrgentLabel').textContent=stage===1?'Газета':stage===2?'Срочно':'Итоги'
+  button.querySelector('#meteorUrgentLabel').textContent=stage===1?'Газета':stage===2?'Срочно':stage===4?'Резерв':'Итоги'
   // SVG elements don't implement the HTMLElement.hidden property.
-  button.querySelector('[data-meteor-paper]').toggleAttribute('hidden',stage!==1)
-  button.querySelector('[data-meteor-radio]').toggleAttribute('hidden',stage===1)
+  button.querySelector('[data-meteor-paper]').toggleAttribute('hidden',stage!==1&&stage!==4)
+  button.querySelector('[data-meteor-radio]').toggleAttribute('hidden',stage===1||stage===4)
   button.hidden=false
   button.classList.remove('meteor-arrive')
   void button.offsetWidth
@@ -13831,15 +13942,15 @@ function paintMeteorUrgentUI({stage=0,milliseconds=null,seconds=null,headline=''
   if(value.textContent!==stamp)value.textContent=stamp
  }
 }
-document.getElementById('meteorUrgent').addEventListener('click',()=>book(13))
+document.getElementById('meteorUrgent').addEventListener('click',()=>{if(!deflectMeteor())book(13)})
 function headlinesUI(){
  let entries=festiveNewsRows(),item=meteorScene?story().news.find(r=>r[0]===METEOR_NEWS)||entries[0]:entries[0],a=archive()
  if(!item)return
  let key=item.join('/')+lineage(story())+epoch
  if(newsKey===key)return
  newsKey=key
- const bulletinEra=item[0]===METEOR_NEWS?(item[1]===0?4:5):epoch
- newsMedium.textContent=item[0]===METEOR_NEWS?(item[1]===0?'Газета':'Радио'):mediaName();ticker.dataset.age=Math.min(bulletinEra,10);newsText.textContent=(item[0]===METEOR_NEWS?'':epoch===3?'Слушайте! ':epoch===4?'Срочный выпуск · ':epoch===6?'В эфире · ':epoch===7?'Сейчас · ':epoch>=9?'Сигнал · ':'')+headline(item)
+ const bulletinEra=item[0]===METEOR_NEWS?(meteorPaperNews(item[1])?4:5):epoch
+ newsMedium.textContent=item[0]===METEOR_NEWS?(meteorPaperNews(item[1])?'Газета':'Радио'):mediaName();ticker.dataset.age=Math.min(bulletinEra,10);newsText.textContent=(item[0]===METEOR_NEWS?'':epoch===3?'Слушайте! ':epoch===4?'Срочный выпуск · ':epoch===6?'В эфире · ':epoch===7?'Сейчас · ':epoch>=9?'Сигнал · ':'')+headline(item)
  decorateNews(item);press.classList.remove('send-news');void press.offsetWidth;press.classList.add('send-news')
  bulletin.title=newsText.textContent
  const medium=iskraNewsMediaKey(item),topic=iskraNewsTopicKey(item)
@@ -15411,11 +15522,11 @@ function cycleReset(depth=0,cause=''){
  q.budget=p.budget;q.target=p.target;q.bots=p.bots.slice();q.bots[6]=false
  if(forced){
   // The pending marker and all reset state are saved together below.
-  impact.stage=4;b.story.news=meteorArchive;meteorAfterNoticeUntil=performance.now()+8000
+  impact.stage=4;impact.firstDone=true;b.story.news=meteorArchive;meteorAfterNoticeUntil=performance.now()+8000
  }
  s={...fresh(depth?1:s.m+n),c,b}
  schedule(s.time);epoch=-1;leader=-1;plotKey='';advance();economy();logYear(9,c.runs)
- if(forced)report(METEOR_NEWS,3)
+ if(forced)report(METEOR_NEWS,3,impact.attempt)
  focusGroup=-1;filterBar.value=-1;weatherTick();learned=false;checkStar();lab.scrollTop=0;switchTab(false);list.scrollTop=0;modal.close();save();render();return true
 }
 function bestRating(){return Math.max(0,...life().rare)}
@@ -16108,6 +16219,7 @@ function terrainIcon(i){
 const card=(title,body,action='')=>'<article><div><strong>'+title+'</strong><div>'+body+'</div></div>'+action+'</article>'
 const timer=a=>'<small data-end="'+a.end+'">'+(a.end<=clockNow()?'Готово':waitTime(a.end-clockNow()))+'</small>'
 function command(act,i){
+ if(act==='meteor-deflect')return deflectMeteor()
  if(act==='study')return seeTech(discoveries[i])
  if(act==='item')return seeItem(i)
  if(act==='rail'&&railReady()&&!story().rail&&s.e>=railCost()){s.e-=railCost();story().rail=1;roadKey=''}
@@ -16236,7 +16348,7 @@ function panel(){
  
  if(pane>=7)html=legacyPanel()
  if(!pane)html=hyperloopPanel()+html;
- if(pane===2)html=railPanel()+hyperloopPanel()+html;if(pane===6)html=secretsPanel()+html;if(pane===11)html=indexPanel();if(pane===12)html=offer&&!story().saga?questPanel()+sagaPanel():sagaPanel()+questPanel();if(pane===13)html=historyPanel();if(pane===14)html=scalePanel()
+ if(pane===2)html=railPanel()+hyperloopPanel()+html;if(pane===6)html=secretsPanel()+html;if(pane===11)html=indexPanel();if(pane===12)html=offer&&!story().saga?questPanel()+sagaPanel():sagaPanel()+questPanel();if(pane===13)html=meteorBriefCard()+historyPanel();if(pane===14)html=scalePanel()
  atlasBody.innerHTML=(notice?'<p class="found">'+notice+'</p>':'')+html;filterItems()
 }
 atlas.onclick=e=>{let d=e.target.closest('button')?.dataset;if(d?.action)command(d.action,Number(d.id))}
@@ -17698,7 +17810,7 @@ function nextJoke(){
  return id
 }
 function newsKind([type,id]){
- if(type===METEOR_NEWS)return id===0?['Срочный выпуск','science']:['Радио долины','alert']
+ if(type===METEOR_NEWS)return meteorPaperNews(id)?['Срочный выпуск','science']:['Радио долины','alert']
  if(type===23)return ["Редакция · "+(editorialCaptions[editorialById.get(id)?.[4]]||"Заметки"),"fun"]
  if(type===21)return ['Гости долины','time']
  if(type===22)return ["Совет","plain"]

@@ -33,97 +33,57 @@ for(let k=0;k<4;k++){
 }
 // Fixed mountain cut. The rock sample is drawn once, onto a beveled negative
 // volume whose U axis follows the existing ledge up towards screen right.
-const crater=make(256,126),cq=crater.getContext('2d',{willReadFrequently:true});
-const cutW=94,cutH=49, rockSlope=-.24;
-function bakeMountainCut(){
- const r=rng(64622),A=2*Math.PI,N=90;
- const variation=Array.from({length:N},(_,i)=>(r()-.5)*.11+.10*Math.sin(i/N*A*3+1.6)+.042*Math.sin(i/N*A*8));
- const px=(a,s,d=0)=>{const u=Math.cos(a)*s,v=Math.sin(a)*s;return [128+u,63+rockSlope*u+v*.335+d]};
- const loop=(radius,depth=0)=>{
-  cq.beginPath();
-  for(let i=0;i<N;i++){const a=i/N*A; const [x,y]=px(a,radius*(1+variation[i]),depth);i?cq.lineTo(x,y):cq.moveTo(x,y);}
-  cq.closePath();
+const cutW=91,cutH=51,rockSlope=-.24;
+// Render the impact scar once per lighting band. Separate near and far lips
+// let the foreground rubble conceal the floor without a soft oval shadow.
+const rimTiles=new Map();
+function mountainCut(night,snow){
+ const key=night+"/"+snow;
+ if(rimTiles.has(key))return rimTiles.get(key);
+ const c=make(256,144),q=c.getContext('2d'),r=rng(64622),count=56;
+ const point=(x,y)=>[128+x,72+x*rockSlope+y];
+ const stone=(value,cover=0)=>{
+  const frost=cover*snow;
+  return 'rgb('+[0,1,2].map(k=>{
+   const base=value*.82+[17,38,61][k];
+   const lit=base+(222+k*9-base)*frost;
+   return Math.round(lit*(1-night)+night*(lit*(.16+.045*k)+[7,13,25][k]));
+  }).join(',')+')';
  };
- const fill=(radius,depth,ink)=>{loop(radius,depth);cq.fillStyle=ink;cq.fill()};
- cq.clearRect(0,0,256,126);
- cq.save();cq.translate(128,63);cq.transform(1,rockSlope,0,.37,0,0);
- const contact=cq.createRadialGradient(0,0,53,0,0,112);
- [[0,'#2b3639e8'],[.47,'#50636b75'],[.78,'#43556732'],[1,'#43556700']].forEach(([a,c])=>contact.addColorStop(a,c));
- cq.fillStyle=contact;cq.fillRect(-112,-112,224,224);cq.restore();
- const face=cq.createLinearGradient(98,18,151,108);
- [[0,'#344e5b'],[.23,'#4a6270'],[.40,'#607476'],[.57,'#54696d'],[.78,'#354e53'],[1,'#435f61']].forEach(([a,c])=>face.addColorStop(a,c));
- fill(91,0,face);
- // Procedural slate chips along the cut. Feathering lets natural terrain
- // color show through instead of importing the demo landscape.
- cq.save();loop(93);cq.clip();
- const grit=rng(767218);
- for(let i=0;i<960;i++){
-  const x=27+grit()*202,y=21+grit()*87,g=grit(),z=.32+grit()*1.14;
-  cq.fillStyle=g>.48?'#aab5ac35':'#3048515c';
-  cq.fillRect(x,y,z*(1+grit()*2.2),z*.63);
+ function face(points,ink,alpha=1){
+  q.globalAlpha=alpha;q.fillStyle=ink;q.beginPath();
+  points.forEach(([x,y],j)=>j?q.lineTo(...point(x,y)):q.moveTo(...point(x,y)));
+  q.closePath();q.fill();
  }
- for(let i=0;i<13;i++){
-  const x=29+grit()*193,y=33+grit()*64;
-  cq.strokeStyle=i%2?'#344d5984':'#9dafaa66';
-  cq.lineWidth=.43+grit()*.65;
-  cq.beginPath();cq.moveTo(x,y);cq.lineTo(x+3+grit()*10,y-2-grit()*2.2);cq.stroke();
+ const ring=Array.from({length:count},(_,i)=>{
+  const a=i*Math.PI*2/count,x=Math.cos(a),y=Math.sin(a);
+  const radius=1+.09*Math.sin(5*a)+.035*Math.cos(9*a)+.09*(r()-.5);
+  const h=r()*6+2*Math.cos(a*7);
+  const p=(s,d)=>[x*s*radius,y*s*.34*radius+d];
+  return {toe:p(85+r()*22,3+r()*5),rim:p(72,-h),lip:p(61,-h+2),base:p(44,8),floor:p(26,12)};
+ });
+ face(ring.map(a=>a.rim),stone(43));
+ for(let i=0;i<count;i++){
+  const a=ring[i],b=ring[(i+1)%count],front=i<count/2;
+  const light=front?1:.64,v=r()*55+62;
+  face([a.toe,b.toe,b.rim,a.rim],stone(v,.21),.55);
+  face([a.rim,b.rim,b.toe],stone(v+18,.5*r()),.79);
+  if(!front){
+   face([a.lip,b.lip,b.floor,a.floor],stone(36+r()*23));
+   face([a.lip,b.lip,a.base],stone(49+r()*52,.16*r()));
+  }else face([a.lip,b.lip,b.rim,a.rim],stone(54));
+  face([a.lip,b.lip,b.rim,a.rim],stone(105+light*51*r(),.53+.47*r()));
+  face([a.lip,b.rim,a.rim],stone(137+41*r(),.88));
  }
- const wall=cq.createLinearGradient(106,25,128,91);
- [[0,'#627887'],[.22,'#70858d'],[.42,'#506777'],[.64,'#2a3c4d'],[.84,'#202e3d'],[1,'#455c6b']].forEach(([a,c])=>wall.addColorStop(a,c));
- fill(78,2,wall);
- cq.save();loop(77,2);cq.clip();
- // The bowl's base is displaced downhill and hidden by the near wall.
- const pit=cq.createLinearGradient(116,36,140,96);
- [[0,'#4e6370'],[.35,'#394d59'],[.7,'#182633'],[1,'#253745']].forEach(([a,c])=>pit.addColorStop(a,c));
- fill(56,15,pit);
- for(let i=0;i<110;i++){
-  const a=3.16+r()*3.14,m=.59+r()*.38,d=2+r()*9;
-  const [x,y]=px(a,77*m,d),[tx,ty]=px(a,77*(m+.04+r()*.15),d-1);
-  cq.strokeStyle=['#a5b3b462','#899a9c5c','#262f38aa','#d4c9ad46','#536c7d80'][i%5];
-  cq.lineWidth=.48+r()*1.14;cq.beginPath();cq.moveTo(x,y);cq.lineTo(tx,ty);cq.stroke();
+ for(let i=0;i<530;i++){
+  const a=r()*Math.PI*2,dist=68+r()*53,x=Math.cos(a)*dist,y=Math.sin(a)*dist*.34+4;
+  const z=.7+4*r(),alpha=cap((112+9*Math.sin(7*a)-dist)/38);
+  face([[x-z,y],[x,y-z*.58],[x+z,y+1],[x-1,y+z*.55]],stone(46+44*r()),alpha);
+  face([[x-z,y],[x,y-z*.58],[x+z*.6,y]],stone(131+46*r(),.82),alpha);
  }
- // Angular wall facets fan into the cut. The near side occludes their feet.
- for(let i=0;i<9;i++){
-  const a=3.25+i*.30+r()*.14;
-  const [x0,y0]=px(a,74,2),[x1,y1]=px(a+.22,73,3),
-   [x2,y2]=px(a+.10,48,13),[x3,y3]=px(a-.02,57,9);
-  cq.fillStyle=['#7b939b72','#b1ae9b66','#314b61bc','#64839290','#353f46ae'][i%5];
-  cq.beginPath();cq.moveTo(x0,y0);cq.lineTo(x1,y1);cq.lineTo(x2,y2);cq.lineTo(x3,y3);cq.fill();
- }
- cq.restore();
- // Set the near edge in front of the hole. Its faceted crest joins the natural ledge.
- for(let i=0;i<33;i++){
-  const a=.1+i/33*2.88, v=Math.sin(a),[x0,y0]=px(a,89+variation[i]*36,0),
-   [x1,y1]=px(a+.15,84+variation[i+3]*25,1),[x2,y2]=px(a+.075,69+variation[i]*25,5.5*v);
-  cq.fillStyle=['#516a6b93','#40565d9c','#5a717494','#65797884','#3f5b5e89'][i%5];
-  cq.beginPath();cq.moveTo(x0,y0);cq.lineTo(x1,y1);cq.lineTo(x2,y2);cq.fill();
- }
- // Broken stones add a few dark cracks; never trace the outer edge.
- for(let i=0;i<30;i++){
-  const a=(i/30)*A,side=Math.sin(a),s=73+r()*11,[x,y]=px(a,s),[nx,ny]=px(a+.018+r()*.067,s-r()*9);
-  cq.strokeStyle=side>0?['#3c515678','#596e7169','#526b6870'][i%3]:['#475e686e','#526a6b79','#3d526575'][i%3];
-  cq.lineWidth=.48+r()*1.28;cq.beginPath();cq.moveTo(x,y);cq.lineTo(nx,ny+r()*1.2);cq.stroke();
- }
- cq.restore();
- // Short downhill scars and scattered stones tie the low lip into the ridge.
- for(let i=0;i<57;i++){
-  const a=.12+r()*2.75,m=93+r()*21,[x,y]=px(a,m,r()*4);
-  cq.globalAlpha=(1-(m-93)/25)*(.23+r()*.49);
-  cq.fillStyle=['#6c848d','#34495b','#83989d','#5f757e'][i%4];
-  cq.beginPath();cq.moveTo(x-1,y);cq.lineTo(x+r()*3,y-r()*1.1);cq.lineTo(x+r()*3,y+.8+r()*1.3);cq.fill();
- }
- cq.globalAlpha=1;
- // Dissolve rock chips into the existing hillside without a pale halo.
- const tile=cq.getImageData(0,0,256,126),p=tile.data;
- for(let y=0;y<126;y++)for(let x=0;x<256;x++){
-  const i=(y*256+x)*4;if(!p[i+3])continue;
-  const u=x-128,v=(y-63-rockSlope*u)/.375,radius=Math.hypot(u,v);
-  const a=1-smooth((radius-80)/(32+3*Math.sin(u*.32)));
-  p[i+3]*=a;
- }
- cq.putImageData(tile,0,0);
+ if(rimTiles.size>=6)rimTiles.delete(rimTiles.keys().next().value);
+ rimTiles.set(key,c);return c;
 }
-
 const meteorHead=make(80,48),mh=meteorHead.getContext('2d'),mr=rng(2048);
 const hp=[[23,21],[31,14],[42,13],[50,15],[54,21],[57,26],[52,32],[44,34],[32,29],[27,29]];
 mh.beginPath();hp.forEach(([x,y],i)=>i?mh.lineTo(x,y):mh.moveTo(x,y));mh.closePath();
@@ -544,11 +504,6 @@ function impact(q,d,quietMode){
 
 }
 
-bakeMountainCut();
-const craterNight=make(crater.width,crater.height),cn=craterNight.getContext('2d');
-cn.drawImage(crater,0,0);
-cn.globalCompositeOperation='source-atop';cn.fillStyle='#0c15289d';
-cn.fillRect(0,0,craterNight.width,craterNight.height);
 function validDimensions(width,height){
  return Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0;
 }
@@ -580,13 +535,9 @@ function paintCrater(ctx,opt){
   ctx.globalAlpha=cap(opacity);
   const x=IX-cutW/2,y=IY+2-cutH/2;
   const dark=cap(night===true?1:Number(night)||0);
-  if(dark>.995){ctx.drawImage(craterNight,x,y,cutW,cutH);return 1}
-  ctx.drawImage(crater,x,y,cutW,cutH);
-  if(dark>.005){
-   ctx.globalAlpha=cap(opacity)*dark;
-   ctx.drawImage(craterNight,x,y,cutW,cutH);
-  }
-  return dark>.005?2:1;
+  const snow=cap(Number(opt.snow)||0);
+  ctx.drawImage(mountainCut(Math.round(dark*24)/24,Math.round(snow*12)/12),x,y,cutW,cutH);
+  return 1;
  }finally{ctx.restore()}
 }
 return {paint,paintCrater};
