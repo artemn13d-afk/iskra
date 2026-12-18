@@ -5590,14 +5590,14 @@ function litHouse(im,i){
   }
  }
  q.putImageData(data,0,0)
- if(night<1){
+ if(night<1&&!im.observatoryPart){
   q.save();q.globalCompositeOperation='destination-over'
   q.translate(f.x-f.half*sun*.21,f.y-3);q.scale(f.half*(1+.17*Math.abs(sun)),h*.064)
   const g=q.createRadialGradient(0,0,0,0,0,1.21)
   g.addColorStop(0,'rgba(24,22,14,'+(.60*(1-night))+')');g.addColorStop(1,'#211d1000')
   q.fillStyle=g;q.fillRect(-1.3,-1.3,2.6,2.6);q.restore()
  }
- if(!im.fieldTower&&vergeAtlas.naturalWidth){
+ if(!im.observatoryPart&&!im.fieldTower&&vergeAtlas.naturalWidth){
   q.save();q.filter='brightness('+(1-.72*night)+') saturate(.76)'
   placeVerge(q,i,f,p,season,night,1-shift)
   if(shift)placeVerge(q,i,f,p,next,night,shift)
@@ -5688,13 +5688,70 @@ function drawMillWater(q,g,a,t,night,winter){
  }
  q.globalAlpha=parentAlpha
 }
+// Instrument masks in the main 320px plot, before adjacent buildings are composited.
+const observatoryMounts=[
+ [184,109,.17,[[170,91],[207,61],[210,25],[269,25],[269,89],[217,94],[193,116],[179,119]]],
+ [166,180,.155,[[94,12],[305,12],[305,208],[231,209],[192,201],[165,188],[135,167],[110,141],[96,110]]],
+ [140,150,.088,[[119,102],[145,96],[204,34],[302,41],[302,149],[218,155],[164,168],[146,170]]],
+ [145,196,.19,[[77,68],[263,68],[263,216],[215,222],[180,214],[145,203],[113,179],[88,143]]],
+ [143,171,.106,[[125,131],[149,120],[202,74],[288,81],[288,172],[210,176],[166,187],[151,187]]]
+]
+function observatoryLayer(){
+ const c=document.createElement('canvas');c.width=c.height=320
+ c.cityGeneratorFoot={x:160,y:292,half:107};c.observatoryPart=true
+ return c
+}
+const observatoryParts=new WeakMap()
+function drawObservatory(q,im,g,t){
+ const {a,back,main,front}=im.instruments
+ const [x,y,limit,outline]=observatoryMounts[a]
+ const lit=litHouse(main,19)
+ let parts=observatoryParts.get(lit)
+ if(!parts){
+  const fixed=observatoryLayer(),moving=observatoryLayer()
+  for(const layer of [fixed,moving]){
+   const b=layer.getContext('2d')
+   b.beginPath()
+   if(layer===fixed)b.rect(0,0,320,320)
+   b.moveTo(...outline[0])
+   for(const p of outline.slice(1))b.lineTo(...p)
+   b.closePath();b.clip('evenodd');b.drawImage(lit,0,0)
+  }
+  parts={fixed,moving};observatoryParts.set(lit,parts)
+ }
+ const phase=t*Math.PI/6
+ const tilt=limit*(1.08*Math.sin(phase)+.08*Math.sin(phase*3))
+ q.save();q.translate(g.x,g.y);q.scale(g.w/320,g.h/320)
+ if(back)q.drawImage(litHouse(back,19),0,0)
+ if(a===0){
+  q.fillStyle="#241a18";q.beginPath();q.moveTo(160,77);q.lineTo(198,61)
+  q.lineTo(216,88);q.lineTo(189,124);q.lineTo(164,112);q.fill()
+ }
+ q.drawImage(parts.fixed,0,0)
+ q.save();q.translate(x,y)
+ // Dark bearing under the moving tube keeps the joint closed at full elevation.
+ if(a===0||a===2||a===4){
+  q.save();q.beginPath()
+  if(a===0)q.ellipse(1,-6,25,17,-.55,0,Math.PI*2)
+  else q.ellipse(7,-5,39,41,-.38,0,Math.PI*2)
+  q.clip();q.drawImage(lit,-x,-y);q.restore()
+ }else{
+  q.fillStyle='#373434'
+  q.beginPath();q.arc(0,0,10,0,2*Math.PI);q.fill()
+ }
+ q.rotate(tilt);q.drawImage(parts.moving,-x,-y)
+ q.restore()
+ if(front)q.drawImage(litHouse(front,19),0,0)
+ q.restore()
+}
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
  if(i===2&&!stage(i))im=waterMillPose(im,t)
  const g=seatGeometry(im,x,y,side)
  ctx.save();ctx.filter='none'
- ctx.drawImage(litHouse(im,i),g.x,g.y,g.w,g.h)
+ if(im.instruments&&!cityGeneratorMotionPreference.matches)drawObservatory(ctx,im,g,t)
+ else ctx.drawImage(litHouse(im,i),g.x,g.y,g.w,g.h)
  if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
  if(im.fieldTower){
   ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/288,g.h/288)
@@ -5752,7 +5809,7 @@ function valleyModel(i,a){
  const main=valleyFrame(plan[a]),aux=a?valleyFrame(plan[a-1]):null
  if(!main||(a&&!aux)||(a>=2&&!valleyFrame(plan[0])))return null
  const c=document.createElement('canvas');c.width=c.height=320
- const q=c.getContext('2d');q.imageSmoothingQuality='high'
+ let q=c.getContext('2d');q.imageSmoothingQuality='high'
  // Axes surveyed from the reference, with a forward corner at the bottom.
  const draw=(tile,x,y,side)=>{
   const z=side/Math.max(tile.width,tile.height)
@@ -5763,8 +5820,21 @@ function valleyModel(i,a){
   if(a>=2)draw(valleyFrame(plan[0])||aux,251,226,132)
   if(a>=3)draw(aux,156,169,166)
  }
+ if(i===19){
+  const back=a?observatoryLayer():null,mainLayer=observatoryLayer()
+  mainLayer.observatoryPart=false
+  if(back)back.getContext('2d').drawImage(c,0,0)
+  c.instruments={a,back,main:mainLayer,front:a===4?observatoryLayer():null}
+  q=mainLayer.getContext('2d');q.imageSmoothingQuality='high'
+ }
  draw(main,a===1?184:160,306,[304,267,254,232,219][a])
- if(a===4)draw(aux,65,278,114)
+ if(c.instruments){
+  q=c.getContext('2d');q.drawImage(c.instruments.main,0,0)
+  if(a===4){
+   q=c.instruments.front.getContext('2d');draw(aux,65,278,114)
+   c.getContext('2d').drawImage(c.instruments.front,0,0)
+  }
+ }else if(a===4)draw(aux,65,278,114)
  c.isBuildingVariant=true;c.atelier=300+key;c.valley=true
  c.cityGeneratorFoot={x:160,y:292,half:107};c.bottom=28
  valleyLots.set(key,c);return c
@@ -6705,7 +6775,7 @@ const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1
 // ISKRA_PERMANENT_EARTH_FOUNDATIONS_V1
 // One native world foundation per source, not a feature of the backdrop,
 // era, screen aspect, stage, quest, or currently unlocked set.
-const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[134,697],[1051,747],[486,973],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[288,920],[150,925],[590,748],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
+const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[134,697],[1051,747],[445,973],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[288,920],[150,925],[590,708],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
 function earthSourceFoot(i){return uxy(earthSourceAnchors[i])}
 function worldSourceFoot(i){return s.c.world===0?earthSourceFoot(i):pts[i]}
 const urbanSourceLots=earthSourceAnchors.map(([x,y],i)=>[x,y,[1,0,0,1,0,0,1,0,1,1,0,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,1,0][i]])
@@ -10887,7 +10957,7 @@ function futureDistrict(flood){
  }
 }
 
-const cityPlotEntrances={"24":[[1354,600],[1355,590],[1355,580]],"1":[[201,604],[200,597],[200,586]],"2":[[173,639],[167,678],[161,714]],"4":[[399,908],[394,948],[389,985]],"5":[[1253,602],[1253,593],[1253,581]],"7":[[1162,613],[1161,600],[1160,583]],"12":[[943,852],[1022,907],[1102,958]],"13":[[926,847],[965,895],[1005,940]],"14":[[1463,625],[1463,695],[1463,762]],"16":[[299,876],[261,919],[224,958]],"18":[[661,900],[661,944],[662,984]],"19":[[1230,806],[1238,875],[1246,940]],"20":[[147,812],[115,868],[83,921]],"21":[[643,798],[641,853],[640,905]],"23":[[1372,777],[1375,831],[1379,881]],"25":[[1475,822],[1475,905],[1475,984]],"27":[[554,600],[557,578],[560,553]],"29":[[1455,598],[1455,589],[1455,577]],"26":[[293,604],[290,598],[288,588]]}
+const cityPlotEntrances={"24":[[1354,600],[1355,590],[1355,580]],"1":[[201,604],[200,597],[200,586]],"2":[[173,639],[167,678],[161,714]],"4":[[399,908],[405,944],[419,973]],"5":[[1253,602],[1253,593],[1253,581]],"7":[[1162,613],[1161,600],[1160,583]],"12":[[943,852],[1022,907],[1102,958]],"13":[[926,847],[965,895],[1005,940]],"14":[[1463,625],[1463,695],[1463,762]],"16":[[299,876],[261,919],[224,958]],"18":[[661,900],[661,944],[662,984]],"19":[[1230,806],[1238,875],[1246,940]],"20":[[147,812],[115,868],[83,921]],"21":[[643,798],[641,853],[640,905]],"23":[[1372,777],[1375,831],[1379,881]],"25":[[1475,822],[1475,905],[1475,984]],"27":[[554,600],[557,578],[560,553]],"29":[[1455,598],[1455,589],[1455,577]],"26":[[293,604],[290,598],[288,588]]}
 function drawPlotEntrances(){
  ctx.save();ctx.scale(W/1536,H/1024);ctx.lineJoin='round';ctx.lineCap='round'
  for(const [i,p] of Object.entries(cityPlotEntrances)){
@@ -11922,7 +11992,7 @@ function arrange(){
     const historicFarm=earlyGround&&i===15,historicSawmill=earlyGround&&i===4
     const [x,y]=historicFarm?earthSourceFoot(i):pts[i],run=roadToPlot(branch,x),join=run.at(-1)
     const door=i===0?[x,y+6]:[x+Math.sin(i*2)*1.25,y+(historicFarm?3:Math.max(4,sizes[i]*.15))]
-    const entry=historicSawmill?[]:addStreet(roadLink(join,door,Math.sign(x-205)*.6),'path')
+    const entry=historicSawmill||earlyGround&&i===17?[]:addStreet(roadLink(join,door,Math.sign(x-205)*.6),'path')
     const walkBySide=[-1,1].map(side=>{
      const sideSpine=streetSide(prefix,sidewalk(main,side))
      const branchWalk=streetSide(run,sidewalk(branchSize,-direction))
@@ -11936,6 +12006,26 @@ function arrange(){
    }
   }
   if(hasBranch&&row<3)junctions.push({p:anchor,lower:previous.at(-1)||anchors[0]})
+ }
+ if(earlyGround&&s.l[17]){
+  // Keep the kiln's entrance on the ground, off the through trail.
+  const approach=routes.find(r=>r.i===17),[x,y]=earthSourceFoot(17),door=[x+1,y+3]
+  let nearest=null,best=Infinity,from=null
+  for(const street of streets)if(street.kind!=='path'){
+   for(let j=1;j<street.length;j++){
+    const [ax,ay]=street[j-1],du=street[j][0]-ax,dv=street[j][1]-ay
+    const f=clamp01(((door[0]-ax)*du+(door[1]-ay)*dv)/(du*du+dv*dv||1))
+    const join=[ax+du*f,ay+dv*f]
+    const score=roadDistance(join,door)
+    if(score<best){best=score;nearest=join;from=street.slice(0,j)}
+   }
+  }
+  if(approach&&nearest){
+   const entry=addStreet(roadLink(nearest,door),'path')
+   const run=connectRoad(from,entry)
+   const start=spine.reduce((j,v,i)=>roadDistance(v,run[0])<roadDistance(spine[j],run[0])?i:j,0)
+   approach.route=connectRoad(spine.slice(0,start+1),run)
+  }
  }
  if(earlyGround&&s.l[4]){
   // Both doors join the existing lower trail; only the short approach
@@ -12543,10 +12633,6 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
  case 18: {
   const k=Math.pow(Math.max(0,sw(2.36)),8);dot(.52,.28,.012,blue,.37)
   stroke(.52,.29,.45,.39,cold,k);stroke(.45,.39,.50,.40,cold,k);stroke(.50,.40,.43,.51,white,k);break
- }
- case 19: {
-  const u=.50+.063*sw(.55),v=.42+.028*sw(.93)
-  stroke(.47,.54,u,v,steel,.67,.015);stroke(u,v,u+.10,v-.061,white,.68,.018);dot(u+.10,v-.061,.011,blue,.75);break
  }
  case 20:{
   const points=art.greenhouseFlow;if(!points)break
