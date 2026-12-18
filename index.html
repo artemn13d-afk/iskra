@@ -556,7 +556,13 @@ main{grid-template-rows:auto minmax(0,1fr) max-content auto}
 .mystery{display:inline-grid;place-items:center;vertical-align:middle;position:relative;background:#35445d;border-radius:8px;margin-right:8px;overflow:hidden}
 .mystery canvas{width:42px;height:42px;filter:brightness(.13) grayscale(1)}
 .mystery b{position:absolute;font:bold 24px Georgia;color:#ffdd91;text-shadow:0 2px 3px #000}
-#feedback{position:fixed;top:10%;left:50%;transform:translateX(-50%);z-index:9999;max-width:min(440px,90vw);width:max-content;padding:12px 16px;border:1px solid #d5ab64;border-radius:12px;background:#102338fa;color:#ffe4ae;box-shadow:0 5px 16px #0007;font:600 14px/1.5 system-ui;pointer-events:none;white-space:pre-line;text-align:center}
+dialog>#feedback{position:static;display:grid;grid-template-columns:minmax(0,1fr) 36px;align-items:start;gap:6px;max-width:none;margin:9px 0;padding:5px 7px 5px 11px;border:1px solid #786345;border-radius:9px;background:#24374a;color:#ffe4ae;overflow-wrap:anywhere}
+#atlas>#feedback{grid-column:1/-1;margin:4px 8px 8px}
+#feedback .feedback-text{font:500 13px/1.36 system-ui;margin:0;padding:4px 0;white-space:pre-line;min-width:0;max-height:7em;overflow:auto}
+#feedback .feedback-close{display:grid;place-items:center;min-width:36px;width:36px;min-height:36px;height:36px;padding:0;line-height:1;font-size:20px}
+.holiday-winter-option{display:flex;align-items:flex-start;gap:8px;margin:.6em 0;cursor:pointer}
+.holiday-winter-option input{width:18px;height:18px;flex:none;margin:1px 0 0;accent-color:#cfe4fd}
+.holiday-winter-note{font-size:.87em;opacity:.86}
 
 /* First-time route uses its own non-blocking grid row, never covers the map. */
 main.introVisible{grid-template-rows:auto minmax(0,1fr) max-content max-content auto}
@@ -646,11 +652,11 @@ body #windPath{background:linear-gradient(#b1efe1,#58b7b4)!important;color:#0c39
 body #openBoard,body #tasks{background-color:#20515b;border-color:#85bbaa;color:#fff4d2}
 body .row.ready,body .unit.ready{background-image:linear-gradient(112deg,#71d8c518,transparent 60%,#1c9e881a);box-shadow:inset 0 1px #cff3ec15,0 3px 8px #0002}
 body .row canvas:first-child{filter:drop-shadow(0 3px 3px #020d1cb0)}
-body>#feedback{left:12px;top:clamp(128px,24vh,240px);transform:none;max-width:min(23vw,300px);border-left:3px solid #ffc466;text-align:left;font-size:12px;padding:9px 12px;line-height:1.45}
+
 #scene #villageMood,#scene #storyWatch{position:absolute;z-index:4;left:8px;top:34px;background:#10293ddd;color:#ffe4ae;border:1px solid #ffda8c62;font:600 11px/1.35 Arial;padding:4px 8px;border-radius:10px}
 #scene #storyWatch{top:auto;bottom:7px;max-width:29%;text-align:left;background:#163839ed;color:#fce5b5}
 @media(max-width:760px){
- body>#feedback{top:auto;bottom:46%;max-width:85vw;padding:5px 8px;font-size:10px}
+
  #scene #villageMood{top:26px;font-size:9px;left:4px;padding:3px}
  #scene #storyWatch{left:3px;font-size:9px;padding:3px;max-width:32%}
  body #collect{font-size:11px}
@@ -2082,16 +2088,27 @@ function techShadow(d){
  return '<span class="mystery"><img width="42" height="42" style="filter:brightness(.12) grayscale(1)" alt="" src="'+c.toDataURL()+'"><b>?</b></span>'
 }
 function nextLabel(d){return d.high||remembered(d)?d.label:'?'}
-let fadeMessage
+const feedbackHeader=':scope > .menu-dismiss-head,:scope > #atlasTop,:scope > #boardTop'
+document.addEventListener('close',e=>{
+ if(e.target instanceof HTMLDialogElement)e.target.querySelector(':scope > #feedback')?.remove()
+},true)
 function explain(msg){
  rememberHudEvent(msg)
  const host=Array.from(document.querySelectorAll('dialog[open]')).at(-1)
  if(!host)return
- const box=document.getElementById('feedback')||document.createElement('div')
- box.id='feedback';box.setAttribute('role','status')
- if(box.parentNode!==host){box.textContent='';host.append(box)}
- box.textContent=[...new Set([...box.textContent.split('\n'),msg].filter(Boolean))].slice(-3).join('\n')
- clearTimeout(fadeMessage);fadeMessage=setTimeout(()=>box.remove(),4800)
+ let box=document.getElementById('feedback')
+ if(box?.parentNode!==host){
+  box?.remove();box=document.createElement('div');box.id='feedback'
+  const value=document.createElement('p');value.className='feedback-text';value.setAttribute('role','status')
+  const close=document.createElement('button');close.type='button';close.className='feedback-close';close.textContent='×';close.setAttribute('aria-label','Закрыть сообщение')
+  close.onclick=()=>{box.remove();host.querySelector(feedbackHeader)?.querySelector('button')?.focus({preventScroll:true})}
+  box.append(value,close)
+  const head=host.querySelector(feedbackHeader)
+  if(host.id==='atlas')host.append(box)
+  else if(head)head.after(box);else host.prepend(box)
+ }
+ const value=box.querySelector('.feedback-text')
+ value.textContent=[...new Set([...value.textContent.split('\n'),msg].filter(Boolean))].slice(-3).join('\n')
 }
 function relicEffect(i){return '+0,5 п. п. к общему бонусу производства и +1% к отрасли «'+branches[i%5]+'»'}
 function updateTech(){
@@ -3834,7 +3851,7 @@ function timeHint(key){
  if(!key)return ''
  const now=solar(),d=dayLength(),season=['spring','summer','autumn','winter'].indexOf(key)
  if(season>=0){
-  const t=seasonTime(),diff=(season-climate()+4)%4
+  const t=calendarSeasonTime(),diff=(season-calendarClimate()+4)%4
   return ' · '+questWindows[key]+' · '+(diff?'через ':'осталось ')+waitTime(((diff||1)-t%1)*seasonSpan)
  }
  if(s.c.world===5)return key==='night'?' · вечная ночь':' · смените мир, здесь вечная ночь'
@@ -3859,8 +3876,20 @@ function seasonClockAnchor(at=clockNow()){
  a.seasonClockVersion=2
  return a.seasonCalendar
 }
-function seasonTime(at=clockNow()){
+let holidayWinterEnabled=true
+try{holidayWinterEnabled=localStorage.getItem('iskraHolidayWinterV1')!=='off'}catch{}
+function holidayWinterActive(){
+ return holidayWinterEnabled&&s.c.world===0&&iskraFestiveArtActive()
+}
+function calendarSeasonTime(at=clockNow()){
  return Math.max(0,(at-seasonClockAnchor())/seasonSpan)
+}
+function calendarClimate(){return Math.floor(calendarSeasonTime())%4}
+function seasonTime(at=clockNow()){
+ const season=calendarSeasonTime(at)
+ // Stay in midwinter throughout the real-world holiday period. The underlying
+ // five-day calendar keeps ticking so disabling this does not skip a game day.
+ return holidayWinterActive()?Math.floor(season/4)*4+3.45:season
 }
 
 function villageHud(){
@@ -4179,6 +4208,22 @@ help.onclick=function(e){
   if(!firstGuide.hidden)trail.focus({preventScroll:true})
  }
  p.append(b);info.prepend(p)
+ const winterLabel=document.createElement('label'),winterToggle=document.createElement('input'),winterText=document.createElement('span')
+ winterLabel.className='holiday-winter-option'
+ winterToggle.id='holidayWinterToggle';winterToggle.type='checkbox';winterToggle.checked=holidayWinterEnabled
+ winterToggle.setAttribute('aria-describedby','holidayWinterNote')
+ winterText.textContent='Праздничная зима'
+ winterLabel.append(winterToggle,winterText)
+ const winterNote=document.createElement('div');winterNote.id='holidayWinterNote';winterNote.className='holiday-winter-note'
+ const describeWinter=()=>{winterNote.textContent=holidayWinterActive()
+  ?'Сейчас на Земле зима. Отключите, чтобы вернуть обычный игровой сезон.'
+  :'С 24 декабря по 8 января на Земле будет зима. Праздничные персонажи и декорации от этой настройки не зависят.'}
+ winterToggle.onchange=()=>{
+  holidayWinterEnabled=winterToggle.checked
+  try{localStorage.setItem('iskraHolidayWinterV1',holidayWinterEnabled?'on':'off')}catch{}
+  describeWinter();paintFixedMapStatus();render()
+ }
+ p.after(winterLabel,winterNote);describeWinter()
  // Existing mature saves are not enrolled automatically, but their permanent choice
  // remains reachable independently of the introductory dock (including after Skip).
  if(timeline().finds.includes(0)&&!timeline().origin){
@@ -12196,7 +12241,7 @@ function questWindow(key){
  if(key==='dawn')return s.c.world!==5&&solar()<.21
  if(key==='dusk')return s.c.world!==5&&solar()>=Math.max(.15,dayLength()-.16)&&solar()<dayLength()
  if(key==='night')return night()
- return climate()===['spring','summer','autumn','winter'].indexOf(key)
+ return calendarClimate()===['spring','summer','autumn','winter'].indexOf(key)
 }
 function questWindowText(key){return timeHint(key)}
 missions.push('Повысьте любые источники суммарно на 10 уровней','Активируйте два разных объекта, кроме костра','Поймайте светящийся бонус','Заберите награду любой экспедиции','Найдите новый артефакт','Изучите одно открытие','Сделайте 20 кликов и активируйте любой объект','Добудьте ресурс активацией объекта','Постройте новый источник','Завершите вылазку во времени')
@@ -12567,7 +12612,7 @@ function skyHolidaySync(a,net=skyCivilNow()){
   a.wait=Math.min(a.wait,8000);report(20,occasion.id);save()
  }
  if(specialDay()){
-  const season=Math.floor(seasonTime())
+  const season=Math.floor(calendarSeasonTime())
   if(a.season!==season){a.season=season;a.wait=Math.min(a.wait,17000)}
  }
  return iskraFestiveArtActive(net)||specialDay()
@@ -14151,6 +14196,7 @@ function economicModel(permanent=false,era=epoch){
  let cityFactor=(1+c.wins.length*.002+c.relic.length*.005+c.ends.length*.08+c.techs.length*.08+c.wonders.filter(i=>i>=8).length*.03+complete*.25)*(1+.12*c.tree[0])*(hasWonder(1)?1.25:1)*(hasWonder(6)?10:1)*(1+joy/200)*(1+Math.log10(popCount)*.08)
  let cycleBonus=(hasWonder(0)?1.5:1)*(a[0]===1?1.25:1)
  let [fav,weak]=climates[c.world]
+ const economicSeason=calendarClimate(),economicNow=clockNow(),economicAir=air(skyCycle(economicNow),economicNow,false)
  let factors=l.map((_,i)=>{
   let g=sector[i],f=(i?cityFactor:cycleBonus)*(1+.01*c.relic.filter(k=>k%5===g).length)
   if(c.world){
@@ -14159,10 +14205,10 @@ function economicModel(permanent=false,era=epoch){
    if(local.includes(i)&&local.every(k=>l[k]>=5))f*=3
   }
   if(!permanent){
-   if(i&&g===climate())f*=1.1
-   if([[2,16],[15,9],[1,4],[6,27]][climate()].includes(i))f*=1.2
-   if(i===1&&air()===6||i===2&&[3,4,5].includes(air()))f*=1.25
-   if(i===9&&[4,5,9].includes(air()))f*=.75
+   if(i&&g===economicSeason)f*=1.1
+   if([[2,16],[15,9],[1,4],[6,27]][economicSeason].includes(i))f*=1.2
+   if(i===1&&economicAir===6||i===2&&[3,4,5].includes(economicAir))f*=1.25
+   if(i===9&&[4,5,9].includes(economicAir))f*=.75
   }
   if(story().rail&&industries.includes(i)&&railReady(era))f*=1.25
   if(hyperloopReady(era)&&hyperloopSources.includes(i))f*=hyperloopYield
@@ -14325,7 +14371,7 @@ function panel(){
  navigation()
  atlasStatus.textContent=worlds[c.world]+'  ·  '+unisCount(popCount)+'  ·  '+joy+'% счастья  ·  '+c.xp+' ◎'
  if(!pane){
-  html='<h3>'+cityTitle(epoch,cityDevelopmentRoute().group)+' · '+eraOutputLabel(civilOutput)+'</h3>'+card(['Весна','Лето','Осень','Зима'][climate()]+' · '+(night()?'Ночь':'День'),branches[climate()]+' +10% · чем больше счастливых юнисов, тем выше выработка')
+  html='<h3>'+cityTitle(epoch,cityDevelopmentRoute().group)+' · '+eraOutputLabel(civilOutput)+'</h3>'+card(['Весна','Лето','Осень','Зима'][climate()]+' · '+(night()?'Ночь':'День'),branches[calendarClimate()]+' +10%'+(holidayWinterActive()?' по игровому календарю':'')+' · чем больше счастливых юнисов, тем выше выработка')
   html+=card('Счастье юнисов · '+joy+'%', 'Сейчас выработка источников выше на '+ru.format(joy/2)+'%, множитель населения ×'+ru.format(.5+joy/100)+'. Каждые 10 пунктов счастья дают +5 п. п. к выработке и +0,1 к множителю населения. Чем больше юнисов в городе, тем выше дополнительный бонус к производству. Повышайте уровни источников из списка потребностей, активируйте колодец или постройте Колизей.')
   html+=card('Что нужно юнисам · '+demandLabels[n],demands[n].map(i=>!nearby(i)?'?':names[i][0]+' '+s.l[i]+'/'+Math.max(1,Math.floor(score/45))).join(' · '))
   if(!c.trips&&!c.trip)html+=card('Первая экспедиция','Постройте мельницу и отправьте юнисов в лес. Через минуту отряд вернётся с первым артефактом.',button('К маршрутам','tab',2))
@@ -14585,8 +14631,8 @@ function rainbowDaylight(at=clockNow()){
  // Fade in after sunrise and finish fading before the night HUD can appear.
  return seasonEase(clamp01((f-.036)/.064))*seasonEase(clamp01((d-.014-f)/.064))
 }
-function air(n=skyCycle(),at=clockNow()){
- const p=Math.floor(n/weatherSlotsPerSeason)%4
+function air(n=skyCycle(),at=clockNow(),festive=holidayWinterActive()){
+ const p=festive?3:Math.floor(n/weatherSlotsPerSeason)%4
  if(p===3){
   const l=lightSnowCode,h=heavySnowCode
   // Building and easing off in fronts; all four modes use the same calendar and forecasts.
@@ -15510,7 +15556,7 @@ function rollEvent(){
  return valid[Math.floor(Math.random()*valid.length)]
 }
 const holidays=['Праздник первых цветов','День солнца','Праздник урожая','Ночь огней']
-function specialDay(){return seasonTime()%1<.12}
+function specialDay(){return calendarSeasonTime()%1<.12}
 function renderOccasion(t){
  if(lastEvent<6||lastEvent>=NORDOST)return
  let id=lastEvent-6
@@ -15534,7 +15580,7 @@ function frost(im,x,y,w,h,canonicalSeat=null,tone='none'){
  const g=canonicalSeat??seatGeometry(im,x,y,w,h);ctx.save();ctx.globalAlpha*=.72*snow;drawTonedSprite(ctx,snowSprites.get(im),g.x,g.y,g.w,g.h,tone);ctx.restore()
 }
 function seasonBonus(dt){
- let x=story(),n=Math.floor(seasonTime())
+ let x=story(),n=Math.floor(calendarSeasonTime())
  if(x.holiday!==n&&specialDay()){x.holiday=n;x.greeting=0;report(12,n%4)}
  if(specialDay()&&x.gifts!==n&&x.greeting>=10){x.gifts=n;s.c.xp++;pop('Праздник · +1 ◎',150,157)}
 }
