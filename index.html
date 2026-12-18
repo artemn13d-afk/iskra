@@ -3145,13 +3145,75 @@ function starfallSkyPath(world=s.c.world){
  }
  p.closePath();starfallSkyPaths.set(world,p);return p
 }
-function paintDistantStarfall(t){
+// Fixed event-relative births: do not wrap trails back on screen, even after a tab resumes.
+const starfallMotion=matchMedia('(prefers-reduced-motion: reduce)')
+const starfallBirths=[.5,1.66,3.12,3.46,5.25,7.02,8.48,8.91,10.94,12.58,14.18,14.49,16.12,17.92,19.65,20.63]
+const starfallTints=['193,221,255','191,230,220','255,214,177','224,236,255']
+let starfallEventKey=null,starfallPaths=[]
+function starfallStreaks(key){
+ if(starfallEventKey===key)return starfallPaths
+ starfallEventKey=key
+ const rnd=(i,k)=>flockRandom(key%104729+811*i,k)
+ const sign=rnd(1,85)<.5?-1:1,rx=sign>0?-90:W+90,ry=-86
+ return starfallPaths=starfallBirths.map((birth,i)=>{
+  const bolide=i===4||i===12
+  const x=42+rnd(i,12)*(W-103),y=6+rnd(i,17)*21
+  const turn=Math.atan2(y-ry,x-rx)+.09*(rnd(i,18)-.5)
+  const speed=(bolide?105:65)+55*rnd(i,19)
+  return {birth:birth+(rnd(i,27)-.5)*.24,x,y,vx:Math.cos(turn)*speed,vy:Math.sin(turn)*speed,bolide,
+   flight:(bolide?.74:.38)+rnd(i,22)*.45,wake:bolide?.80:.26,
+   width:(bolide?.97:.42)+rnd(i,23)*.23,light:(bolide?.90:.55)+rnd(i,24)*.22,
+   tint:starfallTints[Math.floor(rnd(i,29)*starfallTints.length)],flare:.50+.26*rnd(i,31)}
+ })
+}
+function paintDistantStarfall(age,light=dusk(),clear=skyWeatherVisibility()){
  const sky=starfallSkyPath()
- if(!sky)return
- ctx.save();ctx.clip(sky)
- for(let j=0;j<14;j++){
-  const f=(t*.42+j*.319)%1,x=(j*127)%550-f*140,y=f*168
-  line(x,y,x+28,y-32,'#b9ecff88',.9);glow(x,y,6,6,'#d7efffb8');oval(x,y,1,1,'white')
+ if(!sky||age<0||age>eventSeconds(4))return
+ const air=clamp01(clear)**1.35,night=clamp01(light)
+ if(air<.02)return
+ ctx.save();ctx.clip(sky);ctx.globalCompositeOperation='screen'
+ const layer=ctx.globalAlpha
+ for(const m of starfallStreaks(s.weatherEnd)){
+  const life=age-m.birth
+  if(life<=0||life>=m.flight+m.wake||starfallMotion.matches&&!m.bolide)continue
+  const visibility=air*(night+(1-night)*(m.bolide?.38:.10))*m.light
+  if(visibility<.025)continue
+  const moving=life<m.flight,head=Math.min(life,m.flight),fade=1-clamp01((life-m.flight)/m.wake)
+  const tail=Math.max(0,head-(m.bolide?.48:.29))
+  const p=head/m.flight,on=seasonEase(clamp01(p*8)),off=1-seasonEase(clamp01((p-.81)/.19))
+  const peak=m.bolide?Math.exp(-((p-m.flare)**2)/.011):0
+  const x=m.x+m.vx*head,y=m.y+m.vy*head,x0=m.x+m.vx*tail,y0=m.y+m.vy*tail
+  if(starfallMotion.matches){
+   // Reduced motion gets a dim, stationary trail, but no moving head or flash.
+   const a=m.flare*m.flight,X=m.x+m.vx*a,Y=m.y+m.vy*a
+   ctx.globalAlpha=layer*visibility*.31*Math.sin(Math.PI*life/(m.flight+m.wake))
+   line(X-11*Math.cos(Math.atan2(m.vy,m.vx)),Y-11*Math.sin(Math.atan2(m.vy,m.vx)),X,Y,'#cbdcf5',.7)
+   continue
+  }
+  const span=Math.hypot(x-x0,y-y0)
+  if(span>.05){
+   const lum=visibility*(moving?(.18+.82*on)*(.42+.58*off):.42*fade*fade)
+   const g=ctx.createLinearGradient(x0,y0,x,y)
+   g.addColorStop(0,'rgba('+m.tint+',0)')
+   g.addColorStop(.38,'rgba('+m.tint+',.19)')
+   g.addColorStop(.82,'rgba('+m.tint+',.54)')
+   g.addColorStop(1,moving?'#f3f6ffd9':'rgba('+m.tint+',.05)')
+   ctx.globalAlpha=layer*lum
+   ctx.fillStyle=g
+   const nx=-(y-y0)/span*m.width,ny=(x-x0)/span*m.width
+   const spread=moving?1:1.55+(1-fade)*1.1
+   ctx.beginPath();ctx.moveTo(x0+nx*.65,y0+ny*.65)
+   ctx.lineTo(x+nx*.5*spread,y+ny*.5*spread);ctx.lineTo(x-nx*.5*spread,y-ny*.5*spread)
+   ctx.lineTo(x0-nx*.65,y0-ny*.65);ctx.closePath();ctx.fill()
+   if(m.bolide&&moving){ctx.globalAlpha*=.25;line(x0,y0,x,y,g,2.4)}
+  }
+  if(moving&&off>0){
+   const hot=visibility*on*off,r=m.width*(1.5+2.2*peak)
+   ctx.globalAlpha=layer*hot*(.46+.47*peak)
+   glow(x,y,r,r,'rgba('+m.tint+',.63)')
+   ctx.globalAlpha=layer*hot
+   oval(x,y,m.width*(.44+.36*peak),m.width*(.44+.36*peak),'#f8fbff')
+  }
  }
  ctx.restore()
 }
@@ -3172,8 +3234,8 @@ function weatherArt(t,front,visual=null){
   }
   return
  }
- let elapsed=22-(s.weatherEnd-clockNow())/1000
- ctx.save();ctx.globalAlpha=Math.max(0,Math.min(1,elapsed*2,22-elapsed))
+ const duration=eventSeconds(m),elapsed=duration-(s.weatherEnd-clockNow())/1000
+ ctx.save();ctx.globalAlpha=Math.max(0,Math.min(1,elapsed*2,duration-elapsed))
  if(m===1&&!front){
   vent(t)
  }else if(m===2&&!front){
@@ -3187,7 +3249,7 @@ function weatherArt(t,front,visual=null){
   oval(x,y,29,6,'#182538');oval(x,y-2,28,4,'#a9b5b8');oval(x,y+3,18,2,'#44e8e4')
   for(let j=-4;j<=4;j++)glow(x+j*5,y+1,2.4,2,['#7bfff9','#fff'][Math.floor(t*4+j+100)%2])
  }else if(m===4&&!front){
-  paintDistantStarfall(t)
+  paintDistantStarfall(elapsed)
  }else if(m===5&&!front){
   ctx.globalCompositeOperation='screen'
   for(let x=0;x<400;x+=2){let y=73+17*Math.sin(x*.035+t)+13*Math.cos(x*.054-t*.7),g=ctx.createLinearGradient(x,y-75,x,y);g.addColorStop(0,'#794cff00');g.addColorStop(.7,'#1adfac55');g.addColorStop(1,'#80ffe400');ctx.fillStyle=g;ctx.fillRect(x,y-75,2,75)}
@@ -9829,8 +9891,9 @@ function drawUrban(t){
  drawNightBase(darkness,composition.base,composition.overlay,composition.t)
  if(cityRailTime!==null)paintRailBranches(cityRailTime,v)
  paintCelestialSky();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);drawZebraRoads();cityLightPools(darkness)
+ if(lastEvent===4)weatherArt(t,false,composition)
  if(lastEvent!==RIDGE_WALKER)paintStrategySkyline(composition)
- paintSkyAirFlyby(t);paintSkyElysium(t);weatherArt(t,false,composition)
+ paintSkyAirFlyby(t);paintSkyElysium(t);if(lastEvent!==4)weatherArt(t,false,composition)
  if(lastEvent===RIDGE_WALKER)paintStrategySkyline(composition)
  const flood=activeFlood()
  if(flood)paintFloodSurface(t,flood)
