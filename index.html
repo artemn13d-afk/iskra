@@ -7192,30 +7192,33 @@ const cityTrainRef=([x,y])=>[x*1536/W,y*1024/H]
 const RAIL_ORIGIN=544.337126,RAIL_PITCH=.145230485,RAIL_CROSSING_X=756
 const railLineY=x=>RAIL_ORIGIN-RAIL_PITCH*x
 const railGaugeHalf=2.27
-const railCadence={speed:85,brake:173,dwell:7.2,blank:3.8,westStart:1720,eastStart:-180,westEnd:-373,eastEnd:1909,westStop:272,eastStop:544}
-const railOffsets=[0,68,136,204,272]
+const railCadence={speed:85,brake:173,dwell:7.2,blank:3.8,westStart:0,eastStart:-180,westEnd:0,eastEnd:0,westStop:272,eastStop:544}
 function makeRailTrip(dir){
  const a=railCadence,from=dir>0?a.eastStart:a.westStart,to=dir>0?a.eastEnd:a.westEnd,stop=dir>0?a.eastStop:a.westStop
  const enter=(Math.abs(stop-from)-a.brake)/a.speed,exit=(Math.abs(to-stop)-a.brake)/a.speed,ramp=2*a.brake/a.speed
  return {dir,from,to,stop,enter,exit,ramp,total:enter+exit+2*ramp+a.dwell+a.blank}
 }
-const railSchedule=[makeRailTrip(1),makeRailTrip(-1)]
+let railSchedule
 // Each era has a locomotive, a coach and two freight types.
 const CITY_RAIL_CONSISTS=[
  [0,1,1,1],[0,2],[0,3,2,3,2],[0,1,2],
  [0,3,3,2],[0,1,1,1,1],[0,2,3],[0,1],
  [0,2,2,3,3],[0,3,2,2],[0,1,1],[0,3]
 ].map(a=>Object.freeze(a))
+const CITY_RAIL_LONG_CONSISTS=[
+ [0,2,2,3,2,2,3,3,2,2],
+ [0,3,2,3,2,2,2,3,2,2,3,2,3],
+].map(a=>Object.freeze(a))
+const railMaxTail=(Math.max(...CITY_RAIL_LONG_CONSISTS.map(a=>a.length))-1)*68
 function railConsistAt(t){
  const span=railSchedule[0].total+railSchedule[1].total,q=t+2,cycle=Math.floor(q/span)
- const west=q-cycle*span>=railSchedule[0].total
- const n=CITY_RAIL_CONSISTS.length,k=(2*cycle+Number(west))%n
- return CITY_RAIL_CONSISTS[(k+n)%n]
+ const west=q-cycle*span>=railSchedule[0].total,k=2*cycle+Number(west)
+ const rare=((k%29)+29)%29
+ if(rare===9||rare===23)return CITY_RAIL_LONG_CONSISTS[Number(rare===23)]
+ const n=CITY_RAIL_CONSISTS.length
+ return CITY_RAIL_CONSISTS[((k%n)+n)%n]
 }
-function railTailOffset(p){
- const n=p?.consist?.length??railOffsets.length
- return railOffsets[Math.max(0,Math.min(railOffsets.length-1,n-1))]
-}
+function railTailOffset(p){return Math.max(0,((p?.consist?.length??5)-1)*68)}
 function railPhase(t){
  const consist=railConsistAt(t)
  const a=railCadence,span=railSchedule[0].total+railSchedule[1].total
@@ -7317,8 +7320,8 @@ function trackY(x,line=0){
 }
 // Perspective approach on the east: use the surveyed crossing and platform
 // unchanged, then bend uphill and pass behind the right edge of the skyline.
-const railApproachStart=1004,railApproachEnd=1720
-let railApproachSpline=null
+const railApproachStart=1004
+let railApproachSpline=null,railApproachSurvey=null
 function railApproachPath(){
  return railApproachSpline??=UrbanMotion.path([
   [railApproachStart,railLineY(railApproachStart)],[1051,391],[1117,379],
@@ -7326,23 +7329,47 @@ function railApproachPath(){
   [1123,324],[1055,315],[986,299],[928,285]
  ],{tension:.16,samples:28})
 }
-function railMapPoint(u,line=0){
- if(u<=railApproachStart)return {x:u,y:trackY(u,line),z:1}
- const path=railApproachPath(),range=railApproachEnd-railApproachStart,t=(u-railApproachStart)/range
- const rate=Math.hypot(1,RAIL_PITCH),endRate=2*path.length/range-rate
- const v=clamp01(t),d=range*(rate*v+(endRate-rate)*v*v/2)
- const pose=UrbanMotion.sample(path,d)
- const over=Math.max(0,u-railApproachEnd)*Math.max(.16,endRate)
- return {x:pose.x+over*pose.xDir,y:pose.y+over*pose.yDir,z:Math.max(.31,rate+(endRate-rate)*v)}
+// Integrate world distance along the projected curve. This is a camera
+// projection rather than an arbitrary animation speed: cars, bogies, gauge,
+// spacing and apparent velocity use the same depth curve.
+function railDepthScale(f){
+ const v=Math.max(0,Math.min(1,(f-.02)/.41))
+ return 1-.77*v*v*(3-2*v)
 }
+function railApproachWorld(){
+ if(railApproachSurvey)return railApproachSurvey
+ const path=railApproachPath(),n=Math.ceil(path.length/1.5),samples=[]
+ const reference=Math.hypot(1,RAIL_PITCH/.47)
+ let world=railApproachStart,last=null
+ for(let i=0;i<=n;i++){
+  const t=i/n,pose=UrbanMotion.sample(path,path.length*t),z=railDepthScale(t)
+  if(last)world+=Math.hypot(pose.x-last.x,(pose.y-last.y)/.47)/(reference*(z+last.z)*.5)
+  const a={x:pose.x,y:pose.y,z,u:world,f:t};samples.push(a);last=a
+ }
+ return railApproachSurvey={samples,end:world}
+}
+function railMapPoint(u,line=0){
+ if(u<=railApproachStart)return {x:u,y:trackY(u,line),z:1,f:0}
+ const {samples,end}=railApproachWorld()
+ let lo=0,hi=samples.length-1
+ while(hi-lo>1){const mid=(lo+hi)>>1;if(samples[mid].u<=u)lo=mid;else hi=mid}
+ const a=samples[lo],b=samples[hi],k=(u-a.u)/(b.u-a.u)
+ return {x:a.x+(b.x-a.x)*k,y:a.y+(b.y-a.y)*k,z:a.z+(b.z-a.z)*clamp01(k),f:clamp01(a.f+(b.f-a.f)*k)}
+}
+const railApproachEnd=railApproachWorld().end
+// Long consists clear the far end and the west map edge before the next departure.
+railCadence.westStart=railApproachEnd+50
+railCadence.eastEnd=railApproachEnd+railMaxTail+56
+railCadence.westEnd=-railMaxTail-60
+railSchedule=[makeRailTrip(1),makeRailTrip(-1)]
 const railApproachLayer=new Map()
 function paintRailApproach(q,key){
  if(!railApproachLayer.has(key)){
   const c=document.createElement('canvas');c.width=350;c.height=171
   const g=c.getContext('2d');g.translate(-902,-253)
   const winter=key==='winter',path=railApproachPath(),samples=[]
-  for(let u=railApproachStart-2;u<=railApproachEnd;u+=2){
-   const a=railMapPoint(u),b=railMapPoint(u+1),len=Math.hypot(b.x-a.x,b.y-a.y)||1
+  for(const a of railApproachWorld().samples){
+   const b=railMapPoint(a.u+1),len=Math.hypot(b.x-a.x,b.y-a.y)||1
    const nx=-(b.y-a.y)/len,ny=(b.x-a.x)/len
    samples.push({...a,nx,ny})
   }
@@ -7357,8 +7384,11 @@ function paintRailApproach(q,key){
   }
   ribbons(0,13,winter?'#aab0ad':'#7b765e')
   ribbons(0,10,winter?'#878c8b':'#625d4e')
-  for(let i=1;i<samples.length;i+=3){
+  let lastSleeper=railApproachStart
+  for(let i=1;i<samples.length;i++){
    const a=samples[i],w=4.4*a.z
+   if(a.u-lastSleeper<6)continue
+   lastSleeper=a.u
    g.beginPath();g.moveTo(a.x-a.nx*w,a.y-a.ny*w);g.lineTo(a.x+a.nx*w,a.y+a.ny*w)
    g.lineWidth=1.55*a.z;g.strokeStyle=winter?'#b8bab6':'#494033';g.stroke()
   }
@@ -7480,9 +7510,9 @@ function carChain(p){
   const fx=x+inset*dx,bx=b-inset*dx,fa=railMapPoint(fx,line),ba=railMapPoint(bx,line)
   const f=railMapPoint(x,line),r=railMapPoint(b,line),u=(x+b)/2
   const yaw=(Math.atan2(fa.x-ba.x,(ba.y-fa.y)/.47)*32/Math.PI+64)%64
-  const scale=Math.max(.31,Math.min(1.13,Math.hypot(fa.x-ba.x,(fa.y-ba.y)/.47)/Math.hypot(fx-bx,(trackY(fx,line)-trackY(bx,line))/.47)))
-  const opacity=1-railEase(u,1620,1710)
-  result.push({x:(fa.x+ba.x)/2,y:(fa.y+ba.y)/2,yaw,type,front:f.x,fy:f.y,back:r.x,by:r.y,scale,opacity,u,far:u>1425})
+  const scale=Math.max(.18,Math.min(1.13,Math.hypot(fa.x-ba.x,(fa.y-ba.y)/.47)/Math.hypot(fx-bx,(trackY(fx,line)-trackY(bx,line))/.47)))
+  const depth=railMapPoint(u,line).f,opacity=1-railEase(depth,.82,.99)
+  result.push({x:(fa.x+ba.x)/2,y:(fa.y+ba.y)/2,yaw,type,front:f.x,fy:f.y,back:r.x,by:r.y,scale,opacity,u,far:depth>.63})
   x=b
  }
  return result
