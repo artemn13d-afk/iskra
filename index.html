@@ -5455,7 +5455,7 @@ function drawTransportArea(key,im,face,row,dx,dy,w,h){
  const [cw,ch,cols,rows]=transportAreaLayouts[key]
  if(face<0||face>=cols||row<0||row>=rows)return false
  ctx.save();ctx.filter='none'
- ctx.globalAlpha*=.92-.29*darkness
+ ctx.globalAlpha*=.42+transportLight().direct
  ctx.globalCompositeOperation='multiply'
  ctx.drawImage(im,face*cw,row*ch,cw,ch,dx,dy,w,h)
  ctx.restore();return true
@@ -5562,8 +5562,8 @@ function festiveElysiumArt(im,wonder){
 
 const flightViews=new Image()
 flightViews.src='flight-yaw.webp'
-const flightLayer=document.createElement('canvas'),flightShadow=document.createElement('canvas')
-for(const layer of [flightLayer,flightShadow]){layer.width=96;layer.height=88}
+const flightLayer=document.createElement('canvas')
+flightLayer.width=96;flightLayer.height=88
 // Integrate heading across the wheelbase, including adjoining sections of the
 // pavement. Unwrap the angle first: a tight U-turn must not cancel itself.
 const flightHeadings=new WeakMap()
@@ -5627,13 +5627,7 @@ function flightRender(p,size){
  g.fillStyle='rgba(16,32,63,'+(.105+night*.63)+')';g.fillRect(0,0,96,88)
  g.globalCompositeOperation='source-over'
  const z=size/138.4
- if(!p.noGroundShadow&&!p.altitude){
-  const sh=flightShadow.getContext('2d')
-  sh.globalCompositeOperation='copy';sh.drawImage(flightLayer,0,0)
-  sh.globalCompositeOperation='source-in';sh.fillStyle='#10192b';sh.fillRect(0,0,96,88)
-  ctx.save();ctx.globalAlpha*=(.37-.19*night)*(1-p.altitude/26)
-  ctx.drawImage(flightShadow,-96*z,p.altitude-92*z,192*z,176*z);ctx.restore()
- }
+ if(!(p.altitude>0))aircraftGroundShade(p,size)
  ctx.drawImage(flightLayer,-96*z,-111*z,192*z,176*z)
  return {yaw,pitch,z}
 }
@@ -5663,6 +5657,80 @@ function roadYawPose(dx,dy,ratio){
  const angle=Math.atan2(dx,-dy*ratio/.44)
  return (angle*32/Math.PI+64)%64
 }
+// Cached penumbrae, generated only on small local surfaces, never on the map.
+let trafficLightFrame=null
+function transportLight(){
+ const stamp=Math.floor(performance.now()/32)
+ if(trafficLightFrame?.stamp===stamp)return trafficLightFrame
+ const cycle=mapDayCycle(),u=clamp01((solar()-.028)/Math.max(.1,dayLength()-.027))
+ const sky=clamp01(skyWeatherVisibility()),night=clamp01(darkness)
+ return trafficLightFrame={stamp,x:Math.cos(Math.PI*u)*.94,y:.34+.14*Math.sin(Math.PI*u),
+  direct:(1-night)*(.19+.26*sky)*cycle.light,contact:.48-.24*night}
+}
+function softTransportMask(w,h,blur,paint){
+ const raw=document.createElement('canvas'),out=document.createElement('canvas')
+ raw.width=out.width=w;raw.height=out.height=h
+ const q=raw.getContext('2d')
+ q.fillStyle='#111827';paint(q)
+ q.globalCompositeOperation='source-in';q.fillStyle='#111827';q.fillRect(0,0,w,h)
+ const g=out.getContext('2d');g.filter='blur('+blur+'px)';g.drawImage(raw,0,0)
+ return out
+}
+const roadPrints=new Map()
+function roadShadow(model,angle,z){
+ const light=transportLight()
+ const length=([132,132,111,134,128,138,122,126,133,138,151,148,120,157,121,94,105,123,160,66,38,72][model])*z
+ const tall=model===18||model>=8&&model<=14||model===16
+ const width=length*(model===18?.27:model>=12&&model<=14?.36:.45)
+ const height=length*(tall?.36:.26)
+ let mask=roadPrints.get(model)
+ if(!mask){
+  mask=softTransportMask(80,144,4,g=>{
+   g.beginPath();g.roundRect(10,10,60,124,tall?8:17);g.fill()
+  })
+  roadPrints.set(model,mask)
+ }
+ const stamp=(x,y,a,k)=>{
+  if(a<.003)return
+  ctx.save();ctx.globalAlpha*=a;ctx.translate(x,y);ctx.scale(1,.44);ctx.rotate(angle)
+  ctx.drawImage(mask,-width*.66*k,-length*.58*k,width*1.32*k,length*1.16*k)
+  ctx.restore()
+ }
+ stamp(light.x*height,light.y*height,light.direct,1.04)
+ stamp(0,0,light.contact,.96)
+}
+const planePrints=[]
+function aircraftGroundShade(p,size){
+ const elevation=Math.max(0,p.altitude||0),light=transportLight()
+ const fade=(1-clamp01(elevation/27))*(p.phase==='climb'?clamp01((p.x*1536/W-1318)/18):1)
+ if(!fade||p.noGroundShadow)return
+ const angle=Math.atan2(p.xDir,-p.yDir*aspect/.61)
+ const cast=light.direct*fade*fade+.12*fade*(1-clamp01(elevation/3))
+ const z=size/138.4
+ if(cast>.002){
+  const mask=planePrints[0]??=softTransportMask(216,216,3.8,g=>{
+   g.translate(108,108)
+   g.beginPath();g.roundRect(-9,-69,18,139,9);g.fill()
+   for(const sign of [-1,1]){
+    g.save();g.scale(sign,1);g.beginPath();g.moveTo(5,-20);g.lineTo(74,21)
+    g.lineTo(74,32);g.lineTo(5,21);g.closePath();g.fill()
+    g.beginPath();g.moveTo(3,46);g.lineTo(26,65);g.lineTo(26,74);g.lineTo(3,69);g.fill()
+    g.fillRect(25,-21,10,25);g.restore()
+   }
+  })
+  ctx.save();ctx.globalAlpha*=cast
+  const lift=21*z+elevation
+  ctx.translate(light.x*lift,light.y*lift);ctx.scale(1,.61);ctx.rotate(angle)
+  ctx.drawImage(mask,-108*z,-108*z,216*z,216*z);ctx.restore()
+ }
+ if(elevation<1){
+  ctx.save();ctx.globalAlpha*=light.contact*(1-elevation)
+  ctx.scale(1,.61);ctx.rotate(angle);ctx.scale(z,z)
+  for(const [x,y] of [[0,-47],[-11,10],[11,10]])oval(x,y,7,9,'#0e1621')
+  ctx.restore()
+ }
+}
+let railPrint
 function roadYawPaint(model,yaw,z,size){
  const slot=Math.floor(yaw),t=yaw-slot,dark=sceneNightBand()
  function cell(i){
@@ -5670,10 +5738,7 @@ function roadYawPaint(model,yaw,z,size){
   const part=transitSurface(roadYawImage,(n%16)*96,(model*4+(n>>4))*72,96,72,false)
   return wholeSeasonSprite(dark?sceneTone(part,'moon:'+dark)||part:part)
  }
- const angle=yaw*Math.PI/32
- ctx.save();ctx.scale(1,.44);ctx.rotate(angle)
- oval(0,0,size*.19,size*.45,'rgba(9,15,23,'+(.34-.18*darkness)+')')
- ctx.restore()
+ roadShadow(model,yaw*Math.PI/32,z)
  seasonalSprite(ctx,cell(slot),t>.00001?cell(slot+1):null,t,[-96*z,-106*z,192*z,144*z])
 }
 // Evaluate the heading over the wheelbase. Tangents of tiny spline segments
@@ -5712,7 +5777,7 @@ function paintUrbanVehicleArt(p,t){
  ctx.save();ctx.globalAlpha*=p.alpha??1
  if(urbanEnabled()&&!airportPhoto)cityVehicleLamps(p,x,y,size,darkness);
  if(p.altitude>0){
-  if(!p.noGroundShadow){ctx.save();ctx.globalAlpha*=Math.max(0,.35-p.altitude*.003);oval(x,p.groundY,size*.41*aspect,size*.095,'#10151b8c');ctx.restore()}
+  if(!airportPhoto&&!p.noGroundShadow){ctx.save();ctx.globalAlpha*=Math.max(0,.35-p.altitude*.003);oval(x,p.groundY,size*.41*aspect,size*.095,'#10151b8c');ctx.restore()}
  }else if(yaw===null&&!airportPhoto&&!area)oval(x,y+size*.025,size*.37*aspect,size*.084,'#171b1e6e')
  ctx.translate(x,y);ctx.scale(aspect,1)
  if(yaw!==null)roadYawPaint(model,yaw,z,size)
@@ -6549,17 +6614,142 @@ function railRoadStop(path,length=13){
  }
  return null
 }
-// A rail trip is one rigid body. Only its leading anchor is sampled.
+// The station, platform and level crossing stay on the original survey.
+const railSplitCache=new Map()
+// One surveyed centreline in 1536 x 1024 terrain coordinates. All three
+// routes share the bridge, the level crossing and the eastern forest exit.
+function railEase(x,a,b){
+ const u=clamp01((x-a)/(b-a))
+ return u*u*(3-2*u)
+}
+function trackY(x,line=0){
+ const hill=20*railEase(x,797,899)*(1-railEase(x,899,1004))
+ const siding=railEase(x,195,374)*(1-railEase(x,495,692))
+ return railLineY(x)+hill+line*13*siding
+}
+const contourRailTiles=new WeakMap()
+// Some crowns in the terrain image have no independent depth layer. Restore
+// the verge before laying track and let the scene's foreground trees cover it.
+function prepareRailVerge(q,terrain){
+ for(const [x,y,w,h,sx,sy] of [[278,510,88,89,646,472],[611,461,68,82,661,483],[960,395,59,80,1131,341],[1029,397,105,107,1106,334]]){
+  const c=document.createElement('canvas');c.width=w;c.height=h
+  const g=c.getContext('2d')
+  g.drawImage(terrain,sx,sy,w,h,0,0,w,h)
+  g.globalCompositeOperation='destination-in'
+  g.scale(w,h)
+  const edge=g.createRadialGradient(.5,.5,.31,.5,.5,.5)
+  edge.addColorStop(0,'#000');edge.addColorStop(1,'#0000')
+  g.fillStyle=edge;g.fillRect(0,0,1,1)
+  q.drawImage(c,Math.round(x-w/2),Math.round(y-h/2))
+ }
+}
+function railContour(im){
+ if(contourRailTiles.has(im))return contourRailTiles.get(im)
+ const c=document.createElement('canvas');c.width=1536;c.height=277
+ const g=c.getContext('2d')
+ g.drawImage(im,0,0)
+ g.clearRect(797,0,207,277)
+ for(let x=797;x<1004;x++){
+  const dy=trackY(x)-railLineY(x)
+  g.drawImage(im,x,0,1,277,x,dy,1,277)
+ }
+ contourRailTiles.set(im,c)
+ return c
+}
+function railTurnout(q,line,season,night){
+ const key=[line,season,night].join('/')
+ if(!railSplitCache.has(key)){
+  const c=document.createElement('canvas');c.width=510;c.height=132
+  const g=c.getContext('2d');g.translate(-188,-436)
+  const winter=season==='winter'
+  const color=(day,dark)=>night?dark:day
+  for(const [a,b] of [[195,692]]){
+   const trace=(offset,w,col)=>{
+    g.beginPath()
+    for(let x=a;x<=b;x++)g.lineTo(x,trackY(x,line)+offset)
+    g.lineWidth=w;g.strokeStyle=col;g.stroke()
+   }
+   trace(0,12,color(winter?'#aab2b8':season==='autumn'?'#84715c':season==='spring'?'#807d68':'#767266','#35445b'))
+   trace(0,9,color(winter?'#8a949c':'#56544e','#20293b'))
+   g.beginPath()
+   for(let x=a;x<b;x+=6){
+    const y=trackY(x,line),s=(trackY(x+1,line)-trackY(x-1,line))*.5
+    g.moveTo(x+4*s,y-4);g.lineTo(x-4*s,y+4)
+   }
+   g.lineWidth=2;g.strokeStyle=color(winter?'#c2cacd':'#433934','#141c2c');g.stroke()
+   // Leave both stock rails visible through the frog.
+   for(const off of [-railGaugeHalf,railGaugeHalf]){
+    for(const start of [195,607]){
+     g.beginPath()
+     for(let x=start;x<=start+85;x++)g.lineTo(x,trackY(x,line-1)+off)
+     g.strokeStyle=color('#b9b8ad','#53657a');g.lineWidth=1;g.stroke()
+    }
+    trace(off,1.8,color('#413b34','#141f30'));trace(off-.38,.85,color('#d6d3c7','#526681'))
+   }
+  }
+  railSplitCache.set(key,c)
+ }
+ q.drawImage(railSplitCache.get(key),188,436)
+}
+function paintRailBranches(t,v){
+ if(!cityRoadExists('rail'))return
+ const light=clamp01(darkness),span=railSchedule[0].total+railSchedule[1].total
+ ctx.save();ctx.scale(W/1536,H/1024)
+ const alpha=ctx.globalAlpha
+ for(let line=1;line<=2;line++){
+  const show=clamp01((t-railOpenedAt-(line===1?railSchedule[railFirstTrip%2].total:span)+3.5)/2.5)
+  if(!show)continue
+  for(const [night,k] of [[false,1-light],[true,light]]){
+   if(!k)continue
+   ctx.globalAlpha=alpha*show*k;railTurnout(ctx,line,v.a.key,night)
+   if(isEarthBlend(v)){ctx.globalAlpha*=v.t;railTurnout(ctx,line,v.b.key,night)}
+  }
+ }
+ ctx.restore()
+}
+let railOpenedAt=null,railFirstTrip=0
+function trainLine(t){
+ const span=railSchedule[0].total+railSchedule[1].total
+ const trip=x=>2*Math.floor((x+2)/span)+Number(((x+2)%span+span)%span>=railSchedule[0].total)
+ if(railOpenedAt===null||t<railOpenedAt){
+  railFirstTrip=trip(t)
+  railOpenedAt=Math.floor(railFirstTrip/2)*span-2+(railFirstTrip%2)*railSchedule[0].total
+ }
+ return (trip(t)-railFirstTrip)%3
+}
+// Use consecutive shared couplers. The projected bogie spacing is constant
+// even on curved segments and independent of the direction of travel.
+function carChain(p){
+ const line=p.line||0,dir=p.dir,result=[]
+ let x=p.x+dir*34
+ for(const type of p.consist){
+  const y=trackY(x,line)
+  let dx=-dir*68
+  for(let k=0;k<9;k++){
+   const slope=(trackY(x+dx,line)-y)/dx
+   dx=-dir*68*Math.hypot(1,RAIL_PITCH/.47)/Math.hypot(1,slope/.47)
+  }
+  const b=x+dx,by=trackY(b,line)
+  // Axles are inset from the couplers. The car body rides the secant
+  // through the two bogies, not the chord between adjacent car ends.
+  const inset=type===0?.19:.165
+  const fx=x+inset*dx,bx=b-inset*dx,fy=trackY(fx,line),ry=trackY(bx,line)
+  const yaw=(Math.atan2(fx-bx,(ry-fy)/.47)*32/Math.PI+64)%64
+  result.push({x:(fx+bx)/2,y:(fy+ry)/2,yaw,type,front:x,fy:y,back:b,by})
+  x=b
+ }
+ return result
+}
 let railTripLook=null
 function cityTrainAt(t){
- const p=railPhase(t),k=CITY_RAIL_CONSISTS.indexOf(p.consist)
+ const line=trainLine(t),p=railPhase(t),k=CITY_RAIL_CONSISTS.indexOf(p.consist)
  if(p.state==='outside'){railTripLook=null;return null}
  if(!railTripLook||railTripLook.k!==k||railTripLook.dir!==p.dir)
   railTripLook={k,dir:p.dir,row:epoch<6?0:epoch<8?1:epoch<11?2:3}
  const tail=p.x-p.dir*railTailOffset(p),left=Math.min(p.x,tail)-40,right=Math.max(p.x,tail)+40
  if(right<-5||left>1541)return null
- const depth=railLineY(Math.max(0,Math.min(1536,(p.x+tail)/2)))
- return {...p,left,right,depth,tile:railTripLook.row}
+ const cars=carChain({...p,line})
+ return {...p,line,cars,left:Math.min(...cars.map(a=>a.x))-42,right:Math.max(...cars.map(a=>a.x))+42,depth:cars.reduce((sum,c)=>sum+c.y,0)/cars.length,tile:railTripLook.row}
 }
 // ISKRA_RAIL_GATE_V1
 let crossingGate={drop:0,target:false,warning:0,strikes:0,next:0}
@@ -6611,16 +6801,12 @@ function paintRailSignal(arm,red,t){
 function railSortDepth(x,foot,left,right,train=cityCurrentTrain){
  if(!train||train.right<left||train.left>right)return foot
  // Relative to the local diagonal track, not the sprite midpoint: a single
- // rigid train can be behind a near tree and in front of a far tree at once.
- const local=railLineY(x),delta=foot-local
+ // consist can be behind a near tree and in front of a far tree at once.
+ const local=trackY(x,train.line||0),delta=foot-local
  return delta>1?Math.max(foot,train.depth+.85):Math.min(foot,train.depth-.85)
 }
-// Separate Alpine era stock atlas: keep the full train on the surveyed track.
-const RAIL_ATLAS_W=1774,RAIL_ATLAS_H=887
-const cityTrainImage=new Image();cityTrainImage.src='alpine-rail.webp?v=photo1'
-const railAtlasReady=()=>cityTrainImage.complete&&cityTrainImage.naturalWidth===RAIL_ATLAS_W&&cityTrainImage.naturalHeight===RAIL_ATLAS_H
-const trainCompositeCanvas=document.createElement('canvas')
-let trainCompositeKey=''
+const cityTrainImage=new Image();cityTrainImage.src='rail-yaw.webp'
+const railAtlasReady=()=>cityTrainImage.naturalWidth===4096&&cityTrainImage.naturalHeight===3584
 const railSmokeStreams=new Map()
 function paintRailSteam(t,id,x,y,size,running){
  if(!Number.isFinite(t)||ismReducedMotion())return
@@ -6639,10 +6825,10 @@ function paintRailSteam(t,id,x,y,size,running){
  const night=Math.min(1,darkness),winter=activeEarthSet()?.key==='winter'
  for(const p of q.puffs){
   const v=Math.max(0,(t-p.at)/life),w=Math.max(.35,p.size)
-  const X=(p.x+w*(v*v*(.80+.35*p.seam)+.16*Math.sin(6*v+p.round)))*W/1536
-  const Y=(p.y-w*(.1*v+1.77*v**.72)*p.force)*H/1024
+  const X=p.x+w*(v*v*(.80+.35*p.seam)+.16*Math.sin(6*v+p.round))
+  const Y=p.y-w*(.1*v+1.77*v**.72)*p.force
   const r=w*(.105+.35*v)
-  ctx.save();ctx.translate(X,Y);ctx.scale(r*W/1536, r*H/1024)
+  ctx.save();ctx.translate(X,Y);ctx.scale(r,r)
   // Soft radial particles are generated with math; no cloud picture/tiles.
   const g=ctx.createRadialGradient(-.12,-.14,.02,0,0,1.3)
   const ch=Math.round((winter?207:186)-81*night)
@@ -6657,64 +6843,70 @@ function ismReducedMotion(){
  return railMotionQuery.matches
 }
 const railMotionQuery=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false}
-// One cached raster per train. Positions are measured from the running surface.
-function cacheRailCar(row,d,season,fest,cars){
- const c=trainCompositeCanvas,w=c.width=440*cars.length,h=c.height=232,q=c.getContext('2d')
- const floor=[218,444,666,863][row],top=[5,239,455,681][row]
- q.fillStyle='#322e2b'
- q.fillRect(85,188,w-170,12)
- for(let i=0;i<cars.length;i++){
-  const type=cars[i],x=w-440*(i+1)
-  q.filter=({winter:'saturate(.75)',spring:'saturate(1.05)',autumn:'sepia(.18)',summer:'saturate(1.12)'})[season]+' brightness('+(1-.46*d)+')'
-  q.drawImage(cityTrainImage,[5,447,891,1335][type],top,436,floor-top+5,x+2,220-floor+top,436,floor-top+5)
- }
- q.filter='none'
- q.globalCompositeOperation='source-atop'
+// Cache the visible bearings and lighting variants only.
+const railTiles=new Map()
+function wagonView(row,type,f,season,night,fest){
+ const key=[row,type,f,season,night,fest].join('/')
+ if(railTiles.has(key))return railTiles.get(key)
+ const c=document.createElement('canvas');c.width=128;c.height=112
+ const g=c.getContext('2d',{willReadFrequently:true})
+ g.filter=({winter:'saturate(.75)',spring:'saturate(1.05)',autumn:'sepia(.18)',summer:'saturate(1.12)'})[season]||'none'
+ g.drawImage(cityTrainImage,(f%32)*128,((row*4+type)*2+(f>>5))*112,128,112,0,0,128,112)
+ g.filter='none'
  if(season==='winter'){
-  const pixels=q.getImageData(0,0,w,h).data
-  q.fillStyle='rgba(227,242,255,'+(.87-.4*d)+')'
-  for(let x=0;x<w;x++){
-   let j=0
-   while(j<143&&pixels[4*(j*w+x)+3]<160)j++
-   if(j<143)q.fillRect(x,j,1,7+3*Math.sin(x*.082)+2*Math.cos(x*.17))
+  const img=g.getImageData(0,0,128,112),p=img.data
+  for(let x=0;x<128;x++)for(let y=0;y<68;y++){
+   const j=4*(y*128+x)
+   if(p[j+3]<170)continue
+   for(let k=0;k<2+(x%7===0);k++)for(let a=0;a<3;a++)p[j+k*512+a]=p[j+k*512+a]*.23+165+a*8
+   break
+  }
+  g.putImageData(img,0,0)
+ }
+ if(night)moonSurface(g,128,112,night)
+ const a=f*Math.PI/32,s=Math.sin(a),cos=Math.cos(a)
+ g.globalCompositeOperation='source-atop'
+ if(type===1&&night){
+  g.fillStyle=row===3?'#98eaff':'#ffd78b';g.globalAlpha=night*.86
+  for(let x=-42;x<=42;x+=10){
+   const edge=Math.sign(s)*10
+   g.fillRect(64+x*s+edge*cos-3*Math.abs(s),75+(-x*cos+edge*s)*.47-[23,21,21,19][row],6*Math.abs(s),6)
   }
  }
- if(d)moonSurface(q,w,h,d*.78,true)
- for(let i=0;i<cars.length;i++){
-  const x=w-440*(i+1)
-  if(cars[i]===1){
-   q.fillStyle=row===3?'#7efcff':'#ffce70'
-   q.globalAlpha=.78*d
-   for(let j=0;j<[6,7,5,5][row];j++)
-    q.fillRect(x+[62,42,82,61][row]+j*[55,54,55,62][row],[116,108,116,112][row],[32,26,32,49][row],31)
-  }
-  q.globalAlpha=1
-  if(fest)for(let j=0;j<14;j++){
-   q.fillStyle=['#ffc339','#ff4732','#29ecad'][j%3];q.fillRect(x+32+28*j,163,9,7)
-  }
- }
- q.globalCompositeOperation='lighter'
- for(const [x,a,color] of [[w-[45,52,35,47][row],[127,138,159,166][row],'255,233,165'],[24,177,'255,50,30']]){
-  const g=q.createRadialGradient(x,a,0,x,a,39)
-  g.addColorStop(0,'rgba('+color+',1)');g.addColorStop(.24,'rgba('+color+','+(.2+.7*d)+')');g.addColorStop(1,'rgba('+color+',0)')
-  q.fillStyle=g;q.fillRect(x-39,a-39,78,78)
- }
+ if(fest)for(let k=-48;k<49;k+=8){g.fillStyle=k%3?'#ffd56a':'#d4563a';g.fillRect(64+k*s,65-k*cos*.47,2,2)}
+ const tile=wholeSeasonSprite(c)
+ if(railTiles.size>=192)railTiles.delete(railTiles.keys().next().value)
+ railTiles.set(key,tile);return tile
 }
 function paintCityTrain(p,t,flood=null){
  if(!railAtlasReady())return
- const row=p.tile,d=Math.round(darkness*18)/18,season=activeEarthSet()?.key||'summer',fest=festiveMovingActive()
- const key=[row,d,season,fest,...p.consist].join('/')
- if(key!==trainCompositeKey){cacheRailCar(row,d,season,fest,p.consist);trainCompositeKey=key}
- const scale=68/440,x=p.x+p.dir*34
- ctx.save();clipFloodBuilding(flood,p.depth*H/1024)
- if(row===0){
-  const pipe=x-p.dir*73*scale
-  paintRailSteam(t,'city-'+p.dir,pipe,railLineY(pipe)-180*scale,19,p.speed>.5)
+ railPrint??=softTransportMask(48,160,4,g=>g.fillRect(6,10,36,140))
+ const cars=p.cars||carChain(p),row=p.tile,d=sceneNightBand(),season=activeEarthSet().key,fest=festiveMovingActive()
+ const k=68*Math.hypot(1,RAIL_PITCH/.47)/110
+ ctx.save();clipFloodBuilding(flood,p.depth*H/1024);ctx.scale(W/1536,H/1024)
+ for(const a of cars){
+  ctx.save();ctx.translate(a.x,a.y)
+  const light=transportLight()
+  for(const [x,y,alpha] of [[light.x*18,light.y*18,light.direct],[0,0,light.contact]]){
+   if(alpha<.005)continue
+   ctx.save();ctx.translate(x,y);ctx.scale(1,.47);ctx.rotate(a.yaw*Math.PI/32);ctx.globalAlpha*=alpha
+   ctx.drawImage(railPrint,-10,-40,20,80);ctx.restore()
+  }
+  ctx.restore()
+  ctx.beginPath();ctx.moveTo(a.front,a.fy-2);ctx.lineTo(a.back,a.by-2);ctx.strokeStyle='#282725';ctx.lineWidth=3;ctx.stroke()
  }
- ctx.scale(W/1536,H/1024)
- ctx.translate(x,railLineY(x))
- ctx.transform(p.dir*scale,-RAIL_PITCH*p.dir*scale,0,scale,0,0)
- ctx.drawImage(trainCompositeCanvas,-trainCompositeCanvas.width,-220)
+ const head=cars[0]
+ if(!row)paintRailSteam(t,'city-'+p.dir,head.front*.83+head.back*.17,head.fy*.83+head.by*.17-27,19,p.speed>.5)
+ for(const a of [...cars].sort((a,b)=>a.y-b.y)){
+  const f=Math.floor(a.yaw),view=n=>wagonView(row,a.type,n%64,season,d,fest)
+  seasonalSprite(ctx,view(f),view(f+1),a.yaw-f,[a.x-64*k,a.y-75*k,128*k,112*k])
+ }
+ if(d){
+  for(const [x,y,col] of [[head.front,head.fy-9,'#ffe7a7'],[cars.at(-1).back,cars.at(-1).by-6,'#ff4534']]){
+   const g=ctx.createRadialGradient(x,y,0,x,y,7)
+   g.addColorStop(0,col);g.addColorStop(1,col+'00');ctx.globalAlpha=d;ctx.fillStyle=g;ctx.fillRect(x-7,y-7,14,14)
+  }
+ }
  ctx.restore()
 }
 const citySpriteManifest={"roads":{"source":"urban-plate.webp","sourceSize":[1536,1024],"drawOrder":["bridge","rail","airport-apron","airport-runway","bus-apron","sidewalk","minor-asphalt","main-asphalt","cross-asphalt"],"assets":{"bridge":{"file":"bridge.webp","source":[0,567,155,92],"x":1443,"y":673,"w":155,"h":92,"mask":"bridge-mask.png"},"rail":{"file":"rail.webp","source":[0,352,666,233],"x":517,"y":673,"w":666,"h":233,"mask":"rail-mask.png"},"airport-apron":{"file":"airport-apron.webp","source":[1141,429,305,50],"x":1614,"y":914,"w":305,"h":50,"mask":"airport-apron-mask.png"},"airport-runway":{"file":"airport-runway.webp","source":[1284,366,252,104],"x":1187,"y":673,"w":252,"h":104,"mask":"airport-runway-mask.png"},"bus-apron":{"file":"bus-apron.webp","source":[827,489,216,62],"x":1394,"y":914,"w":216,"h":62,"mask":"bus-apron-mask.png"},"sidewalk":{"file":"sidewalk.webp","source":[0,357,1536,667],"x":2,"y":2,"w":1536,"h":667,"mask":"sidewalk-mask.png"},"minor-asphalt":{"file":"minor-asphalt.webp","source":[295,673,511,237],"x":2,"y":673,"w":511,"h":237,"mask":"minor-asphalt-mask.png"},"main-asphalt":{"file":"main-asphalt.webp","source":[680,359,280,665],"x":1542,"y":2,"w":280,"h":665,"mask":"main-asphalt-mask.png"},"cross-asphalt":{"file":"cross-asphalt.webp","source":[148,586,1388,65],"x":2,"y":914,"w":1388,"h":65,"mask":"cross-asphalt-mask.png"}},"unionMask":"urban-road-union.png","combined":"urban-roads-full.webp","intersections":{"mainCross":"Main owns row overlap and crossing markings. Cross owns offscreen east/west (sans bridge).","bridge":"Cutout includes stone bridge span with opening; not water beneath.","occlusion":"Objects already baked over the road are absent from paths when a clear boundary is seen."}},"houses":{"source":"urban-plate.webp","sourceSha256":"0fe9bd9c3f6be81d2c1e7ff66dd0b6fd7153a8bba2c87dae48b1801a8498cb23","sourceSize":[1536,1024],"atlas":"urban-buildings.webp","atlasSize":[1024,577],"terrainMask":"terrain-mask.png","assets":{"skyline-glass-spire":{"x":2,"y":2,"w":110,"h":165,"foot":[58,159],"source":[702,208,110,165],"epoch":7,"maskGroup":"skyline"},"furnace":{"x":116,"y":2,"w":194,"h":158,"foot":[85,150],"source":[909,552,194,158],"epoch":4,"maskGroup":"building"},"observatory":{"x":314,"y":2,"w":212,"h":144,"foot":[76,138],"source":[350,782,212,144],"epoch":5,"maskGroup":"building"},"science-shop":{"x":530,"y":2,"w":172,"h":141,"foot":[111,141],"source":[355,626,172,141],"epoch":5,"maskGroup":"building"},"greenhouse":{"x":706,"y":2,"w":152,"h":138,"foot":[54,125],"source":[139,708,152,138],"epoch":3,"maskGroup":"building"},"skyline-steam-pier":{"x":862,"y":2,"w":123,"h":128,"foot":[67,123],"source":[794,242,123,128],"epoch":5,"maskGroup":"skyline"},"skyline-logistics":{"x":2,"y":171,"w":222,"h":123,"foot":[113,117],"source":[873,248,222,123],"epoch":5,"maskGroup":"skyline"},"skyline-powerworks":{"x":228,"y":171,"w":133,"h":122,"foot":[58,119],"source":[597,245,133,122],"epoch":5,"maskGroup":"skyline"},"solar-shop":{"x":365,"y":171,"w":166,"h":118,"foot":[90,112],"source":[1065,700,166,118],"epoch":6,"maskGroup":"building"},"station":{"x":535,"y":171,"w":230,"h":110,"foot":[105,97],"source":[245,369,230,110],"epoch":4,"maskGroup":"building"},"skyline-foundry":{"x":769,"y":171,"w":116,"h":109,"foot":[59,105],"source":[504,259,116,109],"epoch":4,"maskGroup":"skyline"},"solar-array":{"x":2,"y":464,"w":130,"h":111,"foot":[77,104],"source":[1217,667,130,111],"epoch":6,"maskGroup":"building"},"bus-depot":{"x":2,"y":298,"w":268,"h":97,"foot":[122,87],"source":[857,430,268,97],"epoch":5,"maskGroup":"building"},"future-pavilion":{"x":274,"y":298,"w":125,"h":97,"foot":[74,94],"source":[1157,263,125,97],"epoch":8,"maskGroup":"building"},"control-tower":{"x":403,"y":298,"w":80,"h":91,"foot":[36,87],"source":[1104,371,80,91],"epoch":7,"maskGroup":"building"},"corner-shop":{"x":487,"y":298,"w":115,"h":87,"foot":[57,85],"source":[597,496,115,87],"epoch":3,"maskGroup":"building"},"upper-townhouse":{"x":606,"y":298,"w":86,"h":84,"foot":[46,75],"source":[783,348,86,84],"epoch":3,"maskGroup":"building"},"utility":{"x":696,"y":298,"w":124,"h":77,"foot":[79,71],"source":[384,497,124,77],"epoch":4,"maskGroup":"building"},"solar-storage":{"x":824,"y":298,"w":51,"h":77,"foot":[25,71],"source":[1352,688,51,77],"epoch":6,"maskGroup":"building"},"skyline-mining-yard":{"x":879,"y":298,"w":123,"h":76,"foot":[76,70],"source":[416,293,123,76],"epoch":4,"maskGroup":"skyline"},"hangar":{"x":2,"y":399,"w":137,"h":61,"foot":[84,57],"source":[1167,378,137,61],"epoch":7,"maskGroup":"building"},"hill-workshop":{"x":143,"y":399,"w":81,"h":61,"foot":[36,48],"source":[631,455,81,61],"epoch":3,"maskGroup":"building"},"rail-shed":{"x":228,"y":399,"w":78,"h":54,"foot":[33,48],"source":[488,371,78,54],"epoch":4,"maskGroup":"building"},"campfire":{"x":310,"y":399,"w":64,"h":52,"foot":[32,44],"source":[633,693,64,52],"epoch":0,"maskGroup":"landmark"}}}}
@@ -7587,15 +7779,15 @@ function railAssetKey(art){
 }
 function railGroundArt(q,art){
  const pack=loadCityRailArt(art.key),im=railAsset(pack,'line'),platform=railAsset(pack,'platform')
- if(im)q.drawImage(im,...railSceneRegistration.line.source)
+ if(im)q.drawImage(railContour(im),...railSceneRegistration.line.source)
  else{
   // Registration-correct fallback while the seasonal rail art decodes.
   q.save()
-  const traces=(off,color,width)=>{q.beginPath();q.moveTo(0,railLineY(0)+off);q.lineTo(1536,railLineY(1536)+off);q.strokeStyle=color;q.lineWidth=width;q.stroke()}
+  const traces=(off,color,width)=>{q.beginPath();for(let i=0;i<=1536;i+=2)q.lineTo(i,trackY(i)+off);q.strokeStyle=color;q.lineWidth=width;q.stroke()}
   traces(0,'#615f54',12);traces(0,'#4e4c45',8)
   for(let x=0;x<1536;x+=8){
    if(x>707&&x<779)continue
-   const y=railLineY(x);q.beginPath();q.moveTo(x-1,y-4);q.lineTo(x+1,y+4);q.strokeStyle='#403d35';q.lineWidth=1.6;q.stroke()
+   const y=trackY(x);q.beginPath();q.moveTo(x-1,y-4);q.lineTo(x+1,y+4);q.strokeStyle='#403d35';q.lineWidth=1.6;q.stroke()
   }
   for(const off of [-2.27,2.27]){traces(off,'#4b4a43',1.8);traces(off-.3,'#c7c1af',.65)}
   q.restore()
@@ -8292,7 +8484,9 @@ function cityComposition(art=activeEarthSet()){
  if(cityPaintedPlans.has(key))return cityPaintedPlans.get(key)
  const c=document.createElement('canvas');c.width=1536;c.height=1024
  const q=c.getContext('2d');paintCleanCelestialTerrain(q,art.terrain)
- paintLeafGround(q,art.key);drawMiniLotsGround(q,art.key)
+ paintLeafGround(q,art.key)
+ if(plan.roads.includes('rail'))prepareRailVerge(q,art.terrain)
+ drawMiniLotsGround(q,art.key)
  if(useConnector)repairAsphaltFootprint(q,art)
  for(const name of plan.roads){
   if(name==='bridge'){q.drawImage(art.back,...bridgeSource);q.drawImage(art.front,...bridgeSource)}
@@ -8925,7 +9119,7 @@ function liveUrbanTraffic(t,flood=null){
  if(epoch>=6){
   const f=flight=cityAirportAt(t)
   if(f.visible){
-   if(f.altitude>.20)airborne=f
+   if(f.altitude>0)airborne=f
    else roadActors.push({p:{...f,spriteType:'aircraft'},id:-1})
   }
  }
@@ -9375,6 +9569,12 @@ function paintForgeSapling(flood,v,city=true){
 }
 function paintCityDepth(t,flood,composition,aircraft){
  const benchWeather=earthVisual()
+ if(aircraft&&aircraft.altitude>0&&flightViews.naturalWidth===1536){
+  ctx.save();clipFloodBuilding(flood,aircraft.groundY)
+  ctx.translate(aircraft.x,aircraft.groundY);ctx.scale(aspect,1)
+  aircraftGroundShade(aircraft,urbanVehicleWorld.aircraft*aircraft.scale)
+  ctx.restore()
+ }
  for(const a of cityLayerQueue(aircraft,flood)){
   const {kind,y,id,data}=a
   if(kind==='house'||kind==='hangar-back'||kind==='hangar-front'){
@@ -9626,7 +9826,9 @@ function drawUrban(t){
  const v=earthVisual(),composition={...v,base:cityComposition(v.a),overlay:isEarthBlend(v)?cityComposition(v.b):null}
  paintOpaqueSeason(ctx,composition.base,composition.overlay,composition.t)
  darkness=urbanNightLevel()
- drawNightBase(darkness,composition.base,composition.overlay,composition.t);paintCelestialSky();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);drawZebraRoads();cityLightPools(darkness)
+ drawNightBase(darkness,composition.base,composition.overlay,composition.t)
+ if(cityRailTime!==null)paintRailBranches(cityRailTime,v)
+ paintCelestialSky();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);drawZebraRoads();cityLightPools(darkness)
  if(lastEvent!==RIDGE_WALKER)paintStrategySkyline(composition)
  paintSkyAirFlyby(t);paintSkyElysium(t);weatherArt(t,false,composition)
  if(lastEvent===RIDGE_WALKER)paintStrategySkyline(composition)
@@ -12768,7 +12970,7 @@ function chooseGuestSite(seed=0){
   if(city){
    const rx=x*1536/W,ry=y*1024/H
    if(ry<593&&rx>800&&rx<1112||ry<567&&rx>1200)continue // Bus apron and airport approach.
-   if(Math.abs(ry-railLineY(rx))<31)continue
+   if([0,1,2].some(line=>Math.abs(ry-trackY(rx,line))<31))continue
   }
   let gap=Infinity
   for(const path of streetsHere)for(let k=1;k<path.length;k++)gap=Math.min(gap,guestSegDistance(x,y,path[k-1],path[k]))
@@ -15355,7 +15557,7 @@ function firstScene(){
    if(plan.roads.includes('rail')){
     const pack=loadCityRailArt(art.key)
     for(const [role,label] of [['line','железнодорожный путь'],['platform','платформа'],['trees','край леса у путей'],['eastCover','лес у восточного выхода железной дороги']])add(label,pack?.[role])
-    add('цельные составы',cityTrainImage)
+    add('локомотивы и вагоны',cityTrainImage)
    }
   }else if(story().rail&&railReady())add('железнодорожный транспорт',urbanVehiclesImage)
  }else{
