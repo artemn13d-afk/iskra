@@ -6731,7 +6731,7 @@ const urbanDecorManifest={"source":"Iskra-City-Concept.png","sourceSize":[1536,1
 // ISKRA_PERMANENT_EARTH_FOUNDATIONS_V1
 // One native world foundation per source, not a feature of the backdrop,
 // era, screen aspect, stage, quest, or currently unlocked set.
-const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[134,697],[1051,747],[445,973],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[288,920],[150,925],[590,708],[624,967],[1266,903],[515,880],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
+const earthSourceAnchors=Object.freeze([[708,871],[1049,972],[134,697],[1051,747],[445,973],[1258,579],[450,552],[1160,516],[1180,815],[1274,754],[997,369],[469,889],[1158,948],[1044,686],[1458,760],[288,920],[150,925],[590,708],[624,967],[1266,903],[428,702],[163,795],[669,566],[1401,703],[1415,573],[1425,922],[282,571],[568,545],[884,383],[1465,530]].map(Object.freeze))
 function earthSourceFoot(i){return uxy(earthSourceAnchors[i])}
 function worldSourceFoot(i){return s.c.world===0?earthSourceFoot(i):pts[i]}
 const urbanSourceLots=earthSourceAnchors.map(([x,y],i)=>[x,y,[1,0,0,1,0,0,1,0,1,1,0,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,1,0][i]])
@@ -10614,7 +10614,75 @@ function historicBackdropStyle(n,g){
  if(n===4)return 'foundry'
  return null
 }
-function drawHistoricBackdrop(v,opacity,n,g){
+/* Native coordinates in the foundry strip (ancient.webp row four). The chimney
+   lips and the buildings remain in the plate; only the baked plumes are cut. */
+const foundryStacks=[[166,74,128,50],[404,101,70,36],[1024,79,22,17],[1043,88,69,32],[1119,164,103,34]]
+const foundrySmokeCuts=[
+ [[152,0],[313,0],[313,66],[177,75],[157,73],[152,57]],
+ [[395,59],[481,59],[481,101],[415,104],[397,99]],
+ [[1012,53],[1051,53],[1046,72],[1030,80],[1018,79]],
+ [[1037,49],[1132,49],[1132,86],[1052,90],[1039,87]],
+ [[1113,108],[1241,108],[1241,156],[1164,163],[1128,169],[1116,163]]
+]
+const foundryWindows=[
+ [121,202,222,244],[249,199,326,235],[330,218,347,250],
+ [442,242,477,266],[487,251,559,271],[586,211,619,240],
+ [626,224,705,266],[696,89,729,120],[773,220,801,264],
+ [829,161,883,195],[890,164,994,204],[865,236,1004,272],
+ [1005,205,1064,255],[1078,235,1147,273]
+]
+let foundryLayers=null,foundryPuffs=[]
+function foundryBackdropLayers(frame){
+ if(foundryLayers)return foundryLayers
+ const [im,sx,sy,sw,sh]=frame,dw=1254,dh=312
+ const create=()=>{const c=document.createElement('canvas');c.width=dw;c.height=dh;return c}
+ const clean=create(),lit=create(),raw=create(),q=clean.getContext('2d'),g=raw.getContext('2d',{willReadFrequently:true})
+ q.drawImage(im,sx,sy,sw,sh,0,0,dw,dh)
+ q.save();q.globalCompositeOperation='destination-out';q.fillStyle='#fff'
+ for(const poly of foundrySmokeCuts){
+  q.beginPath();q.moveTo(...poly[0]);for(const p of poly.slice(1))q.lineTo(...p);q.closePath();q.fill()
+ }
+ q.restore()
+ g.drawImage(clean,0,0)
+ const source=g.getImageData(0,0,dw,dh).data,data=g.createImageData(dw,dh),pixels=data.data
+ for(const [left,top,right,bottom] of foundryWindows)for(let y=top;y<bottom;y++)for(let x=left;x<right;x++){
+  const i=4*(dw*y+x),r=source[i],green=source[i+1],b=source[i+2]
+  const a=clamp01((r-125)/108)*clamp01((green-81)/119)*clamp01((green-b-14)/63)*clamp01((r-green-12)/42)
+  pixels[i]=255;pixels[i+1]=Math.min(232,green*.80+65);pixels[i+2]=Math.min(167,b*.65+41);pixels[i+3]=source[i+3]*Math.pow(a,.72)
+ }
+ g.putImageData(data,0,0)
+ const l=lit.getContext('2d')
+ l.filter='blur(4px)';l.globalAlpha=.54;l.drawImage(raw,0,0)
+ l.filter='none';l.globalAlpha=1;l.drawImage(raw,0,0)
+ return foundryLayers={clean,lit}
+}
+function foundryPuff(night){
+ const tone=Math.round(clamp01(night)*4)
+ if(foundryPuffs[tone])return foundryPuffs[tone]
+ const c=document.createElement('canvas');c.width=c.height=64
+ const q=c.getContext('2d'),dark=tone/4
+ for(const [x,y,r,a] of [[30,32,28,.53],[23,31,18,.29],[36,25,19,.25],[40,36,17,.20]]){
+  const g=q.createRadialGradient(x,y,0,x,y,r),rgb=[Math.round(207-107*dark),Math.round(203-94*dark),Math.round(195-72*dark)]
+  g.addColorStop(0,'rgba('+rgb+','+a+')');g.addColorStop(.52,'rgba('+rgb+','+a*.48+')');g.addColorStop(1,'rgba('+rgb+',0)')
+  q.fillStyle=g;q.fillRect(0,0,64,64)
+ }
+ return foundryPuffs[tone]=c
+}
+function drawFoundrySmoke(dst,t,opacity){
+ const [x,y,w,h]=dst,sx=w/1254,sy=h/312,puff=foundryPuff(darkness),wind=visibleAir()
+ const gust=wind===9||wind===6?1.32:wind===4||wind===5?1.16:1
+ for(const [j,[cx,cy,reach,rise]] of foundryStacks.entries()){
+  const period=5.1+j*.29
+  for(let k=7;k>=0;k--){
+   const f=(t/period+k/8+j*.137)%1,spread=Math.pow(f,.69),wave=Math.sin(f*7+j*.9+t*.48)
+   const u=cx+reach*f*gust+wave*spread*7,v=cy-rise*spread+wave*spread*4
+   const size=6+spread*(reach*.20+15),alpha=Math.min(1,f*28)*Math.pow(1-f,.88)
+   ctx.globalAlpha=opacity*alpha*(.73-darkness*.16)
+   ctx.drawImage(puff,x+(u-size/2)*sx,y+(v-size*.43)*sy,size*sx,size*.86*sy)
+  }
+ }
+}
+function drawHistoricBackdrop(v,opacity,n,g,t){
  const style=historicBackdropStyle(n,g),f=historicBackdropFrames[style]
  if(!f||opacity<=0)return
  const [sheet,top,end,den,w0,y,x]=f,image=views[sheet]
@@ -10626,8 +10694,17 @@ function drawHistoricBackdrop(v,opacity,n,g){
  const frame=[image,0,top*image.height/den,image.width*fraction,(end-top)*image.height/den],dst=[x-w/2,y-h,w*fraction,h]
  ctx.save()
  ctx.globalAlpha=opacity*(.89-darkness*.09);ctx.filter=filter
- ctx.drawImage(...frame,...dst)
+ const foundry=style==='foundry'?foundryBackdropLayers(frame):null
+ const motion=foundry&&!calamityReduced()
+ if(motion)ctx.drawImage(foundry.clean,...dst)
+ else ctx.drawImage(...frame,...dst)
  ctx.filter='none'
+ if(foundry&&darkness>.15){
+  ctx.globalAlpha=opacity*clamp01((darkness-.15)/.62)
+  ctx.drawImage(foundry.lit,...dst)
+ }
+ if(motion)drawFoundrySmoke(dst,t,opacity)
+ ctx.globalAlpha=opacity*(.89-darkness*.09)
  if(iskraFestiveArtActive())festiveStaticMasked(ctx,frame,null,0,dst,'skyline',['camp','egypt','rome','keep','frontier','foundry'].indexOf(style)+560,darkness>.32)
  ctx.restore()
 }
@@ -10698,9 +10775,9 @@ function drawValleyTerrain(t){
  paintOpaqueSeason(ctx,base,alt,v.t);paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();paintCelestialSky();paintGameMeteorCrater()
  const mix=previous<0?1:clamp01((performance.now()-changedAt)/1200)
- if(mix<1&&previous<5)drawHistoricBackdrop(v,1-mix,previous,oldLeader)
+ if(mix<1&&previous<5)drawHistoricBackdrop(v,1-mix,previous,oldLeader,t)
  const route=typeof cityDevelopmentRoute==='function'?cityDevelopmentRoute():null
- drawHistoricBackdrop(v,mix,epoch,route?.group??leader)
+ drawHistoricBackdrop(v,mix,epoch,route?.group??leader,t)
  paintRiverCurrent(t,v.a,v)
 }
 // ISKRA_SKY_ELYSIUM_V1: the epoch's orbital station and the selected
@@ -11948,7 +12025,7 @@ function arrange(){
     const historicFarm=earlyGround&&i===15,historicSawmill=earlyGround&&i===4
     const [x,y]=historicFarm?earthSourceFoot(i):pts[i],run=roadToPlot(branch,x),join=run.at(-1)
     const door=i===0?[x,y+6]:[x+Math.sin(i*2)*1.25,y+(historicFarm?3:Math.max(4,sizes[i]*.15))]
-    const entry=historicSawmill||earlyGround&&i===17?[]:addStreet(roadLink(join,door,Math.sign(x-205)*.6),'path')
+    const entry=historicSawmill||earlyGround&&(i===17||i===20)?[]:addStreet(roadLink(join,door,Math.sign(x-205)*.6),'path')
     const walkBySide=[-1,1].map(side=>{
      const sideSpine=streetSide(prefix,sidewalk(main,side))
      const branchWalk=streetSide(run,sidewalk(branchSize,-direction))
@@ -11963,9 +12040,10 @@ function arrange(){
   }
   if(hasBranch&&row<3)junctions.push({p:anchor,lower:previous.at(-1)||anchors[0]})
  }
- if(earlyGround&&s.l[17]){
-  // Keep the kiln's entrance on the ground, off the through trail.
-  const approach=routes.find(r=>r.i===17),[x,y]=earthSourceFoot(17),door=[x+1,y+3]
+ if(earlyGround)for(const i of [17,20]){
+  if(!s.l[i])continue
+  // Connect the actual kiln and greenhouse foundations, not their legacy slots.
+  const approach=routes.find(r=>r.i===i),[x,y]=earthSourceFoot(i),door=[x+1,y+3]
   let nearest=null,best=Infinity,from=null
   for(const street of streets)if(street.kind!=='path'){
    for(let j=1;j<street.length;j++){
