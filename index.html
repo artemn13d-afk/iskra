@@ -1936,10 +1936,10 @@ function cost(i,l){
 
 function switchTab(open){
  if(open)showMobileRail(true)
- sourceTools.hidden=open;modes.hidden=!open;list.hidden=open;if(open)selectMode(false);lab.hidden=!open;bulk.hidden=open;counter.hidden=!open
+ sourceTools.hidden=open;modes.hidden=!open;list.hidden=open;lab.hidden=!open;if(open)selectMode(false);bulk.hidden=open;counter.hidden=!open
  sources.classList.toggle('sel',!open);research.classList.toggle('sel',open)
  sources.setAttribute('aria-pressed',String(!open));research.setAttribute('aria-pressed',String(open))
- if(booted)paintChargeControls()
+ if(booted){if(!open)paintSourceRows();paintChargeControls();paintAbilityTimers()}
 }
 sources.onclick=()=>{if(list.hidden)soundFX('ui_tab',2);switchTab(false)};research.onclick=()=>{if(!list.hidden)soundFX('ui_tab',2);switchTab(true)}
 const techCache=new Map()
@@ -2140,7 +2140,7 @@ function paintHighSourcePanel(batch){
  const finished=new Set([...s.tech,...owned]).size
  pending.textContent='Доступно · '+batch.pending.filter(d=>!d.network).length
  studied.textContent='Изучено · '+discoveries.filter(d=>!d.network&&has(d.id)).length
- counter.textContent=finished+' / '+discoveries.length;research.dataset.count=batch.pending.length||''
+ const countText=finished+' / '+discoveries.length;if(counter.textContent!==countText)counter.textContent=countText
  const key=levels.join(',')+'|'+[...owned].join(',')+'|'+s.l.map((n,i)=>nameOf(i)).join('|')
  if(key!==highSourcePanelKey||!lab.contains(techBatch)||!highSourceView?.list.isConnected){
   highSourcePanelKey=key;lab.replaceChildren(techBatch)
@@ -2547,7 +2547,25 @@ function explain(msg){
  value.textContent=[...new Set([...value.textContent.split('\n'),msg].filter(Boolean))].slice(-3).join('\n')
 }
 function relicEffect(i){return '+0,5 п. п. к общему бонусу производства и +1% к отрасли «'+branches[i%5]+'»'}
+// ISKRA_UI_IDLE_V1: render only visible development views while preserving the live badge.
+const developmentVisible=()=>!(mobileRailLayout.matches||pocketLayout.matches)||
+ (document.body.classList.contains('iskra-mobile-rail-open')&&!mapMode('focus'))
+const sourceRowsVisible=()=>!list.hidden&&developmentVisible()
+let researchBadgeKey=null,researchBadgeCount=0
+function researchAvailableBadge(){
+ const levels=highSourceLevels(),owned=highSourceBoost().owned
+ const key=s.l.join(',')+'|'+levels.join(',')+'|'+s.tech.join(',')+'|'+[...owned].join(',')
+ if(key!==researchBadgeKey){
+  const found=new Set([...s.tech,...owned]);let n=0
+  for(const d of discoveries)if(unlocked(d,levels)&&!found.has(d.id)){found.add(d.id);n++}
+  researchBadgeKey=key;researchBadgeCount=n
+ }
+ const next=researchBadgeCount?String(researchBadgeCount):''
+ if(research.dataset.count!==next)research.dataset.count=next
+}
 function updateTech(){
+ researchAvailableBadge()
+ if(lab.hidden||!developmentVisible())return
  epicTab.classList.toggle('sel',epicMode);highSourceTab.classList.toggle('sel',highSourceMode)
  if(epicMode){paintEpic();return}
  const batch=researchBatch()
@@ -2589,7 +2607,7 @@ function updateTech(){
   }
  }
  for(let {r,d} of cards){let can=!learned&&s.e>=costTech(d);r.className='row'+(learned?' done':can?' ready':'');pay(r,learned?'Изучено':'Изучить',learned?'✓':'ϟ '+fmt(costTech(d)),can)}
- counter.textContent=done.length+' / '+discoveries.length;research.dataset.count=todo.length||''
+ const countText=done.length+' / '+discoveries.length;if(counter.textContent!==countText)counter.textContent=countText
 }
 function schedule(now){s.next=now+60000+Math.floor(Math.random()*120001)}
 function boosted(type,now=clockNow()){return s.effect===type&&s.until>now}
@@ -4983,7 +5001,7 @@ function compactMode(v){
 openBoard.onclick=()=>{
  if(!board.dataset.seen)compactMode(innerWidth<980||innerHeight<640)
  board.dataset.seen=1
- board.showModal();updateBoard();unitGrid.scrollTop=0
+ board.showModal();updateBoard();paintAbilityTimers();unitGrid.scrollTop=0
 }
 boardClose.onclick=()=>board.close()
 sortUnits.onchange=()=>{updateBoard();unitGrid.scrollTop=0}
@@ -5420,28 +5438,36 @@ function paintEnergyReadout(rateValue,clickValue){
 function render(){advance();updateEraChoice();clockLabels();paintWallet();syncFestive();updateChronicle();guideUpdate();updateNextGoal();arrange();updateTech();paintChargeControls();let v=income(),clickValue=tap(),hearthGain=clickLabel(clickValue);townUpdate();updateBoard(hearthGain)
 paintEnergyReadout(v,clickValue);mult.textContent=prestigeLabel();reset.title='Множитель перерождения: '+prestigeLabel()+' · Перерождений: '+fmt(s.c.runs)+' · Ранг: '+fmt(heritage().depth);reset.setAttribute('aria-label',reset.title);bulk.dataset.size=qty===nextUpgradeLot?'До апгр.':'×'+qty;hint.hidden=true;hint.textContent=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии';bulk.textContent=qty===nextUpgradeLot?'До апгр.':'Купить ×'+qty
 bulk.title=qty===nextUpgradeLot?'До следующего улучшения · сменить режим покупки':'Сменить режим покупки'
-rows.forEach((r,i)=>{let [n,c,discount]=deal(i),l=s.l[i],locked=required(i),a=stage(i),next=sourceNextDiscovery(i,l)
-r.dataset.level=l;r.hidden=!nearby(i)||focusGroup!==-1&&sector[i]!==focusGroup
-r.style.setProperty('--tone',tones[sector[i]])
-r.className='row source-card'+(locked?' locked':n&&s.e>=c?' ready':'')
-const label=nameOf(i),isExpanded=r.dataset.expanded==='true',linked=links[i],gain=s.l[linked[0]]+s.l[linked[1]]
+if(sourceRowsVisible())paintSourceRows(hearthGain)
+}
+function paintSourceRows(hearthGain=clickLabel(tap())){
+rows.forEach((r,i)=>{const visible=nearby(i)&&(focusGroup===-1||sector[i]===focusGroup)
+if(r.hidden===visible)r.hidden=!visible
+if(!visible)return
+let [n,c,discount]=deal(i),l=s.l[i],locked=required(i),a=stage(i)
+if(r.dataset.level!==String(l))r.dataset.level=l
+const cls='row source-card'+(locked?' locked':n&&s.e>=c?' ready':'');if(r.className!==cls)r.className=cls
+const label=nameOf(i),isExpanded=r.dataset.expanded==='true'
 const info=r.querySelector('.about')
 if(r.dataset.sourceLabel!==label){
  r.dataset.sourceLabel=label;sourceExpandA11y(r,isExpanded,label)
  info.setAttribute('aria-label','Подробнее: '+label)
 }
-const extra='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+
- (life().rare[i]?'<span style="color:'+rarityColor[life().rare[i]]+'">'+rarity[life().rare[i]]+' ×'+rarityPower[life().rare[i]]+'</span>':'')+
- '<span>'+(l?'+'+(i?(power(i)<10?+power(i).toFixed(1):fmt(power(i))):hearthGain)+(i?'/с':' за клик'):locked?(sourceWait(i)||'Ещё '+locked+' суммарных ур.'):'Построить')+'</span>'+
- (discount?'<span style="color:#ffdc91">Последняя партия · −25% на 1-й уровень</span>':'')+
- (l&&n?'<span>✶ '+(l<500?'Мощность '+(tier(i)+1)*25:'Мастерство '+(highSourceMilestones.find(m=>m>l)??ISKRA_MAX_SOURCE_LEVEL))+(Number.isFinite(next)&&next-l<=25?' · Открытие '+next:'')+'</span>':'')+
- '<span class="pair">+'+gain+'% · '+linked.map(p=>nearby(p)?nameOf(p):'?').join(' + ')+'</span>'
 const head=r.children[1],name=(l===500||l===ISKRA_MAX_SOURCE_LEVEL?'★ ':'')+label,badge=locked?'Закрыто':l?'Ур. '+l:'Построить'
 if(head.firstElementChild.textContent!==name)head.firstElementChild.textContent=name
 if(head.children[1].textContent!==badge)head.children[1].textContent=badge
-if(isExpanded&&r.sourceDetails!==extra){head.lastElementChild.innerHTML=extra;r.sourceDetails=extra}
+if(isExpanded){
+const linked=links[i],gain=s.l[linked[0]]+s.l[linked[1]],next=sourceNextDiscovery(i,l),p=i&&l?power(i):0
+const extra='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+
+ (life().rare[i]?'<span style="color:'+rarityColor[life().rare[i]]+'">'+rarity[life().rare[i]]+' ×'+rarityPower[life().rare[i]]+'</span>':'')+
+ '<span>'+(l?'+'+(i?(p<10?+p.toFixed(1):fmt(p)):hearthGain)+(i?'/с':' за клик'):locked?(sourceWait(i)||'Ещё '+locked+' суммарных ур.'):'Построить')+'</span>'+
+ (discount?'<span style="color:#ffdc91">Последняя партия · −25% на 1-й уровень</span>':'')+
+ (l&&n?'<span>✶ '+(l<500?'Мощность '+(tier(i)+1)*25:'Мастерство '+(highSourceMilestones.find(m=>m>l)??ISKRA_MAX_SOURCE_LEVEL))+(Number.isFinite(next)&&next-l<=25?' · Открытие '+next:'')+'</span>':'')+
+ '<span class="pair">+'+gain+'% · '+linked.map(p=>nearby(p)?nameOf(p):'?').join(' + ')+'</span>'
+if(r.sourceDetails!==extra){head.lastElementChild.innerHTML=extra;r.sourceDetails=extra}}
 ;pay(r,n?(l?'Улучшить':'Построить'):l<ISKRA_MAX_SOURCE_LEVEL?'Предел':'Максимум',n?bulkPrice(n,c,qty===nextUpgradeLot&&l?l+n:null):l<ISKRA_MAX_SOURCE_LEVEL?(l>=500?'Предел мастерства':'Нужны находки'):String(ISKRA_MAX_SOURCE_LEVEL),!locked&&n&&s.e>=c)
-if(r.dataset.a!=a||r.dataset.era!=epoch||r.dataset.land!=s.c.world){buildingThumb(r.firstChild,i,a,true);r.dataset.a=a;r.dataset.era=epoch;r.dataset.land=s.c.world}})}
+if(r.dataset.a!=a||r.dataset.era!=epoch||r.dataset.land!=s.c.world){buildingThumb(r.firstChild,i,a,true);r.dataset.a=a;r.dataset.era=epoch;r.dataset.land=s.c.world}})
+}
 const W=400,H=340,ctx=map.getContext('2d')
 const mobileMeadow=matchMedia('(pointer:coarse)')
 const sheets=['base','industry','space','icons','works','facilities','citizens','costumes','wonders','heritage','frontier','legacy','encounters'].map(file=>{let im=new Image();im.src=file+'.webp';return im})
@@ -5595,11 +5621,29 @@ function finishRegisteredModel(q){
    A shared area limit bounds repeated direction/season/era changes. */
 const sceneToneSources=new WeakMap(),sceneToneTiles=new Map(),sceneToneLimit=8000000
 let sceneToneNext=0,sceneTonePixels=0
+/* ISKRA_RESIDENT_MOON_READBACK: immutable resident albedo snapshots only.
+   The original pixel transform and source rendering backend stay intact. */
+const residentMoonSources=new WeakMap(),residentMoonSnapshot=new Map(),residentMoonSnapshotLimit=1048576
+let residentMoonPixels=0,residentMoonNext=0,residentMoonScratch=null
+function residentMoonRemember(id,pixels){
+ const area=pixels.length>>>2
+ while(residentMoonPixels+area>residentMoonSnapshotLimit&&residentMoonSnapshot.size){
+  const first=residentMoonSnapshot.keys().next().value
+  residentMoonPixels-=residentMoonSnapshot.get(first).length>>>2
+  residentMoonSnapshot.delete(first)
+ }
+ residentMoonSnapshot.set(id,pixels);residentMoonPixels+=area
+}
+function residentMoonAlbedo(id){
+ const hit=residentMoonSnapshot.get(id)
+ if(hit){residentMoonSnapshot.delete(id);residentMoonSnapshot.set(id,hit)}
+ return hit
+}
 const sceneNightBand=()=>Math.round(darkness*20)/20
 const sceneBrightness=k=>k===1?'none':'brightness('+k+')'
 // Moonlight on cached sprite surfaces. Keep opacity and light sources independent.
-function moonSurface(q,w,h,mix=1,native=false,architecture=false){
- const frame=q.getImageData(0,0,w,h),p=frame.data
+function moonSurface(q,w,h,mix=1,native=false,architecture=false,frame=q.getImageData(0,0,w,h)){
+ const p=frame.data
  for(let j=0;j<p.length;j+=4){
   if(!p[j+3])continue
   const r=p[j],g=p[j+1],b=p[j+2],Y=.26*r+.61*g+.13*b
@@ -5638,8 +5682,18 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
  const architecture=filter.startsWith('archMoon:'),lunar=architecture||filter.startsWith('moon:')
  const q=c.getContext('2d',{willReadFrequently:lunar})
  if(!lunar)q.filter=filter
- q.drawImage(im,sx,sy,w,h,0,0,width,height)
- if(lunar)moonSurface(q,width,height,+filter.split(':')[1],filter.endsWith(':native'),architecture)
+ const resident=lunar&&!architecture&&!sx&&!sy&&w===im.width&&h===im.height?residentMoonSources.get(im):0
+ const rgba=resident?residentMoonAlbedo(resident):null
+ if(!rgba)q.drawImage(im,sx,sy,w,h,0,0,width,height)
+ if(lunar){
+  let frame
+  if(rgba){
+   if(residentMoonScratch?.width!==width||residentMoonScratch.height!==height)residentMoonScratch=new ImageData(width,height)
+   frame=residentMoonScratch;frame.data.set(rgba)
+  }
+  else if(resident){frame=q.getImageData(0,0,width,height);residentMoonRemember(resident,frame.data.slice())}
+  moonSurface(q,width,height,+filter.split(':')[1],filter.endsWith(':native'),architecture,frame)
+ }
  sceneToneTiles.set(key,c);sceneTonePixels+=area
  return c
 }
@@ -6019,6 +6073,38 @@ function atelierArt(i,a){
  return slot==null?null:atelierTile(2,slot)
 }
 const lightingCache=new WeakMap()
+// Keep adjacent dusk variants across frames, bounded by total raster area.
+const mobileLightTiles=new Map(),mobileLightTileLimit=6500000
+let mobileLightTilePixels=0
+const houseInputCache=new Map(),houseInputLimit=2400000
+let houseInputArea=0
+function houseSourceFrame(q,im,w,h){
+ q.drawImage(im,0,0)
+ if(!mobileMeadow.matches||w*h>houseInputLimit)return q.getImageData(0,0,w,h)
+ let pixels=houseInputCache.get(im)
+ if(pixels){
+  houseInputCache.delete(im);houseInputCache.set(im,pixels)
+  const data=q.createImageData(w,h);data.data.set(pixels);return data
+ }
+ const data=q.getImageData(0,0,w,h)
+ while(houseInputArea+w*h>houseInputLimit){
+  const first=houseInputCache.keys().next().value
+  houseInputArea-=houseInputCache.get(first).length/4
+  houseInputCache.delete(first)
+ }
+ houseInputCache.set(im,data.data.slice());houseInputArea+=w*h
+ return data
+}
+function keepMobileLightTile(key,tile,cache){
+ const area=tile.width*tile.height
+ if(area>mobileLightTileLimit)return
+ while(mobileLightTilePixels+area>mobileLightTileLimit){
+  const first=mobileLightTiles.keys().next().value,entry=mobileLightTiles.get(first)
+  entry.cache.delete(entry.key);mobileLightTiles.delete(first)
+  mobileLightTilePixels-=first.width*first.height
+ }
+ cache.set(key,tile);mobileLightTiles.set(tile,{key,cache});mobileLightTilePixels+=area
+}
 // Match the generators to the ground plane without changing the icon or the hit box.
 const vergeAtlas=new Image()
 vergeAtlas.src='source-art/season-verge.webp'
@@ -6062,12 +6148,16 @@ function litHouse(im,i,nightOverride=null){
  const underBlueWash=s.c.world===0&&epoch<5
  const sun=Math.round((cycle.morning*.68-cycle.evening)*3)/3
  const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)].join('/')
- const cache=lightingCache.get(im)||new Map()
- if(cache.has(key))return cache.get(key)
+ const mobile=mobileMeadow.matches,cache=lightingCache.get(im)||new Map()
+ const hit=cache.get(key)
+ if(hit){
+  const entry=mobileLightTiles.get(hit)
+  if(entry){mobileLightTiles.delete(hit);mobileLightTiles.set(hit,entry)}
+  return hit
+ }
  const c=document.createElement('canvas');c.width=im.width;c.height=im.height
  const q=c.getContext('2d',{willReadFrequently:true}),f=buildingContact(im),w=c.width,h=c.height
- q.drawImage(im,0,0)
- const data=q.getImageData(0,0,w,h),p=data.data
+ const data=houseSourceFrame(q,im,w,h),p=data.data
  const mat=plotSurfaces[i],hot=mat==='fire',hearth=i===0&&im.atelier===300
  const [sat,soil,hold]=plotPalettes[mat]
  const palette=[[8,15,4],[12,13,2],[23,11,2],[7,13,23]]
@@ -6145,8 +6235,15 @@ function litHouse(im,i,nightOverride=null){
   }
   q.restore()
  }
- if(cache.size>=2)cache.delete(cache.keys().next().value)
- cache.set(key,c);lightingCache.set(im,cache);return c
+ if(mobile)keepMobileLightTile(key,c,cache)
+ else{
+  // Discard uncapped desktop-only variants, not entries owned by the mobile LRU
+  // (a convertible device can change its primary pointer at runtime).
+  let desktop=0
+  for(const [k,tile] of cache)if(!mobileLightTiles.has(tile)&&desktop++>=1)cache.delete(k)
+  cache.set(key,c)
+ }
+ lightingCache.set(im,cache);return c
 }
 // Outlet centres in watermill-cube's 288px cells. Last two stages use turbine basins.
 const millWaterLayout=[
@@ -6990,6 +7087,10 @@ function unisTile(id,era,season,yaw,frame,history=-1,holiday=festiveMovingActive
  if(winter&&suit<11){
   stroke([-13,6,137],[13,6,137],4,'#b3a78f')
   if(co<0)stroke([9,8,137],[13,13,115],3.2,'#afa08b')
+ }
+ const moonID=++residentMoonNext;residentMoonSources.set(c,moonID)
+ if(suit!==13&&!((suit===0&&id%3===0)||suit===1||suit===2||(suit===4&&id%3===0))&&!(winter&&suit<11)){
+  residentMoonRemember(moonID,v)
  }
  if(unisTiles.size>=512)unisTiles.delete(unisTiles.keys().next().value)
  unisTiles.set(key,c);return c
@@ -8634,7 +8735,7 @@ function cityPedestrians(active){
 }
 
 /* Reference-registered blue-hour treatment: light sources remain warmer than the ambient city. */
-const cityNightCache=new WeakMap()
+const cityNightCache=new WeakMap(),opaqueNightPlates=new WeakSet()
 const cityLightPositions=[[103,586],[182,583],[260,466],[354,442],[435,440],[644,582],[739,606],[725,648],[835,651],[866,685],[891,712],[918,765],[946,859],[1057,776],[518,732],[382,740],[281,790],[322,871],[462,875],[1184,437],[1349,455],[978,471]]
 const cityWindows=[[360,444,128,60],[803,399,79,51],[954,483,122,56],[1204,415,112,86],[1008,646,96,98],[1105,762,106,65],[460,710,90,54],[483,870,108,57],[206,810,84,66],[658,523,69,67],[470,533,122,65],[772,302,297,100],[1307.1,735.8,16,19],[1369.1,734.7,11,8]]
 const urbanNightLevel=()=>clamp01(dusk())
@@ -8646,6 +8747,7 @@ function nightCityPlate(source=urbanPlate){
  const raster=q.getImageData(0,0,w,h),a=raster.data
  // Only the small surveyed window rectangles can contribute warm light.
  // Work one row at a time; don't scan every window for each terrain pixel.
+ let opaque=true
  const warmRow=new Float64Array(w)
  const windows=cityWindows.map(([cx,cy,rw,rh])=>[cx,cy,rw,rh,Math.max(0,Math.floor((cx-rw)*w/1536)),Math.min(w-1,Math.ceil((cx+rw)*w/1536))])
  for(let y=0;y<h;y++){
@@ -8664,6 +8766,7 @@ function nightCityPlate(source=urbanPlate){
   const ambient=0.147+sky*.016,blue=.267+sky*.016,mid=.203+sky*.016
   for(let x=0;x<w;x++){
    const k=row+x*4,R=a[k],G=a[k+1],B=a[k+2],Y=.26*R+.61*G+.13*B
+   if(a[k+3]!==255)opaque=false
    const warm=warmRow[x],highlights=Math.max(0,(Y-155)/100)
    a[k]=Math.min(255,10+R*ambient+Y*.018+warm*(R*.63)+highlights*5)
    a[k+1]=Math.min(255,15+G*mid+Y*.022+warm*(G*.55)+highlights*8)
@@ -8671,13 +8774,23 @@ function nightCityPlate(source=urbanPlate){
   }
  }
  q.putImageData(raster,0,0)
+ if(opaque)opaqueNightPlates.add(c)
  cityNightCache.set(source,c);return c
 }
-function drawNightBase(level,source=urbanPlate,overlay=null,mix=0){
- if(level<.015)return
- const night=nightCityPlate(source),alt=overlay?nightCityPlate(overlay):null
- paintOpaqueSeason(ctx,night,alt,mix,level)
- paintForegroundWind(night,alt,mix,level)
+function drawCityBase(level,source,overlay,mix){
+ const night=level>=.015?nightCityPlate(source):null
+ const alt=night&&overlay?nightCityPlate(overlay):null
+ // An opaque, fully lit night plate replaces every pixel of the daylight
+ // plate. Preserve both layers at twilight or when an asset has transparency.
+ const covered=mobileMeadow.matches&&level===1&&opaqueNightPlates.has(night)&&(!alt||opaqueNightPlates.has(alt))
+ if(!covered){
+  paintOpaqueSeason(ctx,source,overlay,mix)
+  paintForegroundWind(source,overlay,mix)
+ }
+ if(night){
+  paintOpaqueSeason(ctx,night,alt,mix,level)
+  paintForegroundWind(night,alt,mix,level)
+ }
 }
 function cityLightPools(level){
  if(level<.02)return
@@ -12666,11 +12779,23 @@ function districtPlazaWalkers(t){
    alpha:streetOpacity(civilianStreetDensity(),i?.58:.33)}
  }).filter(p=>p.alpha>.008)
 }
+const depthOrder=(a,b)=>a.y-b.y||a.rank-b.rank
+const cityFenceDepths=new Map()
+function staticFenceDepths(era){
+ if(!cityRoadExists('sidewalk',era))return []
+ const hit=cityFenceDepths.get(era)
+ if(hit)return hit
+ const rows=vergeIronwork.filter(v=>era>=v.from&&era<v.to)
+  .map(v=>({kind:'ironwork',y:v.y*H/1024,id:0,data:v,rank:cityLayerRank.ironwork})).sort(depthOrder)
+ if(cityFenceDepths.size>=4)cityFenceDepths.delete(cityFenceDepths.keys().next().value)
+ cityFenceDepths.set(era,rows);return rows
+}
 function cityLayerQueue(aircraft=null,flood=null,t=0){
  occupiedParcels=Object.keys(reservedPlots).filter(i=>s.l[i])
  cityCanopyHouses=cityPlan().houses
  const q=[],add=(kind,y,id,data)=>q.push({kind,y,id,data,rank:cityLayerRank[kind]})
- if(cityRoadExists('sidewalk'))for(const v of vergeIronwork)if(epoch>=v.from&&epoch<v.to)add('ironwork',v.y*H/1024,0,v)
+ const mobile=mobileMeadow.matches
+ if(!mobile&&cityRoadExists('sidewalk'))for(const v of vergeIronwork)if(epoch>=v.from&&epoch<v.to)add('ironwork',v.y*H/1024,0,v)
  if(cityRoadExists('minor-asphalt'))add('fountain',750*H/1024,'west-fountain',null)
  let doorDepth=null
  for(const name of cityPlan().houses){
@@ -12736,7 +12861,18 @@ function cityLayerQueue(aircraft=null,flood=null,t=0){
  // The near parapet is anchored behind its wall but in front of both deck lanes.
  if(cityRoadExists('bridge'))add('parapet',632*H/1024,'west-bridge')
  if(aircraft&&aircraft.altitude<10)add('car',aircraft.groundY??aircraft.y,'low-aircraft',{p:{...aircraft,spriteType:aircraft.gearDown?'aircraft':'aircraftAir'},id:-1})
- return q.sort((a,b)=>a.y-b.y||a.rank-b.rank)
+ q.sort(depthOrder)
+ if(!mobile)return q
+ const fences=staticFenceDepths(epoch)
+ if(!fences.length)return q
+ // Stable merge: at equal depth/rank the fence preceded actors in the
+ // original queue. Streets, crossings and all occlusion order stay unchanged.
+ const merged=new Array(q.length+fences.length)
+ for(let i=0,j=0,k=0;k<merged.length;k++){
+  if(j===q.length||i<fences.length&&depthOrder(fences[i],q[j])<=0)merged[k]=fences[i++]
+  else merged[k]=q[j++]
+ }
+ return merged
 }
 function airportProjectedBounds(p,ratio=aspect){
  const scale=p.scale??airportScale(p.groundY??p.y),z=25*scale/110
@@ -13181,10 +13317,8 @@ function drawExpeditionMember(x,y,{n,t,yaw,h,alpha,step}){
 function drawUrban(t){
  const v=earthVisual(),composition={...v,base:cityComposition(v.a),overlay:isEarthBlend(v)?cityComposition(v.b):null}
  setEarthSkyScene(v)
- paintOpaqueSeason(ctx,composition.base,composition.overlay,composition.t)
- paintForegroundWind(composition.base,composition.overlay,composition.t)
  darkness=urbanNightLevel()
- drawNightBase(darkness,composition.base,composition.overlay,composition.t)
+ drawCityBase(darkness,composition.base,composition.overlay,composition.t)
  if(cityRailTime!==null)paintRailBranches(cityRailTime,v)
  paintCelestialSky();paintSummit();paintGameMeteorCrater();paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();wetCityAsphalt(t,composition.a);paintFloodPuddles(t,true);drawZebraRoads(ctx,W,H,composition.a);cityLightPools(darkness)
  if(lastEvent===4)weatherArt(t,false,composition)
@@ -14732,13 +14866,17 @@ function statusText(i,now=clockNow()){
 }
 function clockLabels(){
  if(!booted)return
- const now=clockNow();paintMoonStatus(now);paintExpeditionBadge(now);paintTemporaryBonuses(now)
+ const now=clockNow();paintMoonStatus(now);paintExpeditionBadge(now);paintTemporaryBonuses(now);paintAbilityTimers(now)
+}
+function paintAbilityTimers(now=clockNow()){
+ const a=sourceRowsVisible(),b=board.open
+ if(!a&&!b)return
  rows.forEach((r,i)=>{
+  const source=a&&!r.hidden?r.lastChild:null,tile=b&&!gridCards[i].hidden?gridCards[i].lastChild:null
+  if(!source&&!tile)return
   const label=statusText(i,now)
-  for(const node of [r,gridCards[i]]){
-   const b=node.querySelector('.purchase')
-   if(b&&b.dataset.clock!==label)b.dataset.clock=label
-  }
+  if(source&&source.dataset.clock!==label)source.dataset.clock=label
+  if(tile&&tile.dataset.clock!==label)tile.dataset.clock=label
  })
 }
 setInterval(clockLabels,350)
@@ -17605,7 +17743,7 @@ function entry(k,tech){
  let r=document.createElement('div')
  r.className='row'
  if(!tech){
-  r.classList.add('source-card');r.dataset.expanded='false';r.dataset.sourceId=k
+  r.classList.add('source-card');r.dataset.expanded='false';r.dataset.sourceId=k;r.style.setProperty('--tone',tones[sector[k]])
   r.innerHTML='<canvas aria-hidden="true"></canvas>'+
    '<div class="source-meta"><strong class="source-title"></strong><small class="source-level"></small><div class="source-detail" id="source-detail-'+k+'" hidden></div></div>'+
    '<div class="cost"><button type="button" class="about" aria-label="Подробнее" hidden></button><span></span></div>'+
@@ -20082,7 +20220,7 @@ for(const b of [pocketSources,pocketLab]){
   if(tab.getAttribute('aria-pressed')!=='true')tab.click()
  }
 }
-const pocketCount=()=>pocketLab.dataset.count=research.dataset.count||''
+const pocketCount=()=>{const next=research.dataset.count||'';if(pocketLab.dataset.count!==next)pocketLab.dataset.count=next}
 new MutationObserver(pocketCount).observe(research,{attributes:true,attributeFilter:['data-count']})
 pocketCount()
 railClose.addEventListener('pointerdown',e=>{
@@ -20101,7 +20239,9 @@ pocketLayout.addEventListener('change',()=>{
 let railOpenedForEvents=false
 function showMobileRail(open,moveFocus=false){
  if(open&&((!mobileRailLayout.matches&&!pocketLayout.matches)||mapMode('focus')))return false
+ const wasOpen=document.body.classList.contains('iskra-mobile-rail-open')
  const changed=document.body.classList.toggle('iskra-mobile-rail-open',open)===open
+ if(open&&!wasOpen&&booted){if(sourceRowsVisible())paintSourceRows();else updateTech();paintChargeControls();paintAbilityTimers()}
  railToggle.setAttribute('aria-expanded',String(open))
  for(const b of [pocketSources,pocketLab])b.setAttribute('aria-expanded',String(open))
  if(moveFocus)(open?railClose:pocketLayout.matches?(pocketOpener||pocketSources):railToggle).focus({preventScroll:true})
