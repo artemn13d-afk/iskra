@@ -14136,7 +14136,12 @@ function earlyVisualSide(i){
   return native*Math.min(W/1536/sx,H/1024/sy)/fill
  }
  // Historic distant buildings stay smaller than foreground sources.
- return (28+16*clamp01((earthSourceAnchors[i][1]-390)/565))/fill*(!stage(i)?i===3?1.22:i===15?(epoch===0?1.475:1.25):1:1)
+ const a=stage(i)
+ // The third epoch switches to the agricultural complex; retain its visible
+ // footprint even though the sprite is composed differently. Contact and taps
+ // still use the same measured art span and surveyed ground point.
+ const scale=i===15&&epoch===2&&a===1?1.36:!a?i===3?1.22:i===15?(epoch===0?1.475:1.25):1:1
+ return (28+16*clamp01((earthSourceAnchors[i][1]-390)/565))/fill*scale
 }
 const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
 function valleyBuilding(id,x,y,h,flood=null,widthFactor=1){
@@ -14852,7 +14857,10 @@ function paintSkyElysium(t){
  const earth=s.c.world===0,x=W*.796+Math.sin(t*.12)*.33*motion
  const y=H*(earth?.120:.098)+Math.sin(t*.24)*.27*motion
  const size=earth?45:50,z=size/Math.max(im.width,im.height),w=im.width*z,h=im.height*z
- airTarget('Элизиум','Орбитальный город. С Земли виден его серп, подсвеченный солнцем.',x,y,w*.46,h*.40,earth?rainbowSkyPath():null)
+ if(state.sprite===elysiumWonderSprite){
+  const box={x:-w/2,y:-h/2,w,h}
+  meadowWonderHit={id:elysiumWonderId,kind:'sky',x,y,sx:Math.min(1,aspect),sy:Math.min(1,1/aspect),box,im,clip:earth?earthSkyPath():null,minY:-h/2,maxY:-h/2+h*state.progress}
+ }else airTarget('Элизиум','Орбитальный город. С Земли виден его серп, подсвеченный солнцем.',x,y,w*.46,h*.40,earth?rainbowSkyPath():null)
  ctx.save();if(earth)clipElysiumRidge()
  ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  ctx.globalAlpha=earth?.74+.11*darkness:.88
@@ -17895,7 +17903,7 @@ function draw(ms,animate=true){
  const targetW=Math.round(cssW*dpr),targetH=Math.round(cssH*dpr)
  if(!targetW||!targetH)return
  const [width,height]=stableMeadowRaster(targetW,targetH,performance.now(),animate)
- airInspectTargets=[]
+ airInspectTargets=[];meadowWonderHit=null
  if(!width||!height)return
  if(map.width!==width||map.height!==height){map.width=width;map.height=height}
  ctx.setTransform(width/W,0,0,height/H,0,0);ctx.clearRect(0,0,W,H)
@@ -18127,7 +18135,7 @@ map.onmouseleave=()=>{hoveredLot=-1}
 map.onmousemove=e=>{
  let p=point(e);hoveredLot=p?.[2]==='cast'?p[3]:-1;map.style.cursor=p?'pointer':'default'
  if(document.body.classList.contains('iskra-map-zoom'))map.toggleAttribute('data-map-target',Boolean(p))
- map.title=p?.[2]==='air'?'Осмотреть: '+p[3].title:p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Забрать находку':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
+ map.title=p?.[2]==='wonder'?'Осмотреть: '+feats[p[3]]:p?.[2]==='air'?'Осмотреть: '+p[3].title:p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Забрать находку':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
 }
 map.onclick=e=>{
  let p=point(e);if(!p)return
@@ -18135,6 +18143,7 @@ map.onclick=e=>{
  if(type==='ridge'){if(e.isTrusted)claimRidgeReward(x,y);return}
  if(type==='quest')book(12)
  if(type==='visitor')guestDialog()
+ if(type==='wonder')return inspectWonder(i)
  if(type==='air')return inspectAir(i)
  if(type==='peak')mountainPrize()
  if(type==='cast')trigger(i,x,y)
@@ -20489,6 +20498,7 @@ function graphClick(e){
  let dist=(u,v)=>Math.hypot((x-u)*r.width/W,(y-v)*r.height/H)
  if(apparition&&dist(apparition.x,apparition.y-6)<24)return [x,y,"secret"]
  if(guestPoint&&dist(...guestPoint)<19)return [x,y,'visitor']
+ if(meadowWonderHit?.kind==='sky'&&wonderHitAt(x,y))return [x,y,'wonder',meadowWonderHit.id]
  const aerial=airTargetAt(x,y,r.width,r.height);if(aerial)return [x,y,'air',aerial]
  if(ridgeRewardEligible()&&ridgeHitAt(x,y))return [x,y,'ridge']
  if(mountain&&(dist(mountain.x,mountain.y)<18||dist(mountain.x,mountain.y-10)<18))return [x,y,'peak']
@@ -20497,6 +20507,7 @@ function graphClick(e){
   let [u,v,w,h]=targets[i],d=dist(u,v-h*.43)
   if(Math.abs(x-u)<=Math.max(.56*w,22*W/r.width)&&Math.abs(y-v+h*.43)<=Math.max(.6*h,22*H/r.height)&&d<best){best=d;found=i}
  }
+ if(found<0&&meadowWonderHit?.kind==='ground'&&wonderHitAt(x,y))return [x,y,'wonder',meadowWonderHit.id]
  // ISKRA_PASSIVE_PEDESTRIANS_V1: walkers are scenery and never intercept clicks.
  return found>=0?[x,y,'cast',found]:null
 }
@@ -21642,6 +21653,83 @@ function wonderBonusLabel(i){
  const [kind,target,pct]=wonderModifier(i)??[]
  return kind==='sector'?'Отрасль «'+branches[target]+'»: выработка +'+pct+'%':kind==='production'?'Выработка источников +'+pct+'%':kind==='tap'?'Энергия за клик +'+pct+'%':''
 }
+// ISKRA_WONDER_INSPECT_V1: shared production effects, not extra rewards.
+let meadowWonderHit=null
+const meadowWonderAlpha=new WeakMap()
+function wonderHitAt(x,y){
+ const a=meadowWonderHit
+ if(!a||eraWonderDisplay().id!==a.id)return false
+ const u=(x-a.x)/a.sx,v=(y-a.y)/a.sy,g=a.box
+ if(u<g.x||u>=g.x+g.w||v<g.y||v>=g.y+g.h||v<a.minY||v>a.maxY)return false
+ if(a.clip){
+  const q=ridgeSampleContext();q.setTransform(1,0,0,1,0,0)
+  if(!q.isPointInPath(a.clip,a.kind==='sky'?x:u,a.kind==='sky'?y:v))return false
+ }
+ let pixels=meadowWonderAlpha.get(a.im)
+ if(!pixels){
+  const tileCanvas=document.createElement('canvas'),q=tileCanvas.getContext('2d',{willReadFrequently:true})
+  tileCanvas.width=a.im.width;tileCanvas.height=a.im.height
+  try{q.drawImage(a.im,0,0);pixels=q.getImageData(0,0,a.im.width,a.im.height).data}
+  catch{return false}
+  meadowWonderAlpha.set(a.im,pixels)
+ }
+ const px=Math.floor((u-g.x)*a.im.width/g.w),py=Math.floor((v-g.y)*a.im.height/g.h)
+ return pixels[(py*a.im.width+px)*4+3]>55
+}
+function wonderProductionScope(i){
+ // Legacy generic multipliers apply to passive production only; citizens and
+ // happiness support those same sources indirectly through cityFactor.
+ if([1,2,3,6].includes(i))return 'all'
+ if(i===0)return 'tap'
+ if(i===5)return 4
+ if(i===4)return [8,18,23]
+ const [family,sectorId]=wonderModifier(i)??[]
+ return family==='production'?'all':family==='sector'?sectorId:family==='tap'?'tap':null
+}
+function wonderCombination(i,j){
+ if(i===j||wonderEra(i)===wonderEra(j))return ''
+ const a=wonderProductionScope(i),b=wonderProductionScope(j)
+ if(a==null||b==null)return ''
+ if(a==='tap'||b==='tap')return a===b?'клики по костру':''
+ const target=a==='all'?b:b==='all'?a:a===b?a:Array.isArray(a)&&Number.isInteger(b)?a.filter(id=>sector[id]===b):Array.isArray(b)&&Number.isInteger(a)?b.filter(id=>sector[id]===a):[]
+ if(Array.isArray(target))return target.map(nameOf).join(', ')
+ return target==='all'?'все источники выработки':branches[target]??''
+}
+function inspectWonder(i){
+ const g=eraWonderGate(wonderEra(i))
+ if(g.selected!==i)return
+ const d=eraWonderDisplay(),a=d.id===i?d.a:null,active=g.ready
+ const state=active?'Построено · бонус действует':a?'Строится · осталось '+waitTime(a.end-clockNow()):'Выбрано · строительство ещё не завершено'
+ const combos=wondersByEra.flat().map(j=>({j,target:wonderCombination(i,j)})).filter(({j,target})=>{
+  const selected=wonderSelection(s.c,wonderEra(j))
+  return target&&(selected==null||selected===j)
+ })
+ const built=combos.filter(({j})=>activeWonderId(j))
+ const possible=combos.filter(({j})=>!activeWonderId(j))
+ const rows=(list,planned)=>list.map(({j,target})=>'<li><b>'+feats[j]+'</b> · '+wonderBonusLabel(j)+'<br><small>'+target+(planned?' · '+epochs[wonderEra(j)]:'')+'</small></li>').join('')
+ const group=(label,list,more=false)=>list.length?'<h3>'+label+'</h3>'+(more?'<details><summary>Посмотреть варианты · '+list.length+'</summary>':'')+'<ul>'+rows(list,more)+'</ul>'+(more?'</details>':''):''
+ const wonderStories=[
+  'Каменный круг, в котором юнисы встречают солнце и хранят память о первой искре.',
+  'Каменная пирамида, возведение которой учит поселение работать сообща.',
+  'Зелёные террасы с поливом: вокруг них вырастает новый жилой квартал.',
+  'Большая арена, где собирается весь город на игры и праздники.',
+  'Стальная башня на городском горизонте, символ эпохи больших электростанций.',
+  'Орбитальная грузовая линия, которая связывает поляну с космосом.',
+  'Рой коллекторов, собирающий свет звезды для всей цивилизации.',
+  'Орбитальный город, видимый с поляны как подсвеченный серп.'
+ ]
+ const [family,sectorId]=wonderModifier(i)??[]
+ const flavor=wonderAlternativesById.get(i)?.[6]??wonderStories[i]??(
+  family==='sector'?'Это чудо развивает отрасль «'+branches[sectorId]+'».':
+  family==='production'?'Это чудо поддерживает работу всех источников выработки.':
+  family==='tap'?'Это чудо усиливает энергию ручных кликов.':'Это чудо входит в постоянное наследие цивилизации.'
+ )
+ show(feats[i],'<p>'+landmarkIcon(i)+'<b>'+epochs[wonderEra(i)]+'</b><br>'+state+'</p>'+
+  (flavor?'<p>'+flavor+'</p>':'')+'<p><b>'+wonderBonusLabel(i)+'</b></p><h3>Синергия с другими чудесами</h3>'+
+  '<p>Здесь видны чудеса, которые усиливают одни и те же источники или клики. Работают их обычные бонусы, без дополнительного множителя за пару.</p>'+
+  (built.length?group(active?'Действует вместе':'Уже построены · совместный эффект начнётся после завершения',built):'<p>Подходящих построенных чудес пока нет.</p>')+
+  group('Возможные сочетания',possible,true))
+}
 function canStartWonder(i){
  const g=eraWonderGate()
  return g.ids.includes(i)&&(g.selected==null||g.selected===i)&&!g.ready&&!s.c.build&&score>=wonderReq(i)&&s.e>=wonderCost(i)
@@ -21895,6 +21983,7 @@ function monuments(t,city=false){
  ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect)*scale,Math.min(1,1/aspect)*scale)
  if(earth)ctx.clip(wonderForestFootClip)
  const im=tile(wonderSpriteId(id))
+ if(im)meadowWonderHit={id,kind:'ground',x,y,sx:Math.min(1,aspect)*scale,sy:Math.min(1,1/aspect)*scale,box:seatGeometry(im,0,0,h,h),im,clip:earth?wonderForestFootClip:null,minY:-h*f,maxY:3}
  ctx.save();ctx.beginPath();ctx.rect(-26,-h*f,52,h*f+3);ctx.clip();drawSeated(ctx,im,0,0,h,h,'normal',id+91,city&&darkness>.04?'archMoon:'+sceneNightBand()*.70:'none');ctx.restore()
  if(a){
   for(let j=-18;j<=18;j+=9)line(j,0,j,-40,'#59422e',.58)
