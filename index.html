@@ -5873,7 +5873,7 @@ function deal(i,mode=qty){
  for(let k=0;k<n;k++)c+=sourceBuildUnitCost(i,current+k,score+k)*(discount&&k===0?.75:1)
  return [n,Math.ceil(c*buildFactor[i]*(boostedBy(3)?.8:1)*(boostedBy(17)&&[3,17].includes(i)?.6:1)-1e-8),discount]
 }
-function buy(i,mode=qty){tick();let [n,c,discount]=deal(i,mode);if(!n||s.e<c||required(i)){if(n&&s.e<c&&!required(i))soundFX('ui_denied');return}let prior=s.l[i],old=sourceLevelStage(i),oldTier=Math.floor(prior/25);if(!prior)raising.set(i,performance.now());s.e-=c;s.l[i]+=n;if(!prior){recordTroddenPurchase(i);revealSourcePurchase(i)}if(firstSparkEconomy()){sparkLevelVfx.set(i,performance.now());if(i===0&&prior<10&&s.l[i]>=10)rememberHudEvent('Ночной дозор доступен в «Открытиях». Юнисы предлагают дежурить у костра.')}if(discount)delete s.c.rareDiscount;soundFX(prior?'upgrade':'build_create',5);if(!prior&&firstSparkEconomy()&&caveSourceStamps[i])report(CAVE_BUILD_NEWS,i);let found=bySource[i].filter(d=>prior<d.level&&unlocked(d)&&!has(d.id))
+function buy(i,mode=qty){tick();let [n,c,discount]=deal(i,mode);if(!n||s.e<c||required(i)){if(n&&s.e<c&&!required(i))soundFX('ui_denied');return}let prior=s.l[i],old=sourceLevelStage(i),oldTier=Math.floor(prior/25);if(!prior)raising.set(i,performance.now());s.e-=c;s.l[i]+=n;if(!prior){recordTroddenPurchase(i);revealSourcePurchase(i)}sparkLevelVfx.set(i,performance.now());if(firstSparkEconomy()){if(i===0&&prior<10&&s.l[i]>=10)rememberHudEvent('Ночной дозор доступен в «Открытиях». Юнисы предлагают дежурить у костра.')}if(discount)delete s.c.rareDiscount;soundFX(prior?'upgrade':'build_create',5);if(!prior&&firstSparkEconomy()&&caveSourceStamps[i])report(CAVE_BUILD_NEWS,i);let found=bySource[i].filter(d=>prior<d.level&&unlocked(d)&&!has(d.id))
 if(found.length){pop(found.length>1?'Новых открытий: '+found.length:'✶ '+nextLabel(found[0]),70,153)}
 if(prior<500&&tier(i)>oldTier){const d=sourceLevelStage(i)-old,k=Math.max(0,tier(i)-4)-Math.max(0,oldTier-4);pop('Мощность ×'+ru.format(2.25**d*1.22**k),W*.23,H*.57)}
 let mastered=highSourceMilestones.filter(m=>m>prior&&m<=s.l[i]).at(-1)
@@ -15375,14 +15375,16 @@ function makeCityPlantRoad(era=epoch,season=climate()){
  q.globalCompositeOperation='source-over'
  cityPlantRoad.set(key,c);return c
 }
-function urbanBuilding(i,x,y,baked,t,flood=null){
+function urbanBuilding(i,x,y,baked,t,flood=null,ms=performance.now()){
  raiseDust(i,x,y,urbanBuildingWidth(y))
  const w=urbanBuildingWidth(y),h=w
  if(!cityMiniLots[i]){
   const art=buildingArt(i),side=cityReadableSide(i,y,art)
+  paintSourceUpgradeRing(i,x,y,side,ms,flood)
   targets[i]=[x,y,side*Math.min(1,aspect),side*Math.min(1,1/aspect)]
   if(flood)floodBuildingRipples(flood,t,x,y,targets[i][2],i)
   ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
+  const lift=sourceUpgradeLift(i,ms);if(lift!==1)ctx.scale(lift,lift)
   placeHouse(i,0,0,side,t);sourceMechanism(i,stage(i),art,0,0,side,side,t);ctx.restore();return
  }
  const mini=cityMiniLots[i],side=mini?cityMiniWidth(i,w):w
@@ -15392,11 +15394,13 @@ function urbanBuilding(i,x,y,baked,t,flood=null){
   // Same foot as the sprite and enlarged hit zone; keep a minimum for touch.
   targets[i]=[x,y,Math.max(12,g.w*Math.min(1,aspect)),Math.max(13,g.h*Math.min(1,1/aspect))]
  }
+ paintSourceUpgradeRing(i,x,y,side,ms,flood)
  const active=story().active[i]>clockNow(),quiet=!!mini&&!active&&darkness>.52
  if(flood)floodBuildingRipples(flood,t,x,y,side*Math.min(1,aspect),i)
  ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  const lightBand=sceneNightBand()
  if(!mini)foundation(i,0,0,w,t)
+ const lift=sourceUpgradeLift(i,ms);if(lift!==1)ctx.scale(lift,lift)
  if(art.atelier!=null){placeHouse(i,0,0,side,t)}else if(art.cityGeneratorSlot!==undefined){
   let frame=cityGeneratorMotionArt(i,stage(i),t,art)||art
   const g=seatGeometry(art,0,0,side,side)
@@ -15990,7 +15994,7 @@ function paintForgeSapling(flood,v,city=true){
  drawTreeLight(wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,v.t,to,city?darkness:0)
  ctx.restore()
 }
-function paintCityDepth(t,flood,composition,aircraft){
+function paintCityDepth(t,flood,composition,aircraft,ms){
  const benchWeather=earthVisual(),snow=winterBlend(benchWeather),light=1-clamp01(darkness)
  const fenceShadow=light>.1?'rgba(40,29,25,'+.32*light+')':null
  for(const a of cityLayerQueue(aircraft,flood,t)){
@@ -16021,7 +16025,7 @@ function paintCityDepth(t,flood,composition,aircraft){
   else if(kind==='rail-tree')paintRailTree(data,composition,flood)
   else if(kind==='rail-east-grove')paintRailEastGrove(composition,flood)
   else if(kind==='ground-detail')data()
-  else if(kind==='building')urbanBuilding(id,data[0],y,data[1],t,flood)
+  else if(kind==='building')urbanBuilding(id,data[0],y,data[1],t,flood,ms)
   else if(kind==='car'){if(data.p.spriteType)paintUrbanVehicle(data.p,t,flood);else carriage(data.p,data.id,t)}
   else if(kind==='walker'){
    ctx.save();clipFloodBuilding(flood,y,data[0]);drawWalker(data[1],data[0],y,t);ctx.restore()
@@ -16344,7 +16348,7 @@ function drawExpeditionMember(x,y,{n,t,yaw,h,alpha,step}){
   }
   ctx.restore()
  }
-function drawUrban(t){
+function drawUrban(t,ms){
  const v=earthVisual(),composition={...v,base:cityComposition(v.a),overlay:isEarthBlend(v)?cityComposition(v.b):null}
  setEarthSkyScene(v)
  darkness=urbanNightLevel()
@@ -16364,7 +16368,7 @@ function drawUrban(t){
  paintGroundHail(t,darkness)
  paintHyperloop(t,flood)
  futureDistrict(flood)
- paintCityDepth(t,flood,composition,aircraft)
+ paintCityDepth(t,flood,composition,aircraft,ms)
  weatherArt(t,true);drawMystic(t);overlay(t)
 }
 
@@ -18005,7 +18009,8 @@ function draw(ms,animate=true){
  if(animate&&meadowFpsMeter)meadowFpsMeter(ms)
  stepMeteorFrame(ms)
  updateCivilianStreetDensity(ms)
- if(urbanEnabled()){arrange();drawUrban(t);weatherVeil(t);if(!firstSparkEconomy())paintLateSourceHud();paintDoubleIncomeLabels(ms);paintLaterDoubleTaps(ms);paintGameMeteor();ctx.restore();return true}
+ if(sparkLevelVfx.size)for(const [i,at] of sparkLevelVfx)if(ms-at>=650||!s.l[i])sparkLevelVfx.delete(i)
+ if(urbanEnabled()){arrange();drawUrban(t,ms);weatherVeil(t);if(!firstSparkEconomy())paintLateSourceHud();paintDoubleIncomeLabels(ms);paintLaterDoubleTaps(ms);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
  paintSkyAirFlyby(t);mountScene();if(!historic&&s.c.world!==1)stream(t)
@@ -18015,7 +18020,7 @@ function draw(ms,animate=true){
  const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood)}
  mountainDeparture()
- if(firstSparkEconomy()&&sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
+ if(sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
  renderOccasion(t);weatherArt(t,true);lighting(t,flood);lamps();drawMystic(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);if(firstSparkEconomy()){paintSparkSources(ms);paintFirstHearthArrow(ms)}else{paintLateSourceHud();paintLaterDoubleTaps(ms)}paintDoubleIncomeLabels(ms);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
 }
@@ -18059,23 +18064,28 @@ function groundSourceSide(i,a,historic){
  if(s.c.world===1)return [18,23,26,28][depth[i]]*Math.min(1.07,Math.max(1,aspect))
  return historic?earlyVisualSide(i):Math.min(sizes[i],[20,21,20,25][depth[i]]*Math.max(1,aspect))
 }
-// Ground pass: the whole pulse is behind buildings, trees and pedestrians.
+// ISKRA_ALL_ERAS_SOURCE_UPGRADE_V1. Keep the ripple on the ground, below the art.
+function sourceUpgradeLift(i,ms){
+ if(!sparkLevelVfx.has(i)||calamityReduced())return 1
+ const age=ms-sparkLevelVfx.get(i)
+ return age>=0&&age<420?1+Math.sin(Math.PI*age/420)*.055:1
+}
+function paintSourceUpgradeRing(i,x,y,w,ms,flood){
+ if(!sparkLevelVfx.has(i)||!s.l[i])return
+ const age=ms-sparkLevelVfx.get(i)
+ if(age<0||age>=650||floodCutY(flood,y,x,12)!==null)return
+ const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect),p=age/650
+ const radius=calamityReduced()?.38:.095+.425*p**.77
+ const centerY=y-Math.max(2.4,Math.min(6,w*sy*.09))
+ ctx.save();ctx.globalAlpha*=.78*(1-p**1.5)
+ ctx.strokeStyle='#ffdc8d';ctx.lineWidth=1.35
+ ctx.beginPath();ctx.ellipse(x,centerY,w*sx*radius,Math.max(1.6,w*sy*radius*.255),0,0,Math.PI*2);ctx.stroke()
+ ctx.restore()
+}
 function paintGroundUpgradeRings(ms,flood,historic){
- const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
- for(const [i,at] of sparkLevelVfx){
-  const age=ms-at
-  if(age>=650){sparkLevelVfx.delete(i);continue}
-  if(age<0||!s.l[i])continue
+ for(const i of sparkLevelVfx.keys()){
   const a=stage(i),[x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
-  if(floodCutY(flood,y,x,12)!==null)continue
-  const w=groundSourceSide(i,a,historic),p=age/650
-  const radius=calamityReduced()?.38:.095+.425*p**.77
-  const centerY=y-Math.max(2.4,Math.min(6,w*sy*.09))
-  ctx.save()
-  ctx.globalAlpha*=.78*(1-p**1.5)
-  ctx.strokeStyle='#ffdc8d';ctx.lineWidth=1.35
-  ctx.beginPath();ctx.ellipse(x,centerY,w*sx*radius,Math.max(1.6,w*sy*radius*.255),0,0,Math.PI*2);ctx.stroke()
-  ctx.restore()
+  paintSourceUpgradeRing(i,x,y,groundSourceSide(i,a,historic),ms,flood)
  }
 }
 function paintGroundSource(i,t,ms,flood,historic){
@@ -18087,11 +18097,8 @@ function paintGroundSource(i,t,ms,flood,historic){
   if(flood&&i)floodBuildingRipples(flood,t,x,y,w*sx,i)
   ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(sx,sy);ctx.translate(-x,-y)
   h=w;foundation(i,x,y,w,t)
-  const upgraded=firstSparkEconomy()?ms-(sparkLevelVfx.get(i)??-Infinity):Infinity
-  if(upgraded>=0&&upgraded<420&&!calamityReduced()){
-   const lift=Math.sin(Math.PI*upgraded/420)*.055
-   ctx.translate(x,y);ctx.scale(1+lift,1+lift);ctx.translate(-x,-y)
-  }
+  const lift=sourceUpgradeLift(i,ms)
+  if(lift!==1){ctx.translate(x,y);ctx.scale(lift,lift);ctx.translate(-x,-y)}
   let rank=life().rare[i]
   if(life().strain>=0&&i!==0&&i%5===0)picture(ctx,184+life().strain,x-w*.26,y,w*.55,w*.55)
   if(rank){
