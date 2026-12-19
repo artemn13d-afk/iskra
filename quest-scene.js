@@ -226,10 +226,10 @@ function questWorldFoot(rows,t){
  }
  for(const [k,b] of questWorldButtons)if(!keys.has(k)){b.remove();questWorldButtons.delete(k)}
 }
-function questWorldPaintProp(kind,x,y,h,t){
+function questWorldPaintProp(kind,x,y,h,t,shadow=true){
  const grade=1-.18*sceneNightBand(),shade=color=>questWorldBrightness(color,grade)
  const q=ctx; q.save();q.translate(x,y);q.scale(Math.min(1.35,Math.max(.7,aspect))*h,h)
- oval(.03,-.01,.63,.14,'#17151063')
+ if(shadow)oval(.03,-.01,.63,.14,'#17151063')
  const poly=(fill,points,edge='#352819',width=.035)=>{
   q.beginPath();q.moveTo(points[0],points[1])
   for(let i=2;i<points.length;i+=2)q.lineTo(points[i],points[i+1])

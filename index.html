@@ -1413,7 +1413,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 <script src="./sound-v2/index.js"></script>
 <script src="./sound-v2/player.js"></script>
 <script src="./soundtrack.js?v=2"></script>
-<script src="./quest-scene.js?v=4"></script>
+<script src="./quest-scene.js?v=5"></script>
 <script src="./meteor-impact.js?v=2"></script>
 <script>
 let sourceSave=null
@@ -5663,8 +5663,10 @@ function moonSurface(q,w,h,mix=1,native=false,architecture=false,frame=q.getImag
 function buildingMoonBounce(p,j,amount=1){
  const l=.25*p[j]+.61*p[j+1]+.14*p[j+2]
  const support=clamp01(l/29)*clamp01((158-l)/97)
- const lift=amount*support*(14+.23*l)
- p[j]+=lift*.84;p[j+1]+=lift*.96;p[j+2]+=lift*1.04
+ // A dark-blue sky reflects into walls and roof planes, not into warm lamps.
+ const warm=clamp01((p[j]-p[j+2]-18)/50)*clamp01((l-60)/65)
+ const lift=amount*support*(17+.25*l)*(1-.56*warm)
+ p[j]+=lift*.84;p[j+1]+=lift*1.04;p[j+2]+=lift*1.33
 }
 function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalHeight??im.height){
  const width=Math.ceil(w),height=Math.ceil(h),area=width*height
@@ -5785,15 +5787,11 @@ function waterTowerDisplayArt(a){
 }
 // The river source and moving wheel share the same reference camera and ground pin.
 const waterMillFrames=[{"flow":[[0.26016,0.82353],[0.33461,0.8125]],"half":82.51,"bounds":[28,68,251,252],"roi":[40,155,85,86]},{"flow":[[0.29823,0.77043],[0.5205,0.70848],[0.74277,0.64654]],"half":82.51,"bounds":[18,86,241,251]},{"flow":[[0.37119,0.77321],[0.5387,0.72653],[0.71646,0.67699]],"half":82.14,"bounds":[27,92,249,251]},{"flow":[[0.30175,0.73547],[0.7185,0.61933]],"half":82.51,"bounds":[29,122,252,252]},{"flow":[[0.2988,0.76259],[0.7436,0.63863]],"half":82.51,"bounds":[30,138,253,252]}]
-const waterMillTiles=new Map(),waterMillMotionTiles=new Map()
-const waterMillImage=new Image(),waterMillWheelImage=new Image()
+const waterMillTiles=new Map()
+const waterMillImage=new Image()
 function preloadWaterMill(){
  if(!waterMillImage.getAttribute('src'))waterMillImage.src='source-art/watermill-cube.webp?v=alpine2'
  return waterMillImage
-}
-function preloadWaterMillWheel(){
- if(!waterMillWheelImage.getAttribute('src'))waterMillWheelImage.src='source-art/watermill-wheel.webp?v=alpine2'
- return waterMillWheelImage
 }
 waterMillImage.addEventListener('load',()=>{
  for(const r of rows)delete r.dataset.a
@@ -5813,37 +5811,20 @@ function waterMillSprite(a){
  c.cityGeneratorFoot={x:155,y:246,half:m.half};c.bottom=42
  waterMillTiles.set(a,c);return c
 }
-// Keep the mill's siding and silhouette fixed. The atlas animates the wheel,
-// but its cropped variants do not share identical alpha or background pixels.
-function waterMillPose(base,t){
- if(cityGeneratorMotionPreference.matches)return base
- const im=preloadWaterMillWheel(),[x,y,w,h]=waterMillFrames[0].roi
- if(im.naturalWidth!==w*8||im.naturalHeight!==h)return base
- const phase=((t*8)%8+8)%8,step=Math.floor(phase*2),d=step>>1,mix=(step%2)*.5
- if(step===0)return base
- if(waterMillMotionTiles.has(step))return waterMillMotionTiles.get(step)
- const c=document.createElement('canvas');c.width=c.height=288
- const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(base,0,0)
- const body=q.getImageData(x,y,w,h),pixels=body.data
- const patch=document.createElement('canvas');patch.width=w;patch.height=h
- const tmp=patch.getContext('2d',{willReadFrequently:true})
- const read=n=>{tmp.clearRect(0,0,w,h);tmp.drawImage(im,n*w,0,w,h,0,0,w,h);return tmp.getImageData(0,0,w,h).data}
- const first=read(0),a=d?read(d):first,b=mix?((d+1)%8?read(d+1):first):a
- for(let v=0;v<h;v++)for(let u=0;u<w;u++){
-  const j=(v*w+u)*4
-  // Soft contour follows the oblique wheel and drum, not the rectangular crop.
-  const du=(u-51+(v-47)*.30)/34,dv=(v-47)/39
-  const edge=clamp01((1.08-Math.hypot(du,dv))*7)*clamp01((v-9)/13)
-  const cover=edge*clamp01((Math.min(a[j+3],b[j+3],pixels[j+3])-96)/155)
-  if(cover<=0)continue
-  for(let k=0;k<3;k++){
-   const n=j+k,delta=a[n]+(b[n]-a[n])*mix-first[n]
-   pixels[n]+=delta*cover*1.14
-  }
- }
- q.putImageData(body,x,y)
- Object.assign(c,{isBuildingVariant:true,atelier:base.atelier,waterMillFlow:base.waterMillFlow,cityGeneratorFoot:base.cityGeneratorFoot,bottom:base.bottom})
- waterMillMotionTiles.set(step,c);return c
+// Rotate the painted spoke texture in its own projected plane. The roof,
+// housing, ground pin and outer rim are always the same lit building sprite.
+function waterMillWheel(q,first,second,mix,g,t){
+ if(cityGeneratorMotionPreference.matches)return
+ q.save()
+ q.translate(g.x,g.y);q.scale(g.w/288,g.h/288)
+ q.transform(21,6,11,35,82,201)
+ q.beginPath();q.arc(0,0,.98,0,Math.PI*2);q.clip()
+ q.rotate(-t*1.10)
+ const det=21*35-6*11
+ q.transform(35/det,-6/det,-11/det,21/det,(11*201-35*82)/det,(6*82-21*201)/det)
+ q.drawImage(first,54,164,57,75,54,164,57,75)
+ if(second){q.globalAlpha*=mix;q.drawImage(second,54,164,57,75,54,164,57,75)}
+ q.restore()
 }
 // The glasshouses are planted on one surveyed plot, independent of epoch/season.
 const greenhouseFrames=[{"flow":[[0.32293,0.70017],[0.73246,0.49177]],"half":83.25,"bounds":[31,92,256,254]},{"flow":[[0.33257,0.69885],[0.72461,0.49935]],"half":83.25,"bounds":[31,106,256,254]},{"flow":[[0.32542,0.69911],[0.73043,0.49301]],"half":83.25,"bounds":[30,77,255,254]},{"flow":[[0.33102,0.70046],[0.72587,0.49953]],"half":83.25,"bounds":[31,90,256,254]},{"flow":[[0.31866,0.70001],[0.73594,0.48767]],"half":83.25,"bounds":[29,92,254,254]}]
@@ -6151,9 +6132,10 @@ function litHouse(im,i,nightOverride=null){
  const snow=Math.round(winterBlend(v)*4)/4
  const night=nightOverride??Math.round(clamp01(darkness)*8)/8
  const underBlueWash=s.c.world===0&&epoch<5
+ const earthCityMoon=s.c.world===0&&epoch>=5&&night>0
  const south=s.c.world===0&&epoch>=5?southCityMaterial[i]:null
  const sun=Math.round((cycle.morning*.68-cycle.evening)*3)/3
- const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash),south?1:0].join('/')
+ const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)+2*Number(earthCityMoon),south?1:0].join('/')
  const mobile=mobileMeadow.matches,cache=lightingCache.get(im)||new Map()
  const hit=cache.get(key)
  if(hit){
@@ -6168,7 +6150,7 @@ function litHouse(im,i,nightOverride=null){
  const [sat,soil,hold]=plotPalettes[mat]
  const palette=[[8,15,4],[12,13,2],[23,11,2],[7,13,23]]
  const tint=palette[season].map((a,k)=>a+(palette[next][k]-a)*shift)
- const sky=[202,216,230],warm=[11,2,-9],ambient=[19,26,35],moon=[.36,.41,.49]
+ const sky=[202,216,230],warm=[11,2,-9],ambient=earthCityMoon?[21,31,45]:[19,26,35],moon=earthCityMoon?[.365,.44,.55]:[.36,.41,.49]
  // Sample the upper silhouette in three columns. Narrow antennae and
  // transparent smoke must not turn into tall white streaks.
  const cap=new Int16Array(w).fill(h)
@@ -6436,7 +6418,7 @@ function paintHouseAtRenderSize(im,g){
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
- if(i===2&&!stage(i))im=waterMillPose(im,t)
+ const turningWaterMill=i===2&&im.atelier===120
  const g=seatGeometry(im,x,y,side)
  ctx.save();ctx.filter='none'
  if(im.instruments&&!cityGeneratorMotionPreference.matches)drawObservatory(ctx,im,g,t)
@@ -6444,7 +6426,12 @@ function placeHouse(i,x,y,side,t){
   const amount=clamp01(darkness)*8,step=Math.floor(amount),f=amount-step
   const low=litHouse(im,i,step/8),high=f>.002?litHouse(im,i,Math.min(1,(step+1)/8)):null
   seasonalSprite(ctx,wholeSeasonSprite(low),high&&wholeSeasonSprite(high),f,[g.x,g.y,g.w,g.h])
- }else paintHouseAtRenderSize(litHouse(im,i),g)
+  if(turningWaterMill)waterMillWheel(ctx,low,high,f,g,t)
+ }else{
+  const lit=litHouse(im,i)
+  paintHouseAtRenderSize(lit,g)
+  if(turningWaterMill)waterMillWheel(ctx,lit,null,0,g,t)
+ }
  if(i===6)drawLocalSteam(ctx,g,im,t)
  if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
  if(im.fieldTower){
@@ -8691,14 +8678,17 @@ function nightCityPlate(source=urbanPlate){
     if(d<1)warmRow[x]=Math.max(warmRow[x],Math.max(0,1-d)*Math.min(.88,(R-130)/90))
    }
   }
-  const ambient=0.147+sky*.016,blue=.267+sky*.016,mid=.203+sky*.016
+  const ambient=.159+sky*.014,blue=.302-sky*.018,mid=.223-sky*.028
   for(let x=0;x<w;x++){
    const k=row+x*4,R=a[k],G=a[k+1],B=a[k+2],Y=.26*R+.61*G+.13*B
    if(a[k+3]!==255)opaque=false
    const warm=warmRow[x],highlights=Math.max(0,(Y-155)/100)
-   a[k]=Math.min(255,10+R*ambient+Y*.018+warm*(R*.63)+highlights*5)
-   a[k+1]=Math.min(255,15+G*mid+Y*.022+warm*(G*.55)+highlights*8)
-   a[k+2]=Math.min(255,26+B*blue+Y*.045+warm*(B*.40)+highlights*11)
+   // The existing window contribution is unchanged. Reduce cool bounce
+   // inside its warmest cores to keep those points distinct from moonlight.
+   const bounce=1-.73*warm
+   a[k]=Math.min(255,10+R*ambient+Y*.018+warm*(R*.63)+highlights*5+3*bounce)
+   a[k+1]=Math.min(255,15+G*mid+Y*.022+warm*(G*.55)+highlights*8+5*bounce*(1-.65*sky))
+   a[k+2]=Math.min(255,26+B*blue+Y*.045+warm*(B*.40)+highlights*11+11*bounce*(1-.57*sky))
   }
  }
  q.putImageData(raster,0,0)
@@ -10097,6 +10087,7 @@ function leafCycleTile(a,p){
 }
 function paintPhenologyTree(a,flood,city=false){
  if(!a||!leafCycleVisible())return false
+ if(a.grove){paintEarlyGrove(a,flood,city);return true}
  const p=leafCycleProfile(seasonTime(),a.index),tile=leafCycleTile(a,p)
  const [x,y,w,h]=a.source,dest=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
  const anchor=a.foot[1]*H/1024,f=uxy(a.foot)
@@ -10128,12 +10119,147 @@ function queueValleyLeaves(flood){
   if(archive().sagaEnds?.some(k=>k<4&&Math.abs(tx-[116,72,282,307][k])<18&&Math.abs(ty-155)<26))continue
   const [l,v,w,h]=a.source
   const hits=(x,y,d)=>l*W/1536<x+d/2+2&&(l+w)*W/1536>x-d/2-2&&v*H/1024<y+3&&(v+h)*H/1024>y-d
-  if(order.some(i=>s.l[i]&&hits(...(i?earlyVisualFoot(i):hearthPlace()),i?earlyVisualSide(i):activeCount>1?sizes[i]*1.12:68)))continue
+  // The west-bank tree's roots are in front of and to the right of the mill.
+  // Its broad art rectangle is allowed to brush the mill's rectangle;
+  // otherwise we erase the whole tree and expose the smoothed ground tile.
+  if(order.some(i=>s.l[i]&&!(i===2&&a.id==='bridge-south-red-canopy')&&hits(...(i?earlyVisualFoot(i):hearthPlace()),i?earlyVisualSide(i):activeCount>1?sizes[i]*1.12:68)))continue
   if(valleyHistory.some(([first,id,x,y,d])=>first<=epoch&&hits(x,y,d*1.25)))continue
   if(!epoch&&hits(...starterHomesteadTent))continue
   sceneryQueue.push({leaf:a,y:ty,flood})
  }
  sceneryQueue.sort((a,b)=>a.y-b.y)
+}
+// Fixed parcel-side stands. A bought source or a built road takes its own
+// footprint; untouched verges retain their trees, even in the industrial city.
+const earlyGroveSpecies=[0,2,'east-low-birch','west-meadow-birch','hillside-copper',1]
+const earlyGroveStands=[
+ [25,172,427,40,1],[25,195,453,55,0],[25,218,429,33,3],
+ [12,523,387,34,2],[12,549,414,49,1],[12,574,398,33,4],
+ [27,515,509,57,0],[27,567,519,37,2],[27,601,527,54,1],
+ [22,633,544,42,3],[22,675,549,55,0],[22,694,529,35,2],
+ [20,406,700,70,0],[20,453,682,42,1],[20,466,718,56,4],
+ [11,444,840,46,3],[11,478,864,71,0],[11,505,839,50,5],
+ [8,1159,829,66,2],[8,1185,804,46,0],[8,1213,829,49,1],
+ [9,1261,727,54,2],[9,1299,742,68,0],[9,1325,716,43,5],
+ [24,1397,549,45,2],[24,1440,562,61,0],[24,1461,530,50,4],
+ [16,179,900,78,0],[16,210,924,52,1],
+ [25,156,407,46,5],[25,222,402,41,0],[25,251,421,40,1],
+ [12,497,385,36,0],[12,526,414,40,1],
+ [27,509,476,57,1],[27,535,495,74,0],
+ [20,384,688,56,1],[20,425,679,58,5],[20,464,707,52,0],
+ [11,439,816,67,0],[11,510,865,55,1],
+ [8,1155,790,63,1],[9,1342,736,59,1],
+ [24,1457,518,53,5],[24,1475,550,52,1]
+].map(([owner,x,y,h,species],i)=>{
+ const model=earlyGroveSpecies[species],pine=Number.isInteger(model),art=pine?null:leafCycleLookup[model]
+ const w=Math.round(h*(pine?[.97,1.03,1][model]:art.source[2]/art.source[3]))
+ const fx=pine?.5:(art.foot[0]-art.source[0])/art.source[2],fy=pine?[.96,.97,.96][model]:(art.foot[1]-art.source[1])/art.source[3]
+ return {id:'early-grove-'+i,owner,art,pine:pine?model:null,foot:[x,y],source:[x-fx*w,y-fy*h,w,h],flip:i%3===1,grove:true}
+})
+function groveRoadNear(x,y,path,wide){
+ // Compare native-plate coordinates. Extra padding accounts for root spread
+ // and the road shoulders, without removing trees whose crowns overhang a verge.
+ for(let i=1;i<path.length;i++){
+  const [a,b]=path[i-1],[c,d]=path[i],dx=c-a,dy=(d-b)*1.6
+  const ux=x-a,uy=(y-b)*1.6,k=clamp01((ux*dx+uy*dy)/(dx*dx+dy*dy||1))
+  if((ux-k*dx)**2+(uy-k*dy)**2<wide*wide)return true
+ }
+ return false
+}
+let earlyGrovePlan={key:'',trees:[]}
+function earlyGroveSites(city){
+ const key=[plotKey,epoch,+city,city?cityPlan().houses.join(','):valleyRoadStyle()].join('/')
+ if(key===earlyGrovePlan.key)return earlyGrovePlan.trees
+ const native=path=>path.map(([x,y])=>[x*1536/W,y*1024/H])
+ const roads=city?[
+   [cityStreets.n,63],[cityNorthboundRaw,32],[cityStreets.ew,43],[urbanRailRaw,25],
+   ...(cityRoadExists('minor-asphalt')?[[urbanForeLoop,43]]:[]),
+   ...(cityRoadExists('bus-apron')?[[urbanBusRaw,40]]:[])
+ ]:[
+   ...valleyRoadPaths().map(path=>[native(path),path.kind==='main'?22:path.kind==='branch'?20:13]),
+   ...valleyApproaches.filter(([when])=>epoch>=when).map(([,path])=>[native(path),12])
+ ]
+ const buildings=city?[]:valleyHistory.filter(([first])=>first<=epoch&&!(first<=1&&epoch>=3))
+ const sources=Object.keys(reservedPlots).filter(i=>s.l[i])
+ const trees=earlyGroveStands.filter(a=>{
+  const [x,y]=a.foot,[l,v,w,h]=a.source
+  if(s.l[a.owner]||roads.some(([path,width])=>groveRoadNear(x,y,path,width)))return false
+  if(city){
+   if(treeInParcel(a))return false
+   // The airport terrain and fountain's paved roundabout occupy their full pads.
+   if(cityRoadExists('airport-apron')&&x>1160&&y<520||cityRoadExists('minor-asphalt')&&Math.hypot(x-390,(y-750)*1.5)<97)return false
+   return true
+  }
+  if(buildings.some(([,id,u,b,d])=>{
+   const atlas=valleyAtlas[id],half=d*atlas[2]/atlas[3]*.5
+   return l*W/1536<u+half&&(l+w)*W/1536>u-half&&v*H/1024<b&&(v+h)*H/1024>b-d
+  }))return false
+  if(!epoch){
+   const [u,b,d]=starterHomesteadTent,[tx,ty]=uxy(a.foot)
+   if(Math.abs(tx-u)<d*.55&&ty>b-d&&ty<b+5)return false
+  }
+  return !sources.some(i=>{
+   // Clear only the occupied construction lot, not its neighbours.
+   const [u,b,side]=reservedPlots[i],half=side*.51+6
+   return l+w>u-half&&l<u+half&&v+h>b-side-8&&v<b+9
+  })
+ })
+ earlyGrovePlan={key,trees};return trees
+}
+const earlyGroveLightCache=new WeakMap()
+function earlyGroveLit(raw,night){
+ const step=Math.round(clamp01(night)*12),[day,dark]=treeLight(wholeSeasonSprite(raw))
+ if(step===0)return day
+ if(step===12)return dark
+ let cache=earlyGroveLightCache.get(raw)
+ if(!cache)earlyGroveLightCache.set(raw,cache=new Map())
+ if(cache.has(step))return cache.get(step)
+ const c=document.createElement('canvas');c.width=day.width;c.height=day.height
+ const q=c.getContext('2d')
+ q.globalAlpha=1-step/12;q.drawImage(day,0,0)
+ q.globalCompositeOperation='lighter';q.globalAlpha=step/12;q.drawImage(dark,0,0)
+ if(cache.size>=2)cache.delete(cache.keys().next().value)
+ cache.set(step,c);return c
+}
+const earlyGrovePineCache=new Map()
+function earlyGrovePine(i,level){
+ const key=i+':'+level
+ if(earlyGrovePineCache.has(key))return earlyGrovePineCache.get(key)
+ const dry=atelierTile(2,i),snow=atelierTile(2,i+4)
+ if(!dry||!snow)return null
+ const tile=document.createElement('canvas');tile.width=90;tile.height=91
+ const q=tile.getContext('2d');q.imageSmoothingQuality='high'
+ if(level<16){q.globalAlpha=1-level/16;q.drawImage(dry,0,0,tile.width,tile.height)}
+ if(level>0){q.globalCompositeOperation='lighter';q.globalAlpha=level/16;q.drawImage(snow,0,0,tile.width,tile.height)}
+ if(earlyGrovePineCache.size>=9)earlyGrovePineCache.delete(earlyGrovePineCache.keys().next().value)
+ earlyGrovePineCache.set(key,tile);return tile
+}
+let earlyGroveFrame=null
+function paintEarlyGrove(a,flood,city){
+ const [x,y,w,h]=a.source,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
+ const [fx,fy]=uxy(a.foot),cut=floodCutY(flood,fy)
+ if(cut!==null&&cut<=to[1])return
+ if(!earlyGroveFrame||earlyGroveFrame.stamp!==last){
+  earlyGroveFrame={stamp:last,time:seasonTime(),snow:Math.round(clamp01(winterBlend())*16),tiles:new Map()}
+ }
+ const kind=a.art?.id??a.pine,night=darkness*(city?1:.53)
+ let tile=earlyGroveFrame.tiles.get(kind)
+ if(!tile){
+  const raw=a.art?leafCycleTile(a.art,leafCycleProfile(earlyGroveFrame.time,a.art.index)):earlyGrovePine(a.pine,earlyGroveFrame.snow)
+  if(!raw)return
+  tile=earlyGroveLit(raw,night);earlyGroveFrame.tiles.set(kind,tile)
+ }
+ ctx.save();clipFloodBuilding(flood,fy,fx)
+ const lean=treeWindLean(fx)*.82
+ ctx.transform(1,0,lean,1,-lean*fy,0)
+ if(a.flip){ctx.translate(2*fx,0);ctx.scale(-1,1)}
+ ctx.drawImage(tile,...to)
+ ctx.restore()
+}
+function queueEarlyGroves(flood){
+ if(!leafCycleVisible())return
+ for(const a of earlyGroveSites(false))sceneryQueue.push({leaf:a,y:a.foot[1]*H/1024,flood})
+ // The existing phenology queue sorts all natural props directly afterward.
 }
 const earthSeasonSets=new Map()
 let lastEarthSet=null
@@ -12481,7 +12607,7 @@ function treeLight(frame){
  const [im,x,y,w,h]=frame
  let cache=treeCrops.get(im)
  if(!cache){cache=new Map();treeCrops.set(im,cache)}
- const key=[x,y,w,h].join(',')
+ const earth=s.c.world===0,key=[x,y,w,h,+earth].join(',')
  if(cache.has(key))return cache.get(key)
  const day=document.createElement('canvas'),night=document.createElement('canvas')
  day.width=night.width=w;day.height=night.height=h
@@ -12497,7 +12623,9 @@ function treeLight(frame){
  q.putImageData(image,0,0)
  for(let i=0;i<a.length;i+=4){
   const Y=.26*a[i]+.61*a[i+1]+.13*a[i+2]
-  a[i]=9+a[i]*.139+Y*.018;a[i+1]=14+a[i+1]*.19+Y*.022;a[i+2]=25+a[i+2]*.255+Y*.045
+  a[i]=(earth?11:9)+a[i]*.139+Y*.018
+  a[i+1]=(earth?19:14)+a[i+1]*.19+Y*.022
+  a[i+2]=(earth?36:25)+a[i+2]*.255+Y*.045
  }
  night.getContext('2d').putImageData(image,0,0)
  const pair=[day,night];cache.set(key,pair);return pair
@@ -12724,6 +12852,10 @@ function cityLayerQueue(aircraft=null,flood=null,t=0){
  occupiedParcels=Object.keys(reservedPlots).filter(i=>s.l[i])
  cityCanopyHouses=cityPlan().houses
  const q=[],add=(kind,y,id,data)=>q.push({kind,y,id,data,rank:cityLayerRank[kind]})
+ if(leafCycleVisible())for(const tree of earlyGroveSites(true)){
+  const [x,,w]=tree.source
+  add('leaf-tree',railSortDepth(...tree.foot,x,x+w)*H/1024,tree.id,tree)
+ }
  const mobile=mobileMeadow.matches
  if(!mobile&&cityRoadExists('sidewalk'))for(const v of vergeIronwork)if(epoch>=v.from&&epoch<v.to)add('ironwork',v.y*H/1024,0,v)
  if(cityRoadExists('minor-asphalt'))add('fountain',750*H/1024,'west-fountain',null)
@@ -14516,12 +14648,12 @@ function draw(ms,animate=true){
  if(urbanEnabled()){arrange();drawUrban(t);weatherVeil(t);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
- paintSkyAirFlyby(t);mountScene(t);if(!historic&&s.c.world!==1)stream(t)
+ paintSkyAirFlyby(t);mountScene();if(!historic&&s.c.world!==1)stream(t)
  if(lastEvent!==2)weatherArt(t,false);drawLegacy(t)
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
  paintSkyElysium(t);monuments(t);roadActors=[];road(t);paintFloodPuddles(t,false);sceneryGround();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
- if(historic){homestead(t,flood);queueValleySettlement(flood);queueValleyLeaves(flood)}
+ if(historic){homestead(t,flood);queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood)}
  mountainDeparture()
  const renderOrder=s.c.world===0?order.slice().sort((i,j)=>earthSourceAnchors[i][1]-earthSourceAnchors[j][1]):order
  for(let i of renderOrder){
@@ -14575,7 +14707,7 @@ map.onmouseleave=()=>{hoveredLot=-1}
 map.onmousemove=e=>{
  let p=point(e);hoveredLot=p?.[2]==='cast'?p[3]:-1;map.style.cursor=p?'pointer':'default'
  if(document.body.classList.contains('iskra-map-zoom'))map.toggleAttribute('data-map-target',Boolean(p))
- map.title=p?.[2]==='air'?'Осмотреть: '+p[3].title:p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Исследовать горы':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
+ map.title=p?.[2]==='air'?'Осмотреть: '+p[3].title:p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Забрать находку':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
 }
 map.onclick=e=>{
  let p=point(e);if(!p)return
@@ -15986,24 +16118,20 @@ function rareParadoxClue(){
 }
 function mountainPrize(){
  if(!mountain)return
- findRelic();report(7,s.c.relic.at(-1)??0);mountain=null;mountainWait=85;pop('Находка в горах',155,116);save()
+ const {x,y}=mountain
+ findRelic();report(7,s.c.relic.at(-1)??0);mountain=null;mountainWait=85;pop('Находка',x,y);save()
 }
-function mountScene(t){
+function mountScene(){
  if(!mountain)return
- let {id,x,y,left}=mountain,u=(18-left)/18
- ctx.save();ctx.translate(x,y)
- if(id===0||id===6||id===1){
-  for(let n=0;n<36;n++){let v=(u+n/36)%1;glow(-v*22+Math.sin(n)*v*7,v*24-12,1+v*5,1+v*3,id===1?'#57392ba0':'#eaf6ffae')}
- }else if(id===2||id===3||id===5){
-  for(let n=0;n<4;n++){let k=u*25-n*3;picture(ctx,96+Math.floor(t*4+n)%4,k-14,11-k*.7,6,6);glow(k-13,6-k*.7,2,2,'#ffb438')}
- }else if(id===8||id===11){
-  let z=id===8?Math.sin(t)*18:u*24-12
-  ctx.translate(z,id===8?-7:Math.min(0,u*48-20));oval(0,0,4,1.8,'#3f4a54')
-  if(id===8){line(0,0,-8,-1,'#363e47',1);line(-7*Math.cos(t*30),-2,7*Math.cos(t*30),-2,'#222',.5)}
-  else glow(0,-2,6,6,'#ff7738')
- }else picture(ctx,id===4?137:id===7?140:id===9?83:93,0,3,18,18)
- ctx.restore();glow(x,y,9,9,'#ffd44cac')
- let r=3+Math.sin(t*5);line(x-r,y,x+r,y,'#fff2a1',.8);line(x,y-r,x,y+r,'#fff2a1',.8)
+ const {x,y}=mountain
+ // The old plume and cross were a pickup marker, not actual weather.
+ // Show the existing quest cache at its clickable foot instead.
+ questWorldPaintProp('crate',x,y,10,0,false)
+ ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
+ ctx.font='600 7.5px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineJoin='round'
+ ctx.strokeStyle='#191910e6';ctx.lineWidth=1.35;ctx.strokeText('Находка',0,-8)
+ ctx.fillStyle='#fff0c8';ctx.fillText('Находка',0,-8)
+ ctx.restore()
 }
 let countryFootKey='',countryFootways=[]
 // Every historical Earth settlement shares these paths through the last
@@ -16282,7 +16410,7 @@ function paintCelestialSky(){
   ctx.save();ctx.globalAlpha=twilight*veil*.54;ctx.fillStyle=g;ctx.fillRect(0,0,W,100);ctx.restore()
  }
  if(darkness>.30){
-  ctx.save();ctx.globalAlpha=(darkness-.30)*.53*veil
+  ctx.save();ctx.globalAlpha=clamp01((darkness-.30)*(historicalEarth()?1.31:.53))*veil
   for(let j=0;j<68;j++)oval(38+j*149%320,3+j*29%69,.20*aspect,.24,'#eef5ff')
   ctx.restore()
  }
@@ -16333,9 +16461,65 @@ function softenForestEdge(q,source){
  }
  q.drawImage(patch,ax,ay)
 }
+// Step the tallest forest-edge crowns down into the neighbouring tree line.
+// Cached per seasonal plate, independent of frame time and screen size.
+const valleyEdgePatches=new WeakMap(),valleyEdgeWidth=176,valleyEdgeBase=267
+function valleyEdgeLower(x){
+ const n=clamp01(1-Math.min(x,1536-x)/valleyEdgeWidth)
+ return (x<768?65:46)*n*n*(3-2*n)
+}
+function alignValleyEdgeCrowns(q,source,season){
+ let bank=valleyEdgePatches.get(source)
+ if(!bank){
+  bank=[0,1536-valleyEdgeWidth].map(left=>{
+   const c=document.createElement('canvas');c.width=valleyEdgeWidth;c.height=valleyEdgeBase
+   const a=c.getContext('2d')
+   for(let i=0;i<valleyEdgeWidth;i++){
+    const x=left+i,d=valleyEdgeLower(x+.5),feed=x+(left?-215:215)*clamp01(d/18)
+    if(d>.001)a.drawImage(source,feed,0,1,Math.ceil(d)+1,i,0,1,Math.ceil(d)+1)
+    a.drawImage(source,x,0,1,valleyEdgeBase,i,d,1,valleyEdgeBase-d)
+   }
+   // Fill the exposed strip with the same season's sky, blending
+   // gradually into the unchanged bank instead of copying a hard edge.
+   const ridge=earthSkyMasks[season]??earthSkyMasks.autumn
+   const clean=document.createElement('canvas');clean.width=c.width;clean.height=136
+   const b=clean.getContext('2d')
+   b.drawImage(source,left?1139:221,0,c.width,136,0,0,c.width,136)
+   b.globalCompositeOperation='destination-in'
+   const side=b.createLinearGradient(left?c.width:0,0,left?0:c.width,0)
+   side.addColorStop(0,'#fff');side.addColorStop(.52,'#fff');side.addColorStop(1,'#fff0')
+   b.fillStyle=side;b.fillRect(0,0,c.width,136)
+   const top=b.createLinearGradient(0,0,0,136)
+   top.addColorStop(0,'#fff');top.addColorStop(.62,'#fff');top.addColorStop(1,'#fff0')
+   b.fillStyle=top;b.fillRect(0,0,c.width,136)
+   a.save();a.translate(-left,0);a.clip(new Path2D(valleyAlignedSkyMask(ridge)))
+   a.drawImage(clean,left,0);a.restore()
+   return c
+  })
+  valleyEdgePatches.set(source,bank)
+ }
+ q.drawImage(bank[0],0,0)
+ q.drawImage(bank[1],1536-valleyEdgeWidth,0)
+}
+function valleyAlignedSkyMask(mask){
+ const yAt=(x,y)=>y>=valleyEdgeBase?y:y+valleyEdgeLower(x)*(1-y/valleyEdgeBase)
+ return mask.split('Z').filter(Boolean).map((part,k)=>{
+  const a=part.slice(1).trim().split(/\s+/).map(Number)
+  const xy=[]
+  for(let i=0;i<a.length;i+=2)xy.push([a[i],yAt(a[i],a[i+1])])
+  if(!k){
+   const first=xy.shift()
+   // Include the new strip of sky above the shortened silhouettes.
+   xy.unshift([-.5,-1],[1537,-1],[1537,valleyEdgeLower(1536)])
+   xy.push(first,[0,valleyEdgeLower(0)],[-.5,valleyEdgeLower(0)])
+  }
+  return 'M'+xy.map(([x,y])=>x+' '+Math.round(y*100)/100).join(' ')+'Z'
+ }).join('')
+}
 function paintCleanCelestialTerrain(q,source,season){
  q.drawImage(source,0,0,1536,1024)
  if(!source.naturalWidth)return
+ alignValleyEdgeCrowns(q,source,season)
  softenForestEdge(q,source)
  let patch=cleanCelestialSkies.get(source)
  if(!patch){
@@ -16381,7 +16565,14 @@ function shade(im,x,y,w,h){
 function lighting(t,flood=null){
  if(darkness<.001)return
  ctx.save();ctx.globalAlpha=darkness
- let grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#000b2c63');grad.addColorStop(.4,'#102450a0');grad.addColorStop(1,'#091734a6')
+ const earth=historicalEarth(),grad=ctx.createLinearGradient(0,0,0,H)
+ if(earth){
+  // Dark indigo above the ridge, then a softer moonlit ground wash.
+  grad.addColorStop(0,'#0b163ec7')
+  grad.addColorStop(.29,'#142444c0')
+  grad.addColorStop(.54,'#192e60a1')
+  grad.addColorStop(1,'#17265d9c')
+ }else{grad.addColorStop(0,'#000b2c63');grad.addColorStop(.4,'#102450a0');grad.addColorStop(1,'#091734a6')}
  ctx.fillStyle=grad;ctx.fillRect(0,0,W,H)
  ctx.globalCompositeOperation='screen'
  for(let i of order)if(s.l[i]){
@@ -16463,7 +16654,7 @@ function graphClick(e){
  if(guestPoint&&dist(...guestPoint)<19)return [x,y,'visitor']
  const aerial=airTargetAt(x,y,r.width,r.height);if(aerial)return [x,y,'air',aerial]
  if(ridgeRewardEligible()&&ridgeHitAt(x,y))return [x,y,'ridge']
- if(mountain&&dist(mountain.x,mountain.y)<18)return [x,y,'peak']
+ if(mountain&&(dist(mountain.x,mountain.y)<18||dist(mountain.x,mountain.y-10)<18))return [x,y,'peak']
  let found=-1,best=Infinity
  for(let i of order)if(s.l[i]&&targets[i]){
   let [u,v,w,h]=targets[i],d=dist(u,v-h*.43)
@@ -16926,6 +17117,25 @@ function cleanRivalSprite(im,id){
  c.cityGeneratorFoot=buildingContact(im)
  cleanRivalSprites.set(im,c);return c
 }
+// Dark pines are baked into the eastern meadow terrain in all four seasons.
+// Cut their silhouettes from the distant rival village pass; the existing
+// trees, ground and weather remain visible, without repainting terrain.
+const rivalVillageTreeClip=new Path2D()
+rivalVillageTreeClip.rect(0,0,W,H)
+for(const points of [
+ [[1311,487],[1316,499],[1321,502],[1319,505],[1326,509],[1323,513],[1331,520],[1327,523],
+  [1329,528],[1331,535],[1321,538],[1314,540],[1296,539],[1297,532],[1293,534],[1288,530],
+  [1296,524],[1295,520],[1302,514],[1299,512],[1307,506],[1305,503],[1309,498]],
+ [[1389,469],[1391,476],[1397,485],[1397,491],[1404,495],[1400,497],[1408,504],[1406,508],
+  [1411,513],[1414,519],[1410,520],[1421,528],[1420,533],[1414,535],[1419,542],[1410,544],
+  [1413,551],[1407,556],[1407,563],[1400,565],[1396,571],[1386,572],[1384,566],[1378,564],
+  [1377,558],[1368,554],[1370,549],[1363,547],[1367,541],[1360,539],[1366,532],[1361,530],
+  [1366,522],[1371,519],[1368,515],[1375,511],[1374,507],[1378,499],[1375,497],[1382,490],
+  [1381,487],[1387,479]]
+]){
+ points.forEach(([x,y],i)=>rivalVillageTreeClip[i?'lineTo':'moveTo'](x*W/1536,y*H/1024))
+ rivalVillageTreeClip.closePath()
+}
 function drawLegacy(t){
  let p=life(),d=ecology()
  if(d>.04){
@@ -16959,7 +17169,12 @@ function drawLegacy(t){
   ctx.beginPath();ctx.moveTo(187,103);ctx.lineTo(220,77);ctx.lineTo(256,109);ctx.lineTo(224,94);ctx.lineTo(212,103);ctx.fill();ctx.restore()
  }
  if(p.ruin>=0)grounded(176+p.ruin,42,197,p.dug?18:30)
- if(score>=25)grounded(180+Math.min([65,225,575].filter(x=>p.rival>=x).length,Math.floor(epoch/2)),351,187,49)
+ if(score>=25){
+  ctx.save()
+  if(historicalEarth())ctx.clip(rivalVillageTreeClip,'evenodd')
+  grounded(180+Math.min([65,225,575].filter(x=>p.rival>=x).length,Math.floor(epoch/2)),351,187,49)
+  ctx.restore()
+ }
 
  if(p.strain>=0)grounded(184+p.strain,290,187,34)
 }
@@ -18242,7 +18457,7 @@ function earthSkyPath(key=earthSkySceneKey){
   const shape=new Path2D()
   const ridge=(earthSkyMasks[key]??earthSkyMasks.autumn).replace(
    '805 78.5 798 76.5 790 80.5 783 82.5','805 84 798 83 790 84 783 85')
-  shape.addPath(new Path2D(ridge),new DOMMatrix().scale(W/1536,H/1024))
+  shape.addPath(new Path2D(valleyAlignedSkyMask(ridge)),new DOMMatrix().scale(W/1536,H/1024))
   earthSkyPaths.set(key,shape)
  }
  return earthSkyPaths.get(key)
