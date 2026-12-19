@@ -3379,8 +3379,9 @@ function activeFlood(){return lastEvent===0?floodState(22-(s.weatherEnd-clockNow
 // Surveyed depressions, not a second water plane. Positions stay fixed
 // through the recession and are clear of the permanent building footprints.
 const floodPuddleSites=[
+ // The east pool is in the open meadow, not over the baked pine crown.
  [[227,650,55,18,-.12],[329,802,76,23,-.19],[486,716,62,18,.03],
-  [919,763,69,21,-.19],[1162,668,62,18,.16],[735,966,62,20,-.08]],
+  [919,763,69,21,-.19],[1052,706,62,18,.16],[735,966,62,20,-.08]],
  [[245,630,44,11,-.04],[509,632,53,13,.02],[825,686,41,12,.54],
   [979,801,52,15,-.10],[950,943,54,17,-.23],[1333,632,44,12,-.10]]
 ]
@@ -10066,7 +10067,12 @@ const leafRamp=(x,l,h)=>{const a=clamp01((x-l)/(h-l));return a*a*(3-2*a)}
 function leafCycleProfile(time,seed){
  const n=Math.floor(time),s=((n%4)+4)%4,k=clamp01(time-n)
  const tilt=((seed*47)%31-15)/320
- if(s===0)return {s,k,green:leafRamp(k,.14+tilt,.94+tilt),gold:0,snow:1-leafRamp(k,.015,.71+tilt)}
+ if(s===0){
+  // The valley already has grass and blossoms in the spring plate. Keep
+  // a bare crown briefly at thaw, then open buds while the last snow melts.
+  // Winter still has no leaves; spring now reaches full cover before summer.
+  return {s,k,green:leafRamp(k,.015+tilt*.23,.49+tilt),gold:0,snow:1-leafRamp(k,0,.26+tilt*.35)}
+ }
  if(s===1)return {s,k,green:1,gold:0,snow:0}
  if(s===2)return {s,k,green:1-leafRamp(k,.22+tilt,.965+tilt),gold:leafRamp(k,.06+tilt,.56+tilt),snow:0}
  return {s,k,green:0,gold:1,snow:leafRamp(k,.01,.30+tilt)}
@@ -14113,7 +14119,6 @@ function sceneryGround(){
    oval(x,y,xr,yr,ice?'#839d9c67':'#374b2a84')
    oval(x,y-.15*yr,xr*.87,yr*.85,ice?'#d2dfd8':colors[1]+'d9')
    if(kind==='park'){
-    line(x-xr*.76,y+yr*.44,x+xr*.72,y-yr*.36,ice?'#c5c4aa':'#bfa984',yr*.38)
     oval(x+xr*.31,y+yr*.23,xr*.24,yr*.23,ice?'#81aeb6':'#769e83')
    }
    for(let j=0;j<8;j++){
@@ -16586,10 +16591,10 @@ function softenForestEdge(q,source){
 }
 // Step the tallest forest-edge crowns down into the neighbouring tree line.
 // Cached per seasonal plate, independent of frame time and screen size.
-const valleyEdgePatches=new WeakMap(),valleyEdgeWidth=176,valleyEdgeBase=267
+const valleyEdgePatches=new WeakMap(),valleyEdgeWidth=234,valleyEdgeBase=321
 function valleyEdgeLower(x){
  const n=clamp01(1-Math.min(x,1536-x)/valleyEdgeWidth)
- return (x<768?65:46)*n*n*(3-2*n)
+ return (x<768?119:101)*n*n*(3-2*n)
 }
 function alignValleyEdgeCrowns(q,source,season){
  let bank=valleyEdgePatches.get(source)
@@ -16598,23 +16603,23 @@ function alignValleyEdgeCrowns(q,source,season){
    const c=document.createElement('canvas');c.width=valleyEdgeWidth;c.height=valleyEdgeBase
    const a=c.getContext('2d')
    for(let i=0;i<valleyEdgeWidth;i++){
-    const x=left+i,d=valleyEdgeLower(x+.5),feed=x+(left?-215:215)*clamp01(d/18)
-    if(d>.001)a.drawImage(source,feed,0,1,Math.ceil(d)+1,i,0,1,Math.ceil(d)+1)
+    const x=left+i,d=valleyEdgeLower(x+.5),feed=left?x:x+215*clamp01(1-x/62)
+    if(d>.001)a.drawImage(source,feed,0,1,1,i,0,1,Math.ceil(d)+1)
     a.drawImage(source,x,0,1,valleyEdgeBase,i,d,1,valleyEdgeBase-d)
    }
    // Fill the exposed strip with the same season's sky, blending
    // gradually into the unchanged bank instead of copying a hard edge.
    const ridge=earthSkyMasks[season]??earthSkyMasks.autumn
-   const clean=document.createElement('canvas');clean.width=c.width;clean.height=136
+   const clean=document.createElement('canvas');clean.width=c.width;clean.height=156
    const b=clean.getContext('2d')
-   b.drawImage(source,left?1139:221,0,c.width,136,0,0,c.width,136)
+   b.drawImage(source,left?1081:241,0,c.width,82,0,0,c.width,156)
    b.globalCompositeOperation='destination-in'
    const side=b.createLinearGradient(left?c.width:0,0,left?0:c.width,0)
    side.addColorStop(0,'#fff');side.addColorStop(.52,'#fff');side.addColorStop(1,'#fff0')
-   b.fillStyle=side;b.fillRect(0,0,c.width,136)
-   const top=b.createLinearGradient(0,0,0,136)
-   top.addColorStop(0,'#fff');top.addColorStop(.62,'#fff');top.addColorStop(1,'#fff0')
-   b.fillStyle=top;b.fillRect(0,0,c.width,136)
+   b.fillStyle=side;b.fillRect(0,0,c.width,156)
+   const top=b.createLinearGradient(0,0,0,156)
+   top.addColorStop(0,'#fff');top.addColorStop(.67,'#fff');top.addColorStop(1,'#fff0')
+   b.fillStyle=top;b.fillRect(0,0,c.width,156)
    a.save();a.translate(-left,0);a.clip(new Path2D(valleyAlignedSkyMask(ridge)))
    a.drawImage(clean,left,0);a.restore()
    return c
