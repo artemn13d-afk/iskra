@@ -9998,7 +9998,7 @@ function repairMeadowTreeGround(q,art,a,spec){
 }
 // Local repairs for stretched grass rays baked into four leaf-ground cells.
 const meadowStarRepairs=[[212,637,91,92,322,670,55,53],[824,352,68,78,738,382,56,48],
- [1057,504,79,97,955,552,60,55],[564,812,75,82,808,870,61,55],
+ [1057,504,79,97,955,552,60,55],[564,812,75,82,808,870,61,55,true],
  [1195,730,108,109,1103,774,60,62,true]]
 function paintMeadowStarRepairs(q,art){
  if(art.key==='winter')return
@@ -10012,13 +10012,26 @@ function paintMeadowStarRepairs(q,art){
   g.fillStyle=fade;g.fillRect(-1,-1,2,2);q.drawImage(tile,x,y)
  }
 }
+// The near larch's cutout removed the tree but left a glossy stretched
+// crown baked into the grass. Keep its silhouette mask and use the exact
+// pixel scale of this adjacent patch of the same seasonal terrain.
+function paintNearLarchGround(q,art,a,tile){
+ const [x,y,w,h]=a.source,c=document.createElement('canvas')
+ c.width=w;c.height=h
+ const g=c.getContext('2d')
+ g.drawImage(art.terrain,432,771,w,h,0,0,w,h)
+ g.globalCompositeOperation='destination-in'
+ g.drawImage(leafCycleImage,...tile,w,h,0,0,w,h)
+ q.drawImage(c,x,y)
+}
 function paintLeafGround(q,art){
  if(!leafCycleVisible())return
  for(const a of Object.values(leafCycleLookup)){
   const tile=a.tiles['ground-'+art.key];if(!tile)continue
   const [x,y,w,h]=a.source
   const repair=meadowClearGround[a.id]
-  if(repair&&historicalEarth())repairMeadowTreeGround(q,art,a,repair)
+  if(a.id==='near-golden-larch'&&art.key!=='winter'&&historicalEarth())paintNearLarchGround(q,art,a,tile)
+  else if(repair&&historicalEarth())repairMeadowTreeGround(q,art,a,repair)
   else q.drawImage(leafCycleImage,...tile,w,h,x,y,w,h)
   if(art.key!=='winter'&&a.id==='west-meadow-birch')paintWestMeadowGround(q,art)
  }
@@ -10149,7 +10162,18 @@ const earlyGroveStands=[
  [20,384,688,56,1],[20,425,679,58,5],[20,464,707,52,0],
  [11,439,816,67,0],[11,510,865,55,1],
  [8,1155,790,63,1],[9,1342,736,59,1],
- [24,1457,518,53,5],[24,1475,550,52,1]
+ [24,1457,518,53,5],[24,1475,550,52,1],
+ // Second row of stands partly closes the outer glades without lining the trails.
+ [26,244,549,56,0],[26,269,566,69,5],[26,297,552,43,1],
+ [6,419,553,76,0],[6,443,570,62,1],[6,473,555,55,2],
+ [17,546,674,71,0],[17,578,685,76,5],[17,602,666,46,1],
+ [4,395,940,74,1],[4,426,952,88,0],[4,462,934,63,2],
+ [1,1015,954,82,0],[1,1057,970,70,2],[1,1091,949,88,5],
+ [3,1004,706,67,0],[3,1030,726,52,1],[3,1071,704,65,4],
+ [19,1205,887,83,0],[19,1238,905,74,5],[19,1281,881,60,1],
+ [5,1220,535,53,0],[5,1255,549,57,1],[5,1295,537,59,5],
+ [13,1015,476,61,1],[13,1043,483,68,0],[13,1078,475,49,2],
+ [10,955,385,49,0]
 ].map(([owner,x,y,h,species],i)=>{
  const model=earlyGroveSpecies[species],pine=Number.isInteger(model),art=pine?null:leafCycleLookup[model]
  const w=Math.round(h*(pine?[.97,1.03,1][model]:art.source[2]/art.source[3]))
@@ -10173,6 +10197,7 @@ function earlyGroveSites(city){
  const native=path=>path.map(([x,y])=>[x*1536/W,y*1024/H])
  const roads=city?[
    [cityStreets.n,63],[cityNorthboundRaw,32],[cityStreets.ew,43],[urbanRailRaw,25],
+   ...unisPromenades.map(path=>[path,18]),
    ...(cityRoadExists('minor-asphalt')?[[urbanForeLoop,43]]:[]),
    ...(cityRoadExists('bus-apron')?[[urbanBusRaw,40]]:[])
  ]:[
@@ -13936,7 +13961,12 @@ function sceneryAccess(x,y,r){
  }
  return at
 }
-const historicalMeadowClearings=Object.freeze([[220,218,10,7.4],[222,237,10,7.4],[278,264,11,8.3]].map(Object.freeze))
+const historicalMeadowClearings=Object.freeze([
+ [220,218,10,7.4],[222,237,10,7.4],[278,264,11,8.3],
+ // The marked lots beside the two west paths, and between the forge and village.
+ [94,210,6.1,5.15],[108,219,6.1,5.15],[66,254,6.1,5.15],
+ [263,202,6.1,5.15],[248,228,6.1,5.15],[345,227,6.1,5.15]
+].map(Object.freeze))
 // Reserved meadow slots from the surveyed composition, independent of save seed.
 const historicalEmptyScenerySlots=new Set([15,23,40,44,59,72,83,112,146,176,178,202,274,276])
 function historicalPropInClearing(p){
