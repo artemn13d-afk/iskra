@@ -6329,6 +6329,97 @@ function drawMillWater(q,g,a,t,night,winter){
  }
  q.globalAlpha=parentAlpha
 }
+// Aqueduct water is registered to the existing five 288px models. The same
+// clock advances every reach; masks keep masonry and foreground occlusion intact.
+const aqueductWaterSurfaces=[
+ [[0,[[53,113],[226,59],[237,68],[58,120]],2.83]],
+ [[0,[[74,99],[194,63],[209,68],[83,104]],2.83],
+  [1,[[117,105],[175,88],[179,111],[112,132]],-.07],
+  [0,[[84,137],[218,98],[231,103],[101,141]],2.83],
+  [1,[[130,147],[194,124],[201,151],[126,172]],-.08],
+  [0,[[111,177],[226,144],[235,149],[124,182]],2.83],
+  [1,[[149,185],[217,161],[230,194],[153,215]],-.12]],
+ [[1,[[113,174],[135,167],[154,210],[120,216]],-.25],
+  [1,[[157,158],[183,151],[201,192],[168,199]],-.30],
+  [1,[[204,141],[228,136],[250,179],[215,185]],-.30]],
+ [[1,[[89,169],[106,175],[125,214],[94,220]],-.23],
+  [1,[[203,140],[222,142],[245,183],[213,188]],-.31]],
+ [[0,[[50,106],[75,91],[82,79],[117,70],[172,68],[191,72],[200,83],[214,85],[222,99],[219,111],
+      [203,114],[193,130],[170,145],[138,152],[91,150],[81,141],[68,129],[51,125]],-.33]]
+]
+const aqueductWaterPaths=aqueductWaterSurfaces.map(regions=>regions.map(([kind,poly,angle])=>{
+ const [x,y]=poly[0],path=new Path2D()
+ path.moveTo(x,y);for(const v of poly.slice(1))path.lineTo(...v);path.closePath()
+ return {kind,path,x,y,cs:Math.cos(angle),sn:Math.sin(angle)}
+}))
+const aqueductWaterMasks=new WeakMap()
+let aqueductWaterLayer,aqueductWaterPattern
+function aqueductWaterMask(im,layout){
+ let mask=aqueductWaterMasks.get(im)
+ if(mask)return mask
+ mask=document.createElement('canvas');mask.width=mask.height=288
+ const q=mask.getContext('2d',{willReadFrequently:true})
+ for(const {path} of layout)q.fill(path)
+ const m=q.getImageData(0,0,288,288),src=im.getContext('2d').getImageData(0,0,288,288).data
+ for(let j=0;j<src.length;j+=4){
+  if(!m.data[j+3])continue
+  if(im.atelier===100){m.data[j+3]*=src[j+3]/255;continue}
+  const [r,g,b]=[src[j],src[j+1],src[j+2]]
+  // Hue selects water in the baked sprite; allow neutral white foam, not
+  // gold railings, through the hand-traced outline.
+  const teal=clamp01((Math.min(g,b)-r-2)/24)
+  const foam=clamp01((Math.min(r,g,b)-151)/68)*clamp01((b-r+11)/18)
+  m.data[j+3]*=Math.max(teal,.84*foam)*src[j+3]/255
+ }
+ q.putImageData(m,0,0);aqueductWaterMasks.set(im,mask);return mask
+}
+function aqueductWaterPatterns(q){
+ if(aqueductWaterPattern)return aqueductWaterPattern
+ const tau=2*Math.PI,n=64
+ aqueductWaterPattern=[0,1].map(kind=>{
+  const c=document.createElement('canvas');c.width=c.height=n
+  const p=c.getContext('2d'),im=p.createImageData(n,n),d=im.data
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+   const u=x*tau/n,v=y*tau/n,j=4*(y*n+x)
+   const phase=kind?7*u+3*v+.7*Math.sin(2*u-v)+.39*Math.cos(4*v-u):3*u+12*v+1.6*Math.sin(3*u-2*v)+.45*Math.sin(7*u+v)
+   const folds=Math.sin(phase),fine=Math.sin(17*u+13*v)*Math.sin(11*u-2*v)
+   const broken=.62+.38*Math.sin(5*u-3*v+.75*Math.sin(v+u))
+   const gleam=Math.pow(Math.max(0,folds),kind?4:6)*broken
+   const shade=Math.pow(Math.max(0,-folds),4)*(.55+.35*fine)
+   d[j]=gleam>=shade*.34?208:16;d[j+1]=gleam>=shade*.34?253:80;d[j+2]=gleam>=shade*.34?255:116
+   d[j+3]=255*Math.max(gleam*.60,shade*.34)
+  }
+  p.putImageData(im,0,0);return q.createPattern(c,'repeat')
+ })
+ return aqueductWaterPattern
+}
+function drawAqueductWater(q,g,im,t,night,winter){
+ const variant=im.atelier-100,layout=aqueductWaterPaths[variant]
+ if(!layout||cityGeneratorMotionPreference.matches)return
+ const c=aqueductWaterLayer??=(Object.assign(document.createElement('canvas'),{width:288,height:288}))
+ const p=c.getContext('2d'),period=2.8
+ // The two samples never reset while visible. This also avoids a subpixel
+ // jump on renderers that quantise the rotated texture's pattern origin.
+ const f=t/period-Math.floor(t/period),g2=(f+.5)%1,weight=Math.sin(Math.PI*f)**2
+ const samples=[[f,weight],[g2,1-weight]],patterns=aqueductWaterPatterns(p)
+ const mask=aqueductWaterMask(im,layout)
+ p.clearRect(0,0,288,288)
+ if(variant===0){
+  p.fillStyle='#47737773';p.fillRect(0,0,288,288)
+ }
+ for(const {kind,path,x,y,cs,sn} of layout)for(const [phase,w] of samples){
+  if(w<.001)continue
+  const pat=patterns[kind],u=(phase-.5)*(kind?47:38)
+  const du=kind?0:u,dv=kind?u:0
+  pat.setTransform(new DOMMatrix([cs,sn,-sn,cs,x+cs*du-sn*dv,y+sn*du+cs*dv]))
+  p.globalAlpha=w;p.fillStyle=pat;p.fill(path)
+ }
+ p.globalAlpha=1
+ p.save();p.globalCompositeOperation='destination-in';p.drawImage(mask,0,0);p.restore()
+ const alpha=q.globalAlpha
+ q.globalAlpha=alpha*(1-.35*night)*(1-.18*winter)
+ q.drawImage(c,g.x,g.y,g.w,g.h);q.globalAlpha=alpha
+}
 // Instrument masks in the main 320px plot, before adjacent buildings are composited.
 const observatoryMounts=[
  [184,109,.17,[[170,91],[207,61],[210,25],[269,25],[269,89],[217,94],[193,116],[179,119]]],
@@ -6454,6 +6545,7 @@ function placeHouse(i,x,y,side,t){
  }
  if(i===6)drawLocalSteam(ctx,g,im,t)
  if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
+ if(i===21&&im.aqueductFlow)drawAqueductWater(ctx,g,im,t,darkness,winterBlend())
  if(im.fieldTower){
   ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/288,g.h/288)
   fieldRotor(ctx,cityGeneratorMotionPreference.matches?.32:t*1.65,darkness,winterBlend())
@@ -14320,22 +14412,6 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
   for(let j=0;j<4;j++){
    const f=mod(p*.46+j*.225),tail=Math.min(1,f+.038)
    stroke(u+(x0-u)*f,v+(y0-v)*f,u+(x0-u)*tail,v+(y0-v)*tail,a===4?warm:cold,.38*Math.sin(f*Math.PI),.004)
-  }
-  break
- }
- case 21:{
-  const points=art.aqueductFlow;if(!points)break
-  if(a===1||a===2){
-   for(let j=0;j<points.length;j++){
-    const [u,v]=points[j],f=mod(j*.24+p*.84)
-    stroke(u+f*.017,v+f*.046,u+f*.017+.006,v+f*.046+.012,cold,(1-f)*.56,.0045)
-   }
-  }else if(a!==3){
-   const [u,v]=points[0],[s,z]=points[1]
-   for(let j=0;j<5;j++){
-    const f=mod(p*.72+j*.21),tail=Math.min(1,f+.041)
-    stroke(u+(s-u)*f,v+(z-v)*f,u+(s-u)*tail,v+(z-v)*tail,cold,.55*Math.sin(f*Math.PI),.0045)
-   }
   }
   break
  }
