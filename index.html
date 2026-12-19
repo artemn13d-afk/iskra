@@ -14001,12 +14001,6 @@ function drawSeated(q,im,x,y,w,h=w,kind='normal',seed=1,tone='none'){
  if(!im)return
  const g=seatGeometry(im,x,y,w,h);drawTonedSprite(q,im,g.x,g.y,g.w,g.h,tone);if(q===ctx)festiveSeated(im,g,kind,seed)
 }
-const sceneryColors=[
- ['#3d572d','#567538','#7c9a43','#b5bb58'],
- ['#345832','#507d36','#81a54a','#c0c36b'],
- ['#5b492d','#876833','#b4823b','#e2b360'],
- ['#3d5a51','#5c786b','#8da398','#c9dddc']
-]
 let sceneryPlan=[],sceneryKey='',sceneryQueue=[]
 function sceneryRandom(seed,k){
  let v=Math.imul(seed+k*17389+148219,1664525)>>>0
@@ -14035,29 +14029,6 @@ function scenerySite(x,y,r,accepted=[]){
  }
  for(const p of accepted)if(roadDistance([x,y],[p.x,p.y])<(r+p.r+4.4)*terrain)return false
  return true
-}
-function sceneryAccess(x,y,r){
- let best=Infinity,at=null
- for(const street of streets)if(street.kind!=='path'){
-  for(let j=1;j<street.length;j++){
-   const a=street[j-1],b=street[j],dx=(b[0]-a[0])/aspect,dy=(b[1]-a[1])/ROAD_SLOPE
-   const fx=(x-a[0])/aspect,fy=(y-a[1])/ROAD_SLOPE
-   const f=Math.max(0,Math.min(1,(fx*dx+fy*dy)/(dx*dx+dy*dy||1)))
-   const q=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]
-   const n=roadNormal(a,b),side=Math.sign((x-q[0])/aspect*n[0]+(y-q[1])/ROAD_SLOPE*n[1])
-   const v=roadSpec[street.kind],edge=roadShift(q,n,side*(v.lane+v.curb+v.walk-.55))
-   const distance=roadDistance([x,y],edge)
-   if(distance<best){best=distance;at=edge}
-  }
- }
- if(!at||best>(r+10)*roadDepth(y))return null
- const [u,v]=at
- for(const i of order){
-  if(!s.l[i])continue
-  const early=historicalEarth(),p=early?earlyVisualFoot(i):pts[i],w=early?earlyVisualSide(i):sizes[i]
-  if(sceneryPointSegment(p[0],p[1]-w*.06,[x,y],at)<w*.22)return null
- }
- return at
 }
 const historicalMeadowClearings=Object.freeze([
  [220,218,10,7.4],[222,237,10,7.4],[278,264,11,8.3],
@@ -14088,8 +14059,7 @@ function planScenery(){
  function tryAdd(p,kind){
   const r=radius[kind]*(.92+p.variant*.17)
   if(sceneryPlan.length>=limit||sceneryPlan.some(q=>q.id===p.id)||!scenerySite(p.x,p.y,r,sceneryPlan))return false
-  const approach=(kind==='shop'||kind==='stall'||kind==='park')?sceneryAccess(p.x,p.y,r):null
-  sceneryPlan.push({...p,kind,r,approach});return true
+  sceneryPlan.push({...p,kind,r});return true
  }
  // Reserve one of each suitable type before filling remaining spaces with the seeded mix.
  for(const kind of new Set(kindPools)){
@@ -14103,37 +14073,11 @@ function planScenery(){
 function sceneryShape(color,...points){
  ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(...points[0]);for(const p of points.slice(1))ctx.lineTo(...p);ctx.closePath();ctx.fill()
 }
-function sceneryGround(){
- const ice=s.c.world===1||climate()===3&&!s.c.world,colors=sceneryColors[climate()]
- const plan=planScenery();sceneryQueue=plan.slice().sort((a,b)=>a.y-b.y)
- for(const p of plan){
-  const z=roadDepth(p.y),xr=p.r*z*aspect,yr=p.r*z*ROAD_SLOPE,{x,y,kind}=p
-  if(p.approach){
-   const [u,v]=p.approach,dx=u-x,dy=v-y
-   for(let j=1;j<=6;j++){
-    const t=j/6
-    oval(x+t*dx,y+t*dy,z*(1.12-.25*t),z*.49,ice?'#cad2c8':'#9e8d6a')
-   }
-  }
-  if(kind==='green'||kind==='park'){
-   oval(x,y,xr,yr,ice?'#839d9c67':'#374b2a84')
-   oval(x,y-.15*yr,xr*.87,yr*.85,ice?'#d2dfd8':colors[1]+'d9')
-   if(kind==='park'){
-    oval(x+xr*.31,y+yr*.23,xr*.24,yr*.23,ice?'#81aeb6':'#769e83')
-   }
-   for(let j=0;j<8;j++){
-    const a=2.4*j+p.variant*2,b=.25+sceneryRandom(p.id,j)*.56
-    oval(x+Math.cos(a)*xr*b,y+Math.sin(a)*yr*b,.38*z*aspect,.27*z,ice?'#f0f3e7':colors[3]+'b5')
-   }
-  }else{
-   const edge=ice?'#829497':'#7a694f',top=ice?'#bac8c5':epoch<3?'#ac936b':'#b0a38b'
-   oval(x,y+.3*yr,xr,yr*.76,edge)
-   oval(x,y+.15*yr,xr*.94,yr*.70,top)
-   if(kind==='shop'||kind==='stall')for(const s of [-1,1])line(x+s*xr*.77,y-yr*.12,x+s*xr*.55,y+yr*.57,edge,.35*z)
-  }
- }
+// Keep the textured trees, not the procedurally painted furniture or ground pads.
+function queueSceneryTrees(){
+ sceneryQueue=planScenery().filter(p=>p.kind==='park'||p.kind==='green'||p.kind==='rest').sort((a,b)=>a.y-b.y)
 }
-function gardenTree(x,y,h,variant,ice,colors){
+function gardenTree(x,y,h,variant){
  const k=Math.min(3,Math.floor(variant*4)),p=atelierTile(2,k),q=atelierTile(2,k+4)
  if(!p||!q)return
  const f=clamp01(winterBlend()),w=h*[.8,.87,.48,.76][k]
@@ -14141,55 +14085,14 @@ function gardenTree(x,y,h,variant,ice,colors){
  drawTreeLight(wholeSeasonSprite(p),wholeSeasonSprite(q),f,[-w/2,-h,w,h],darkness*.53);ctx.restore()
 
 }
-function gardenBench(x,y,h,ice){
- oval(x+.18*h,y+.14*h,.79*h,.24*h,'#2d29216f')
- for(const d of [-1,1]){
-  line(x+d*.53*h,y,x+d*.53*h,y-.55*h,'#413e34',.13*h)
-  line(x+d*.49*h,y-.08*h,x+d*.63*h,y-.35*h,'#4e4b40',.09*h)
- }
- sceneryShape(ice?'#babcb3':'#936641',[x-.72*h,y-.29*h],[x-.58*h,y-.45*h],[x+.67*h,y-.45*h],[x+.77*h,y-.27*h])
- line(x-.64*h,y-.54*h,x+.65*h,y-.54*h,ice?'#adb5b1':'#926344',.17*h)
- line(x-.65*h,y-.63*h,x+.64*h,y-.63*h,ice?'#dfebe1':'#c19460',.07*h)
- if(iskraFestiveArtActive())festiveStaticPaint(ctx,'bench',x-h*.65,y-h*.81,h*1.30,h*.52,festiveStaticMode(),darkness>.32,5)
-}
-function gardenKiosk(kind,h,v,ice){
- const wood=epoch<4?'#735237':epoch<7?'#6d6354':'#637371'
- const light=epoch<4?'#b68b56':epoch<7?'#ac9b80':'#97a3a0',accent=['#aa493f','#7c843c','#755755','#437e82'][Math.floor(v*4)]
- const edge=kind==='shop'?.72:.58
- oval(0,0,h*.93,h*.21,'#2a2a236c')
- sceneryShape(wood,[-edge*h,0],[edge*h,0],[edge*h,-h*.83],[-edge*h,-h*.83])
- sceneryShape(light,[-edge*h,-h*.12],[edge*h,-h*.12],[edge*h,-h*.78],[-edge*h,-h*.78])
- sceneryShape('#473a2d',[edge*h,0],[h*(edge+.24),-h*.21],[h*(edge+.24),-h*.94],[edge*h,-h*.79])
- ctx.fillStyle='#50483d';ctx.fillRect(-h*.46,-h*.66,h*.91,h*.39)
- for(let j=0;j<5;j++)oval(h*(j*.16-.34),-h*(.32+j%2*.04),h*.087,h*.10,j%2?'#acce66':'#eab66e')
- if(darkness>.32)glow(0,-h*.44,h*.63,h*.29,'#ffc36a8a')
- sceneryShape(ice?'#d9e3df':accent,[-h*(edge+.19),-h*.73],[h*(edge+.15),-h*.73],[h*(edge+.24),-h*.96],[h*.25,-h*1.09],[-h*.58,-h*1.04])
- for(let j=0;j<4;j++){
-  const x=(j-1.6)*h*.33
-  sceneryShape(ice?'#a1aca2bb':'#eed6a7c7',[x-h*.11,-h*.76],[x+h*.04,-h*.76],[x+h*.1,-h*.99],[x-h*.056,-h*1.02])
- }
- line(-h*.56,-h*.212,h*.57,-h*.212,'#d7ad79',h*.057)
- if(kind==='shop'){ctx.fillStyle='#9f8d63';ctx.fillRect(-h*.3,-h*1.26,h*.57,h*.20);line(-h*.25,-h*1.14,h*.21,-h*1.14,'#efe0ac',h*.04)}
- if(iskraFestiveArtActive())festiveStaticPaint(ctx,'roof',-h*.75,-h*1.14,h*1.44,h*1.12,festiveStaticMode(),darkness>.32,Math.floor(v*80))
-}
-function drawScenery(p){
- const ice=s.c.world===1||climate()===3&&!s.c.world,land=sceneryColors[climate()]
- const z=roadDepth(p.y),h=p.r*z
+function drawSceneryTrees(p){
+ const h=p.r*roadDepth(p.y)
  ctx.save();ctx.translate(p.x,p.y);ctx.scale(aspect,1)
  if(p.kind==='park'||p.kind==='green'){
-  gardenTree(-h*.32,-h*.17,h*(1.55+p.variant*.31),p.variant,ice,land)
-  if(p.kind==='park'){
-   gardenTree(h*.43,-h*.19,h*(.78+p.variant*.45),1-p.variant,ice,land)
-   gardenBench(h*.35,h*.23,h*.45,ice)
-   for(let j=0;j<4;j++)oval(h*(.40+j*.14),h*.08,.32*h*.19,.28*h*.19,ice?'#b9cec0':j%2?'#b38b88':'#d5a77d')
-  }
-  else if(p.variant>.36)gardenTree(h*.43,-h*.03,h*.96,1-p.variant,ice,land)
-  for(const a of [-1,1])oval(a*h*.62,h*.14,h*.2,h*.16,ice?'#b3c7ba':land[a+1])
- }else if(p.kind==='rest'){
-  gardenBench(0,0,h*.83,ice)
-  gardenTree(-h*.67,-h*.12,h*.8,p.variant,ice,land)
-  ctx.fillStyle=ice?'#9b9f99':'#825b45';ctx.fillRect(h*.72,-h*.43,h*.32,h*.37);oval(h*.88,-h*.48,h*.27,h*.17,land[1])
- }else gardenKiosk(p.kind,h*.80,p.variant,ice)
+  gardenTree(-h*.32,-h*.17,h*(1.55+p.variant*.31),p.variant)
+  if(p.kind==='park')gardenTree(h*.43,-h*.19,h*(.78+p.variant*.45),1-p.variant)
+  else if(p.variant>.36)gardenTree(h*.43,-h*.03,h*.96,1-p.variant)
+ }else if(p.kind==='rest')gardenTree(-h*.67,-h*.12,h*.8,p.variant)
  ctx.restore()
 }
 
@@ -14779,7 +14682,7 @@ function draw(ms,animate=true){
  paintSkyAirFlyby(t);mountScene();if(!historic&&s.c.world!==1)stream(t)
  if(lastEvent!==2)weatherArt(t,false);drawLegacy(t)
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
- paintSkyElysium(t);monuments(t);roadActors=[];road(t);paintFloodPuddles(t,false);sceneryGround();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
+ paintSkyElysium(t);monuments(t);roadActors=[];road(t);paintFloodPuddles(t,false);queueSceneryTrees();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  if(historic){homestead(t,flood);queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood)}
  mountainDeparture()
@@ -18241,7 +18144,7 @@ function people(t,until,flood=null){
   const human=walkers[0]?.[1]??Infinity,vehicle=roadActors[0]?.p.y??Infinity,prop=sceneryQueue[0]?.y??Infinity
   const next=Math.min(human,vehicle,prop)
   if(next>until||!Number.isFinite(next))break
-  if(prop===next){const a=sceneryQueue.shift();if(a.leaf)paintPhenologyTree(a.leaf,a.flood);else if(a.valley)valleyBuilding(a.id,a.x,a.y,a.h,a.flood);else{ctx.save();clipFloodBuilding(flood,a.y);drawScenery(a);ctx.restore()}}
+  if(prop===next){const a=sceneryQueue.shift();if(a.leaf)paintPhenologyTree(a.leaf,a.flood);else if(a.valley)valleyBuilding(a.id,a.x,a.y,a.h,a.flood);else{ctx.save();clipFloodBuilding(flood,a.y);drawSceneryTrees(a);ctx.restore()}}
   else if(human===next){const [x,y,j,dir,p,alpha=1]=walkers.shift();ctx.save();ctx.globalAlpha*=alpha;clipFloodBuilding(flood,y,x);drawWalker(p,x,y,t);ctx.restore()}
   else{const {p,id}=roadActors.shift();if(p.spriteType)paintUrbanVehicle(p,t,flood);else carriage(p,id,t)}
  }
