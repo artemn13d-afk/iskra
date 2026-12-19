@@ -1543,7 +1543,7 @@ main>header #chronicle.headerGlyph{padding:0}
 <dialog id="eraRequirementDialog" aria-labelledby="eraReqTitle">
  <div class="menu-dismiss-head"><h2 id="eraReqTitle"></h2><button class="menu-close" id="eraReqClose" type="button" aria-label="Закрыть условия эпохи">×</button></div><p id="eraReqCurrent"><b></b> <span></span></p><p id="eraReqOutput"></p><progress id="eraReqProgress" max="1" value="0" aria-label="Устойчивая выработка для новой эпохи"></progress>
  <p id="eraReqState" aria-live="polite"></p><div id="eraReqRoutes"></div><p id="eraReqNote">Временные бонусы к выработке не считаются.</p>
- <p id="eraReqPrestige" hidden></p><div id="eraReqActions"><button id="eraReqAccept" type="button" hidden>Переродиться и начать эпоху</button><button id="eraReqPin" type="button">Закрепить цель</button><button id="eraReqTryIce" type="button" hidden>Использовать холод</button></div>
+ <p id="eraReqPrestige" hidden></p><div id="eraReqActions"><button id="eraReqAccept" type="button" hidden>Перейти в следующую эпоху</button><button id="eraReqPin" type="button">Закрепить цель</button><button id="eraReqTryIce" type="button" hidden>Использовать холод</button></div>
 </dialog><dialog id="iceVictory" aria-labelledby="iceVictoryTitle" aria-describedby="iceVictorySummary">
  <div class="menu-dismiss-head"><div><div class="ice-outcome">Ледниковый период пережит</div><h2 id="iceVictoryTitle">Долина спасена</h2></div><button class="menu-close" id="iceVictoryClose" type="button" aria-label="Закрыть итог спасения">×</button></div>
  <p id="iceVictorySummary">Юнисы сохранили огонь. Принудительного сброса не будет.</p>
@@ -3125,7 +3125,7 @@ function explain(msg){
  const value=box.querySelector('.feedback-text')
  value.textContent=[...new Set([...value.textContent.split('\n'),msg].filter(Boolean))].slice(-3).join('\n')
 }
-function relicEffect(i){if(i===firstIceRelicId)return 'Постоянно +5% к выработке всех источников';return '+0,5 п. п. к общему бонусу производства и +1% к отрасли «'+branches[i%5]+'»'}
+function relicEffect(i){if(i===firstIceRelicId)return 'Постоянно +5% к выработке всех источников';return '+0,5 п. п. к общему бонусу производства и +1% к отрасли «'+branches[i%5]+'»'+(doubleIncomeRelics.includes(i)?' · +2 п. п. к шансу двойной выплаты':'')}
 // ISKRA_UI_IDLE_V1: render only visible development views while preserving the live badge.
 const developmentVisible=()=>!(mobileRailLayout.matches||pocketLayout.matches)||
  (document.body.classList.contains('iskra-mobile-rail-open')&&!mapMode('focus'))
@@ -3268,7 +3268,7 @@ function paintStarAd(now){
  if(starAdUI.hidden)return
  const label=showingOffer
   ?o.leased?'Проверяем просмотр…':o.effect
-   ?(o.effect===1?'Клики ×4':'Выработка ×2')+' · ещё 30 с.'
+   ?(o.effect===1?'Клики ×4':'Выработка ×2 и +6 п. п. к шансу двойной выплаты')+' · ещё 30 с.'
    :'Бонус получен. Можно забрать ещё +'+fmt(o.amount)+' ϟ.'
   :d.text
  if(starAdText.textContent!==label)starAdText.textContent=label
@@ -3512,8 +3512,8 @@ const events=[
  ['Извержение вулкана','Выработка ×2 · клики ×1,5',2,1.5],
  ['Землетрясение','Выработка ×0,5 · клики ×4',.5,4],
  ['НЛО','Клики ×8',1,8],
- ['Звездопад','Выработка ×3',3,1],
- ['Северное сияние','Выработка и клики ×2',2,2]]
+ ['Звездопад','Выработка ×3 · +4 п. п. к шансу двойной выплаты',3,1],
+ ['Северное сияние','Выработка и клики ×2 · +5 п. п. к шансу двойной выплаты',2,2]]
 // ISKRA_WEATHER_CALAMITIES_V1
 const NORDOST=17, RIDGE_WALKER=18
 const eventSeconds=id=>id===RIDGE_WALKER?30:22
@@ -3842,7 +3842,7 @@ function stepFirstIce(){
    soundFX('science_wonder',8);save();weatherTick();render()
    return true
   }
-  return cycleReset(0,'first-ice',epoch)
+  return cycleReset(0,'first-ice')
  }
  return false
 }
@@ -5348,13 +5348,82 @@ function addProducedEnergy(x,onlinePart=x){
  const p=activeFirstIce()
  if(p)p.produced=Math.min(firstIceGoal(p),p.produced+onlinePart)
 }
+// ISKRA_SOURCE_DOUBLE_INCOME_V1 — add only the extra energy. Chance never
+// contributes to steady epoch gates or advances the ice production clock.
+const doubleIncomeRelics=Object.freeze([0,10,20])
+const doubleIncomeGuests=Object.freeze([2,5])
+const doubleIncomeGuestMs=90000
+const doubleIncomeVfx=new Map()
+const doubleLateEarned=new Float64Array(30)
+let doubleLateSeconds=0,doubleLateState=null,doubleLateEra=-1
+function canDoubleIncome(){return !offlineTick&&!document.hidden&&!vkHidden&&!overlayPause&&!rotatePhone.matches}
+function doubleGuestRemaining(at=clockNow()){
+ const r=s.c.doubleGuest
+ return r&&r.run===s.c.runs&&r.world===s.c.world&&at>=r.from?Math.max(0,r.until-at):0
+}
+function doubleIncomeChance(at=clockNow()){
+ let chance=4+2*doubleIncomeRelics.reduce((n,id)=>n+Number(s.c.relic.includes(id)),0)
+ if(s.weatherEnd>at)chance+=s.weather===4?4:s.weather===5?5:0
+ if(s.effect===2&&s.until>at)chance+=6
+ if(doubleGuestRemaining(at))chance+=8
+ return Math.min(30,chance)/100
+}
+function doubleIncomeRoll(amount,chance){
+ return amount>0&&Math.random()<chance?amount:0
+}
+function recordDoubleIncome(i,amount){
+ doubleIncomeVfx.set(i,{at:performance.now(),amount,critical:true})
+}
+function clearDoubleIncome(){
+ doubleIncomeVfx.clear();doubleLateEarned.fill(0);doubleLateSeconds=0;doubleLateState=null
+}
+function settleDoubleLate(at,dt,scale,passive,hearth){
+ if(!canDoubleIncome()||dt>3){
+  if(doubleLateSeconds)clearDoubleIncome()
+  return dt*scale*(steady(at)*passive+hearth)
+ }
+ if(doubleLateState!==s||doubleLateEra!==epoch){
+  clearDoubleIncome();doubleLateState=s;doubleLateEra=epoch
+ }
+ const seconds=Math.min(dt,Math.max(0,3-doubleLateSeconds)),left=dt-seconds
+ const completed=doubleLateSeconds+seconds>=3-1e-8
+ const chance=completed?doubleIncomeChance(at+seconds*1000):0
+ let passiveBase=0
+ // Three-second bundles for continuous sources. Reuse the same per-source
+ // production calculation for the ordinary payout and the possible extra.
+ for(let i=0;i<s.l.length;i++){
+  if(!s.l[i])continue
+  const p=i?power(i,at):0
+  passiveBase+=p
+  const rate=(i?p*passive:hearth)*scale
+  doubleLateEarned[i]+=rate*seconds
+  if(!completed)continue
+  const extra=doubleIncomeRoll(doubleLateEarned[i],chance)
+  if(extra){add(extra);recordDoubleIncome(i,extra*2)}
+  doubleLateEarned[i]=rate*left
+ }
+ doubleLateSeconds=completed?left:doubleLateSeconds+seconds
+ return dt*scale*(passiveBase*passive+hearth)
+}
+function paintDoubleIncomeLabels(ms){
+ if(!doubleIncomeVfx.size)return
+ ctx.save();ctx.textAlign='center';ctx.textBaseline='middle'
+ const quiet=calamityReduced()
+ for(const [i,p] of doubleIncomeVfx){
+  if(ms-p.at>=1250){doubleIncomeVfx.delete(i);continue}
+  const a=targets[i];if(!a||!s.l[i])continue
+  const [x,y,,h]=a,u=Math.max(22,Math.min(W-22,x))
+  paintSparkIncomeLabel(p,ms,u,y-h*.80-5,quiet,1250,10)
+ }
+ ctx.restore()
+}
 // ISKRA_FIRST_SPARK_PULSE_V1. Progress and earned-but-unpaid work are saved
 // separately for each source. A purchase never retroactively boosts old work.
 const sparkPeriods=Object.freeze({0:3,1:4,2:5,3:6,4:7,15:5,16:4,17:6,20:6,21:7})
 const sparkLevels=[5,12,24,40,65,95]
 const sparkPrice=[20,65,175,460,1200,3200]
 const sparkStageNames=['Ровный ход','Ременная передача','Крепкая ось','Точная подгонка','Слаженная работа','Секундный такт']
-const sparkVfx=new Map(),sparkLevelVfx=new Map()
+const sparkVfx=new Map(),sparkLevelVfx=new Map(),sparkFirstPayout=new Set()
 // Manual taps keep independent labels, using at most three visible slots.
 const sparkTapLabels=[null,null,null]
 let sparkTapSlot=0
@@ -5391,9 +5460,16 @@ function settleSparkFlow(at,seconds,bonus){
   const payout=pending+(until+loops-1)*each
   const residual=Math.max(0,next-loops)
   f.work[i]=[residual,residual*each,credit?residual*each:0];addProducedEnergy(payout,credit?priorCredit+payout-pending:0)
-  if(!offlineTick&&!document.hidden&&payout>0){
+  if(canDoubleIncome()&&payout>0){
    const now=performance.now(),prior=sparkVfx.get(i)
-   sparkVfx.set(i,{at:now,amount:(prior&&now-prior.at<250?prior.amount:0)+payout})
+   const first=sparkFirstPayout.delete(i),chance=doubleIncomeChance(at+seconds*1000)
+   let critical=0,extra=0
+   for(let j=0;j<Math.min(loops,32);j++){
+    const win=doubleIncomeRoll(j?each:pending+until*each,chance)
+    if(win){extra+=win;critical=win*2}
+   }
+   if(extra){add(extra);sparkVfx.delete(i);recordDoubleIncome(i,critical)}
+   else sparkVfx.set(i,{at:now,amount:(prior&&now-prior.at<250?prior.amount:0)+payout,first})
   }
  }
 }
@@ -5461,8 +5537,10 @@ function tick(){
   if(dt>0){
    const bonus=offlineTick?epicOfflineFactor()*(at<t.adBoost?2:1)*(at<penaltyUntil?1-penaltyRate:1):1
    if(firstSparkEconomy()){settleSparkFlow(at,dt,bonus);return}
-   const passive=steady(at)*(boosted(2,at)?2:1)*(eventAt(at)?.[2]??1)
-   addProducedEnergy(dt*bonus*(offlineTick?1:ridgeBonusFactor(at))*(passive+power(0,at)*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))))
+   const passive=(boosted(2,at)?2:1)*(eventAt(at)?.[2]??1)
+   const hearth=power(0,at)*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))
+   const scale=bonus*(offlineTick?1:ridgeBonusFactor(at))
+   addProducedEnergy(settleDoubleLate(at,dt,scale,passive,hearth))
   }
  }
  replayChargeOffline(start,now,t,edges,earn)
@@ -5663,7 +5741,7 @@ loadGame.onchange=async()=>{
 
 wipe.onclick=()=>{
  modal.close()
- show('Полный сброс','Удалить прогресс в этом браузере, во всех мирах, включая музей, память, открытия, множитель, выбор архитектуры и резервную копию импорта? Вы начнёте с костра и ×1. Отменить удаление нельзя.',true)
+ show('Полный сброс','Удалить прогресс в этом браузере, во всех мирах, включая музей, выбранные чудеса, память, открытия, множитель, выбор архитектуры и резервную копию импорта? Вы начнёте с костра и ×1. Отменить удаление нельзя.',true)
  yes.textContent='Удалить прогресс'
  yes.onclick=()=>{
   s={...fresh(),c:blankChronicle(),b:blankLocal()};schedule(s.time)
@@ -5674,7 +5752,7 @@ wipe.onclick=()=>{
 }
 onstorage=e=>{if(e.key==='iskraReset'){s={...fresh(),c:blankChronicle(),b:blankLocal()};onpagehide=null;location.reload()}}
 function show(t,p,y=false){yes.textContent='Переродиться';modal.scrollTop=0;transfer.hidden=t!=='От искры до звёзд';title.textContent=t;info.innerHTML=p;yes.hidden=!y;modal.showModal()}
-help.onclick=()=>show('От искры до звёзд','<b>Знакомьтесь, юнисы!</b> У них есть поляна, один костёр и большие планы на Вселенную. Помогите им добыть первые 12 единиц энергии. Нажимайте на костёр, кнопку «Собрать» или пробел.<p><b>Первый путь</b><br>Постройте мельницу и отправьте юнисов в лес. Через минуту заберите находку и решите, что важнее для поселения — сильнее разжечь огонь или научиться ловить ветер.</p><p><b>Истории юнисов</b><br>Обычные прохожие не интерактивны. Если на поляне появился особый гость или знак события, его можно осмотреть. В «Заданиях» можно взять поручение, продолжить историю и перечитать её финалы. При повторном прохождении попробуйте выбрать другой путь.</p><p><b>На поляне</b><br>Костёр даёт энергию за клик. С 10-го уровня хранитель поддерживает огонь сам. Нажимайте на здания, чтобы включать их способности. Каждые 1–3 минуты на поляне появляется бонус. За 7 секунд успейте нажать на него, чтобы получить энергию или на 30 секунд усилить клики вчетверо либо выработку вдвое.</p><p><b>Развитие</b><br>Эпохи открывает устойчивая выработка в секунду: '+eraOutputLabel(eraGoalTarget(1))+' для Стойбища и '+eraOutputLabel(eraOutputTargets[2])+' для Деревни. Нажмите на номер эпохи, чтобы проверить условия. Когда они выполнены, подтвердите «Переродиться и начать эпоху». Мир начнёт новый цикл с первым источником первого уровня и перейдёт на одну эпоху вперёд. В каждой новой эпохе открывается свой основной источник; у некоторых есть требования к другим постройкам. Например, водяной мельнице нужны мельница 4-го и костёр 3-го уровней. Временные усиления не считаются. Каждый уровень связанного объекта добавляет 1% к выработке его партнёра. Нажмите на название города, чтобы увидеть связи и выбрать модель развития. Постройки меняют облик только при переходе в новую эпоху. Уровни повышают мощность, но не меняют спрайт. Расписание обликов есть в карточке. Условия можно закрепить в окне эпохи; цель будет видна в «Событиях».</p><p><b>Открытия</b><br>Первое открытие доступно на 10-м уровне источника. Изучите его за энергию, чтобы узнать название. Обычные открытия действуют до перерождения. Доступный предел уровней и условия его повышения смотрите в разделе «Время».</p><p><b>Хроника юнисов</b><br>Откройте «Цивилизацию» над поляной. В обзоре видно, что нужно юнисам и как их счастье влияет на выработку. В «Долине» вас ждут соседи, раскопки и эволюция. В «Автоматике» настройте расходы. Знак ✶ подскажет, когда пора принять решение или забрать награду.</p><p><b>Будущее юнисов</b><br>Нажмите на шкалу Кардашёва, чтобы увидеть цели и мегапроекты. За цикл нужно накопить 10 000 энергии для обычного перерождения. Переход на следующую эпоху доступен по её собственным условиям, даже без этой суммы.</p>'+(saveOK?'Игра сохраняется в этом браузере. Энергия за время отсутствия начисляется только при подтверждённом времени.':'Сохранение недоступно в этом браузере.'))
+help.onclick=()=>show('От искры до звёзд','<b>Знакомьтесь, юнисы!</b> У них есть поляна, один костёр и большие планы на Вселенную. Помогите им добыть первые 12 единиц энергии. Нажимайте на костёр, кнопку «Собрать» или пробел.<p><b>Первый путь</b><br>Постройте мельницу и отправьте юнисов в лес. Через минуту заберите находку и решите, что важнее для поселения — сильнее разжечь огонь или научиться ловить ветер.</p><p><b>Истории юнисов</b><br>Обычные прохожие не интерактивны. Если на поляне появился особый гость или знак события, его можно осмотреть. В «Заданиях» можно взять поручение, продолжить историю и перечитать её финалы. При повторном прохождении попробуйте выбрать другой путь.</p><p><b>На поляне</b><br>Костёр даёт энергию за клик. С 10-го уровня хранитель поддерживает огонь сам. Нажимайте на здания, чтобы включать их способности. Каждые 1–3 минуты на поляне появляется бонус. За 7 секунд успейте нажать на него, чтобы получить энергию или на 30 секунд усилить клики вчетверо либо выработку вдвое.</p><p><b>Развитие</b><br>Эпохи открывает устойчивая выработка в секунду: '+eraOutputLabel(eraGoalTarget(1))+' для Стойбища и '+eraOutputLabel(eraOutputTargets[2])+' для Деревни. Нажмите на номер эпохи, чтобы проверить условия. Когда они выполнены, нажмите «Перейти в следующую эпоху». Переход не сбрасывает постройки. Перерождение запускает отдельный новый цикл с костром в первой эпохе. В каждой новой эпохе открывается свой основной источник; у некоторых есть требования к другим постройкам. Например, водяной мельнице нужны мельница 4-го и костёр 3-го уровней. Временные усиления не считаются. Источники иногда платят вдвое: базовый шанс 4%, активный шанс повышают отмеченные артефакты, гости, события и бонусы (до 30%). Двойная выплата выделяется красным числом с «!». Офлайн и в требованиях эпох случайные выплаты не учитываются. Каждый уровень связанного объекта добавляет 1% к выработке его партнёра. Нажмите на название города, чтобы увидеть связи и выбрать модель развития. Постройки меняют облик только при переходе в новую эпоху. Уровни повышают мощность, но не меняют спрайт. Расписание обликов есть в карточке. Условия можно закрепить в окне эпохи; цель будет видна в «Событиях».</p><p><b>Открытия</b><br>Первое открытие доступно на 10-м уровне источника. Изучите его за энергию, чтобы узнать название. Обычные открытия действуют до перерождения. Доступный предел уровней и условия его повышения смотрите в разделе «Время».</p><p><b>Хроника юнисов</b><br>Откройте «Цивилизацию» над поляной. В обзоре видно, что нужно юнисам и как их счастье влияет на выработку. В «Долине» вас ждут соседи, раскопки и эволюция. В «Автоматике» настройте расходы. Знак ✶ подскажет, когда пора принять решение или забрать награду.</p><p><b>Будущее юнисов</b><br>Нажмите на шкалу Кардашёва, чтобы увидеть цели и мегапроекты. За цикл нужно накопить 10 000 энергии для обычного перерождения. Переход на следующую эпоху доступен по её собственным условиям, даже без этой суммы.</p>'+(saveOK?'Игра сохраняется в этом браузере. Энергия за время отсутствия начисляется только при подтверждённом времени.':'Сохранение недоступно в этом браузере.'))
 const bonus=()=>Math.max(0,Math.floor(Math.log10(s.sum/1000)))
 const firstIcePrestigeBonus=()=>Math.max(1,bonus())
 function latePrestigePreview(depth,n=bonus()){
@@ -5683,7 +5761,7 @@ function latePrestigePreview(depth,n=bonus()){
  const later=prestigeMultiplier(depth?1:s.m+n,LATE_PRESTIGE_ERA,points)
  return '<br>С 11-й эпохи постоянный множитель в следующем цикле: <b>×'+ru.format(later)+'</b>.'+(credit?' Опыт развитой цивилизации: +'+ru.format(credit)+'.':'')
 }
-reset.onclick=()=>{tick();advance();if(requiredIceAttempt()||activeFirstIce()||firstIceSafeAdvance()){showEraGate();return}if(eraGate().ready){showEraGate();return}let n=bonus();show('Перерождение',prestigeSummary()+'Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Советники, экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Постройки, энергия, обычные открытия и временные бонусы обнулятся. Без выполненных условий следующей эпохи текущая эпоха сохранится. Обычный множитель в новом цикле: <b>×'+ru.format(prestigeMultiplier(s.m+n,epoch))+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.'+latePrestigePreview(false,n):'Наберите 10 000 энергии за цикл, чтобы поднять обычный множитель до ×'+ru.format(prestigeMultiplier(s.m+1,0))+'.'),!!n);yes.onclick=()=>cycleReset()}
+reset.onclick=()=>{tick();advance();if(requiredIceAttempt()||activeFirstIce()||firstIceSafeAdvance()){showEraGate();return}let n=bonus();show('Перерождение',prestigeSummary()+'Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Советники, экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Постройки, энергия, обычные открытия и временные бонусы обнулятся. Вы вернётесь в первую эпоху «Первая искра»: на поляне останется только костёр первого уровня. Обычный множитель в новом цикле: <b>×'+ru.format(prestigeMultiplier(s.m+n,0))+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.'+latePrestigePreview(false,n):'Наберите 10 000 энергии за цикл, чтобы поднять обычный множитель до ×'+ru.format(prestigeMultiplier(s.m+1,0))+'.'),!!n);yes.onclick=()=>cycleReset()}
 const nextUpgradeLot='next',purchaseLots=[1,10,25,100,nextUpgradeLot]
 const purchasePreferenceKey='iskraPurchaseLotV1'
 function purchaseModeFrom(value){return purchaseLots.find(mode=>String(mode)===String(value))??1}
@@ -5794,7 +5872,7 @@ function deal(i,mode=qty){
  for(let k=0;k<n;k++)c+=sourceBuildUnitCost(i,current+k,score+k)*(discount&&k===0?.75:1)
  return [n,Math.ceil(c*buildFactor[i]*(boostedBy(3)?.8:1)*(boostedBy(17)&&[3,17].includes(i)?.6:1)-1e-8),discount]
 }
-function buy(i,mode=qty){tick();let [n,c,discount]=deal(i,mode);if(!n||s.e<c||required(i)){if(n&&s.e<c&&!required(i))soundFX('ui_denied');return}let prior=s.l[i],old=sourceLevelStage(i),oldTier=Math.floor(prior/25);if(!prior)raising.set(i,performance.now());s.e-=c;s.l[i]+=n;if(!prior)recordTroddenPurchase(i);if(firstSparkEconomy()){sparkLevelVfx.set(i,performance.now());if(i===0&&prior<10&&s.l[i]>=10)rememberHudEvent('Ночной дозор доступен в «Открытиях». Юнисы предлагают дежурить у костра.')}if(discount)delete s.c.rareDiscount;soundFX(prior?'upgrade':'build_create',5);if(!prior&&firstSparkEconomy()&&caveSourceStamps[i])report(CAVE_BUILD_NEWS,i);let found=bySource[i].filter(d=>prior<d.level&&unlocked(d)&&!has(d.id))
+function buy(i,mode=qty){tick();let [n,c,discount]=deal(i,mode);if(!n||s.e<c||required(i)){if(n&&s.e<c&&!required(i))soundFX('ui_denied');return}let prior=s.l[i],old=sourceLevelStage(i),oldTier=Math.floor(prior/25);if(!prior)raising.set(i,performance.now());s.e-=c;s.l[i]+=n;if(!prior){recordTroddenPurchase(i);revealSourcePurchase(i)}if(firstSparkEconomy()){sparkLevelVfx.set(i,performance.now());if(i===0&&prior<10&&s.l[i]>=10)rememberHudEvent('Ночной дозор доступен в «Открытиях». Юнисы предлагают дежурить у костра.')}if(discount)delete s.c.rareDiscount;soundFX(prior?'upgrade':'build_create',5);if(!prior&&firstSparkEconomy()&&caveSourceStamps[i])report(CAVE_BUILD_NEWS,i);let found=bySource[i].filter(d=>prior<d.level&&unlocked(d)&&!has(d.id))
 if(found.length){pop(found.length>1?'Новых открытий: '+found.length:'✶ '+nextLabel(found[0]),70,153)}
 if(prior<500&&tier(i)>oldTier){const d=sourceLevelStage(i)-old,k=Math.max(0,tier(i)-4)-Math.max(0,oldTier-4);pop('Мощность ×'+ru.format(2.25**d*1.22**k),W*.23,H*.57)}
 let mastered=highSourceMilestones.filter(m=>m>prior&&m<=s.l[i]).at(-1)
@@ -5995,9 +6073,9 @@ const introGuideMain=firstGuide.closest('main')
 const introGuidePrefs=['active','skipped','legacy','done']
 const introGuideContent={
  collect:['1/5 · Соберите энергию','Энергия ϟ нужна для покупки и улучшения источников.','Нажимайте на костёр на карте, «Собрать» внизу экрана или пробел. Каждое нажатие приносит энергию. Сумма сверху — ваш запас, а «за клик» показывает, сколько добавит следующее нажатие. Первые 12 ϟ пойдут на мельницу.'],
- build:['2/5 · Постройте мельницу','Мельница даёт энергию каждую секунду без кликов.','Купите одну мельницу здесь или нажмите её карточку в разделе «Источники». Энергия спишется один раз, а строка «/ сек» покажет новый пассивный доход. Костёр и мельница работают вместе: пока мельница сама производит энергию, продолжайте жать на костёр, если хотите ускориться.'],
+ build:['2/5 · Постройте мельницу','Мельница сама выдаёт энергию, когда заполнится шкала.','Купите одну мельницу здесь или нажмите её карточку в разделе «Источники». Энергия спишется один раз. В начале мельница даёт 10 ϟ раз в 4 секунды. Полоска под постройкой показывает, когда ждать выплату. Строка «/ сек» показывает среднее за цикл. Костёр и мельница работают вместе: пока мельница сама производит энергию, продолжайте жать на костёр, если хотите ускориться.'],
  send:['3/5 · Отправьте юнисов в лес','Первый поход приносит находку и откроет выбор пути.','Мельница уже пополняет запас. Отправьте отряд в лес: это первая экспедиция, которая откроет находку «Семя под пеплом». Производство идёт, пока отряд в пути. Следующие экспедиции всегда доступны в разделе «Цивилизация → Экспедиции».'],
- wait:['3/5 · Экспедиция в пути','Мельница работает. Пока ждёте, можно собрать энергию или улучшить источник.','Пока отряд в пути, улучшайте мельницу: она повышает постоянную выработку, необходимую для Стойбища. Нажмите на номер эпохи, чтобы проверить условия и закрепить цель. Временный «Попутный ветер» в условия эпохи не входит.'],
+ wait:['3/5 · Экспедиция в пути','Мельница работает. Пока ждёте, можно собрать энергию или улучшить источник.','Пока отряд в пути, подготовьте ферму и водяную мельницу. Затем поднимите костёр до 10-го уровня и назначьте Ночной дозор в «Открытиях → Темп». Нажмите на номер эпохи, чтобы проверить условия и закрепить цель. Временный «Попутный ветер» в условия эпохи не входит.'],
  claim:['4/5 · Заберите находку','Отряд вернулся. Заберите награду, чтобы открыть постоянный путь.','Награда не списывается автоматически. Нажмите «Забрать находку», затем «Сравнить пути». Выберите один постоянный бонус.'],
  choose:['5/5 · Выберите постоянный путь','Усильте либо клики костра, либо пассивную работу мельницы.','Хранители огня усиливают энергию костра на 60%. Ловцы ветра увеличивают выработку мельницы на 60%. Выбирайте то, чем пользуетесь чаще; оба пути дают постоянный бонус, который сохраняется после перерождения.']
 }
@@ -6043,8 +6121,35 @@ function introOutputText(to=epoch+1){
  const g=eraGate(to)
  return eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target)
 }
+// ISKRA_INTRO_NEXT_STEPS_V1: show the next reachable purchase, not the
+// distant production threshold. Requirements come from the source graph.
+function introMilestone(){
+ for(const i of [15,2])if(!s.l[i]){
+  const missing=earthSourceGraph[i].filter(([id,n])=>s.l[id]<n)
+  const requirement=missing.map(([id,n])=>nameOf(id)+' ур. '+s.l[id]+'/'+n).join(', ')
+  return {hint:missing.length?nameOf(i)+': '+requirement+'.':'Постройте: '+nameOf(i)+' · '+fmt(deal(i,1)[1])+' ϟ.',action:'К источникам',target:'sources'}
+ }
+ if(s.l[0]<10)return {hint:'Костёр ур. '+s.l[0]+'/10: дальше откроется Ночной дозор.',action:'К источникам',target:'sources'}
+ if(!sparkFlow().auto)return {hint:'Включите Ночной дозор: он будет подбрасывать дрова за вас.',action:'К дозору',target:'tempo'}
+ const g=eraGate(1)
+ if(!g.wonder.ready)return {hint:'Выберите и постройте одно чудо первой эпохи: это условие перехода в Стойбище.',action:'К чудесам',target:'wonders'}
+ return {hint:'Проверьте, что ещё нужно, чтобы пройти ледниковый период и открыть Стойбище.',action:'Условия эпохи',target:'era'}
+}
+function showIntroMilestone(){
+ const target=introMilestone().target
+ if(target==='tempo'){
+  switchTab(true);selectResearchSection('tempo');selectMode(sparkFlow().autoUnlocked);showMobileRail(true)
+ }else if(target==='wonders')book(3)
+ else if(target==='era')showEraGate()
+ else{switchTab(false);showMobileRail(true)}
+}
 function introEraDock(to,title){
  const g=eraGate(to)
+ if(epoch===0&&to===1&&!g.ready&&!activeFirstIce()){
+  const m=introMilestone()
+  return ['Маршрут · Следующая цель',m.hint,m.action,
+   'Сначала ферма, затем водяная мельница и Ночной дозор. Для перехода также нужно одно завершённое чудо первой эпохи. Точные условия можно открыть по номеру эпохи.']
+ }
  return [title,g.ready?'Условия выполнены. Подтвердите перерождение.':'Устойчивая выработка: '+introOutputText(to)+'.',
   g.ready?'К перерождению':'Условия эпохи',
   'Улучшайте постоянные источники энергии. Для эпохи «'+epochs[to]+'» нужно '+eraOutputLabel(g.target)+'. Временные усиления не считаются. Проверьте условия и при желании закрепите цель в «Событиях». Следующая эпоха начнётся после подтверждения перерождения.']
@@ -6086,9 +6191,9 @@ function useFirstJourneyButton(step){
   if(s.l[1]){const p=targets[1];trigger(1,p?.[0]??W*.45,p?.[1]??H*.63)}
   else switchTab(false)
  }else if(step==='journey-council'){
-  if(epoch<1)openIntroEraStep(1);else if(!issue()){switchTab(false);showMobileRail(true)}else book(1)
+  if(epoch<1){if(!eraGate(1).ready&&!activeFirstIce())showIntroMilestone();else openIntroEraStep(1)}else if(!issue()){switchTab(false);showMobileRail(true)}else book(1)
  }else if(step==='journey-cave'){
-  if(epoch<1)openIntroEraStep(1)
+  if(epoch<1){if(!eraGate(1).ready&&!activeFirstIce())showIntroMilestone();else openIntroEraStep(1)}
   else if(score<gates[1]){switchTab(false);showMobileRail(true)}
   else if(s.c.trip)book(2)
   else command('send',1)
@@ -6155,13 +6260,13 @@ function guideUpdate(){
   collect:'Собрать +'+clickLabel(tap())+' ϟ',
   build:'Построить · '+fmt(price)+' ϟ',
   send:'Отправить отряд',
-  wait:'К источникам',
+  wait:epoch===0?introMilestone().action:'К источникам',
   claim:'Забрать находку',
   choose:'Сравнить пути'
  }[step]
  introGuideSetText(firstGuideTitle,title)
  introGuideSetText(firstGuideHint,step==='collect'?hint+' '+Math.min(Math.floor(s.e),price)+' / '+fmt(price)+' ϟ':
-   step==='wait'?(epoch<1?'До Стойбища: '+introOutputText(1)+'. ':'Улучшайте источники. ')+'Лес: '+waitTime(s.c.trip.end-clockNow())+'.':
+   step==='wait'?(epoch===0?introMilestone().hint+' ':'Улучшайте источники. ')+'Лес: '+waitTime(s.c.trip.end-clockNow())+'.':
    step==='send'?hint+' В пути '+expeditionDurationLabel(0)+'.':hint)
  introGuideSetText(trail,text)
  if(firstGuide.dataset.step!==step)firstGuide.dataset.step=step
@@ -6188,7 +6293,7 @@ trail.onclick=()=>{
  if(step==='collect')hit(200,218)
  else if(step==='build')buy(1,1)
  else if(step==='send')command('send',0)
- else if(step==='wait'){switchTab(false);showMobileRail(true);if(innerWidth<=760&&!rows[1]?.hidden)rows[1]?.scrollIntoView({block:'nearest'})}
+ else if(step==='wait'){if(epoch===0)showIntroMilestone();else{switchTab(false);showMobileRail(true)}}
  else if(step==='claim')command('claim',0)
  else if(step==='choose')introGuideChoose()
  else if(step.startsWith('journey-'))useFirstJourneyButton(step)
@@ -7387,7 +7492,7 @@ function millWaterFrame(a,k,night){
  })
  millWaterCache.set(key,c);return c
 }
-// ISKRA_WATERMILL_TOP_FEED_V6. The wooden wheel is fed from the upper
+// ISKRA_WATERMILL_PADDLE_CASCADE_V8. The wooden wheel is fed from the upper
 // race above the first paddle. The visible stream lands on the wheel,
 // breaks into droplets and drains into the river, never from the wall.
 function paintWheelRunoff(q,phase,alpha,night){
@@ -7402,7 +7507,7 @@ function paintWheelRunoff(q,phase,alpha,night){
  }
  // The former highlight was less than a few screen pixels in night rain.
  // Put a short, visibly raised wooden outlet on the rear wheel support.
- const ripple=Math.sin(phase*Math.PI*16)
+ const ripple=Math.sin(phase*Math.PI*8)
  const path=(pts)=>{q.beginPath();q.moveTo(...pts[0]);for(let i=1;i<pts.length;i++)q.lineTo(...pts[i]);q.closePath()}
  const wood=(points,color,k=1)=>{q.fillStyle=color;q.globalAlpha=alpha*k;path(points);q.fill()}
  wood([[61,135],[64.9,134],[65.1,151],[61.8,153]],night>.5?'#52483f':'#654731')
@@ -7424,42 +7529,65 @@ function paintWheelRunoff(q,phase,alpha,night){
  q.strokeStyle=glint;q.lineWidth=3.35;q.globalAlpha=alpha*.94;q.stroke()
  const flight=(d,lane)=>[86.4+3.1*d+5.4*d*d+lane*(3.25+1.35*d),129.0+35.5*d*(.53+.47*d)-1.15*lane]
  for(let j=0;j<9;j++){
-  const u=frac(phase*(16+j%2*4)+j*.371),d=Math.min(1,u+.17+(j%3)*.035),lane=((j%5)-1.9)*.49
+  const u=frac(phase*(8+j%2*4)+j*.371),d=Math.min(1,u+.17+(j%3)*.035),lane=((j%5)-1.9)*.49
   const [x,y]=flight(u,lane),[x2,y2]=flight(d,lane)
   q.beginPath();q.moveTo(x,y);q.quadraticCurveTo((x+x2)/2+.31,(y+y2)/2-.18,x2,y2)
   q.strokeStyle=j%3?glint:deep;q.lineWidth=j%3?1.54:1.75
   q.globalAlpha=alpha*(.53+.45*Math.sin(Math.PI*u));q.stroke()
  }
  for(let j=0;j<7;j++){
-  const u=frac(phase*16+j*.209),x=95+(j-2.8)*2.65+u*(j-2.3)*2.4
+  const u=frac(phase*8+j*.209),x=95+(j-2.8)*2.65+u*(j-2.3)*2.4
   const y=165-u*(1-u)*(24+j%2*12)+u*7.7
   q.beginPath();q.ellipse(x,y,1.0+j%2*.28,.83+j%3*.22,0,0,Math.PI*2)
   q.fillStyle=glint;q.globalAlpha=alpha*Math.sin(Math.PI*u)*.94;q.fill()
  }
- // The wet faces roll downwards with the wood. Their individual beads
- // detach under gravity rather than hanging in a line from top to bottom.
+ // The water travels blade by blade. Every top and bottom edge comes
+ // from the same angular phase and projected rim as the wooden paddles.
+ const cross=(edge,f,dy=0)=>[edge[0]+(edge[2]-edge[0])*f,edge[1]+(edge[3]-edge[1])*f+dy]
  for(let j=0;j<8;j++){
   const u=frac(j/8+2*phase)
-  if(u<.25||u>.96)continue
-  const [x,y,x2,y2]=lip(u),dx=x2-x,dy=y2-y
-  const a=alpha*clamp01((u-.25)*6)*clamp01((.965-u)*11)
-  const reach=.34+.22*(.5+.5*Math.cos(j*2.43))
-  q.beginPath();q.moveTo(x+.58,y-1.6);q.quadraticCurveTo(x+dx*.27,y+dy*.25-1.4,x+dx*reach,y+dy*reach)
-  q.quadraticCurveTo(x+dx*.16,y+dy*.16+2.6,x-.55,y+3.45);q.closePath()
-  q.fillStyle=water;q.globalAlpha=a*.65;q.fill()
-  if(u<.35||u>.91)continue
-  const hang=Math.min((243-y)*.70,7.2+5.0*(j%3))
-  q.beginPath();q.moveTo(x+.40,y+.4);q.bezierCurveTo(x-.26,y+hang*.24,x-2.15,y+hang*.66,x-3.1,y+hang)
-  q.strokeStyle=water;q.lineWidth=3.0;q.globalAlpha=a*.77;q.stroke()
-  q.strokeStyle=glint;q.lineWidth=1.38;q.globalAlpha=a*.73;q.stroke()
+  if(u<.145||u>.99)continue
+  const blade=lip(u),next=lip(Math.min(1,u+.125))
+  const fadeIn=clamp01((u-.145)*10),wrinkle=.46*Math.sin(phase*Math.PI*16+j*1.73)
+  const space=next[1]-blade[1],strength=alpha*(.74+.24*fadeIn)
+  // Wet wood remains visible through the shallow layer across the blade.
+  q.beginPath();q.moveTo(...cross(blade,.018,-1.05));q.lineTo(...cross(blade,.982,-1.15))
+  q.quadraticCurveTo(...cross(blade,.982,.45),...cross(blade,.974,2.15))
+  q.lineTo(...cross(blade,.026,2.3));q.closePath()
+  q.fillStyle=water;q.globalAlpha=strength*.80;q.fill()
+  q.beginPath();q.moveTo(...cross(blade,.019,.7))
+  q.quadraticCurveTo(...cross(blade,.53,1.3+wrinkle),...cross(blade,.985,.55))
+  q.lineWidth=1.38;q.strokeStyle=glint;q.globalAlpha=strength*.84;q.stroke()
+  if(u>.872||space<2.1)continue
+  // Water drapes between two moving slats, landing across the next
+  // slat instead of sliding on an independent stripe in front of the wheel.
+  const trail=(lane,t)=>{
+   const [x,y]=cross(blade,lane,1.35),[xx,yy]=cross(next,lane,-.55)
+   return [x+(xx-x)*t*(.69+.31*t)+.64*Math.sin(Math.PI*t)*Math.sin(lane*13+j*.6),
+           y+(yy-y)*t*(.75+.25*t)]
+  }
+  q.beginPath();q.moveTo(...trail(.025,0))
+  q.quadraticCurveTo(...trail(.042,.51),...trail(.035,1))
+  q.lineTo(...trail(.977,1))
+  q.quadraticCurveTo(...trail(.969,.52),...trail(.977,0));q.closePath()
+  q.fillStyle=water;q.globalAlpha=strength*(.33+.13*Math.sin(Math.PI*u));q.fill()
+  for(let k=0;k<4;k++){
+   const lane=.15+.235*k+.038*Math.sin(j*2.7+k*1.3)
+   const f=frac(phase*16+j*.07+k*.239),end=Math.min(1,f+.30+k%2*.085)
+   q.beginPath();q.moveTo(...trail(lane,f))
+   q.quadraticCurveTo(...trail(lane,(f+end)*.5),...trail(lane,end))
+   q.strokeStyle=k===1?water:glint;q.lineWidth=.85+(k%2)*.34
+   q.globalAlpha=strength*(.43+.38*Math.sin(Math.PI*f));q.stroke()
+  }
  }
- for(let j=0;j<4;j++){
-  const from=.632+j*.072,age=frac(16*phase-from*8+j*.04)
-  if(age>.92)continue
-  const u=age/.92,back=Math.max(0,u-(.20+j%3*.045)),p=lip(from)
-  const xx=f=>p[0]-(1.4+j*.48)*f-1.75*f*f,yy=f=>p[1]+1+(243-p[1])*f*(.36+.64*f)
-  q.beginPath();q.moveTo(xx(back),yy(back));q.quadraticCurveTo(xx((back+u)/2)+.18,yy((back+u)/2),xx(u),yy(u))
-  q.strokeStyle=glint;q.lineWidth=j%2?1.18:1.55;q.globalAlpha=alpha*Math.sin(Math.PI*u)**.55*.77;q.stroke()
+ // The lowest moving blade empties across its width into the tailrace.
+ const lastU=frac(16*phase)/8+.875,lower=lip(lastU)
+ for(let j=0;j<5;j++){
+  const f=frac(phase*8+j*.217),[x,y]=cross(lower,.053+.216*j,1)
+  const len=Math.max(2.4,(244-y))*(.48+.52*f)
+  q.beginPath();q.moveTo(x,y);q.quadraticCurveTo(x-.55,y+len*.49,x-1.6-j*.16,y+len)
+  q.strokeStyle=j%3===0?water:glint;q.lineWidth=1.17+j%2*.30
+  q.globalAlpha=alpha*(.56+.23*Math.sin(Math.PI*f));q.stroke()
  }
 }
 function paintMillWheelWater(q,g,t,night,winter,staticPose=false){
@@ -7486,7 +7614,7 @@ function paintMillWheelWater(q,g,t,night,winter,staticPose=false){
   q.closePath();q.fillStyle=light;q.globalAlpha=a*.58;q.fill()
  }
  for(let i=0;i<7;i++){
-  const u=frac(phase*16+i*.241),a=alpha*Math.sin(Math.PI*u)
+  const u=frac(phase*8+i*.241),a=alpha*Math.sin(Math.PI*u)
   const x=105-u*(4+i%3*3)+(i%3-1)*2.1,y=240-(19+i%2*4)*u*(1-u)+2.2*u
   q.fillStyle=light;q.globalAlpha=a*.86
   q.beginPath();q.ellipse(x,y,.59+i%3*.26,.85+i%3*.19,.3,0,Math.PI*2);q.fill()
@@ -7656,15 +7784,14 @@ function drawObservatory(q,im,g,t){
 // Source smoke follows the photographed chimney opening, not the lot center.
 function drawLocalSteam(q,g,art,t){
  if(!art.localSteam?.length||cityGeneratorMotionPreference.matches)return
- const night=clamp01(darkness),puff=foundryPuff(night),air=visibleAir()
- const wind=air===9||air===6?1.38:air===4||air===5?1.18:1
+ const night=clamp01(darkness),puff=foundryPuff(night)
  const dx=g.w/320,dy=g.h/320,opacity=q.globalAlpha
  q.save()
  for(const [j,[cx,cy,z]] of art.localSteam.entries()){
   const period=3.6+j*.29
   for(let k=6;k>=0;k--){
    const f=((t/period+k/7+j*.19)%1+1)%1,e=Math.pow(f,.69),wave=Math.sin(f*9+t*1.1+j)
-   const u=cx+z*(96*f*wind+wave*e*7),v=cy-z*(64*e+wave*e*4)
+   const u=cx+z*(smokeWindTravel(t,f,100)+wave*e*2.7),v=cy-z*(64*e+wave*e*4)
    const d=(7+e*36)*z
    q.globalAlpha=opacity*Math.min(1,f*22)*Math.pow(1-f,.82)*(.82-.09*night)
    q.drawImage(puff,g.x+(u-d/2)*dx,g.y+(v-d*.42)*dy,d*dx,d*.84*dy)
@@ -7788,10 +7915,10 @@ function firstFarmWheat(frame,night,bed=0){
  for(const [x,y,id,u,v] of points){
   const p=farmEase((phase-.048-.12*farmDistort(id,8))/(bed?.57:.61))
   const harvested=phase>(bed?.77:.81)+(.84-u*.78)*.19+v*.025
-  const z=harvested?1.8+p*1.55:2+p*((bed?16:13)+farmDistort(id,1)*(bed?10:9))
+  const z=harvested?1.8+p*1.55:2+p*((bed?20:17)+farmDistort(id,1)*(bed?13:12))
   const lean=(farmDistort(id,9)-.5)*3+Math.sin(phase*Math.PI*2+id*.43)*(bed?1.75:1.35)
   const tip=x+lean*(harvested?.20:p),hi=y-z
-  q.lineCap='round';q.lineWidth=harvested?1.05:bed?1.2:.88
+  q.lineCap='round';q.lineWidth=harvested?1.12:bed?1.58:1.28
   q.strokeStyle=rgb([87,122,53],[173,134,67],harvested?1:ripe*(bed?.27:1))
   q.beginPath();q.moveTo(x,y);q.quadraticCurveTo(x+.30*(tip-x),y-z*.59,tip,hi);q.stroke()
   if(harvested||z<5.4)continue
@@ -7845,8 +7972,8 @@ const farmVisualPeriod=[14,20]
 function farmVisualBedClock(t,bed){
  return (t+(bed?2.45:5.7))/farmVisualPeriod[bed]
 }
-function farmVisualBeds(){
- const t=farmSupplyState().time
+function farmVisualBeds(sceneTime=0){
+ const t=firstSparkEconomy()?farmSupplyState().time:sceneTime
  return farmVisualPeriod.map((_,bed)=>{
   const phase=farmVisualBedClock(t,bed)%1
   return .19+phase*.81
@@ -8197,8 +8324,8 @@ function paintFirstFarmWheat(q,g,t){
  const snow=clamp01(winterBlend()),stock=s.b.spark?.hay?.stock??0,alpha=q.globalAlpha
  const raster=(im,x,y)=>q.drawImage(im,g.x+g.w*x/310,g.y+g.h*y/310,g.w*im.width/310,g.h*im.height/310)
  raster(farmSoilTile(night,snow>=.55?1:0),54,176)
- if(!reduced)tintWateredFarm(q,g,snow,night)
- const phases=reduced?[.64,.52]:farmVisualBeds()
+ if(!reduced&&firstSparkEconomy())tintWateredFarm(q,g,snow,night)
+ const phases=reduced?[.64,.52]:farmVisualBeds(t)
  q.globalAlpha=alpha*(1-farmEase((snow-.30)/.67))
  if(q.globalAlpha>.006)for(let bed=0;bed<2;bed++)raster(firstFarmWheat(Math.round(phases[bed]*24),night,bed),54,152)
  q.globalAlpha=alpha
@@ -8229,7 +8356,7 @@ function firstWellPoseFrame(frame,light,short){
  const p=frame/24,smooth=u=>{u=clamp01(u);return u*u*(3-2*u)}
  const dip=short?smooth(p/.33)-smooth((p-.37)/.48):smooth(p/.34)-smooth((p-.53)/.36)
  const angle=dip*(short?5:9)+.24*Math.sin(p*6.283),sw=Math.sin(p*12.566)*dip*1.6
- const x=160+sw,y=153+dip*28
+ const x=160+sw,y=149+dip*31
  const ink=(r,g,b,a=1)=>'rgba('+Math.round(r*(1-light*.105))+','+Math.round(g*(1-light*.084))+','+Math.round(b*(1-light*.034))+','+a+')'
  function stroke(path,col,w){q.strokeStyle=col;q.lineWidth=w;q.stroke(new Path2D(path))}
  const ell=(x,y,r,d)=>{q.beginPath();q.ellipse(x,y,r,d,-.10,0,Math.PI*2)}
@@ -8239,7 +8366,7 @@ function firstWellPoseFrame(frame,light,short){
   const u=(p-(short?.29:.31))/(short?.37:.43)
   if(u>0&&u<1)for(let k=0;k<2;k++){
    const j=clamp01(u-k*.19);if(j<=0)continue
-   ell(160,177,1.7+j*19,1+j*6.4);q.strokeStyle=ink(157,219,218,(1-j)*.48);q.lineWidth=.9;q.stroke()
+   ell(160,177,1.7+j*19,1+j*6.4);q.strokeStyle=ink(157,219,218,(1-j)*.68);q.lineWidth=1.35;q.stroke()
   }
   if(!short&&p>.30&&p<.55)for(let k=0;k<5;k++){
    const j=(p-.3)/.25,dx=(k-2)*j*4.6
@@ -8255,7 +8382,7 @@ function firstWellPoseFrame(frame,light,short){
  stroke('M159.4 149 Q'+(161.3+sw*.4)+' '+(y-2)+' '+(x+.5)+' '+(y+2),ink(187,150,99),.65)
  const sub=clamp01((y-172)/11)
  q.globalAlpha=1-sub*.90
- q.translate(x,y)
+ q.translate(x,y);q.scale(1.34,1.20)
  stroke('M-6 6Q-5 -3 0 0Q5 -3 6 6',ink(174,158,130),1)
  q.fillStyle=ink(66,39,23);q.fill(new Path2D('M-7 6 Q0 8 7 6 L5.3 14 Q0 17 -5.3 14 Z'))
  q.fillStyle=ink(141,90,51);q.fill(new Path2D('M-6.1 7 L-2 8 L-1.6 15 L-4.9 14 Z'))
@@ -8270,12 +8397,241 @@ function firstWellPoseFrame(frame,light,short){
  ell(dotA,dotB,1.4,1.2);q.fillStyle=ink(90,49,26);q.fill()
  firstWellFrames.set(key,c);return c
 }
-function paintFirstWellCycle(q,g){
- const reduced=cityGeneratorMotionPreference.matches,short=firstSparkPeriod(16)<=1.5
- const count=short?8:24
- const frame=reduced?0:Math.min(count-1,Math.floor(firstSparkPhase(16)*count))*(24/count)
+function paintFirstWellCycle(q,g,t=0){
+ const reduced=cityGeneratorMotionPreference.matches,productive=firstSparkEconomy(),short=productive&&firstSparkPeriod(16)<=1.5
+ const count=short?8:24,phase=productive?firstSparkPhase(16):t%6/6
+ const frame=reduced?0:Math.min(count-1,Math.floor(phase*count))*(24/count)
  const c=firstWellPoseFrame(frame,Math.round(clamp01(darkness)*4),short)
  q.drawImage(c,g.x+g.w*111/288,g.y+g.h*130/288,g.w*86/288,g.h*61/288)
+}
+
+// ISKRA_TIMBER_SAW_ANIMATION_V2. Staged log feed, real blade plane and
+// sawdust are registered to the 320px timber sawmill, behind the front rail.
+const timberSawFace=new Path2D('M136.7 232 C136.8 215 145.1 190.1 160.7 181.3 C171.3 175 183.5 180.4 189.4 195.9 L191.6 209 L173 218 Z')
+const timberSawBay=new Path2D('M107 239 L126 183 L161 171 L223 166 L225 199 L202 210 L107 246 Z')
+const timberLogShape=new Path2D('M-25 -5 Q-19 -9 -13 -8 L24 -8 L24 6 L-18 7 Q-26 5 -25 -5 Z')
+const timberLogGrain=new Path2D('M-20 -7 L24 -8 L24 -3 L-20 -2 Z')
+function paintTimberSawmill(q,g,t,night){
+ if(cityGeneratorMotionPreference.matches)return
+ const p=firstSparkEconomy()?firstSparkPhase(4):t/7%1
+ const step=clamp01((p-.055)/.88),feed=step*step*(3-2*step),x=225-feed*116,y=191+feed*47
+ const bite=Math.max(0,1-Math.abs(x-170)/36)
+ const visibility=clamp01((p-.022)*24)*clamp01((.991-p)*24)
+ const light=clamp01(night),alpha=q.globalAlpha,turn=t*(9+3*bite)
+ const shade=(r,g,b)=>'rgb('+Math.round(r*(1-.18*light))+','+Math.round(g*(1-.16*light))+','+Math.round(b*(1-.11*light))+')'
+ q.save();q.translate(g.x,g.y);q.scale(g.w/320,g.h/320)
+ q.save();q.clip(timberSawFace)
+ // Broad metallic reflections make the rotation readable at phone scale.
+ q.globalAlpha=alpha*.94;q.strokeStyle=shade(252,237,203);q.lineWidth=2.2;q.lineCap='round'
+ q.beginPath()
+ for(let j=0;j<14;j++){
+  const a=turn+j*Math.PI/7,dx=Math.cos(a),dy=Math.sin(a)
+  q.moveTo(167+dx*18.6,213+dy*27);q.lineTo(167+dx*24,213+dy*34)
+ }
+ q.stroke()
+ q.globalAlpha=alpha*.90;q.strokeStyle=shade(252,232,189);q.lineWidth=3.7
+ q.beginPath();q.ellipse(167,213,19,29,0,turn,turn+1.06);q.stroke()
+ q.globalAlpha=alpha*.73;q.strokeStyle=shade(91,80,61);q.lineWidth=2.8
+ q.beginPath();q.ellipse(167,213,17,26,0,turn+2.55,turn+3.8);q.stroke()
+ q.restore()
+ if(visibility>.005){
+  q.save();q.clip(timberSawBay)
+  q.translate(x,y);q.transform(1,-.38,0,1,0,0)
+  q.globalAlpha=alpha*visibility
+  const slab=(color,x,y,w,h)=>{q.fillStyle=color;q.fillRect(x,y,w,h)}
+  if(x>165){
+   // ISKRA_TIMBER_SAW_BIG_LOG: oversize the moving log, not the building or the static stack.
+   q.scale(1.55,1.71)
+   q.fillStyle=shade(104,67,36);q.fill(timberLogShape)
+   q.fillStyle=shade(191,131,63);q.fill(timberLogGrain)
+   slab(shade(69,45,28),-19,4,43,2)
+   slab(shade(153,101,47),-17,.9,40,1.3)
+   q.beginPath();q.ellipse(-23,-.2,5.3,7.3,0,0,Math.PI*2);q.fillStyle=shade(231,181,99);q.fill()
+   q.beginPath();q.ellipse(-23,-.2,3.35,4.65,0,0,Math.PI*2);q.lineWidth=1.2;q.strokeStyle=shade(158,100,51);q.stroke()
+  }else{
+   // Cut boards linger on the outfeed instead of blinking away at the saw.
+   for(let j=0;j<2;j++){
+    slab(shade(98,59,31),-23+j*7,-7+j*7,45,5.1)
+    slab(shade(227,177,106),-23+j*7,-8+j*7,45,2.4)
+   }
+  }
+  q.restore()
+ }
+ if(bite>.04&&visibility>.1){
+  q.save();q.clip(timberSawBay)
+  q.fillStyle=shade(223,183,126)
+  // Two overlapping volleys of chips are obvious in silhouette, not sparks.
+  for(let j=0;j<12;j++){
+   const f=(t*1.83+j*.171)%1,k=(j%3-1)
+   q.globalAlpha=alpha*bite*(1-f)*.94
+   q.fillRect(170-(15+j*2.9)*f,211-(28+j*2)*f+25*f*f+k*1.8,1.8+(j%3)*.65,1.15+(j%2)*.48)
+  }
+  q.restore()
+ }
+ q.restore()
+}
+
+// ISKRA_WORKSHOP_CHIMNEY_SMOKE_V1: remove the photographed wisps only.
+// The openings and masks are registered to the 320px seated sprites.
+const workshopChimneys={
+ 315:{x:195,y:49,drift:52,rise:57,period:3.85,power:.91,
+   cut:new Path2D('M163 0H266V51L226 53L216 48L204 49L190 53L174 47L165 45Z')},
+ 320:{x:166,y:47,drift:62,rise:53,period:4.7,power:.70,
+   cut:new Path2D('M141 0H280V59L247 61L222 67L214 72L202 73L195 68L192 68L183 62L179 51L169 49L153 47L143 45Z')}
+}
+function prepareWorkshopChimney(q,c,key){
+ const m=workshopChimneys[key]
+ if(!m)return
+ q.save();q.globalCompositeOperation='destination-out';q.fillStyle='#fff';q.fill(m.cut)
+ // Reinstate the dark recess only on the rim pixels that already exist.
+ q.globalCompositeOperation='source-atop';q.fillStyle='#211c17'
+ q.beginPath();q.ellipse(m.x,m.y+.9,key===315?9.3:6.5,2.4,-.115,0,Math.PI*2);q.fill()
+ q.restore();c.workshopChimney=m
+}
+function drawWorkshopChimney(q,g,art,t){
+ const m=art.workshopChimney;if(!m)return
+ const quiet=cityGeneratorMotionPreference.matches,night=clamp01(darkness),puff=foundryPuff(night*.70)
+ const sx=g.w/320,sy=g.h/320,opacity=q.globalAlpha
+ const count=quiet?3:8
+ q.save()
+ for(let j=count-1;j>=0;j--){
+  const f=quiet?.07+j*.12:((t/m.period+j/count)%1+1)%1,e=f**.78
+  const breeze=quiet?0:Math.sin(t*1.65+f*8+m.x*.2)*f
+  const x=m.x+smokeWindTravel(t,f,m.drift)+3.6*breeze
+  const y=m.y-m.rise*e+3.4*breeze
+  const d=10+43*e
+  q.globalAlpha=opacity*m.power*(quiet?.48:1)*clamp01(f*36)*((1-f)**.80)
+  q.drawImage(puff,g.x+(x-d*.5)*sx,g.y+(y-d*.40)*sy,d*sx,d*.82*sy)
+ }
+ q.globalAlpha=opacity*m.power*.60
+ q.drawImage(puff,g.x+(m.x-7)*sx,g.y+(m.y-11)*sy,14*sx,15*sy)
+ q.restore()
+}
+
+// ISKRA_FORGE_FIREBOX_V1: the fire sits behind the masonry opening,
+// not across the facade. Smooth overlapping tongues sit on the painted coal.
+const forgeFirebox=new Path2D('M185 227 L185 206 C186 188 204 171 223 165 C240 159 247 171 247 188 L248 207 C235 217 217 224 202 231 Z')
+const forgeFlameSeeds=[[196,225,10,19,1.8],[207,223,13,31,2.4],[218,219,11,30,3.8],[231,214,11,25,4.7],[240,209,7,17,5.9]]
+function paintForgeFirebox(q,g,t,night){
+ const quiet=cityGeneratorMotionPreference.matches,alpha=q.globalAlpha,phase=quiet?.46:t
+ q.save();q.translate(g.x,g.y);q.scale(g.w/320,g.h/320);q.clip(forgeFirebox)
+ q.beginPath();q.ellipse(217,222,25,6.5,-.29,0,Math.PI*2)
+ q.globalAlpha=alpha*(.42+.17*night);q.fillStyle='#ff842b';q.fill()
+ for(let j=0;j<forgeFlameSeeds.length;j++){
+  const [x,y,w,base,seed]=forgeFlameSeeds[j]
+  const wave=Math.sin(phase*7.5+seed),sway=Math.sin(phase*5.2+seed*3)
+  const h=base*(.79+.16*wave+.08*Math.sin(phase*11.4+seed))
+  for(let k=0;k<2;k++){
+   const height=h*(k?.61:1),width=w*(k?.51:1),lean=sway*(k?2.3:4.7)
+   q.beginPath();q.moveTo(x-width*.77,y)
+   q.bezierCurveTo(x-width*1.12,y-height*.28,x+width*.24,y-height*.48,x+lean,y-height)
+   q.bezierCurveTo(x+width*.37+lean,y-height*.57,x+width*.92,y-height*.39,x+width*.80,y)
+   q.closePath()
+   q.globalAlpha=alpha*(k?.83:.79+j%2*.13)
+   q.fillStyle=k?(j%2?'#ffffa5':'#ffd656'):(j%2?'#ff8b20':'#ffb62b')
+   q.fill()
+  }
+ }
+ if(!quiet){
+  q.fillStyle='#ffe199'
+  for(let j=0;j<5;j++){
+   const progress=(t*(.84+j*.09)+j*.237)%1
+   const x=202+j*6.9+(j%3-1)*progress*6,y=224-j*2.7-progress*(16+j*1.8)
+   q.globalAlpha=alpha*(1-progress)*.91
+   q.fillRect(x,y,1.2+j%2*.60,1.35)
+  }
+ }
+ q.restore()
+}
+
+function paintFirstKilnFire(q,g,t,night){
+ const still=cityGeneratorMotionPreference.matches,phase=still?0:t
+ const puff=foundryPuff(night),opacity=q.globalAlpha
+ q.save();q.translate(g.x,g.y);q.scale(g.w/288,g.h/288)
+ // Chimney mouth and arch manually registered against cell 0 at native size.
+ for(let j=still?2:6;j>=0;j--){
+  const f=still?.20+j*.21:(phase/4.2+j/7)%1
+  const spread=f**.78,u=135+smokeWindTravel(phase,f,33),v=53-71*spread
+  const w=10+43*spread,h=7+32*spread
+  q.globalAlpha=opacity*Math.min(1,f*19)*(1-f)**1.05*(.74-.13*night)
+  q.drawImage(puff,u-w/2,v-h/2,w,h)
+ }
+ q.globalAlpha=opacity*.44;q.drawImage(puff,130,47,10,10)
+ q.globalAlpha=opacity
+ q.beginPath();q.moveTo(140,173);q.bezierCurveTo(141,162,143,148,153,140)
+ q.bezierCurveTo(163,132,180,131,186,139);q.bezierCurveTo(191,147,192,157,191,160)
+ q.lineTo(140,173);q.closePath();q.clip()
+ q.globalCompositeOperation='screen'
+ for(let i=0;i<5;i++){
+  const f=still?.15+i*.092:(phase*(.69+i*.048)+i*.173)%1
+  const u=147+i*8.6+Math.sin(phase*5+i*2.7)*2,v=173-i*2.6
+  const power=Math.sin(Math.PI*f),top=v-(8+20*power)*(1-.05*i),wide=2.2+power*3.1
+  q.globalAlpha=opacity*(.15+power*.33)*(1+.17*night);q.fillStyle=i%2?'#f78a29':'#ffc660'
+  q.beginPath();q.moveTo(u-wide,v);q.quadraticCurveTo(u-wide,top+8,u+Math.sin(phase*4+i)*3,top)
+  q.quadraticCurveTo(u+wide*1.7,top+12,u+wide,v);q.closePath();q.fill()
+ }
+ q.restore()
+}
+// ISKRA_GREENHOUSE_GROWTH_V1. Plant silhouettes are clipped to the actual
+// glass panels in the 288px sprite; bars, lights, roof and outside beds stay intact.
+const firstGreenhouseGlass=[
+ [45,158,56,165,186],[59,169,70,176,194],[73,177,86,185,203],[88,186,99,194,212],
+ [116,178,129,174,213],[134,173,148,168,211],[153,166,168,161,205],
+ [172,160,187,154,199],[191,153,206,148,192],[209,146,224,141,185],
+ [228,139,239,135,180],[242,134,251,130,174]
+]
+const firstGreenhousePanes=firstGreenhouseGlass.map(([l,top,x,topRight,ground])=>{
+ const shape=new Path2D(),rightGround=ground+(topRight>top?8:-5)
+ shape.moveTo(l,top);shape.lineTo(x,topRight);shape.lineTo(x,rightGround);shape.lineTo(l,ground);shape.closePath()
+ return {shape,l,x,ground,rightGround}
+})
+const greenhousePlantTiles=new Map()
+function greenhousePlantTile(kind,dark){
+ const key=kind+3*dark
+ if(greenhousePlantTiles.has(key))return greenhousePlantTiles.get(key)
+ const c=document.createElement('canvas');c.width=44;c.height=64
+ const q=c.getContext('2d')
+ q.lineCap='round';q.lineJoin='round'
+ q.strokeStyle=dark?'#97a15a':'#5d783d';q.lineWidth=2.3
+ q.beginPath();q.moveTo(20,63);q.quadraticCurveTo(23,39,kind===1?26:21,10);q.stroke()
+ for(let j=0;j<7;j++){
+  const side=j%2?1:-1,z=1-j*.079,x=21+(kind===1?j*.48:Math.sin(j)*1.3),y=57-j*7.0
+  const dx=side*(11+3*Math.sin(j+kind))*z,dy=-(7.5+kind)*z
+  const fill=q.createLinearGradient(x,y,x+dx,y+dy)
+  fill.addColorStop(0,dark?'#3c5427':'#4a6c38');fill.addColorStop(.51,dark?'#82964a':'#a2bf60');fill.addColorStop(1,dark?'#b4af61':'#749a4a')
+  q.fillStyle=fill;q.strokeStyle=dark?'#acaf73':'#c3d27a'
+  q.beginPath();q.moveTo(x,y)
+  q.quadraticCurveTo(x+dx*.13,y+dy*1.05,x+dx,y+dy)
+  q.quadraticCurveTo(x+dx*.73,y+dy*.11,x,y);q.closePath();q.fill()
+  q.lineWidth=.65;q.beginPath();q.moveTo(x,y);q.lineTo(x+dx*.78,y+dy*.80);q.stroke()
+ }
+ q.fillStyle=dark?'#b4bb66':'#9bbc56'
+ q.beginPath();q.moveTo(21,19);q.quadraticCurveTo(16,10,24,4);q.quadraticCurveTo(29,12,21,19);q.fill()
+ if(kind===2){
+  q.fillStyle=dark?'#e49545':'#cf643b'
+  for(const [x,y,d] of [[29,47,3.8],[14,40,3.7],[29,34,3.5]]){q.beginPath();q.arc(x,y,d,0,Math.PI*2);q.fill()}
+ }
+ greenhousePlantTiles.set(key,c);return c
+}
+function paintFirstGreenhouseGrowth(q,g){
+ const p=firstSparkPhase(20),quiet=cityGeneratorMotionPreference.matches
+ const progress=quiet?Math.floor(Math.min(.999,p)*4)/3:p
+ const dark=darkness>.47?1:0,alpha=q.globalAlpha
+ q.save();q.translate(g.x,g.y);q.scale(g.w/288,g.h/288)
+ for(let j=0;j<firstGreenhousePanes.length;j++){
+  const m=firstGreenhousePanes[j],f=clamp01((progress-.035-(j%4)*.044)/(.79+(j%3)*.035))
+  const growth=f*f*(3-2*f),mid=(m.x+m.l)*.5,bed=(m.ground+m.rightGround)*.5-2
+  q.save();q.clip(m.shape)
+  for(let k=0;k<2;k++){
+   const height=4+(27+j%4*3+k*4)*growth,width=6+(14+k*2)*growth
+   const x=mid+(k-.6)*(m.x-m.l)*.41,y=bed-k*2.7
+   q.globalAlpha=alpha*(.53+k*.20+growth*.18)
+   const kind=k===1&&f>.78&&j%3===0?2:(k+j)%2
+   q.drawImage(greenhousePlantTile(kind,dark),x-width*.50,y-height,width,height)
+  }
+  q.restore()
+ }
+ q.restore()
 }
 
 function placeHouse(i,x,y,side,t){
@@ -8295,11 +8651,16 @@ function placeHouse(i,x,y,side,t){
   paintHouseAtRenderSize(lit,g)
   if(turningWaterMill)waterMillWheel(ctx,lit,null,0,g,t)
  }
- if(i===15&&epoch===0&&s.c.world===0)paintFirstFarmWheat(ctx,g,t)
- if(i===16&&epoch===0&&s.c.world===0&&im.atelier===110)paintFirstWellCycle(ctx,g)
+ if(i===15&&s.c.world===0&&im.atelier===375)paintFirstFarmWheat(ctx,g,t)
+ if(i===16&&s.c.world===0&&im.atelier===110)paintFirstWellCycle(ctx,g,t)
+ if(i===4&&im.atelier===320)paintTimberSawmill(ctx,g,t,darkness)
+ if(i===3&&im.atelier===315)paintForgeFirebox(ctx,g,t,darkness)
+ if(i===17&&im.atelier===140)paintFirstKilnFire(ctx,g,t,darkness)
+ if(im.workshopChimney)drawWorkshopChimney(ctx,g,im,t)
  if(i===6)drawLocalSteam(ctx,g,im,t)
  if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
  if(i===21&&im.aqueductFlow)drawAqueductWater(ctx,g,im,t,darkness,winterBlend())
+ if(i===20&&im.atelier===130&&firstSparkEconomy())paintFirstGreenhouseGrowth(ctx,g)
  if(im.fieldTower){
   ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/288,g.h/288)
   fieldRotor(ctx,cityGeneratorMotionPreference.matches?.32:t*1.65,darkness,winterBlend())
@@ -8395,6 +8756,7 @@ function valleyModel(i,a){
  }else if(a===4)draw(aux,65,278,114)
  c.isBuildingVariant=true;c.atelier=300+key;c.valley=true
  c.cityGeneratorFoot={x:160,y:292,half:107};c.bottom=28
+ if(a===0&&(i===3||i===4))prepareWorkshopChimney(c.getContext('2d'),c,c.atelier)
  valleyLots.set(key,c);return c
 }
 const valleyDepotCache=new Map()
@@ -11190,7 +11552,7 @@ function paintRailSteam(t,id,x,y,size,running){
  const night=Math.min(1,darkness),winter=activeEarthSet()?.key==='winter'
  for(const p of q.puffs){
   const v=Math.max(0,(t-p.at)/life),w=Math.max(.35,p.size)
-  const X=p.x+w*(v*v*(.80+.35*p.seam)+.16*Math.sin(6*v+p.round))
+  const X=p.x+smokeWindTravel(t,v,w*(1.18+.16*p.seam))+w*v*.10*Math.sin(6*v+p.round)
   const Y=p.y-w*(.1*v+1.77*v**.72)*p.force
   const r=w*(.105+.35*v)
   ctx.save();ctx.translate(X,Y);ctx.scale(r,r)
@@ -14015,13 +14377,12 @@ function foundryPuff(night){
  return foundryPuffs[tone]=c
 }
 function drawFoundrySmoke(dst,t,opacity){
- const [x,y,w,h]=dst,sx=w/1254,sy=h/312,puff=foundryPuff(darkness),wind=visibleAir()
- const gust=wind===9||wind===6?1.32:wind===4||wind===5?1.16:1
+ const [x,y,w,h]=dst,sx=w/1254,sy=h/312,puff=foundryPuff(darkness)
  for(const [j,[cx,cy,reach,rise]] of foundryStacks.entries()){
   const period=5.1+j*.29
   for(let k=7;k>=0;k--){
    const f=(t/period+k/8+j*.137)%1,spread=Math.pow(f,.69),wave=Math.sin(f*7+j*.9+t*.48)
-   const u=cx+reach*f*gust+wave*spread*7,v=cy-rise*spread+wave*spread*4
+   const u=cx+smokeWindTravel(t,f,reach)+wave*spread*2.9,v=cy-rise*spread+wave*spread*4
    const size=6+spread*(reach*.20+15),alpha=Math.min(1,f*28)*Math.pow(1-f,.88)
    ctx.globalAlpha=opacity*alpha*(.73-darkness*.16)
    ctx.drawImage(puff,x+(u-size/2)*sx,y+(v-size*.43)*sy,size*sx,size*.86*sy)
@@ -14165,12 +14526,27 @@ function detachedLayers(art,k){
  d.layers={stem,leaves,leafArt:art.key!=='winter',tone:new Map()}
  return d.layers
 }
+// The near rock retains native terrain pixels, rather than the sampled grass
+// used to repair the area behind the detached tree. Same silhouette clips wind.
+function groveBoulderEdge(key,w,h){
+ return key==='winter'
+  ?[[0,169],[18,159],[36,151],[56,147],[74,146],[92,146],[110,150],[128,157],[145,168],[159,181],[169,192],[178,h],[w,h]]
+  :[[0,174],[17,164],[34,156],[51,152],[68,149],[84,150],[101,153],[118,158],[135,165],[148,172],[157,178],[165,185],[172,193],[181,h],[w,h]]
+}
+function restoreGroveBoulder(q,source,key,x,y,w,h,dx,dy){
+ q.save();q.beginPath()
+ const r=groveBoulderEdge(key,w,h)
+ q.moveTo(dx,dy+h)
+ for(const [u,v] of r)q.lineTo(dx+u,dy+v)
+ q.closePath();q.clip();q.drawImage(source,x,y,w,h,dx,dy,w,h);q.restore()
+}
 function drawDetachedBacking(q,art,ready){
  if(!ready)return
  for(const [k,d] of detachedArt(art.key)){
   if((ready&(1<<k))===0)continue
   const [x,y]=k===5?foregroundWindCrowns[5]:detachedForegroundSurvey.slots[k]
   q.drawImage(d.repair,x,y)
+  if(k===5) restoreGroveBoulder(q,art.terrain,art.key,x,y,252,198,x,y)
  }
 }
 function detachedNight(layers,factor){
@@ -14198,7 +14574,7 @@ function detachedNight(layers,factor){
 function detachedRockOcclusion(q,k,key,w,h){
  let r
  if(k===0)r=[[0,173],[21,163],[43,157],[65,153],[82,146],[103,140],[122,134],[143,128],[167,126],[192,126]]
- if(k===5)r=key==='winter'?[[0,152],[30,145],[70,144],[88,145],[109,150],[127,157],[145,169],[161,183],[178,h],[w,h]]:[[0,154],[28,154],[50,152],[76,150],[93,151],[112,156],[132,165],[150,175],[162,186],[172,h],[w,h]]
+ if(k===5)r=groveBoulderEdge(key,w,h)
  if(!r)return
  q.beginPath();q.moveTo(0,-20);q.lineTo(w+20,-20);q.lineTo(w+20,h)
  for(let i=r.length-1;i>=0;i--)q.lineTo(...r[i])
@@ -14279,6 +14655,7 @@ function groveWindPatch(source,k,lean){
    r.putImageData(im,0,0)
   }
   p.drawImage(source,x,y,w,h,0,0,w,h);p.drawImage(repair,0,0)
+  restoreGroveBoulder(p,source,key,x,y,w,h,0,0)
   bank={clean,sprite,composite,q:composite.getContext('2d'),pose:null}
   isolatedGroveCache.set(source,bank)
  }
@@ -14287,7 +14664,7 @@ function groveWindPatch(source,k,lean){
  q.globalCompositeOperation='copy';q.drawImage(bank.clean,0,0)
  q.globalCompositeOperation='source-over';q.save()
  // The boulder is nearer than the roots. Keep it in front even in gusts.
- const rock=key==='winter'?[[0,152],[30,145],[70,144],[88,145],[109,150],[127,157],[145,169],[161,183],[178,h]]:[[0,154],[28,154],[50,152],[76,150],[93,151],[112,156],[132,165],[150,175],[162,186],[172,h]]
+ const rock=groveBoulderEdge(key,w,h)
  q.beginPath();q.moveTo(0,0);q.lineTo(w,0);q.lineTo(w,h)
  for(let i=rock.length-1;i>=0;i--)q.lineTo(...rock[i])
  q.closePath();q.clip()
@@ -17004,7 +17381,7 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
  }
  const smoke=(u,v,c,s=1)=>{for(let j=0;j<3;j++){
   const f=mod(p*.47+j/3)
-  dot(u+.048*f+.011*Math.sin(j+f*7),v-.155*f,.009+f*.024*s,c,(1-f)*.37)
+  dot(u+smokeWindTravel(t,f,.082)+.006*f*Math.sin(j+f*7),v-.155*f,.009+f*.024*s,c,(1-f)*.37)
  }}
  const jets=(u,v,c,dir=1)=>{for(let j=0;j<4;j++){
   const f=mod(j*.241+p*1.02),s=u+dir*f*.17,t=v+(j%2?1:-1)*.056*f
@@ -17020,12 +17397,14 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
   else {let u=bp(.32);stroke(.43,.64,.59+u*.14,.38-u*.11,cold,.5);dot(.59+u*.14,.38-u*.11,.013,white,.71)}
   break
  case 3: {
+  // The early forge has registered firebox art. No free-floating hammer line.
+  if(art.atelier===315)break
   const f=bp(.96),strike=f<.37
-  if(a<2){const u=.55+.018*sw(1.3);stroke(u,.41,u-.02,.53+.14*Math.min(1,f*3),steel,.67,.013)}
   if(strike)for(let j=0;j<5;j++){const v=f/.37,ang=-.22-j*.57;dot(.53+Math.cos(ang)*v*.14,.67+Math.sin(ang)*v*.15,.006, j%2?warm:hot,(1-v)*.94)}
   break
  }
  case 4:
+  if(art.atelier===320)break
   for(let j=0;j<3;j++){const f=mod(j/3+p*.51);rect(.28+f*.46,.68+j*.028,.045,.009,a<2?'#bc9c69':green,.72)}
   dot(.54,.56,.014,green,.27+.33*Math.abs(sw(2)))
   break
@@ -17093,7 +17472,7 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
   break
  }
  case 17:{
-  const m=art.kilnMotion;if(!m)break
+  const m=art.kilnMotion;if(!m||art.atelier===140)break
   for(const [j,[u,v]] of m.flow.entries()){
    const flick=.32+.32*Math.abs(sw(2+j*.37))
    dot(u,v,.013,a===3?cold:warm,flick)
@@ -17172,7 +17551,7 @@ function machine(i,id,x,y,w,h,t,quiet=false,tone='none'){
  oval(0,0,9,9,'#ecc181');ctx.restore()
  }
  if(!quiet&&[3,5,6,10,16,19,20,21,22,23].includes(id)){
- for(let j=0;j<10;j++){let f=(j/10+t*.34)%1;ctx.save();ctx.globalAlpha=(1-f)*.32;glow((id===3?230:110)+f*44+Math.sin(j)*10,54-100*f,12+f*36,21+22*f,'#dcd7cf');ctx.restore()}
+ for(let j=0;j<10;j++){let f=(j/10+t*.34)%1;ctx.save();ctx.globalAlpha=(1-f)*.32;glow((id===3?230:110)+smokeWindTravel(t,f,71)+Math.sin(j)*5*f,54-100*f,12+f*36,21+22*f,'#dcd7cf');ctx.restore()}
  }
  if(!quiet&&id>=80){glow(152,206,35+8*Math.sin(t*2+i),19,'#ffb23891')}
  if(!quiet&&id>=64&&id<80&&[66,71,76].includes(id))for(let j=0;j<5;j++){let f=(j*.2+t*.3)%1;glow(153+f*24,64-f*44,10+12*f,12+12*f,"#dee3e94a")}
@@ -17419,7 +17798,7 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
  glow(x,base+(paint?-h*.11:h*.023),w*(paint?.30:.54),h*.17,paint||'rgba(255,131,32,'+(.34+darkness*.22)+')')
  if(!still)for(let j=0;j<(small?3:5);j++){
   const u=(time*(.17+j*.023)+j*.377)%1,k=Math.sin(Math.PI*u),z=.076+.147*u
-  const px=x+w*(wind*u*u*2+.088*Math.sin(2.5*u+j)*u),py=base-h*(.34+u*.52)*damp
+  const px=x+smokeWindTravel(t,u,w*.54)+w*.040*Math.sin(2.5*u+j)*u,py=base-h*(.34+u*.52)*damp
   ctx.globalAlpha=op*k*.42
   ctx.drawImage(tex[3],px-w*z/2,py-h*z*.50,w*z,h*z)
  }
@@ -17509,6 +17888,7 @@ function draw(ms,animate=true){
  if(animate&&stepFirstIce(ms))return
  last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2)
+ updateSmokeWind(t)
  const cssW=map.clientWidth,cssH=map.clientHeight
  if(document.body.classList.contains('iskra-map-zoom')||innerHeight>=innerWidth||mobileRailLayout.matches)dpr=Math.max(1,Math.min(dpr,1536/Math.max(1,cssW)))
  const targetW=Math.round(cssW*dpr),targetH=Math.round(cssH*dpr)
@@ -17533,7 +17913,7 @@ function draw(ms,animate=true){
  if(animate&&meadowFpsMeter)meadowFpsMeter(ms)
  stepMeteorFrame(ms)
  updateCivilianStreetDensity(ms)
- if(urbanEnabled()){arrange();drawUrban(t);weatherVeil(t);paintGameMeteor();ctx.restore();return true}
+ if(urbanEnabled()){arrange();drawUrban(t);weatherVeil(t);paintDoubleIncomeLabels(ms);paintLaterDoubleTaps(ms);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
  paintSkyAirFlyby(t);mountScene();if(!historic&&s.c.world!==1)stream(t)
@@ -17543,8 +17923,9 @@ function draw(ms,animate=true){
  const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood)}
  mountainDeparture()
+ if(firstSparkEconomy()&&sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
- renderOccasion(t);weatherArt(t,true);lighting(t,flood);lamps();drawMystic(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);if(firstSparkEconomy()){paintSparkSources(ms);paintFirstHearthArrow(ms)}paintGameMeteor();firstIceWhiteout();ctx.restore();return true
+ renderOccasion(t);weatherArt(t,true);lighting(t,flood);lamps();drawMystic(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);if(firstSparkEconomy()){paintSparkSources(ms);paintFirstHearthArrow(ms)}else paintLaterDoubleTaps(ms);paintDoubleIncomeLabels(ms);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers
@@ -17581,9 +17962,34 @@ function paintGroundDepth(t,ms,flood,historic){
  queue.sort(groundOcclusionOrder)
  for(const a of queue)a.draw()
 }
+function groundSourceSide(i,a,historic){
+ if(i===0&&!a&&activeCount===1&&epoch===0)return 72
+ if(s.c.world===1)return [18,23,26,28][depth[i]]*Math.min(1.07,Math.max(1,aspect))
+ return historic?earlyVisualSide(i):Math.min(sizes[i],[20,21,20,25][depth[i]]*Math.max(1,aspect))
+}
+// Ground pass: the whole pulse is behind buildings, trees and pedestrians.
+function paintGroundUpgradeRings(ms,flood,historic){
+ const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
+ for(const [i,at] of sparkLevelVfx){
+  const age=ms-at
+  if(age>=650){sparkLevelVfx.delete(i);continue}
+  if(age<0||!s.l[i])continue
+  const a=stage(i),[x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
+  if(floodCutY(flood,y,x,12)!==null)continue
+  const w=groundSourceSide(i,a,historic),p=age/650
+  const radius=calamityReduced()?.38:.095+.425*p**.77
+  const centerY=y-Math.max(2.4,Math.min(6,w*sy*.09))
+  ctx.save()
+  ctx.globalAlpha*=.78*(1-p**1.5)
+  ctx.strokeStyle='#ffdc8d';ctx.lineWidth=1.35
+  ctx.beginPath();ctx.ellipse(x,centerY,w*sx*radius,Math.max(1.6,w*sy*radius*.255),0,0,Math.PI*2);ctx.stroke()
+  ctx.restore()
+ }
+}
 function paintGroundSource(i,t,ms,flood,historic){
-  let [x,y]=worldSourceFoot(i),a=stage(i),id=buildingSlot(i,a,true).id,w=historic?earlyVisualSide(i):Math.min(sizes[i],[20,21,20,25][depth[i]]*Math.max(1,aspect)),h=w
-  if(s.c.world===1)w=h=[18,23,26,28][depth[i]]*Math.min(1.07,Math.max(1,aspect));if(i===0&&!a&&activeCount===1&&epoch===0){w=72;[x,y]=hearthPlace()}
+  const a=stage(i),id=buildingSlot(i,a,true).id,w=groundSourceSide(i,a,historic)
+  const [x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
+  let h=w
   let sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
   targets[i]=[x,y,Math.max(18,w*sx),Math.max(18,w*sy)]
   if(flood&&i)floodBuildingRipples(flood,t,x,y,w*sx,i)
@@ -17598,11 +18004,6 @@ function paintGroundSource(i,t,ms,flood,historic){
   if(life().strain>=0&&i!==0&&i%5===0)picture(ctx,184+life().strain,x-w*.26,y,w*.55,w*.55)
   if(rank){
    glow(x,y-w*.32,w*.64,w*.55,rarityColor[rank]+'90')
-   // Keep the rare bonus in the source card, without blue poles beside buildings.
-   for(let j=0;rank!==2&&j<rank;j++){
-    let u=x+w*(j%2?1:-1)*(.33+.035*j),top=y-w*(.28+rank*.052)
-    line(u,y,u,top,'#564731',w*.018);line(u,top,u+w*.09,top+w*.025,rarityColor[rank],w*.043)
-   }
    if(i===1&&rank>=4)glow(x,y-w*.62,w*.56,w*.54,'#ffc12599')
   }
   if(id===0){
@@ -17662,29 +18063,35 @@ function paintSparkSources(ms){
     ctx.fillStyle='#ffe9b8';ctx.beginPath();ctx.arc(tip,by,quiet?.72:1.04,0,Math.PI*2);ctx.fill()
    }
   }
-  const up=sparkLevelVfx.get(i),elapsed=ms-up
-  if(up!==undefined&&elapsed>=0&&elapsed<650){
-   const f=elapsed/650
-   ctx.globalAlpha=(1-f)*.70;ctx.strokeStyle='#ffdc8d';ctx.lineWidth=1.5
-   ctx.beginPath();ctx.ellipse(x,y-2,w*(.27+.25*f),3+f*3,0,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1
-  }
   const base=y-h*.80-5
   const manual=i===0&&sparkTapLabels.some(p=>p&&ms-p.at>=0&&ms-p.at<700)
-  paintSparkIncomeLabel(sparkVfx.get(i),ms,u,base-(manual?48:0),quiet,850,13)
+  const payout=sparkVfx.get(i)
+  if(!doubleIncomeVfx.has(i))paintSparkIncomeLabel(payout,ms,u,base-(manual?48:0),quiet,payout?.first?1500:850,13)
   if(manual)for(let k=0;k<sparkTapLabels.length;k++)
    paintSparkIncomeLabel(sparkTapLabels[k],ms,u,base-k*16,quiet,700,7)
  }
  ctx.restore()
 }
-function paintSparkIncomeLabel(paid,ms,x,base,quiet,lifetime,lift){
- const age=paid?ms-paid.at:Infinity;if(age<0||age>=lifetime)return
- const f=age/lifetime,label='+'+fmt(paid.amount),y=Math.max(13,base-(quiet?0:lift*f))
- // ISKRA_SMALLER_MAP_INCOME_V1: smaller floating numbers; HUD is unchanged.
- ctx.font='700 7px Arial,sans-serif'
- ctx.globalAlpha=Math.min(1,(1-f)*2.1);ctx.lineWidth=1.25;ctx.strokeStyle='#16232d'
- ctx.fillStyle='#fff0b0';ctx.strokeText(label,x,y);ctx.fillText(label,x,y);ctx.globalAlpha=1
+function paintLaterDoubleTaps(ms){
+ const a=targets[0];if(!a)return
+ if(!sparkTapLabels.some(p=>p?.critical&&ms>=p.at&&ms-p.at<1250))return
+ const [x,y,,h]=a,u=Math.max(22,Math.min(W-22,x))
+ ctx.save();ctx.textAlign='center';ctx.textBaseline='middle'
+ for(let k=0;k<sparkTapLabels.length;k++){
+  const p=sparkTapLabels[k];if(p?.critical)paintSparkIncomeLabel(p,ms,u,y-h*.80-16-k*13,calamityReduced(),1250,8)
+ }
+ ctx.restore()
 }
-function pop(str,x,y){let area=document.getElementById('float')
+function paintSparkIncomeLabel(paid,ms,x,base,quiet,lifetime,lift){
+ const crit=paid?.critical===true;if(crit)lifetime=1250
+ const age=paid?ms-paid.at:Infinity;if(age<0||age>=lifetime)return
+ const f=age/lifetime,label='+'+fmt(paid.amount)+(crit?'!':''),y=Math.max(13,base-(quiet?0:lift*f))
+ // ISKRA_SMALLER_MAP_INCOME_V1: smaller floating numbers; HUD is unchanged.
+ ctx.font=crit?'800 11px Arial,sans-serif':paid.first?'700 9px Arial,sans-serif':'700 7px Arial,sans-serif'
+ ctx.globalAlpha=Math.min(1,(1-f)*2.1);ctx.lineWidth=crit?2:1.25;ctx.strokeStyle=crit?'#2a0b11':'#16232d'
+ ctx.fillStyle=crit?'#ff5252':'#fff0b0';ctx.strokeText(label,x,y);ctx.fillText(label,x,y);ctx.globalAlpha=1
+}
+function pop(str,x,y,critical=false){let area=document.getElementById('float')
  if(mobileMeadow.matches){
   while(area.children.length>=8)area.firstElementChild.remove()
   const ar=area.getBoundingClientRect(),vp=document.getElementById('sceneViewport').getBoundingClientRect()
@@ -17696,8 +18103,22 @@ function pop(str,x,y){let area=document.getElementById('float')
   for(const el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<11&&Math.abs(parseFloat(el.style.left)*W/100-x)<35)y+=12
   y=Math.max(12,Math.min(H-10,y))
  }else if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
- let n=document.createElement('i');n.textContent=str;n.style.left=x/W*100+'%';n.style.top=y/H*100+'%';area.append(n);setTimeout(()=>n.remove(),1000)}
-function hit(x,y){const firstGuideTap=shouldShowFirstHearthArrow();tick();if(specialDay())story().greeting=(story().greeting||0)+1;let v=tap();addProducedEnergy(v);soundFX('energy',4);if(firstSparkEconomy()){sparkFlow().tapped=true;if(firstGuideTap)pointToFirstEnergy();if(targets[0]){sparkTapLabels[sparkTapSlot]={at:performance.now(),amount:v};sparkTapSlot=(sparkTapSlot+1)%sparkTapLabels.length}else pop('+'+clickLabel(v),x,y)}else pop('+'+clickLabel(v),x,y);render();return v}
+ let n=document.createElement('i');n.textContent=str;if(critical){n.style.color='#ff5252';n.style.fontWeight='800'}n.style.left=x/W*100+'%';n.style.top=y/H*100+'%';area.append(n);setTimeout(()=>n.remove(),1000)}
+function hit(x,y){
+ const firstGuideTap=shouldShowFirstHearthArrow();tick()
+ if(specialDay())story().greeting=(story().greeting||0)+1
+ const base=tap(),extra=(!firstSparkEconomy()||s.l[1]>0)&&canDoubleIncome()?doubleIncomeRoll(base,doubleIncomeChance()):0
+ const v=base+extra;addProducedEnergy(base);if(extra)add(extra)
+ soundFX('energy',4)
+ if(firstSparkEconomy()||extra){
+  if(firstSparkEconomy()){sparkFlow().tapped=true;if(firstGuideTap)pointToFirstEnergy()}
+  if(targets[0]){
+   sparkTapLabels[sparkTapSlot]={at:performance.now(),amount:v,critical:!!extra}
+   sparkTapSlot=(sparkTapSlot+1)%sparkTapLabels.length
+  }else pop('+'+clickLabel(v)+(extra?'!':''),x,y,!!extra)
+ }else pop('+'+clickLabel(v),x,y)
+ render();return v
+}
 function point(e){return graphClick(e)}
 collect.onclick=()=>hit(200,218)
 let hoveredLot=-1
@@ -18128,7 +18549,7 @@ function scalePanel(){
  let a=archive()
  return '<h3>Освоенная мощность · '+fmt(a.watts)+' Вт</h3>Прогресс общий для всех миров. Учитывается выработка и время, включая офлайн в пределах лимита. Максимальная скорость достигается при 10⁶, 10¹² и 10¹⁸ ϟ/с соответственно. Минимальный путь — 7, 45 и 150 суммарных суток. Сохранено '+ru.format(a.seconds/86400)+' суток.'+
  card('I · Энергия солнечного света на Земле','174 петаватта. 370 суммарных уровней, динамо и солнечная панель.',a.stage?'✓':'')+
- card('II · Сфера Дайсона','3,83 × 10²⁶ Вт. Постройте чудо «Сфера Дайсона» и замкните кольцо. Секторы '+a.ring+'/12.',button('Сектор · 10 трлн ϟ','ring',0,a.stage!==1||!hasWonder(6)||a.ring===12||s.e<1e13))+
+ card('II · Сфера Дайсона','3,83 × 10²⁶ Вт. Постройте чудо Эпохи двойных звёзд и замкните кольцо. Секторы '+a.ring+'/12.',button('Сектор · 10 трлн ϟ','ring',0,a.stage!==1||!hasWonder(6)||a.ring===12||s.e<1e13))+
  card('III · Энергия галактики','Игровая цель 10³⁷ Вт. Освойте 100 миллиардов звёзд. Освоено '+a.stars+' млрд.',button('+1 млрд · 1 квинтиллион ϟ','stars',0,a.stage!==2||a.stars===100||s.e<1e18))
 }
 function report(type,id,extra=0){
@@ -18676,7 +19097,7 @@ function questPanel(){
 function newCommand(act,i){
  let a=story(),c=s.c,h=archive()
  if(act==='lunarTake'){lunarQuestTake(i);return}
- if(act==='ring'&&h.stage===1&&hasWonder(6)&&h.ring<12&&s.e>=1e13){s.e-=1e13;h.ring++}
+ if(act==='ring'&&h.stage===1&&wonderEraDone(wonderEra(6))&&h.ring<12&&s.e>=1e13){s.e-=1e13;h.ring++}
  if(act==='replaceTask'&&story().replace){Object.assign(story(),{quest:-1,count:0,target:-1,replace:false});offer=null;offerDelay=0;meetQuest(0)}
  if(act==='stars'&&h.stage===2&&h.stars<100&&s.e>=1e18){s.e-=1e18;h.stars++}
  if(act==='cat'){pageType=EARTH_ONLY&&i===3?0:i;inspect=-1;atlasBody.scrollTop=0}
@@ -20237,33 +20658,25 @@ function longFactor(i,permanent=false){
  for(let j=0;j<4;j++)f*=1+.12*t[j*3]+.25*t[j*3+1]*(i===0)+.2*t[j*3+2]*(g===j+1)
  return f*(m.choice===0&&!i?5:m.choice===1&&i?3:1)
 }
-function cycleReset(depth=0,cause='',expected=epoch+1){
+function cycleReset(depth=0,cause=''){
  const impact=archive().meteorImpact,forced=cause==='first-meteor'
  if(forced&&(depth||s.c.world!==0||impact?.stage!==3))return false
  if(!forced&&s.c.world===0&&impact?.stage===3){modal.close();return false}
  const firstIce=cause==='first-ice',ice=activeFirstIce()
- if(firstIceSafeAdvance()&&!forced)return cause==='next-era'&&!depth?advanceAfterFirstIce(expected):false
+ if(firstIceSafeAdvance()&&!forced)return false
  if(firstIce&&(!ice||firstIceShare(ice)<1||depth))return false
  if(ice&&!firstIce)return false
- const needed=requiredIceAttempt()
- if(needed&&!firstIce&&cause!=='next-era')return false
- const advancing=cause==='next-era'
- if(advancing){
-  if(depth||!booted)return false
-  tick();advance()
-  const gate=eraGate()
-  if(gate.next!==expected||!gate.ready)return false
-  if(needed)return false
- }
- const eraAfter=depth?0:advancing?expected:Math.max(0,epoch)
+ if(requiredIceAttempt()&&!firstIce)return false
+ // A prestige always begins a fresh run in the first era.
+ const eraAfter=0
  if(!forced&&meteorScene)meteorScene=null
  let c=s.c,m=heritage(),p=life(),n=bonus()
- if(forced||advancing||firstIce)n=Math.max(1,n)
+ if(forced||firstIce)n=Math.max(1,n)
  if(!n||depth&&!mayReset(depth-1))return false
  const meteorArchive=forced?story().news.filter(row=>row[0]===METEOR_NEWS):null
  const iceArchive=firstIce?story().news.filter(row=>row[0]===FIRST_ICE_NEWS):null
  const prestigeBefore=latePrestigePoints()
- archive().past.push([story().seed,story().serial,c.world,Math.floor(p.year),score,s.sum,depth,c.wins.length,c.display<0?epoch%16:c.display])
+ archive().past.push([story().seed,story().serial,c.world,Math.floor(p.year),score,s.sum,depth,c.wins.length,c.display<0?epoch%16:wonderArtId(c.display)])
  if(archive().past.length>60)archive().past.shift()
  m.history.push([c.world,Math.floor(p.year),score,s.sum,bestRating(),p.strain])
  if(m.history.length>60)m.history.shift()
@@ -20293,11 +20706,10 @@ function cycleReset(depth=0,cause='',expected=epoch+1){
   archive().iceResetReceipt=normalizeIceResetRecord({run:c.runs,attempt:ice.attempt,
    reserve:Math.max(0,s.e),need:ice.goal,multiplier:prestigeMultiplier(s.m+n,eraAfter),seen:false})
  }
- sparkVfx.clear();sparkLevelVfx.clear();sparkTapLabels.fill(null);sparkTapSlot=0;clearFirstEnergyGuide()
+ sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();sparkTapLabels.fill(null);sparkTapSlot=0;clearDoubleIncome();delete c.doubleGuest;clearFirstEnergyGuide()
  s={...fresh(depth?1:s.m+n),c,b}
  schedule(s.time);epoch=-1;leader=-1;plotKey='';advance();economy();logYear(9,c.runs)
  if(forced)report(METEOR_NEWS,3,impact.attempt)
- if(advancing){soundFX('era_next',8);report(4,epoch);rememberHudEvent('После перерождения началась эпоха «'+epochs[epoch]+'». Новый источник: '+eraSignatureName(epoch)+'.')}
  if(firstIce)firstIceNews(ice.attempt===1?3:6)
  focusGroup=-1;filterBar.value=-1;weatherTick();learned=false;checkStar();lab.scrollTop=0;switchTab(false);list.scrollTop=0;modal.close();save();render();return true
 }
@@ -20346,12 +20758,12 @@ const guestWelcome=id=>id<guestOldCount?2*costOfPeace():seasonalGuest(id)?Math.m
 const guestFirstBonus=id=>id<guestOldCount?'+3%':seasonalGuest(id)?'+0,4%':'+0,65%'
 function captureGuest(reward=guestWelcome(life().guest)){
  let p=life();if(p.guest<0||isTimeGuest(p.guest)||!visitorEffects[p.guest]||!guestEligible(p.guest,epoch,s.c.world))return false
- const i=p.guest,d=guestNew(i),at=guestPoint
+ tick();const i=p.guest,d=guestNew(i),at=guestPoint
  p.guest=-1;p.delay=70+Math.random()*65;guestPoint=null;guestButton.hidden=true
  logYear(4,i);const first=addUnique(heritage().visitors,i)
  if(first)s.c.xp++
  if(first&&d?.[3])report(21,i)
- add(reward);soundFX('guest_gift',7);visitorEffects[i][2](!!first);explain((d?d[0]+' · ':'')+visitorEffects[i][1]+' · +'+fmt(reward)+' ϟ')
+ add(reward);soundFX('guest_gift',7);visitorEffects[i][2](!!first);if(doubleIncomeGuests.includes(i)){const from=clockNow();s.c.doubleGuest={from,until:from+doubleIncomeGuestMs,world:s.c.world,run:s.c.runs}}explain((d?d[0]+' · ':'')+visitorEffects[i][1]+' · +'+fmt(reward)+' ϟ')
  pop(guests[i],at?.[0]??145,at?.[1]??135);save();render()
  if(!modal.open)show(guests[i],guestArtHTML(i,true)+visitorEffects[i][1]+'<p>Гость подарил '+fmt(reward)+' ϟ.'+(first?' Первое знакомство записано в книгу гостей.':'')+'</p>'+
    (first&&d?.[9]?'<p>На память: <b>'+d[9]+'.</b></p>':''))
@@ -20511,6 +20923,13 @@ function cleanRivalSprite(im,id){
   }
  }
  q.putImageData(frame,0,0)
+ if(region){
+  const limit=id===180?165:59
+  q.save();q.scale(w/240,h/221);q.beginPath();q.rect(0,0,240,limit);q.clip()
+  q.beginPath();q.moveTo(...region[0]);for(const p of region.slice(1))q.lineTo(...p);q.closePath()
+  q.globalCompositeOperation='destination-out';q.fillStyle='#fff';q.fill();q.restore()
+  c.rivalChimney=id===180?[129/240,171/221,54/240]:[83/240,68/221,42/240]
+ }
  c.cityGeneratorFoot=buildingContact(im)
  cleanRivalSprites.set(im,c);return c
 }
@@ -20546,7 +20965,19 @@ function drawLegacy(t){
  function grounded(id,x,y,w){
   ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
   const im=cleanRivalSprite(tile(id),id)
-  if(im){shade(im,0,0,w,w);drawSeated(ctx,im,0,0,w)}
+  if(im){
+   shade(im,0,0,w,w);drawSeated(ctx,im,0,0,w)
+   if(im.rivalChimney){
+    const g=seatGeometry(im,0,0,w),[u,v,r]=im.rivalChimney,quiet=calamityReduced(),puff=foundryPuff(darkness)
+    const alpha=ctx.globalAlpha,count=quiet?3:6
+    for(let k=count-1;k>=0;k--){
+     const f=quiet?.065+.16*k:(t/5.6+k/count+id*.067)%1,e=f**.73,d=g.w*(.035+.115*e)
+     const x=g.x+g.w*u+smokeWindTravel(t,f,g.w*r*1.65),y=g.y+g.h*(v-.28*e)
+     ctx.globalAlpha=alpha*.70*clamp01(f*35)*(1-f)**.84
+     ctx.drawImage(puff,x-d*.50,y-d*.43,d,d*.88)
+    }
+   }
+  }
   ctx.restore()
  }
  // The atlas tree had a bright fringe that resembled an interactive highlight.
@@ -20670,6 +21101,79 @@ for(let a of splitWords('Орион|Альтаир|Вега|Эос|Мира|Ка
 const relics=splitWords('Кремень|Амулет|Сосуд|Свиток|Печать|Монета|Компас|Песочные часы|Карта|Линза|Хронометр|Кристалл|Ядро|Матрица|Ключ').flatMap(a=>splitWords('предков|Нила|Атлантиды|императора|кочевников|мореплавателя|алхимика|первопроходца|звёзд|вечности').map(b=>a+' '+b))
 relics.push(firstIceRelicName)
 const firstIceRelicIcon='<svg aria-hidden="true" width="38" height="42" viewBox="0 0 38 42" style="float:left;margin:1px 9px 3px 0"><path fill="#356388" stroke="#bce6f4" stroke-width="1.45" d="M19 2l13 8 4 17-11 13-16-3-7-13 6-16Z"/><path fill="#81c0e0" d="M8 8l11-6 13 8-11 6-12 21-7-13Z"/><path fill="#194164" d="M21 16l11-6 4 17-11 13Z"/><path fill="#f3a252" d="M19 16c2 6 8 8 7 14-1 5-10 6-12 0-1-3 1-7 5-14Z"/><path fill="#ffdd99" d="M20 24c3 2 3 6 0 7-3-1-3-4 0-7Z"/></svg>'
+// ISKRA_PERMANENT_ERA_WONDER_V2: immutable selection per era, separate
+// from the historical exhibition of any extra wonders earned on old saves.
+const wondersByEra=[
+ [0],[26,1],[2,8,9,16,19,21,22,23,24,25,27,3],[10,11,12,13,17,18,20,28,29,30,31,32],
+ [33,34,36],[4],[35],[38],[5,37,39],[40,41],[7],[42],[44],[43],[15],[14],[6,45],[46],[47],[48],[49]
+]
+// Merge after feats and wondersByEra are initialized. Original IDs 0–49
+// remain in their original order and epochs; names/art below are additions.
+// Shared mechanical families: ['tap'|'production'|'sector', target, percent].
+// sector target: 0 nature, 1 water, 2 industry, 3 science, 4 space.
+// Legacy IDs 0–7 retain their existing specialized effects.
+const wonderThemedModifiers = Object.freeze({
+ 8:['sector',1,12], 9:['sector',3,10], 10:['sector',0,12],
+ 11:['sector',2,10], 12:['sector',2,12], 13:['sector',2,15],
+ 14:['sector',3,15], 15:['sector',0,15], 16:['sector',1,10],
+ 17:['sector',2,15], 18:['sector',0,15], 19:['sector',1,11],
+ 20:['sector',1,15], 21:['sector',2,10], 22:['sector',3,12],
+ 23:['sector',0,13], 24:['sector',2,11], 25:['production',null,5],
+ 26:['sector',0,12], 27:['sector',3,15], 28:['sector',3,15],
+ 29:['sector',0,10], 30:['production',null,6], 31:['sector',2,13],
+ 32:['sector',1,13], 33:['production',null,6], 34:['sector',0,14],
+ 35:['sector',2,15], 36:['sector',1,15], 37:['sector',3,15],
+ 38:['sector',0,15], 39:['sector',4,13], 40:['sector',0,15],
+ 41:['sector',4,15], 42:['sector',4,15], 43:['sector',3,15],
+ 44:['sector',4,14], 45:['sector',4,15], 46:['sector',3,15],
+ 47:['production',null,7], 48:['sector',4,15], 49:['production',null,8]
+})
+const wonderAlternatives=Object.freeze([
+ // [id, era, name, artId, requirement/duration peer ID, modifier, flavor]
+ [50,0,'Курган Первого пламени',10,0,['sector',0,15],'У ступеней кургана юнисы укрывают от ветра первые посевы.'],
+ [51,5,'Хрустальный павильон электричества',34,4,['sector',3,15],'В стеклянных залах инженеры обмениваются чертежами.'],
+ [52,6,'Большой водный каскад',36,35,['sector',1,15],'Вода проходит весь перепад высот, не теряя ни одной ступени.'],
+ [53,7,'Город под стеклом',15,38,['sector',3,14],'Под общим куполом новые проекты проверяют прямо на улицах.'],
+ [54,10,'Элизиумский сад',40,7,['sector',0,15],'Растения из орбитальной коллекции приживаются в долине.'],
+ [55,11,'Архив звёздных маршрутов',46,42,['sector',3,15],'Навигационные карты ускоряют проверку научных моделей.'],
+ [56,12,'Врата дальнего света',41,44,['sector',3,15],'Дальние сигналы больше не теряются в межзвёздной пыли.'],
+ [57,13,'Хранитель ледяных колец',42,43,['sector',4,15],'Маяки на кольце делают навигацию в дальних полётах точнее.'],
+ [58,14,'Криосад за стеклом',38,15,['sector',1,15],'Вода хранится в замкнутом контуре и не уходит в ледяное основание.'],
+ [59,15,'Кольцо грузовых потоков',42,14,['sector',2,15],'Кольцевые доки связывают отдалённые производственные площадки.'],
+ [60,17,'Зеркало галактики',43,46,['sector',4,15],'Зеркальный массив собирает навигационные лучи дальних экспедиций.'],
+ [61,18,'Хроносад',15,47,['sector',0,15],'В питомнике идут сразу все сезоны, каждый под своим куполом.'],
+ [62,19,'Орбитальный резонатор',42,48,['sector',3,15],'Кольца превращают помехи туманности в пригодные для науки сигналы.'],
+ [63,20,'Последний архив света',46,49,['sector',4,15],'В архиве сохранены маршруты, которых уже нет на звёздных картах.']
+])
+
+const wonderAlternativesById=new Map(wonderAlternatives.map(r=>[r[0],r]))
+for(const [id,era,name] of wonderAlternatives){
+ if(id!==feats.length)throw Error('Wonder ID out of order')
+ feats.push(name);wondersByEra[era].push(id)
+}
+const wonderEraById=new Int8Array(feats.length).fill(-1)
+wondersByEra.forEach((list,era)=>list.forEach(i=>{wonderEraById[i]=era}))
+const wonderEra=i=>wonderEraById[i]??-1
+const eraWonderIds=(era=epoch)=>wondersByEra[era]??[]
+const wonderArtId=i=>wonderAlternativesById.get(i)?.[3]??i
+function wonderSpriteId(i){i=wonderArtId(i);return i===48?94:i===49?92:128+i}
+const wonderModifier=i=>wonderAlternativesById.get(i)?.[5]??wonderThemedModifiers[i]
+function wonderSelection(c,era){
+ const i=c.wonderChoices?.[era]
+ if(Number.isInteger(i)&&wonderEra(i)===era)return i
+ return c.wonders.find(id=>wonderEra(id)===era)??(wonderEra(c.build?.id)===era?c.build.id:undefined)
+}
+function completedEraWonders(c=s.c){
+ const ids=[]
+ for(let era=0;era<wondersByEra.length;era++){
+  const i=wonderSelection(c,era)
+  if(i!=null&&c.wonders.includes(i))ids.push(i)
+ }
+ return ids
+}
+function wonderEraDone(era){const id=wonderSelection(s.c,era);return id!=null&&s.c.wonders.includes(id)}
+const activeWonderId=i=>wonderSelection(s.c,wonderEra(i))===i&&s.c.wonders.includes(i)
+
 const chains=[['Огненная эпоха',2,0,4,3],['Аграрная революция',3,15,16,1],['Промышленная революция',5,5,6,22],['Цифровая революция',7,8,23,28],['Звёздная экспансия',10,10,24,29]]
 const demands=[[0,15,16],[21,17,1],[4,20,19],[8,6,5],[28,23,9],[27,28,29]]
 const demandLabels=['Огонь · Пища · Вода','Жильё · Культура · Торговля','Ремёсла · Медицина · Образование','Электричество · Транспорт · Тепло','Интернет · Комфорт · Экология','Импланты · Симуляция · Бессмертие']
@@ -20906,16 +21410,17 @@ const topics=[
 const schools=splitWords('Энергетика|Эволюция|Наука|Время|Космос')
 const benefits=splitWords('Выработка +12%|Число юнисов +20%|Цена открытий −6%|Офлайн +2 ч, автоклик каждые 10 с за ступень|Космос +20%, экспедиции быстрее на 8%')
 const tabs=splitWords('Обзор|Совет|Экспедиции|Чудеса|Память|Миры|Музей|Долина|Автоматика|Престиж|Летопись|Энциклопедия|Задания|Новости|Кардашёв')
-const blankChronicle=()=>({library:newArchive(),long:legacyTemplate(),world:0,park:{},tree:[0,0,0,0,0],xp:0,crew:[],heroes:[],relic:[],wins:[],wonders:[],ends:[],secrets:[],techs:[],ore:Array(9).fill(0),runs:0,trips:0,peak:0,display:-1})
+const blankChronicle=()=>({library:newArchive(),long:legacyTemplate(),world:0,park:{},tree:[0,0,0,0,0],xp:0,crew:[],heroes:[],relic:[],wins:[],wonders:[],wonderChoices:[],ends:[],secrets:[],techs:[],ore:Array(9).fill(0),runs:0,trips:0,peak:0,display:-1})
 const blankLocal=()=>({story:newStory(),life:lifeTemplate(),answers:[],council:civicBlank(),path:-1,peak:0,auto:false})
 function safeChronicle(raw={},local={},inside=false){
  const c=blankChronicle(),b=blankLocal()
  c.rareExpress=raw.rareExpress===true
+ const gd=raw.doubleGuest,now=clockNow();if(gd&&Number.isFinite(gd.from)&&Number.isFinite(gd.until)&&gd.from<=now&&gd.until>now&&gd.until-gd.from===90000&&gd.world===raw.world&&gd.run===raw.runs)c.doubleGuest={from:gd.from,until:gd.until,world:gd.world,run:gd.run}
  const rd=raw.rareDiscount
  if(rd&&Number.isInteger(rd.id)&&rd.id>=0&&rd.id<names.length&&Number.isInteger(rd.world)&&rd.world>=0&&rd.world<9&&Number.isSafeInteger(rd.from)&&rd.from>=0&&Number.isSafeInteger(rd.wall)&&rd.wall>0&&Date.now()>=rd.wall&&Date.now()<rd.wall+rareDiscountMs)c.rareDiscount={id:rd.id,world:rd.world,from:Math.min(clockNow(),rd.from),wall:rd.wall}
  const ok=(x,max)=>Number.isInteger(x)&&x>=0&&x<=max
- for(let k of ['xp','runs','trips','peak','world','display'])if(ok(raw[k],k==='world'?8:k==='display'?49:1e90))c[k]=raw[k]
- for(let [k,n] of Object.entries({heroes:100,relic:151,wins:300,wonders:50,ends:30,secrets:8,techs:9,crew:100})){
+ for(let k of ['xp','runs','trips','peak','world','display'])if(ok(raw[k],k==='world'?8:k==='display'?feats.length-1:1e90))c[k]=raw[k]
+ for(let [k,n] of Object.entries({heroes:100,relic:151,wins:300,wonders:feats.length,ends:30,secrets:8,techs:9,crew:100})){
   if(Array.isArray(raw[k]))c[k]=[...new Set(raw[k].filter(i=>ok(i,n-1)))]
  }
  c.crew=c.crew.filter(i=>c.heroes.includes(i)).slice(0,3)
@@ -20923,7 +21428,13 @@ function safeChronicle(raw={},local={},inside=false){
  for(let k of ['tree','ore'])c[k]=c[k].map((_,i)=>ok(raw[k]?.[i],k==='tree'?10:1e12)?raw[k][i]:0)
  for(let k of ['trip','build']){
   let a=raw[k]
-  if(a&&ok(a.id,k==='trip'?6:49)&&ok(a.end,clockNow()+3e7)&&ok(a.start,a.end-1)&&ok(a.world,8))c[k]={id:a.id,start:a.start,end:a.end,world:a.world}
+  if(a&&ok(a.id,k==='trip'?6:feats.length-1)&&ok(a.end,clockNow()+3e7)&&ok(a.start,a.end-1)&&ok(a.world,8))c[k]={id:a.id,start:a.start,end:a.end,world:a.world}
+ }
+ for(let era=0;era<wondersByEra.length;era++){
+  const id=raw.wonderChoices?.[era]
+  // Keep the first historical completion when a pre-patch game built several.
+  const choice=Number.isInteger(id)&&wonderEra(id)===era?id:wonderSelection(c,era)
+  if(choice!=null)c.wonderChoices[era]=choice
  }
  if(!inside)for(let i=0;i<9;i++){
   let p=raw.park?.[i]
@@ -20967,14 +21478,22 @@ const costTech=d=>Math.ceil(d.price*researchCostScale(d)*prestigePriceScale(d.le
 let popCount=1,joy=0,factors=[],cityFactor=1,cycleBonus=1,network=[],nextHero=0
 function economicModel(permanent=false,era=epoch){
  let c=s.c,b=s.b,a=b.answers,l=s.l,need=chapter(era)
+ const activeWonders=completedEraWonders(c),active=id=>activeWonders.includes(id)
+ const wonderSector=[0,0,0,0,0];let wonderProduction=0,wonderTap=0
+ for(const i of activeWonders){
+  const [kind,target,pct]=wonderModifier(i)??[]
+  if(kind==='sector')wonderSector[target]+=pct/100
+  else if(kind==='production')wonderProduction+=pct/100
+  else if(kind==='tap')wonderTap+=pct/100
+ }
  let demand=Math.max(1,Math.floor(score/45))
- let joy=Math.min(100,Math.round(20+(permanent?0:civicJoy()+25*boostedBy(16))+60*sumOf(demands[need].map(i=>Math.min(1,l[i]/demand)))/3+20*hasWonder(3)+10*(Number(a[0]===2)+Number(a[2]===2)+Number(a[3]===0))))
- let popCount=Math.max(1,Math.floor(score**1.32*(.5+joy/100)*(1+.2*c.tree[1])*(hasWonder(2)?1.5:1)))
+ let joy=Math.min(100,Math.round(20+(permanent?0:civicJoy()+25*boostedBy(16))+60*sumOf(demands[need].map(i=>Math.min(1,l[i]/demand)))/3+20*active(3)+10*(Number(a[0]===2)+Number(a[2]===2)+Number(a[3]===0))))
+ let popCount=Math.max(1,Math.floor(score**1.32*(.5+joy/100)*(1+.2*c.tree[1])*(active(2)?1.5:1)))
  let network=chains.map(([,m,...ids])=>Math.floor(Math.min(...ids.map(i=>l[i]))/10))
  const commonRelics=c.relic.filter(i=>i<firstIceRelicId),iceRelicBonus=c.relic.includes(firstIceRelicId)?1.05:1
- let complete=[c.wins.length===300,commonRelics.length===150,c.heroes.length===100,c.ends.length===30,c.wonders.length===50].filter(Boolean).length
- let cityFactor=(1+c.wins.length*.002+commonRelics.length*.005+c.ends.length*.08+c.techs.length*.08+c.wonders.filter(i=>i>=8).length*.03+complete*.25)*(1+.12*c.tree[0])*(hasWonder(1)?1.25:1)*(hasWonder(6)?10:1)*(1+joy/200)*(1+Math.log10(popCount)*.08)
- let cycleBonus=(hasWonder(0)?1.5:1)*(a[0]===1?1.25:1)
+ let complete=[c.wins.length===300,commonRelics.length===150,c.heroes.length===100,c.ends.length===30,activeWonders.length===wondersByEra.length].filter(Boolean).length
+ let cityFactor=(1+c.wins.length*.002+commonRelics.length*.005+c.ends.length*.08+c.techs.length*.08+wonderProduction+complete*.25)*(1+.12*c.tree[0])*(active(1)?1.25:1)*(active(6)?10:1)*(1+joy/200)*(1+Math.log10(popCount)*.08)
+ let cycleBonus=(1+wonderTap)*(active(0)?1.5:1)*(a[0]===1?1.25:1)
  let [fav,weak]=climates[c.world]
  const economicSeason=calendarClimate(),economicNow=clockNow(),economicAir=air(skyCycle(economicNow),economicNow,false)
  let factors=l.map((_,i)=>{
@@ -20994,20 +21513,20 @@ function economicModel(permanent=false,era=epoch){
   if(hyperloopReady(era)&&hyperloopSources.includes(i))f*=hyperloopYield
   if(g===0&&a[0]===0)f*=1.3
   if(g===2)f*=(a[1]===1?1.3:1)*(a[3]===1?1.3:1)
-  if(g===4)f*=(1+.2*c.tree[4])*(hasWonder(5)?3:1)*(advisor(5)?4:1)
+  if(g===4)f*=(1+.2*c.tree[4])*(active(5)?3:1)*(advisor(5)?4:1)
   if(g===1&&advisor(0))f*=3
-  if([8,18,23].includes(i))f*=(advisor(2)?5:1)*(hasWonder(4)?2:1)
+  if([8,18,23].includes(i))f*=(advisor(2)?5:1)*(active(4)?2:1)
   if(i===10&&advisor(3))f*=4
   if(i&&b.path>=0&&g===[1,2,0,1,3,3,2,4][b.path])f*=2
   for(let id of c.crew)if(id>=6&&id%5===g)f*=1.25+Math.floor(id/10)*.05
   chains.forEach(([,m,...ids],j)=>{if(network[j]&&ids.includes(i))f*=m*(1+.04*(network[j]-1))})
-  return f*cityRoutePower(i)*longFactor(i,permanent)*(!i?1:g===civilization(story())?1.25:g===(story().seed+2)%5?.9:1)
+  return f*(i?1+wonderSector[g]:1)*cityRoutePower(i)*longFactor(i,permanent)*(!i?1:g===civilization(story())?1.25:g===(story().seed+2)%5?.9:1)
  })
  return {joy,popCount,network,cityFactor,cycleBonus,factors}
 }
 function economy(){({joy,popCount,network,cityFactor,cycleBonus,factors}=economicModel())}
 const waitTime=ms=>{let n=Math.max(0,Math.ceil(ms/1000));return Math.floor(n/60)+' мин '+n%60+' с'}
-const essence=()=>bonus()?(1+Math.floor(bonus()/3))*(hasWonder(7)?2:1)*(heritage().choice===2?3:1):0
+const essence=()=>bonus()?(1+Math.floor(bonus()/3))*(activeWonderId(7)?2:1)*(heritage().choice===2?3:1):0
 const addUnique=(a,i)=>{if(!a.includes(i)){a.push(i);return true}}
 function findRelic(feedback=true){
  let c=s.c
@@ -21034,28 +21553,34 @@ function record(){
  }
  if(c.heroes.length>before)pop(c.heroes.length-before>1?'Новых советников · '+(c.heroes.length-before):'Советник · '+pioneers[c.heroes.at(-1)],130,132)
  if(b.answers[3]===2&&epoch>=7)addUnique(c.techs,7)
- let checks=[leader===1&&l[2]>=25,l[22]>=25&&l[28]>=(advisor(4)?12:25),leader===0&&!l[5]&&!l[7],l[6]>=25&&!l[8],hasWonder(1)&&l[8]>=25,l[28]>=50,c.techs.includes(7),c.tree[3]>=5&&c.techs.includes(6)]
+ let checks=[leader===1&&l[2]>=25,l[22]>=25&&l[28]>=(advisor(4)?12:25),leader===0&&!l[5]&&!l[7],l[6]>=25&&!l[8],wonderEraDone(wonderEra(1))&&l[8]>=25,l[28]>=50,c.techs.includes(7),c.tree[3]>=5&&c.techs.includes(6)]
  if(score>=125)checks.forEach((ok,i)=>{if(ok&&addUnique(c.secrets,i)){b.path=i;pop(pathsHidden[i],160,145)}})
 }
-// ISKRA_EPOCH_WONDER_GATE_V1: catalogue IDs stay stable for existing saves.
-const wondersByEra=[
- [0],[26,1],[2,8,9,16,19,21,22,23,24,25,27,3],[10,11,12,13,17,18,20,28,29,30,31,32],
- [33,34,36],[4],[35],[38],[5,37,39],[40,41],[7],[42],[44],[43],[15],[14],[6,45],[46],[47],[48],[49]
-]
-const eraWonderIds=(era=epoch)=>wondersByEra[era]??[]
-function canBuildEraWonder(i){return eraWonderIds().includes(i)}
 function eraWonderGate(era=epoch){
- const ids=eraWonderIds(era),built=ids.find(i=>hasWonder(i))
- return {ids,built,ready:built!==undefined}
+ const ids=eraWonderIds(era),selected=wonderSelection(s.c,era)
+ const built=selected!=null&&hasWonder(selected)?selected:undefined
+ return {ids,selected,built,ready:built!==undefined}
 }
 function eraWonderDisplay(){
- const c=s.c,a=c.build?.world===c.world&&canBuildEraWonder(c.build.id)?c.build:null
- const id=a?a.id:canBuildEraWonder(c.display)&&hasWonder(c.display)?c.display:(eraWonderGate().built??-1)
- return {a,id}
+ const c=s.c,g=eraWonderGate()
+ const a=c.build?.world===c.world&&c.build.id===g.selected&&!g.ready?c.build:null
+ return {a,id:a?a.id:g.built??-1}
 }
-const wonderReq=i=>[10,25,40,65,125,800,1100,1500][i]??(i-6)*35
+const originalWonderReq=i=>[10,25,40,65,125,800,1100,1500][i]??(i-6)*35
+const wonderEraRequirements=wondersByEra.map(row=>Math.min(...row.map(i=>originalWonderReq(wonderAlternativesById.get(i)?.[4]??i))))
+const wonderReq=i=>wonderEraRequirements[wonderEra(i)]??Infinity
 const wonderCost=i=>Math.ceil(80*(1+Math.pow(wonderReq(i)/10,3.8)))
 const wonderBuff=splitWords('Клики ×1,5|Выработка +25%|Число юнисов +50%|Счастье +20|Электростанции ×2|Космос ×3|Выработка ×10|Эссенция ×2')
+function wonderBonusLabel(i){
+ if(wonderBuff[i])return wonderBuff[i]
+ const [kind,target,pct]=wonderModifier(i)??[]
+ return kind==='sector'?'Отрасль «'+branches[target]+'»: выработка +'+pct+'%':kind==='production'?'Выработка источников +'+pct+'%':kind==='tap'?'Энергия за клик +'+pct+'%':''
+}
+function canStartWonder(i){
+ const g=eraWonderGate()
+ return g.ids.includes(i)&&(g.selected==null||g.selected===i)&&!g.ready&&!s.c.build&&score>=wonderReq(i)&&s.e>=wonderCost(i)
+}
+let wonderDraft=null
 const heroBuff=i=>['Вода ×3','Цена открытий −40%','Электростанции ×5','Реактор ×4','Мир машин от 12 ур. вычислительного центра','Космос ×4'][i]||branches[i%5]+' +'+(25+5*Math.floor(i/10))+'%'
 const finalPaths=[...pathsHidden,'Союз городов','Звёздная республика']
 const outcomes=['Хранители','Переселенцы','Создатели']
@@ -21091,6 +21616,7 @@ function visit(i,restoring=false){
 let pane=0,notice='',museumTab=0
 const button=(txt,act,i=0,off=false)=>'<button data-action="'+act+'" data-id="'+i+'" '+(off?'disabled':'')+'>'+txt+'</button>'
 function landmarkIcon(i){
+ i=wonderArtId(i)
  let file=['wonders','heritage','frontier','legacy','facilities'][i>>4],id=i===48?14:i===49?12:i%16
  return '<span class="portrait" style="background-image:url('+file+'.webp);background-position:'+id%4*100/3+'% '+Math.floor(id/4)*100/3+'%"></span>'
 }
@@ -21149,13 +21675,23 @@ function command(act,i){
   addUnique(c.techs,id);delete c.trip;soundFX(c.relic.length>firstIndex?'trip_find':'trip_home',7)
   notice=worlds[a.world]+' · +'+fmt(reward)+' ϟ · '+minerals[a.world]+' +'+(id+1)+' · '+(c.relic.slice(firstIndex).map(k=>relics[k]+' · '+relicEffect(k)).join(' / ')||'Коллекция полна · эссенция вместо артефакта')
  }
- if(act==='build'&&canBuildEraWonder(i)&&!c.build&&!hasWonder(i)&&score>=wonderReq(i)&&s.e>=wonderCost(i)){
-  s.e-=wonderCost(i);c.build={id:i,world:c.world,start:now,end:now+1000*Math.min(3600,30+2*wonderReq(i))}
+ if(act==='wonder-choose'){
+  if(canStartWonder(i))wonderDraft={id:i,era:epoch,state:s}
+ }
+ if(act==='wonder-cancel'||act==='tab')wonderDraft=null
+ if(act==='wonder-confirm'){
+  if(wonderDraft?.state===s&&wonderDraft.era===epoch&&wonderDraft.id===i)act='build'
+  wonderDraft=null
+ }
+ if(act==='build'&&canStartWonder(i)){
+  c.wonderChoices[epoch]=i;s.e-=wonderCost(i)
+  c.build={id:i,world:c.world,start:now,end:now+1000*Math.min(3600,30+2*wonderReq(i))}
+  notice='Выбор закреплён · '+feats[i]+'. Решение сохранится после престижа.'
  }
  if(act==='finish'&&c.build&&now>=c.build.end){
-  c.display=c.build.id;logYear(14,c.display);report(9,c.display);addUnique(c.wonders,c.display);delete c.build;notice='Построено · '+feats[c.display];soundFX('science_wonder',8)
+  const id=c.build.id;c.display=id;logYear(14,id);report(9,id);addUnique(c.wonders,id);delete c.build
+  notice='Построено · '+feats[id];soundFX('science_wonder',8)
  }
- if(act==='place'&&canBuildEraWonder(i)&&hasWonder(i))c.display=i
  if(act==='tree'&&c.tree[i]<10&&c.xp>c.tree[i]){c.xp-=++c.tree[i]}
  if(act==='auto')b.auto=!b.auto
  if(act==='visit')visit(i)
@@ -21206,16 +21742,22 @@ function panel(){
   html+='<h3>Технологии · +8% за каждую</h3>'+splitWords('Травничество|Спелеология|Дешифровка|Батискаф|Селенография|Терраформирование|Звёздный мост|Коллективный разум|Внеземной код').map((v,i)=>!tripOK(i)&&!c.techs.includes(i)?"":(c.techs.includes(i)?'✓ ':'○ ')+v).join(' · ')
  }
  if(pane===3){
-  const w=eraWonderGate(),shown=eraWonderDisplay().id
-  html='<h3>Чудеса · '+epochs[epoch]+'</h3><p>Строить можно чудеса текущей эпохи. Для перехода достаточно завершить одно. Бонусы уже построенных чудес остаются.</p>'
+  const w=eraWonderGate(),draft=wonderDraft?.era===epoch&&wonderDraft.state===s?wonderDraft.id:null
+  html='<h3>Чудеса · '+epochs[epoch]+'</h3><p>В каждой эпохе можно построить одно чудо. Начав строительство, вы закрепляете выбор до полного сброса. Престиж сохраняет чудо и его бонус; на поляне оно появляется в своей эпохе.</p>'
+  if(w.ready)html+=card(landmarkIcon(w.built)+feats[w.built],'На поляне · '+wonderBonusLabel(w.built))
+  else if(w.selected!=null)html+=card('Выбрано навсегда: '+feats[w.selected],wonderBonusLabel(w.selected))
   if(c.build)html+=card(landmarkIcon(c.build.id)+feats[c.build.id],timer(c.build),button('Завершить','finish',0,c.build.end>now))
-  html+=w.ids.map(i=>c.build?.id===i?'':card(landmarkIcon(i)+feats[i],(wonderBuff[i]||'Выработка +3%')+
-   (hasWonder(i)?'':' · '+wonderReq(i)+' ур. · '+fmt(wonderCost(i))+' ϟ'),
-   hasWonder(i)?button(shown===i?'На поляне':'Показать','place',i,shown===i):
-   button('Начать','build',i,!!c.build||score<wonderReq(i)||s.e<wonderCost(i)))).join('')
-  if(epoch+1<epochs.length)html+='<p>В следующей эпохе: '+eraWonderIds(epoch+1).map(i=>feats[i]).join(', ')+'.</p>'
+  html+=w.ids.map(i=>{
+   if(w.built===i||c.build?.id===i)return ''
+   const copy=wonderBonusLabel(i),flavor=wonderAlternativesById.get(i)?.[6]
+   if(w.selected!=null&&w.selected!==i)return card(landmarkIcon(i)+feats[i],copy+' · Не выбрано')
+   const requirements=copy+'<br>'+wonderReq(i)+' суммарных ур. · '+fmt(wonderCost(i))+' ϟ'+(flavor?'<br>'+flavor:'')
+   const action=draft===i?button('Закрепить и строить','wonder-confirm',i,!canStartWonder(i))+button('Отмена','wonder-cancel',i):button(w.selected===i?'Начать строительство':'Выбрать','wonder-choose',i,!canStartWonder(i))
+   return card(landmarkIcon(i)+feats[i],requirements+(draft===i?'<p><b>После начала строительства заменить чудо нельзя.</b></p>':''),action)
+  }).join('')
   if(c.wonders.length)html+='<p>'+button('Все построенные в музее','wonder-museum')+'</p>'
  }
+
  if(pane===4){
   html='Перерождение сейчас даст '+essence()+' ◎. Ещё по 1 ◎ за 10 достижений или 5 ед. ресурса. Память общая для всех миров.'
   html+=schools.map((v,i)=>card(v+' · '+c.tree[i]+'/10',benefits[i],button(c.tree[i]===10?'Макс.':'+'+1+' · '+(c.tree[i]+1)+' ◎','tree',i,c.tree[i]>=10||c.xp<=c.tree[i]))).join('')
@@ -21231,7 +21773,7 @@ function panel(){
  if(pane===6){
   html='Полный раздел даёт +25% к выработке. Артефакт +0,5% и +1% к своей отрасли, достижение +0,2%, исход +8%.'
   let sections=[['Личности',c.heroes,pioneers],['Артефакты',c.relic,relics],['Чудеса',c.wonders,feats],['Достижения',c.wins,names.flatMap(a=>marks.map(m=>a[0]+' · '+m+' ур.'))],['Исходы',c.ends,Array.from({length:30},(_,i)=>finalName(i))]]
-  html+='<p>'+sections.map(([v,list,all],i)=>button(v+' '+list.length+'/'+all.length,'collection',i,i===museumTab)).join(' ')+'</p>'
+  html+='<p>'+sections.map(([v,list,all],i)=>button(v+' '+(i===2?completedEraWonders().length+'/'+wondersByEra.length:list.length+'/'+all.length),'collection',i,i===museumTab)).join(' ')+'</p>'
   let [,list,all]=sections[museumTab]
   if(museumTab===1){
    const basic=list.filter(i=>i<firstIceRelicId),wonIce=list.includes(firstIceRelicId)
@@ -21239,7 +21781,14 @@ function panel(){
    html+=card((wonIce?firstIceRelicIcon:'')+'Уникальный · '+firstIceRelicName,wonIce?relicEffect(firstIceRelicId)+'. Сохраните огонь, и он останется с вами после престижа.':'Сохраните поселение при первом обледенении: накопите 3 млн ϟ до полного замерзания.',wonIce?button('Итог спасения','ice-victory'):'')
    all=all.slice(0,firstIceRelicId)
   }
-  html+='<div class="exhibits">'+all.map((v,i)=>'<div class="'+(list.includes(i)?'found':'')+'">'+(list.includes(i)?'✓ '+v+(museumTab===1?'<br>'+relicEffect(i):''):'?')+'</div>').join('')+'</div>'
+  if(museumTab===2){
+   const activeSet=new Set(completedEraWonders()),old=list.filter(i=>!activeSet.has(i))
+   html+='<h3>Выбранные чудеса по эпохам</h3>'+wondersByEra.map((_,era)=>{
+    const g=eraWonderGate(era),i=g.selected
+    return card((era+1)+'. '+epochs[era],g.ready?landmarkIcon(i)+feats[i]+' · '+wonderBonusLabel(i):i==null?'Ещё не выбрано':feats[i]+' · строительство не завершено')
+   }).join('')
+   if(old.length)html+='<h3>Другие чудеса из прежних сборок</h3>'+old.map(i=>card(landmarkIcon(i)+feats[i],'Сохранилось в музее. Место и бонус эпохи закреплены за её первым чудом.')).join('')
+  }else html+='<div class="exhibits">'+all.map((v,i)=>'<div class="'+(list.includes(i)?'found':'')+'">'+(list.includes(i)?'✓ '+v+(museumTab===1?'<br>'+relicEffect(i):''):'?')+'</div>').join('')+'</div>'
  }
  
  if(pane>=7)html=legacyPanel()
@@ -21248,12 +21797,11 @@ function panel(){
  atlasBody.innerHTML=(notice?'<p class="found">'+notice+'</p>':'')+html;filterItems()
 }
 atlas.onclick=e=>{let d=e.target.closest('button')?.dataset;if(d?.action)command(d.action,Number(d.id))}
+atlas.addEventListener('close',()=>{wonderDraft=null})
 chronicle.onclick=()=>{notice='';pane=life().hazard>=0?7:s.c.trip?.end<=clockNow()?2:s.c.build?.end<=clockNow()?3:issue()?1:lastPane;panel();atlas.showModal();atlasBody.scrollTop=0}
 setInterval(()=>{
  if(!atlas.open)return
- if(pane===3)for(let btn of atlasBody.querySelectorAll('button[data-action="build"]')){
-  let i=Number(btn.dataset.id);btn.disabled=!canBuildEraWonder(i)||!!s.c.build||score<wonderReq(i)||s.e<wonderCost(i)
- }
+ if(pane===3)for(let btn of atlasBody.querySelectorAll('button[data-action="wonder-choose"],button[data-action="wonder-confirm"]'))btn.disabled=!canStartWonder(Number(btn.dataset.id))
  for(let el of atlasBody.querySelectorAll('[data-end]')){let left=Number(el.dataset.end)-clockNow();el.textContent=left<=0?"Готово":waitTime(left);if(left<=0)el.closest('article').querySelector('button').disabled=false}
 },500)
 const planetArt=new Image();planetArt.src='worlds.webp'
@@ -21280,7 +21828,7 @@ function monuments(t,city=false){
  const scale=earth?.57:1
  ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect)*scale,Math.min(1,1/aspect)*scale)
  if(earth)ctx.clip(wonderForestFootClip)
- const im=tile(id===48?94:id===49?92:128+id)
+ const im=tile(wonderSpriteId(id))
  ctx.save();ctx.beginPath();ctx.rect(-26,-h*f,52,h*f+3);ctx.clip();drawSeated(ctx,im,0,0,h,h,'normal',id+91,city&&darkness>.04?'archMoon:'+sceneNightBand()*.70:'none');ctx.restore()
  if(a){
   for(let j=-18;j<=18;j+=9)line(j,0,j,-40,'#59422e',.58)
@@ -21713,13 +22261,20 @@ function guestDialog(){
   return
  }
  let reward=guestWelcome(id),first=!heritage().visitors.includes(id),d=guestNew(id)
- const extra=({2:'Ещё '+fmt(steady()*90)+' ϟ за 90 с базовой выработки.'})[id]||visitorEffects[id][1]
+ const extra=({2:'Ещё '+fmt(steady()*90)+' ϟ за 90 с базовой выработки и +8 п. п. к шансу двойной выплаты на 90 секунд.'})[id]||visitorEffects[id][1]
  show(guests[id],guestArtHTML(id,true)+'<p>Гость эпохи: «'+epochs[epoch]+'».</p>'+(d?'<p>'+d[6]+'</p>':'')+extra+'<p>Сразу получите '+fmt(reward)+' ϟ.</p>'+(first?'Первая встреча · навсегда '+guestFirstBonus(id)+' к бонусу наследия и 1 ◎.':'Бонус первой встречи уже получен.')+([3,6].includes(id)&&!timeline().finds.includes(id===3?1:5)?'<p>Новая находка · +3 хронита.</p>':'')+'<p><button id="acceptGuest">Принять дар</button></p>')
  document.getElementById('acceptGuest').onclick=()=>{modal.close();if(life().guest===id)captureGuest(reward)}
 }
 function preserve(data){
  let m=timeline(),n=data.c.timeline
  if((data.generation||0)!==generation)throw Error('old-world')
+ data.c.wonders=[...new Set([...s.c.wonders,...data.c.wonders])]
+ for(let era=0;era<wondersByEra.length;era++){
+  const choice=wonderSelection(s.c,era)
+  if(choice!=null)data.c.wonderChoices[era]=choice
+ }
+ if(s.c.build&&!s.c.wonders.includes(s.c.build.id))data.c.build={...s.c.build}
+ if(data.c.build&&data.c.wonders.includes(data.c.build.id))delete data.c.build
  n.peaks=m.peaks.map((v,i)=>Math.max(v,n.peaks[i]))
  if(m.adAt>=n.adAt){n.adAt=m.adAt;n.adKind=m.adKind}n.adBoost=m.adBoost
  n.adPaidUntil=m.adPaidUntil.map((v,i)=>Math.max(v,n.adPaidUntil[i]))
@@ -21905,6 +22460,23 @@ function visibleAir(){
 function windLean(x){
  const w=visibleAir(),gust=lastEvent===NORDOST?.11:w===9?.109:w===6?.079:w===5?.055:w===heavySnowCode?.036:.014
  return gust*(.65+.26*Math.sin(performance.now()*.003+x*.02)+.09*Math.sin(performance.now()*.007+x))*(lastEvent===NORDOST?1:-1)
+}
+
+// ISKRA_SHARED_SMOKE_WIND_V1. One field is sampled on the render clock,
+// regardless of a chimney's individual emission clock or the train's clock.
+const smokeWindState={t:null,strength:.34,drift:.34}
+function updateSmokeWind(t){
+ const air=visibleAir(),s=smokeWindState
+ const target=lastEvent===NORDOST?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===heavySnowCode?.51:.34
+ if(s.t===null||t<s.t||t-s.t>6)s.strength=target
+ else s.strength+=(target-s.strength)*(1-Math.exp(-Math.min(.4,t-s.t)*1.25))
+ s.t=t
+ s.drift=s.strength*(calamityReduced()?.91:.86+.13*Math.sin(.84*t+.3)+.085*Math.sin(2.21*t+1.6)+.04*Math.sin(3.43*t))
+}
+function smokeWindTravel(t,progress,reach){
+ const f=clamp01(progress),s=smokeWindState
+ const flow=s.t===null?.34*(.94+.10*Math.sin(t*.84)):s.drift
+ return flow*reach*f*(.36+.64*f)
 }
 
 // ISKRA_EARTH_SKY_CUTOUT_V1 — paths traced in the four native 1536×1024
@@ -22508,11 +23080,11 @@ function paintSummit(){
   }
  }
  if(smoke>0){
-  const wind=reduced?8:Math.max(-46,Math.min(46,-windLean(798*W/1536)*840))
+  const wind=smokeWindTravel(time,1,55)
   const ash=summitSmoke[Number(night>.55)]
   if(ash.naturalWidth)for(let j=0;j<32;j++){
    const k=j,f=((j+time*5.4)%32)/32
-   const rise=117*f,dx=wind*f*f+Math.sin(k*7.37+f*3)*(.9+f*12)
+   const rise=117*f,dx=smokeWindTravel(time,f,70)+Math.sin(k*7.37+f*3)*(f*8)
    const size=13+f*(63+15*Math.cos(k*1.4))
    ctx.save();ctx.translate(dx,-rise);ctx.rotate(.32*Math.sin(k+f*4)+wind*f*.009)
    ctx.globalAlpha=base*smoke*.58*ease((1-f)*3)*ease(f*36)
@@ -22780,10 +23352,10 @@ const periods=[
 const visitorEffects=[
  ['Путешественник во времени','Ускоряет текущую временную вылазку на 5 минут. Если вылазки нет, зажжёт Ключ перехода: следующая займёт на 5 минут меньше.',()=>{let m=timeline();if(m.trip>clockNow())m.trip=Math.max(clockNow(),m.trip-300000);else m.shortcut=true}],
  ['Пришелец','Оставляет 2 ресурса текущего мира.',()=>{s.c.ore[s.c.world]+=2}],
- ['Золотой юнис','Дарит ещё 90 секунд текущей базовой выработки.',()=>add(steady()*90)],
+ ['Золотой юнис','Дарит ещё 90 секунд текущей базовой выработки и даёт +8 п. п. к шансу двойной выплаты на 90 секунд.',()=>add(steady()*90)],
  ['Странствующий купец','Оставляет 3 ресурса текущего мира и впервые открывает «Монету, которой ещё нет».',()=>{s.c.ore[s.c.world]+=3;findTimeline(1)}],
  ['Робот будущего','Снимает по 45 секунд с перезарядки способностей зданий.',()=>{story().ends=story().ends.map(v=>Math.max(0,v-45000))}],
- ['Последний неандерталец','Удваивает силу костра на 90 секунд.',()=>{timeline().hearth=clockNow()+90000}],
+ ['Последний неандерталец','На 90 секунд удваивает силу костра и даёт +8 п. п. к шансу двойной выплаты.',()=>{timeline().hearth=clockNow()+90000}],
  ['Создатель симуляции','Даёт 1 эссенцию и впервые открывает «Ключ симуляции».',()=>{s.c.xp++;findTimeline(5)}]
 ].concat(guestAddition.map(v=>[v[0],v[7],v[8]]))
 const journalJokes=[
@@ -23559,7 +24131,7 @@ function firstScene(){
  else if(s.l[0])add('огонь и дым',sheets[0])
  for(let i=0;i<s.l.length;i++)if(s.l[i]>0)add(i===0?'костёр':'постройки действующих источников',sheets[buildingSlot(i,stage(i),true).id>>4])
  const wonder=eraWonderDisplay().id
- if(wonder>=0&&wonder!==elysiumWonderId)add('чудо цивилизации',sheets[(wonder===48?94:wonder===49?92:128+wonder)>>4])
+ if(wonder>=0&&wonder!==elysiumWonderId)add('чудо цивилизации',sheets[wonderSpriteId(wonder)>>4])
  const orbit=elysiumSkyState()
  if(orbit)add('Элизиум на орбите',sheets[orbit.sprite>>4])
  return {key,description,assets:[...map.values()]}
@@ -23691,7 +24263,8 @@ const temporaryBonusDefinitions=[
  ['auto','M3 5a5 5 0 0 1 10 2m0-4v4H9M13 11A5 5 0 0 1 3 9m0 4V9h4'],
  ['council','M1 6 8 2l7 4H1m2 8h10M4 8v4m4-4v4m4-4v4'],
  ['crisis','M8 1 15 14H1Zm0 4v4m0 2h.1','negative'],
- ['penalty','M3 2h10M3 14h10M4 2c0 3 2 4 4 6 2 2 4 3 4 6M12 2c0 3-2 4-4 6-2 2-4 3-4 6','negative']
+ ['penalty','M3 2h10M3 14h10M4 2c0 3 2 4 4 6 2 2 4 3 4 6M12 2c0 3-2 4-4 6-2 2-4 3-4 6','negative'],
+ ['double','M8 1 10 5 15 6 11 9 12 14 8 12 4 14 5 9 1 6 6 5Zm0 4v3m0 1.5h.1']
 ]
 const bonusHud=document.getElementById('bonusHud'),bonusDetails=document.querySelector('#effectBox ol')
 const bonusSlots=temporaryBonusDefinitions.map(([id,path,impact])=>{
@@ -23709,7 +24282,7 @@ bonusHudMore.id='bonusHudMore';bonusHudMore.type='button';bonusHudMore.className
 bonusHudMore.setAttribute('aria-controls','eventTray');bonusHudMore.setAttribute('aria-expanded','false')
 bonusHudMore.addEventListener('click',()=>toggleEventDock(eventDock.hidden,bonusHudMore));bonusHud.append(bonusHudMore)
 function paintTemporaryBonuses(now){
- const t=timeline(),starLabel=s.effect===1?'Клики ×4':s.effect===2?'Выработка ×2':''
+ const t=timeline(),starLabel=s.effect===1?'Клики ×4':s.effect===2?'Выработка ×2 · +6 п. п. к шансу двойной выплаты':''
  const auto=t.adAutoFrom>0&&t.adAutoFrom<=now&&clockTrusted&&vkReady&&validVkChargeUser(vkChargeUser)&&t.adAutoOwner===vkChargeUser&&t.adAutoWorld===s.c.world
  const council=s.b.council,councilBuff=council?.buff,loss=life().loss
  const states=[
@@ -23718,12 +24291,13 @@ function paintTemporaryBonuses(now){
   ['Офлайн-автоактивация построек',auto?t.adAutoUntil-now:0],
   ['Совет: '+(civicEffects[councilBuff?.id]?.[0]??''),councilBuff?councilBuff.until-council.play:0],
   ['Восстановление после глобального кризиса: выработка −25%',loss*1000],
-  ['Хронополиция: офлайн-выработка −'+Math.round(penaltyRate*100)+'%',penaltyRate>0?penaltyUntil-now:0]
+  ['Хронополиция: офлайн-выработка −'+Math.round(penaltyRate*100)+'%',penaltyRate>0?penaltyUntil-now:0],
+  ['Дар гостя: +8 п. п. к шансу двойной выплаты',doubleGuestRemaining(now)]
  ]
  // Keep space reserved even with no effects. If all slots are occupied, keep
  // penalties visible and use the last slot to reveal the remaining effects.
  const active=states.map(([label,ms],i)=>({label,secs:Math.ceil(ms/1000),i})).filter(v=>v.label&&v.secs>0)
- const visible=active.length<=6?active:[...active.filter(v=>v.i>=6),...active.filter(v=>v.i<6)].slice(0,5).sort((a,b)=>a.i-b.i)
+ const visible=active.length<=6?active:[...active.filter(v=>v.i===6||v.i===7),...active.filter(v=>v.i!==6&&v.i!==7)].slice(0,5).sort((a,b)=>a.i-b.i)
  const overflow=active.length-visible.length
  if(!overflow&&document.activeElement===bonusHudMore)eventButton.focus({preventScroll:true})
  bonusHudMore.hidden=!overflow
@@ -23957,6 +24531,35 @@ new ResizeObserver(()=>{
  const overflow=sceneViewport.scrollWidth-sceneViewport.clientWidth
  if(overflow!==previousPortraitOverflow){previousPortraitOverflow=overflow;alignPortraitMap()}
 }).observe(sceneViewport)
+// ISKRA_REVEAL_NEW_SOURCE_V1. Retarget the scrollable portrait map only
+// for a newly acquired source, never for level or quantity upgrades.
+let revealSourceSerial=0
+function revealSourcePurchase(i){
+ if(firstSparkEconomy()&&i>0)sparkFirstPayout.add(i)
+ if(!portraitMapLayout.matches||mapMode('focus')&&!mapMode('zoom'))return
+ const serial=++revealSourceSerial,world=s.c.world,run=s.c.runs
+ let frames=0
+ const reveal=()=>{
+  if(serial!==revealSourceSerial||s.c.world!==world||s.c.runs!==run||!s.l[i]||
+     !portraitMapLayout.matches||document.hidden||rotatePhone.matches||mapMode('focus')&&!mapMode('zoom'))return
+  if(navigatorOverlayOpen()){
+   if(++frames<70)requestAnimationFrame(reveal)
+   return
+  }
+  if(document.body.classList.contains('iskra-mobile-rail-open'))hideMobileRail()
+  const vp=sceneViewport.getBoundingClientRect(),r=map.getBoundingClientRect()
+  if(!vp.width||!r.width)return
+  const point=worldSourceFoot(i)
+  // Work in screen coordinates to keep the canvas' existing hit tests valid.
+  const visibleX=r.left+point[0]*r.width/W-vp.left
+  const max=Math.max(0,sceneViewport.scrollWidth-sceneViewport.clientWidth)
+  if(visibleX>=vp.width*.23&&visibleX<=vp.width*.76)return
+  const desired=Math.round(Math.max(0,Math.min(max,sceneViewport.scrollLeft+visibleX-vp.width*.55)))
+  if(desired===sceneViewport.scrollLeft)return
+  sceneViewport.scrollTo({left:desired,behavior:cityGeneratorMotionPreference.matches?'instant':'smooth'})
+ }
+ requestAnimationFrame(()=>requestAnimationFrame(reveal))
+}
 const mapMode=name=>document.body.classList.contains('iskra-map-'+name)
 let mapDrag=null,suppressMapClick=false
 function finishMapDrag(){
@@ -24010,6 +24613,7 @@ for(const control of [mapFocusToggle,mapFocusZoom,mapFocusJournal,sceneViewport]
  control.addEventListener('keydown',e=>{if(e.code==='Space')e.stopPropagation()})
 }
 sceneViewport.addEventListener('pointerdown',e=>{
+ revealSourceSerial++
  suppressMapClick=false
  if(!(mapMode('zoom')||(!mapMode('focus')&&portraitMapLayout.matches&&sceneViewport.scrollWidth>sceneViewport.clientWidth))||e.pointerType!=='mouse'||e.button!==0||e.target!==map)return
  mapDrag={id:e.pointerId,x:e.clientX,y:e.clientY,left:sceneViewport.scrollLeft,top:sceneViewport.scrollTop,moved:false}
@@ -24124,7 +24728,7 @@ function showIceVictory(){
   const g=eraGate()
   set('iceVictoryPrestige','При переходе в Стойбище: множитель престижа ×'+ru.format(prestigeMultiplier(s.m+firstIcePrestigeBonus(),1))+'. Постройки, открытия и остаток энергии сохранятся.')
   const missing=[]
-  if(!g.wonder.ready)missing.push('построить Стоунхендж')
+  if(!g.wonder.ready)missing.push(g.wonder.selected==null?'выбрать и построить чудо первой эпохи':'завершить «'+feats[g.wonder.selected]+'»')
   if(!g.powerReady)missing.push('достичь '+eraOutputLabel(g.target)+' устойчивой выработки')
   set('iceVictoryConditions',missing.length?'Для перехода осталось: '+missing.join(' и ')+'.':'Все условия выполнены. Подтвердите переход без сброса в окне эпохи.')
  }else{
@@ -24167,7 +24771,7 @@ function updateEraChoice(){
  const justCompleted=Boolean(pinned&&pinned===g.next&&transitionReady)
  if(pinned&&(pinned!==g.next||transitionReady||!open)){
   delete s.b.eraGoal;save()
-  if(justCompleted)rememberHudEvent('Цель выполнена: '+epochs[g.next]+(safe?'. Можно перейти без сброса.':'. Можно переродиться и начать новую эпоху.'))
+  if(justCompleted)rememberHudEvent('Цель выполнена: '+epochs[g.next]+(safe?'. Можно перейти без сброса.':'. Можно перейти в новую эпоху.'))
  }
  eraStageButton.hidden=false
  const set=(el,text)=>{if(el.textContent!==text)el.textContent=text}
@@ -24179,7 +24783,7 @@ function updateEraChoice(){
  set(eraSteadyHud,ice?.attempt===1?'Запас: '+(Math.floor(Math.min(s.e,firstIceRescueReserve)/10000)/100)+'/3млн':!open?'Последняя эпоха':shortRate.length<=17?shortRate:'Выработка: '+Math.floor(clamp01(g.rate/g.target)*100)+'%')
  const steadyTitle=ice?.attempt===1?firstIceProgressCopy(ice):open?'Устойчивая выработка: '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target):''
  if(eraSteadyHud.title!==steadyTitle)eraSteadyHud.title=steadyTitle
- const label=active+(open?(transitionReady?(safe?'. Перейти без сброса: ':'. Подтвердить перерождение для эпохи: '):'. Условия следующей эпохи: ')+epochs[g.next]:'. Посмотреть прогресс')
+ const label=active+(open?(transitionReady?(safe?'. Перейти без сброса: ':'. Перейти в эпоху: '):'. Условия следующей эпохи: ')+epochs[g.next]:'. Посмотреть прогресс')
  if(eraStageButton.getAttribute('aria-label')!==label){eraStageButton.setAttribute('aria-label',label);eraStageButton.title=label}
  eraPinTile.hidden=!s.b.eraGoal||!open
  if(!eraPinTile.hidden)set(eraPinTile,'Закреплено: '+epochs[g.next]+' · '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target)+(g.wonder.ready?'':' · нужно чудо'))
@@ -24189,7 +24793,7 @@ function updateEraChoice(){
  set(eraReqCurrent.lastElementChild,'· '+epochs[epoch])
  set(eraReqTitle,open?'Следующая эпоха: '+epochs[g.next]:'Развитие цивилизации')
  eraReqOutput.hidden=eraReqProgress.hidden=eraReqNote.hidden=!open
- if(open)set(eraReqNote,'Временные бонусы к выработке не считаются. '+(safe?'Переход без сброса.':'Обычный переход через перерождение.')+' Новый основной источник: '+eraSignatureName(g.next)+'.')
+ if(open)set(eraReqNote,'Временные бонусы к выработке не считаются. '+'Переход без сброса.'+' Новый основной источник: '+eraSignatureName(g.next)+'.')
  const iceTry=document.getElementById('eraReqTryIce')
  iceTry.hidden=true
  eraReqPrestige.hidden=!open||(!g.ready&&!cold&&!ice&&!nextIce&&!safe)
@@ -24199,7 +24803,7 @@ function updateEraChoice(){
   set(eraReqPrestige,'Ледниковый период: устойчивая выработка '+eraOutputLabel(civilOutput)+' / '+eraOutputLabel(goal)+'. '+(stage===1?'Событие начнётся автоматически. Чтобы пережить его без сброса, заранее готовьте запас 3 млн ϟ.':'Для испытания понадобится отдельный запас: '+iceBudgetLabel(iceBudget(stage))+'.'))
  }
  else if(safe)set(eraReqPrestige,'Долина спасена. Постройки, остаток энергии и открытия сохранятся. Множитель престижа станет ×'+ru.format(prestigeMultiplier(s.m+firstIcePrestigeBonus(),g.next))+'.')
- else if(open&&g.ready)set(eraReqPrestige,'Перерождение сбросит энергию, постройки, обычные открытия и временные бонусы. Останутся наследие, экспедиции, музей, хрониты и постоянные улучшения.')
+ else if(open&&g.ready)set(eraReqPrestige,'Переход сохранит постройки, энергию и открытия. Перерождение можно запустить отдельно: оно вернёт долину в первую эпоху.')
  if(!open){
   eraReqRoutes.hidden=eraReqAccept.hidden=eraReqPin.hidden=true
   set(eraReqState,'Вы достигли последней эпохи.')
@@ -24208,14 +24812,14 @@ function updateEraChoice(){
  set(eraReqOutput,'Устойчивая выработка: '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target))
  eraReqProgress.value=Math.min(1,g.rate/g.target)
  eraReqAccept.hidden=!g.ready||!!ice||!!nextIce
- set(eraReqAccept,safe?'Перейти без сброса':'Переродиться и начать эпоху')
+ set(eraReqAccept,safe?'Перейти без сброса':'Перейти в следующую эпоху')
  eraReqPin.hidden=!!ice||g.ready&&!s.b.eraGoal
  set(eraReqPin,s.b.eraGoal?'Удалить цель':'Закрепить цель')
- set(eraReqState,ice?.attempt===1?'Накопите 3 млн ϟ раньше, чем обледенение достигнет 100%.':ice?'Ледниковый период уже начался. Выработка продвигает обледенение.':nextIce?'Ледниковый период начнётся после достижения порога устойчивой выработки.':g.ready?(safe?'Условия выполнены. Можно перейти без сброса и получить бонус престижа.':'Условия выполнены. Подтвердите перерождение для перехода на одну эпоху вперёд.'):!g.routes.length?'Нужны требуемая выработка и готовое чудо этой эпохи.':'Нужны требуемая выработка, готовое чудо этой эпохи и любой один из трёх путей.')
+ set(eraReqState,ice?.attempt===1?'Накопите 3 млн ϟ раньше, чем обледенение достигнет 100%.':ice?'Ледниковый период уже начался. Выработка продвигает обледенение.':nextIce?'Ледниковый период начнётся после достижения порога устойчивой выработки.':g.ready?(safe?'Условия выполнены. Можно перейти без сброса и получить бонус престижа.':'Условия выполнены. Можно начать следующую эпоху без сброса.'):!g.routes.length?'Нужны требуемая выработка и готовое чудо этой эпохи.':'Нужны требуемая выработка, готовое чудо этой эпохи и любой один из трёх путей.')
  eraReqRoutes.hidden=false
  eraWonderButton.dataset.met=String(g.wonder.ready)
  set(eraWonderButton,g.wonder.ready?'✓ Чудо построено: '+feats[g.wonder.built]+' ›':
-  'Постройте чудо: '+(g.wonder.ids.length===1?feats[g.wonder.ids[0]]:'любое из '+g.wonder.ids.length+' в этой эпохе')+' ›')
+  (g.wonder.selected==null?'Выбрать одно чудо эпохи':'Завершить «'+feats[g.wonder.selected]+'»')+' ›')
  for(const [i,b] of eraRouteButtons.entries())b.hidden=i>=g.routes.length
  g.routes.forEach((r,i)=>{
   const b=eraRouteButtons[i],met=r.now>=r.need
@@ -24241,7 +24845,18 @@ function advanceAfterFirstIce(expected){
  rememberHudEvent('Стойбище · Переход без сброса. Бонус престижа: '+prestigeLabel()+'.')
  save();render();return true
 }
-function tryNextEra(expected=epoch+1){return cycleReset(0,'next-era',expected)}
+function tryNextEra(expected=epoch+1){
+ if(!booted||expected!==epoch+1)return false
+ tick();advance()
+ if(expected!==epoch+1||activeFirstIce()||requiredIceAttempt()||s.c.world===0&&archive().meteorImpact?.stage===3)return false
+ const gate=eraGate()
+ if(gate.next!==expected||!gate.ready)return false
+ if(firstIceSafeAdvance())return advanceAfterFirstIce(expected)
+ s.b.outputEra=expected;delete s.b.eraGoal;plotKey='';signature=''
+ advance();economy();soundFX('era_next',8);report(4,epoch)
+ rememberHudEvent('Началась эпоха «'+epochs[epoch]+'». Новый источник: '+eraSignatureName(epoch)+'.')
+ save();render();return true
+}
 eraStageButton.onclick=showEraGate
 eraPinTile.onclick=showEraGate
 for(const el of [eraStageButton,eraPinTile,eraReq])el.addEventListener('keydown',e=>{if(e.code==='Space')e.stopPropagation()})
