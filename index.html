@@ -10031,14 +10031,13 @@ function paintMeadowStarRepairs(q,art){
   g.fillStyle=fade;g.fillRect(-1,-1,2,2);q.drawImage(tile,x,y)
  }
 }
-// The near larch's cutout removed the tree but left a glossy stretched
-// crown baked into the grass. Keep its silhouette mask and use the exact
-// pixel scale of this adjacent patch of the same seasonal terrain.
-function paintNearLarchGround(q,art,a,tile){
+// Replace stretched tree-shaped ground fill without touching the actual
+// animated canopy. Preserve the soft footprint and native seasonal pixel scale.
+function paintNativeMeadowGround(q,art,a,tile,dx,dy){
  const [x,y,w,h]=a.source,c=document.createElement('canvas')
  c.width=w;c.height=h
  const g=c.getContext('2d')
- g.drawImage(art.terrain,432,771,w,h,0,0,w,h)
+ g.drawImage(art.terrain,dx,dy,w,h,0,0,w,h)
  g.globalCompositeOperation='destination-in'
  g.drawImage(leafCycleImage,...tile,w,h,0,0,w,h)
  q.drawImage(c,x,y)
@@ -10049,7 +10048,8 @@ function paintLeafGround(q,art){
   const tile=a.tiles['ground-'+art.key];if(!tile)continue
   const [x,y,w,h]=a.source
   const repair=meadowClearGround[a.id]
-  if(a.id==='near-golden-larch'&&art.key!=='winter'&&historicalEarth())paintNearLarchGround(q,art,a,tile)
+  if(a.id==='east-street-red-canopy'&&historicalEarth())paintNativeMeadowGround(q,art,a,tile,804,652)
+  else if(a.id==='near-golden-larch'&&art.key!=='winter'&&historicalEarth())paintNativeMeadowGround(q,art,a,tile,432,771)
   else if(repair&&historicalEarth())repairMeadowTreeGround(q,art,a,repair)
   else q.drawImage(leafCycleImage,...tile,w,h,x,y,w,h)
   if(art.key!=='winter'&&a.id==='west-meadow-birch')paintWestMeadowGround(q,art)
@@ -13677,9 +13677,90 @@ function valleyJunctionClips(paths,ribbons){
  }
  return clips
 }
+const valleyUsesCobble=()=>epoch>=3&&valleyRoadStyle()!=='frontier'||valleyRoadStyle()==='rome'
+const valleyCobbleTiles=new Map()
+function valleyCobblePattern(q,snow){
+ const key=Math.round(snow*6)
+ let tile=valleyCobbleTiles.get(key)
+ if(!tile){
+  tile=document.createElement('canvas')
+  const nx=16,ny=18,cw=18,ch=10,w=nx*cw,h=ny*ch
+  tile.width=w;tile.height=h
+  const p=tile.getContext('2d'),colors=[[130,112,87],[153,131,102],[101,99,91],[158,146,119],[116,116,107],[148,127,99],[119,107,99],[169,154,125]]
+  const noise=(x,y,n=0)=>((Math.imul(Math.imul(x+191,3779)^Math.imul(y+101,8111)^Math.imul(n+73,197),1598334677)>>>9)&65535)/65535
+  const vertex=(x,y)=>{
+   const a=(x+nx)%nx,b=(y+ny)%ny
+   return [x*cw+(y%2?cw*.37:0)+(noise(a,b,1)-.5)*7.4,y*ch+(noise(a,b,2)-.5)*5.0]
+  }
+  p.fillStyle=key>3?'#736f61':'#594b3d';p.fillRect(0,0,w,h)
+  const stone=(points,x,y,salt)=>{
+   const cx=points.reduce((s,z)=>s+z[0],0)/points.length,cy=points.reduce((s,z)=>s+z[1],0)/points.length
+   const c=colors[Math.floor(noise(x,y,3+salt)*colors.length)]
+   const coat=key/6*(.14+.37*noise(x,y,7+salt)),shade=(noise(x,y,12+salt)-.5)*15
+   const rgb=(d=0)=>'rgb('+c.map((v,k)=>Math.round(v+(216+k*3-v)*coat+shade+d)).join(',')+')'
+   const draw=()=>{
+    p.beginPath()
+    for(let i=0;i<points.length;i++){
+     const v=points[i],n=points[(i+1)%points.length],t=points[(i+points.length-1)%points.length]
+     const a=[v[0]*.78+t[0]*.22,v[1]*.78+t[1]*.22],b=[v[0]*.76+n[0]*.24,v[1]*.76+n[1]*.24],d=.86+.11*noise(x,y,13+i+salt)
+     const u=[cx+(a[0]-cx)*d,cy+(a[1]-cy)*d],r=[cx+(b[0]-cx)*d,cy+(b[1]-cy)*d]
+     if(i===0)p.moveTo(...u);else p.lineTo(...u)
+     p.quadraticCurveTo(cx+(v[0]-cx)*d,cy+(v[1]-cy)*d,...r)
+    }
+    p.closePath()
+   }
+   draw();p.fillStyle=rgb();p.fill()
+   if(noise(x,y,19+salt)>.23){
+    p.save();p.clip();p.globalAlpha=.55
+    p.fillStyle=rgb(15);p.fillRect(cx-10,cy-5,20,2)
+    p.fillStyle=rgb(-12);p.fillRect(cx-10,cy+3,20,2);p.restore()
+   }
+  }
+  for(let y=-1;y<ny+1;y++)for(let x=-2;x<nx+1;x++){
+   const a=vertex(x,y),b=vertex(x+1,y),c=vertex(x+1,y+1),d=vertex(x,y+1)
+   const u=(x+nx)%nx,v=(y+ny)%ny
+   if(noise(u,v,8)<.14){
+    const l=[a[0]+(b[0]-a[0])*.65,a[1]+(b[1]-a[1])*.65],r=[d[0]+(c[0]-d[0])*.36,d[1]+(c[1]-d[1])*.36]
+    stone([a,l,r,d],u,v,1);stone([l,b,c,r],u,v,4)
+   }else stone([a,b,c,d],u,v,0)
+  }
+  for(let i=0;i<1320;i++){
+   const x=noise(i,1,7)*w,y=noise(i,2,7)*h,r=.4+noise(i,5,7)*1.3
+   p.fillStyle=i%2?'#f7edd320':'#28251d25';p.fillRect(x,y,r,r*.75)
+  }
+  valleyCobbleTiles.set(key,tile)
+ }
+ const pattern=q.createPattern(tile,'repeat')
+ pattern.setTransform(new DOMMatrix().scale(.27*Math.sqrt(aspect),.175))
+ return pattern
+}
+function paintValleyCobble(q,paths,ribbons,snow){
+ const paint=valleyCobblePattern(q,snow)
+ q.save();q.fillStyle=paint
+ // Partially buried shoulders carry smaller, broken stones. Save the solid
+ // pattern for the worn interior, so it never looks like a continuous curb.
+ for(const [spread,opacity] of [[.91,.54],[.74,.64]]){
+  q.beginPath()
+  for(let k=0;k<ribbons.length;k++){
+   if(paths[k].kind==='path')continue
+   const rows=ribbons[k]
+   for(const direction of [1,-1]){
+    const vv=direction===1?rows:[...rows].reverse()
+    vv.forEach(({v,w,n},i)=>{
+     const cut=1+.088*Math.sin(i*.74+k*1.52)+.051*Math.sin(i*1.56+k)
+     const p=roadShift(v,n,direction*w*spread*cut)
+     if(i===0&&direction===1)q.moveTo(...p);else q.lineTo(...p)
+    })
+   }
+   q.closePath()
+  }
+  q.globalAlpha=opacity;q.fill()
+ }
+ q.restore()
+}
 // Source-atop keeps every rut and highlight inside the feathered road mask.
 function roadRelief(q,paths,ribbons,snow,junctionClips){
- const style=valleyRoadStyle(),paving=epoch>=3&&style!=='frontier'||style==='rome'
+ const paving=valleyUsesCobble()
  let seed=18791
  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
  q.save();q.lineCap='round';q.lineJoin='round'
@@ -13693,31 +13774,22 @@ function roadRelief(q,paths,ribbons,snow,junctionClips){
    q.strokeStyle=color;q.lineWidth=w;q.stroke()
   }
   for(const side of [-1,1]){
-   stroke(side*.94,trail?.47:.74,'rgba(48,33,22,.55)')
-   stroke(side*.79,stone?.39:.26,'rgba('+(255-8*snow)+','+(223+30*snow)+','+(170+85*snow)+',.6)')
-   if(epoch>0&&!trail){
-    stroke(side*.43,stone?.31:.58,stone?'#34291d40':'#39281762')
-    stroke(side*.32,.24,'#ffecb95c')
+   if(!stone){
+    stroke(side*.94,trail?.47:.74,'rgba(48,33,22,.55)')
+    stroke(side*.79,.26,'rgba('+(255-8*snow)+','+(223+30*snow)+','+(170+85*snow)+',.6)')
+    if(epoch>0&&!trail){stroke(side*.43,.58,'#39281762');stroke(side*.32,.24,'#ffecb95c')}
    }
   }
-  let run=0,course=0
+  let run=0
   for(let i=1;i<rows.length;i++){
    const a=rows[i-1],b=rows[i],len=roadDistance(a.v,b.v)
    if(len<.001)continue
-   const z=roadDepth(b.v[1]),step=(stone?1.42:.88)*z
+   const z=roadDepth(b.v[1]),step=(stone?1.18:.88)*z
    for(;run<len;run+=step){
     const t=run/len,r={v:[a.v[0]+(b.v[0]-a.v[0])*t,a.v[1]+(b.v[1]-a.v[1])*t],n:b.n,w:a.w+(b.w-a.w)*t}
-    if(stone&&r.w>1){
-     const joint=course++%2?.28:-.23
-     const [jx,jy]=pt(r,joint)
-     q.beginPath();q.moveTo(jx,jy);q.lineTo(jx+r.n[1]*step*aspect,jy-r.n[0]*step*ROAD_SLOPE)
-     q.moveTo(...pt(r,-.8));q.lineTo(...pt(r,.8))
-     q.strokeStyle='#37291f78';q.lineWidth=.25*z;q.stroke()
-     q.save();q.translate(.07*z,.18*z);q.strokeStyle='#fff0ce73';q.stroke();q.restore()
-    }
     const f=(random()>.5?1:-1)*(.65+random()*.5),[x,y]=pt(r,f)
     const size=z*(.14+.45*random())
-    q.fillStyle=random()>.42?'#35281999':'#ffe6b492'
+    q.fillStyle=stone?(random()>.48?'#55483377':snow>.4?'#dce2da54':'#59623b66'):(random()>.42?'#35281999':'#ffe6b492')
     q.beginPath();q.ellipse(x,y,size*aspect,size*.56,0,0,Math.PI*2);q.fill()
    }
    run-=len
@@ -13808,8 +13880,9 @@ function drawEarthRoadNetwork(q){
   q.fillRect(0,0,W,H);q.globalAlpha=1
  }
  q.fillStyle=['#ad79482b','#c9975829','#c5a16c34','#79808921','#8d78672c'][epoch]||'#917f6430';q.fillRect(0,0,W,H)
- const snow=winterBlend(v)
+ const snow=winterBlend(v),cobbles=valleyUsesCobble()
  if(snow>0){q.globalAlpha=snow;q.fillStyle='#bdcad528';q.fillRect(0,0,W,H);q.globalAlpha=1}
+ if(cobbles)paintValleyCobble(q,paths,ribbons,snow)
  const junctionClips=valleyJunctionClips(paths,ribbons)
  roadRelief(q,paths,ribbons,snow,junctionClips)
  // Weathered wheel ruts are short, broken bands; the road has no painted borders.
@@ -13821,7 +13894,7 @@ function drawEarthRoadNetwork(q){
    if((i+k*7)%13>=9||Math.sin(i*.39+k)<-.77)continue
    const u=a[i-1],v=a[i],x=roadShift(u.v,u.n,side*u.w*.44),y=roadShift(v.v,v.n,side*v.w*.44)
    q.lineCap='round';q.lineWidth=(early?.54:.38)*roadDepth(v.v[1])
-   q.strokeStyle=early?'#5c492849':'#53483831';q.beginPath();q.moveTo(...x);q.lineTo(...y);q.stroke()
+   q.strokeStyle=cobbles?'#433d2d23':early?'#5c492849':'#53483831';q.beginPath();q.moveTo(...x);q.lineTo(...y);q.stroke()
   }
   q.restore()
  }
