@@ -6994,6 +6994,12 @@ function kilnSprite(a){
  const c=document.createElement('canvas');c.width=c.height=288
  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,a*288,0,288,288,0,0,288,288)
  finishRegisteredModel(q)
+ if(a===1){
+  // Remove only the three baked plumes. Preserve the chimney outline and rim.
+  q.save();q.globalCompositeOperation='destination-out'
+  q.fill(new Path2D('M72 92 L69 43 L119 45 L119 68 L100 75 L92 90 L89 94 L84 94 Z M121 80 L117 39 L170 31 L174 57 L148 68 L140 81 L135 83 L130 82 Z M168 69 L164 27 L227 29 L225 56 L199 59 L188 66 L184 72 L178 73 L175 69 Z'))
+  q.restore()
+ }
  c.isBuildingVariant=true;c.atelier=140+a;c.kilnMotion=m
  c.cityGeneratorFoot={x:158,y:249,half:m.half};c.bottom=39
  kilnTiles.set(a,c);return c
@@ -7314,6 +7320,25 @@ const southCityMaterial=Object.freeze({
  0:[.70,3,.2,-1],4:[1.03,14,4,-3],11:[1.08,-1,3,9],
  15:[1.10,-4,4,12],16:[1.08,-6,3,13],18:[1.10,-4,2,9]
 })
+// ISKRA_STONE_MILL_WINDOWS_V1: authored in the stage-1 288 px sprite.
+const stoneMillWindows=Object.freeze([[106.1,132.1,3.0,5.1],[129.0,141.2,3.65,4.7],[124.9,161.4,2.7,3.7],[102.7,154.0,2.1,2.9]])
+function stoneMillNightLight(x,y,Y,night){
+ if(x<94||x>141||y<123||y>171)return 0
+ let light=0
+ for(const [u,v,w,h] of stoneMillWindows){
+  const dv=(y-v)/h,dx=(x-u+dv*.58)/w
+  const square=Math.max(Math.abs(dx),Math.abs(dv))
+  if(square<1.10){
+   // Lift the glass while retaining the original mullions, frames and moving sails.
+   const soft=clamp01((1.10-square)/.42)
+   const warm=clamp01((150-Y)/46)*(.54+.46*clamp01((Y-22)/56))
+   light=Math.max(light,soft*warm)
+  }else if(square<2.1){
+   light=Math.max(light,clamp01((2.1-square)/.99)**2*.14*clamp01((Y-37)/35)*clamp01((170-Y)/37))
+  }
+ }
+ return light*clamp01((night-.16)/.68)
+}
 function litHouse(im,i,nightOverride=null){
  const v=earthVisual(),cycle=mapDayCycle(),season=Math.max(0,earthSeasonNames.indexOf(v.a.key))
  const shift=Math.round(v.t*4)/4,next=Math.max(0,earthSeasonNames.indexOf(v.b.key))
@@ -7322,6 +7347,7 @@ function litHouse(im,i,nightOverride=null){
  // ISKRA_FARM_NIGHT_WINDOWS_V1: the timber farm has three authored lights,
  // not a circular floodlight across the soil and snow.
  const timberFarm=i===15&&im.atelier===375
+ const stoneMillNight=i===1&&im.atelier===151&&night>.16
  const underBlueWash=s.c.world===0&&epoch<5
  const earthCityMoon=s.c.world===0&&epoch>=5&&night>0
  const south=s.c.world===0&&epoch>=5?southCityMaterial[i]:null
@@ -7357,6 +7383,7 @@ function litHouse(im,i,nightOverride=null){
    if(p[j+3]<12)continue
    const r=p[j],g=p[j+1],b=p[j+2],Y=.26*r+.63*g+.11*b
    const lamp=clamp01((r-163)/75)*clamp01((g-69)/60)*clamp01((g-b-12)/67)
+   const millWindow=stoneMillNight?stoneMillNightLight(x,y,Y,night):0
    const farmWindow=timberFarm&&night>0&&lamp>0&&(
     x>=66&&x<=87&&y>=168&&y<=194||x>=138&&x<=151&&y>=162&&y<=183||x>=226&&x<=242&&y>=144&&y<=166)?lamp*night:0
    const farmWall=timberFarm&&night>0&&x>20&&x<(y<133?222:243)&&y<204?
@@ -7394,7 +7421,7 @@ function litHouse(im,i,nightOverride=null){
     }
     a+=(reflected-a)*night
     const lit=emission*(night*.92+(1-night)*(hearth?.96:hot?.47:.05))
-    p[j+k]=a+(p[j+k]-a)*lit+farmWindow*(k===0?93:k===1?49:5)+farmWall*(k===0?38:k===1?32:28)
+    p[j+k]=a+(p[j+k]-a)*lit+millWindow*(k===0?153:k===1?98:17)+farmWindow*(k===0?93:k===1?49:5)+farmWall*(k===0?38:k===1?32:28)
    }
   }
  }
@@ -8545,6 +8572,37 @@ function paintForgeFirebox(q,g,t,night){
  q.restore()
 }
 
+const tripleKilnFlues=[[87,93],[137,80],[184,70]]
+const tripleKilnMouths=[
+ [112,191,'M100 191 L100 184 Q106 177 116 177 L122 186 Z'],
+ [158,177,'M146 177 L147 170 Q154 163 166 163 L170 173 Z'],
+ [207,163,'M192 164 L195 156 Q203 149 214 149 L220 159 Z']
+].map(([x,y,d])=>[x,y,new Path2D(d)])
+function paintTripleKilnFire(q,g,t,night){
+ const still=cityGeneratorMotionPreference.matches,phase=still?0:t,puff=foundryPuff(night)
+ q.save();q.translate(g.x,g.y);q.scale(g.w/288,g.h/288)
+ for(const [j,[x,y]] of tripleKilnFlues.entries()){
+  for(let k=4;k>=0;k--){
+   const f=(phase/(3.5+j*.35)+k/5+j*.137+.036)%1,r=f**.76
+   const u=x+smokeWindTravel(phase,f,28),v=y-53*r,w=8+29*r,h=6+23*r
+   q.globalAlpha=.73*Math.min(1,f*19)*(1-f)**1.17*(1-.18*night)
+   q.drawImage(puff,u-w/2,v-h/2,w,h)
+  }
+  q.globalAlpha=.54;q.drawImage(puff,x-4,y-5,8,7)
+ }
+ for(const [j,[x,y,opening]] of tripleKilnMouths.entries()){
+  q.save();q.clip(opening);q.globalCompositeOperation='screen'
+  for(let k=0;k<3;k++){
+   const f=(phase*(.94+k*.13)+j*.34+k*.23)%1
+   const lift=Math.sin(f*Math.PI),u=x+(k-1)*4.1
+   q.globalAlpha=.2+lift*.48;q.fillStyle=k===1?'#ffe09a':'#ffa354'
+   q.beginPath();q.moveTo(u-3,y);q.quadraticCurveTo(u-2,y-3-lift*7,u+1.6,y-5-lift*11)
+   q.quadraticCurveTo(u+3,y-4,u+3,y);q.fill()
+  }
+  q.restore()
+ }
+ q.restore()
+}
 function paintFirstKilnFire(q,g,t,night){
  const still=cityGeneratorMotionPreference.matches,phase=still?0:t
  const puff=foundryPuff(night),opacity=q.globalAlpha
@@ -8635,6 +8693,28 @@ function paintFirstGreenhouseGrowth(q,g){
  q.restore()
 }
 
+// Only the registered two-arch pumping station: leave its masonry, pipes,
+ // mounts and painted night lighting in place while the ribbed shaft turns.
+const stationPumpShaft=new Path2D('M150 195 L186 184 L192 186 L189 195 L155 206 L152 205 Z')
+function paintStationPump(q,g,im,t){
+ if(cityGeneratorMotionPreference.matches||!im||im.width!==288)return
+ const alpha=q.globalAlpha, phase=t*2.7
+ q.save();q.translate(g.x,g.y);q.scale(g.w/288,g.h/288);q.clip(stationPumpShaft)
+ // Project the rib texture along the existing axis, using neighboring pixels
+ // of the lit sprite itself so colors/materials match each light condition.
+ const d=Math.sin(phase)*2.1
+ q.globalAlpha=alpha*.69
+ q.drawImage(im,146,180,51,31,146+d,180-d*.30,51,31)
+ // A soft traveling specular pulse runs along the existing ribbing.
+ const f=(t*.84)%1, x=149+43*f
+ const shine=q.createLinearGradient(x-5,0,x+5,0)
+ shine.addColorStop(0,'rgba(210,227,188,0)')
+ shine.addColorStop(.5,'rgba(210,227,188,.17)')
+ shine.addColorStop(1,'rgba(210,227,188,0)')
+ q.globalAlpha=alpha;q.fillStyle=shine;q.fillRect(x-5,180,10,30)
+ q.restore()
+}
+
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
@@ -8647,16 +8727,19 @@ function placeHouse(i,x,y,side,t){
   const low=litHouse(im,i,step/8),high=f>.002?litHouse(im,i,Math.min(1,(step+1)/8)):null
   seasonalSprite(ctx,wholeSeasonSprite(low),high&&wholeSeasonSprite(high),f,[g.x,g.y,g.w,g.h])
   if(turningWaterMill)waterMillWheel(ctx,low,high,f,g,t)
+  if(i===16&&im.atelier===111)paintStationPump(ctx,g,f>.5&&high?high:low,t)
  }else{
   const lit=litHouse(im,i)
   paintHouseAtRenderSize(lit,g)
   if(turningWaterMill)waterMillWheel(ctx,lit,null,0,g,t)
+  if(i===16&&im.atelier===111)paintStationPump(ctx,g,lit,t)
  }
  if(i===15&&s.c.world===0&&im.atelier===375)paintFirstFarmWheat(ctx,g,t)
  if(i===16&&s.c.world===0&&im.atelier===110)paintFirstWellCycle(ctx,g,t)
  if(i===4&&im.atelier===320)paintTimberSawmill(ctx,g,t,darkness)
  if(i===3&&im.atelier===315)paintForgeFirebox(ctx,g,t,darkness)
  if(i===17&&im.atelier===140)paintFirstKilnFire(ctx,g,t,darkness)
+ if(i===17&&im.atelier===141)paintTripleKilnFire(ctx,g,t,darkness)
  if(im.workshopChimney)drawWorkshopChimney(ctx,g,im,t)
  if(i===6)drawLocalSteam(ctx,g,im,t)
  if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
@@ -14125,7 +14208,7 @@ const historicalEarth=()=>s.c.world===0&&epoch<5&&urbanPlate.naturalWidth>0
 const earlyVisualFoot=earthSourceFoot
 function earlyVisualSide(i){
  if(i===1||i===8||i===21)return cityReadableSide(i,earthSourceAnchors[i][1]*H/1024,buildingArt(i))
- if(i===0)return Math.min(sizes[i]*(activeCount<=5?1.12:1.03),[20,21,20,25][depth[i]]*Math.max(1,aspect))
+ if(i===0)return Math.min(sizes[i]*(activeCount<=5?1.12:1.03),[20,21,20,25][depth[i]]*Math.max(1,aspect))*(stage(i)===1?1.26:1)
  const art=buildingArt(i),fill=art?Math.max(.63,cityVisibleSpan(art)):.88
  if(!stage(i)&&(i===2||i===16)){
   // Compare occupied silhouettes in plate pixels. A hand-drawn well is
@@ -14140,7 +14223,7 @@ function earlyVisualSide(i){
  // The third epoch switches to the agricultural complex; retain its visible
  // footprint even though the sprite is composed differently. Contact and taps
  // still use the same measured art span and surveyed ground point.
- const scale=i===15&&epoch===2&&a===1?1.36:!a?i===3?1.22:i===15?(epoch===0?1.475:1.25):1:1
+ const scale=i===17&&a===1?1.28:i===15&&epoch===2&&a===1?1.36:!a?i===3?1.22:i===15?(epoch===0?1.475:1.25):1:1
  return (28+16*clamp01((earthSourceAnchors[i][1]-390)/565))/fill*scale
 }
 const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
@@ -17481,7 +17564,7 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
   break
  }
  case 17:{
-  const m=art.kilnMotion;if(!m||art.atelier===140)break
+  const m=art.kilnMotion;if(!m||art.atelier===140||art.atelier===141)break
   for(const [j,[u,v]] of m.flow.entries()){
    const flick=.32+.32*Math.abs(sw(2+j*.37))
    dot(u,v,.013,a===3?cold:warm,flick)
@@ -17922,7 +18005,7 @@ function draw(ms,animate=true){
  if(animate&&meadowFpsMeter)meadowFpsMeter(ms)
  stepMeteorFrame(ms)
  updateCivilianStreetDensity(ms)
- if(urbanEnabled()){arrange();drawUrban(t);weatherVeil(t);paintDoubleIncomeLabels(ms);paintLaterDoubleTaps(ms);paintGameMeteor();ctx.restore();return true}
+ if(urbanEnabled()){arrange();drawUrban(t);weatherVeil(t);if(!firstSparkEconomy())paintLateSourceHud();paintDoubleIncomeLabels(ms);paintLaterDoubleTaps(ms);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
  paintSkyAirFlyby(t);mountScene();if(!historic&&s.c.world!==1)stream(t)
@@ -17934,7 +18017,7 @@ function draw(ms,animate=true){
  mountainDeparture()
  if(firstSparkEconomy()&&sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
- renderOccasion(t);weatherArt(t,true);lighting(t,flood);lamps();drawMystic(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);if(firstSparkEconomy()){paintSparkSources(ms);paintFirstHearthArrow(ms)}else paintLaterDoubleTaps(ms);paintDoubleIncomeLabels(ms);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
+ renderOccasion(t);weatherArt(t,true);lighting(t,flood);lamps();drawMystic(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);if(firstSparkEconomy()){paintSparkSources(ms);paintFirstHearthArrow(ms)}else{paintLateSourceHud();paintLaterDoubleTaps(ms)}paintDoubleIncomeLabels(ms);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers
@@ -18079,6 +18162,37 @@ function paintSparkSources(ms){
   if(manual)for(let k=0;k<sparkTapLabels.length;k++)
    paintSparkIncomeLabel(sparkTapLabels[k],ms,u,base-k*16,quiet,700,7)
  }
+ ctx.restore()
+}
+// ISKRA_LATE_SOURCE_HUD_V1: show the actual three-second bonus check
+// when available. Else the scale describes a three-second metering window,
+// not a batch payout; normal late-era energy accrues continuously.
+function paintLateSourceHud(){
+ if(!booted||offlineTick)return
+ const now=clockNow(),bonusCheck=canDoubleIncome()
+ const between=Math.max(0,Math.min(.33,(now-s.time)/1000))
+ const elapsed=bonusCheck?(doubleLateState===s&&doubleLateEra===epoch?doubleLateSeconds:0)+between:(now%3000)/1000
+ const phase=Math.min(1,elapsed/3),automaticHearth=fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0)>0
+ const bars=[]
+ for(let i=0;i<targets.length;i++){
+  const a=targets[i];if(!a||!s.l[i]||(!i&&!automaticHearth))continue
+  const [x,y,w]=a,u=Math.max(17,Math.min(W-17,x))
+  const by=Math.min(H-6,y+4.4),bw=Math.min(31,Math.max(18,w*.44))
+  bars.push(u-bw/2,by,bw)
+ }
+ if(!bars.length)return
+ ctx.save();ctx.lineCap='round'
+ const stroke=(width,color,offset,fraction)=>{
+  ctx.lineWidth=width;ctx.strokeStyle=color;ctx.beginPath()
+  for(let j=0;j<bars.length;j+=3){
+   const x=bars[j],y=bars[j+1]+offset
+   ctx.moveTo(x,y);ctx.lineTo(x+bars[j+2]*fraction,y)
+  }
+  ctx.stroke()
+ }
+ stroke(2.65,'#191e1df0',0,1)
+ stroke(.85,'#938575a6',-.12,1)
+ if(!overlayPause&&phase>.006)stroke(1.38,'#ebba70',0,phase)
  ctx.restore()
 }
 function paintLaterDoubleTaps(ms){
@@ -20945,6 +21059,15 @@ const rivalSmokeRegions={
  180:[[126,171],[116,151],[120,125],[130,103],[144,88],[158,83],[173,84],[175,104],[163,111],[146,116],[141,132],[136,143],[135,158],[133,170]],
  182:[[79,67],[74,59],[83,49],[97,35],[114,28],[132,30],[148,39],[158,46],[151,54],[132,52],[118,51],[111,64],[99,74],[93,70],[95,59],[89,58],[86,68]]
 }
+// ISKRA_RIVAL_CASTLE_CONTACT_ALPHA_V1: art trim contours for tile 181 only.
+const rivalCastleContacts=[[0,181],[13,188],[30,190],[54,191],[74,192],[93,195],[115,195],[125,191],[140,191],[151,195],[171,195],[192,192],[211,190],[228,186],[240,182]]
+function rivalCastleGround(x,w){
+ const u=x*240/w
+ let i=1
+ while(i<rivalCastleContacts.length-1&&u>rivalCastleContacts[i][0])i++
+ const [a,y]=rivalCastleContacts[i-1],[b,z]=rivalCastleContacts[i]
+ return y+(z-y)*(u-a)/(b-a)
+}
 function cleanRivalSprite(im,id){
  if(!im||id<180||id>183)return im
  if(cleanRivalSprites.has(im))return cleanRivalSprites.get(im)
@@ -20982,6 +21105,15 @@ function cleanRivalSprite(im,id){
    const mist=(1-smooth((chroma-13)/29))*smooth((lo-105)/53)*edge
    const ground=smooth((y*221/h-(181+6*Math.sin(Math.PI*x/w)))/9)
    alpha*=1-Math.max(mist*.98,ground)*(1-smoke)
+  }
+  if(id===181){
+   // Keep the flag, walls, gate and shrubs from the original atlas. Drop
+   // the flat alabaster backing and feather only the surveyed ground fringe.
+   const v=y*221/h,chroma=Math.max(source[k],source[k+1],source[k+2])-lo
+   const fringe=smooth((v-rivalCastleGround(x,w)+1.4)/4.6)
+   const pale=(1-smooth((chroma-16)/34))*smooth((lo-139)/69)
+   const backing=pale*Math.max(edge*.78,smooth((v-179)/12))
+   alpha*=1-Math.max(fringe,backing)
   }
   a[k+3]=source[k+3]*alpha
   if(!a[k+3]||lo<=155||edge<=0)continue
@@ -21043,7 +21175,13 @@ function drawLegacy(t){
   ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
   const im=cleanRivalSprite(tile(id),id)
   if(im){
-   shade(im,0,0,w,w);drawSeated(ctx,im,0,0,w)
+   if(id===181){
+    // A compact contact shade fits the distant footing; projecting the full
+    // castle silhouette formed a dark artificial platform under the castle.
+    const fp=seatGeometry(im,0,0,w)
+    if(darkness<.95)oval(0,-.24,fp.half*.83,w*.029,'#27281857')
+   }else shade(im,0,0,w,w)
+   drawSeated(ctx,im,0,0,w)
    if(im.rivalChimney){
     const g=seatGeometry(im,0,0,w),[u,v,r]=im.rivalChimney,quiet=calamityReduced(),puff=foundryPuff(darkness)
     const alpha=ctx.globalAlpha,count=quiet?3:6
