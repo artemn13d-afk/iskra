@@ -11595,7 +11595,9 @@ function cityComposition(art=activeEarthSet()){
  if(useConnector){paintCrossConnector(q,art,connector);cleanJunctionLegacyPaint(q);cleanCrossRoadAmber(q)}
  if(s.c.world===0&&epoch>=5&&s.l[10])q.drawImage(makeCityPlantRoad(epoch,earthSeasonNames.indexOf(art.key)),...cityPlantAccess.origin)
  if(plan.roads.includes('rail'))railGroundArt(q,art)
- const objects=plan.houses.flatMap(n=>cityStructureParts(n,art,repair))
+ // The railway station is drawn only in the depth queue. Baking it into
+ // the terrain as well thickens its translucent outline, especially at night.
+ const objects=plan.houses.filter(n=>n!=='station').flatMap(n=>cityStructureParts(n,art,repair))
  objects.sort((a,b)=>a.source[1]+a.foot[1]-b.source[1]-b.foot[1])
  for(const a of objects){
   citySheetTile(q,a.im,a)
@@ -11624,12 +11626,38 @@ function cityNightSprite(p,source){
  q.putImageData(data,0,0)
  tiles.set(p.id,tile);return tile
 }
+// Mix day and night before compositing once. Both views share the station
+// silhouette, so premultiplied weights do not accumulate along its edges.
+const stationLightTiles=new WeakMap()
+function stationLightSprite(part,level){
+ const day=part.im,bucket=Math.round(clamp01(level)*32)
+ if(bucket===0)return day
+ const native=part.nightIm
+ const night=sceneTone(native||day,native?'archMoon:0.81:native':'archMoon:0.81')||native||day
+ if(bucket===32)return night
+ let tile=stationLightTiles.get(day)
+ if(!tile){
+  const c=document.createElement('canvas')
+  c.width=part.w;c.height=part.h
+  tile={c,q:c.getContext('2d'),bucket:-1,night:null}
+  stationLightTiles.set(day,tile)
+ }
+ if(tile.bucket!==bucket||tile.night!==night){
+  const {q}=tile,mix=bucket/32
+  q.clearRect(0,0,part.w,part.h)
+  q.globalAlpha=1-mix;q.drawImage(day,0,0)
+  q.globalCompositeOperation='lighter';q.globalAlpha=mix;q.drawImage(night,0,0)
+  q.globalCompositeOperation='source-over';q.globalAlpha=1
+  tile.bucket=bucket;tile.night=night
+ }
+ return tile.c
+}
 function paintCityOcclusion(night,flood=null,names=cityOcclusionNames,visual=null,onlyPart=null){
  const v=visual??earthVisual(),b=isEarthBlend(v)?v.b:null,repair=transitRepairPack(v.a),nextRepair=b?transitRepairPack(b):null
  const source=night?nightCityPlate(v.base??cityComposition(v.a)):null
  const next=night&&b?nightCityPlate(v.overlay??cityComposition(b)):null
  for(const name of names){
-  if(!cityHouseExists(name))continue
+  if(!cityHouseExists(name)||(name==='station'&&night))continue
   const parts=cityStructureParts(name,v.a,repair),others=b?cityStructureParts(name,b,nextRepair):[]
   for(const p of parts){
    if(onlyPart&&p.id!==onlyPart)continue
@@ -11639,9 +11667,13 @@ function paintCityOcclusion(night,flood=null,names=cityOcclusionNames,visual=nul
    const dest=[p.source[0]*W/1536,top,p.w*W/1536,p.h*H/1024]
    const alt=others.find(o=>o.id===p.id&&o.w===p.w&&o.h===p.h)
    if(cut!==null){ctx.save();clipFloodBuilding(flood,baseY)}
-   if(!night)seasonalSprite(ctx,[p.im,p.x,p.y,p.w,p.h],alt?[alt.im,alt.x,alt.y,alt.w,alt.h]:null,v.t,dest)
+   if(name==='station'){
+    const left=wholeSeasonSprite(stationLightSprite(p,darkness))
+    const right=alt?wholeSeasonSprite(stationLightSprite(alt,darkness)):null
+    seasonalSprite(ctx,left,right,v.t,dest)
+   }else if(!night)seasonalSprite(ctx,[p.im,p.x,p.y,p.w,p.h],alt?[alt.im,alt.x,alt.y,alt.w,alt.h]:null,v.t,dest)
    else seasonalSprite(ctx,wholeSeasonSprite(cityNightSprite(p,source)),alt&&next?wholeSeasonSprite(cityNightSprite(alt,next)):null,v.t,dest)
-   if(iskraFestiveArtActive())festiveHouseTile(ctx,p,alt,v.t,dest,night,name)
+   if(iskraFestiveArtActive())festiveHouseTile(ctx,p,alt,v.t,dest,night||(name==='station'&&darkness>.32),name)
    if(cut!==null)ctx.restore()
   }
  }
