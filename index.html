@@ -8702,19 +8702,51 @@ function paintStationPump(q,g,im,t){
  q.save();q.translate(g.x,g.y);q.scale(g.w/288,g.h/288);q.clip(stationPumpShaft)
  // Project the rib texture along the existing axis, using neighboring pixels
  // of the lit sprite itself so colors/materials match each light condition.
- const d=Math.sin(phase)*2.1
- q.globalAlpha=alpha*.69
+ const d=Math.sin(phase)*4.7
+ q.globalAlpha=alpha*.94
  q.drawImage(im,146,180,51,31,146+d,180-d*.30,51,31)
  // A soft traveling specular pulse runs along the existing ribbing.
- const f=(t*.84)%1, x=149+43*f
+ const f=(t*.82)%1, x=147+47*f
  const shine=q.createLinearGradient(x-5,0,x+5,0)
  shine.addColorStop(0,'rgba(210,227,188,0)')
- shine.addColorStop(.5,'rgba(210,227,188,.17)')
+ shine.addColorStop(.5,'rgba(182,225,222,'+(darkness>.4?.62:.46)+')')
  shine.addColorStop(1,'rgba(210,227,188,0)')
  q.globalAlpha=alpha;q.fillStyle=shine;q.fillRect(x-5,180,10,30)
+ // Trace two advancing rib highlights on the turning shaft, not around the building.
+ q.lineWidth=1.65
+ for(let k=0;k<4;k++){
+  const u=(t*.92+k*.25)%1, x=150+42*u,y=200-13*u
+  q.strokeStyle='rgba(180,214,224,'+(.34*Math.sin(Math.PI*u)*(darkness>.4?1:.73))+')'
+  q.beginPath();q.moveTo(x-1,y-4);q.lineTo(x+2,y+2.5);q.stroke()
+ }
  q.restore()
 }
 
+const plantedFarmRows=[
+ [[110,204,117,43],new Path2D('M117 209 L177 211 L217 226 L205 246 L158 245 L110 226 Z')],
+ [[190,194,111,55],new Path2D('M198 205 L250 195 L293 211 L291 226 L249 241 L216 229 Z')]
+]
+const farmWorkingDoors=new Path2D('M101 183 L124 182 L124 203 L104 204 Z M182 175 L212 174 L236 187 L238 201 L204 197 L179 190 Z')
+function paintWorkingFarm(q,g,im,t){
+ if(cityGeneratorMotionPreference.matches||!im||im.width!==320)return
+ const alpha=q.globalAlpha,night=clamp01(darkness),snow=clamp01(winterBlend())
+ q.save();q.translate(g.x,g.y);q.scale(g.w/320,g.h/320)
+ if(snow<.91)for(const [j,[[x,y,w,h],mask]] of plantedFarmRows.entries()){
+  const wave=Math.sin(t*2.7+j*.94)+.36*Math.sin(t*5.1+j),shift=wave*(1.9-.83*snow)
+  q.save();q.clip(mask);q.globalAlpha=alpha*(1-snow*.78)
+  q.drawImage(im,x-4,y-4,w+8,h+8,x-4+shift,y-4-.72*Math.abs(shift),w+8,h+8);q.restore()
+ }
+ // Warm movement stays inside the window and barn entrance, visible even in snow.
+ q.save();q.clip(farmWorkingDoors);q.globalCompositeOperation='screen'
+ for(const [j,[x,y,w,h]] of [[112,193,15,12],[209,188,28,12]].entries()){
+  const u=x+Math.sin(t*1.76+j)*w*.36
+  const glow=q.createRadialGradient(u,y,1,u,y,w)
+  glow.addColorStop(0,'rgba(255,195,103,'+(.28+night*.33+.14*Math.sin(t*3.8+j))+')')
+  glow.addColorStop(1,'rgba(255,190,103,0)')
+  q.globalAlpha=alpha;q.fillStyle=glow;q.fillRect(x-w,y-h,w*2,h*2)
+ }
+ q.restore();q.restore()
+}
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
@@ -8728,11 +8760,13 @@ function placeHouse(i,x,y,side,t){
   seasonalSprite(ctx,wholeSeasonSprite(low),high&&wholeSeasonSprite(high),f,[g.x,g.y,g.w,g.h])
   if(turningWaterMill)waterMillWheel(ctx,low,high,f,g,t)
   if(i===16&&im.atelier===111)paintStationPump(ctx,g,f>.5&&high?high:low,t)
+  if(i===15&&im.atelier===376)paintWorkingFarm(ctx,g,f>.5&&high?high:low,t)
  }else{
   const lit=litHouse(im,i)
   paintHouseAtRenderSize(lit,g)
   if(turningWaterMill)waterMillWheel(ctx,lit,null,0,g,t)
   if(i===16&&im.atelier===111)paintStationPump(ctx,g,lit,t)
+  if(i===15&&im.atelier===376)paintWorkingFarm(ctx,g,lit,t)
  }
  if(i===15&&s.c.world===0&&im.atelier===375)paintFirstFarmWheat(ctx,g,t)
  if(i===16&&s.c.world===0&&im.atelier===110)paintFirstWellCycle(ctx,g,t)
@@ -17549,12 +17583,12 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
    dot(u,v,.004+.009*f,j%3?cold:warm,.92*Math.sin(Math.PI*f))}
   break
  case 15:
-  if(epoch===0&&s.c.world===0)break
+  if(art.atelier===375||art.atelier===376||epoch===0&&s.c.world===0)break
   for(let j=0;j<3;j++){const f=mod(j/3+p*.44),u=.35+j*.115;stroke(u,.58,u+.055*f,.59+f*.075,cold,(1-f)*.71)
    dot(u+.055*f,.59+f*.075,.007,cold,(1-f)*.54)}
   break
  case 16: {
-  if(!art.towerMotion)break
+  if(!art.towerMotion||art.atelier===111)break
   const [[u,v],[p0,q0]]=art.towerMotion,f=.54+.38*sw(.82)
   const X=u+(p0-u)*f,Y=v+(q0-v)*f
   if(a===0){
@@ -20399,7 +20433,9 @@ function groveRim(x){
  return b+(d-b)*clamp01((x-a)/(c-a))
 }
 function lowerRidgeGrove(q,source,season){
- const [ox,oy,w,h]=[885,269,478,162]
+ const winter=season==='winter'
+ const [ox,oy,w,h]=winter?[885,269,651,210]:[885,269,478,162]
+ const ridgeY=x=>winter&&x>1348?groveRim(1348)+(x-1348)*.278:groveRim(x)
  if(!lowerRidgeReady())return
  let tile=lowerRidgeGroveCache.get(source)
  if(!tile){
@@ -20413,9 +20449,9 @@ function lowerRidgeGrove(q,source,season){
   const bed=out.getImageData(0,0,w,h).data
   const hash=i=>{const n=Math.imul(i+183,0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296}
   const mask=(x,y)=>{
-   const rim=groveRim(x),back=rim-51-Math.sin(x*.025)*9-Math.cos(x*.054)*5
-   return valleySmooth((x-900)/35)*valleySmooth((1345-x)/38)
-    *valleySmooth((y-back)/23)*valleySmooth((rim-y)/7)
+   const rim=ridgeY(x),back=rim-51-Math.sin(x*.025)*9-Math.cos(x*.054)*5
+   return valleySmooth((x-900)/35)*(winter?1:valleySmooth((1345-x)/38))
+    *valleySmooth((y-back)/23)*valleySmooth((rim-y)/(winter?10:7))
   }
   out.clearRect(0,0,w,h)
   const pines=[0,1].map((id)=>{
@@ -20429,11 +20465,11 @@ function lowerRidgeGrove(q,source,season){
   const rows=[]
   for(let layer=0;layer<3;layer++){
    let x=898+hash(layer+14)*10
-   for(let j=0;x<1350;j++){
-    const seed=layer*203+j*13+1,unit=hash(seed),edge=groveRim(x)
+   for(let j=0;x<(winter?1543:1350);j++){
+    const seed=layer*203+j*13+1,unit=hash(seed),edge=ridgeY(x)
     const y=edge-34+layer*13+(hash(seed+47)-.5)*19
     const age=.64+.53*hash(seed+51)+.15*layer
-    const tall=age*(15+hash(seed+53)*15)
+    const tall=age*(winter?19+hash(seed+53)*16:15+hash(seed+53)*15)
     const pin=hash(seed+3)<(season==='winter'?.89:.70)
     const kind=(pin?pines:trees)[Math.floor(hash(seed+5)*(pin?pines:trees).length)]
     const wide=tall*(pin?.51+unit*.20:.78+unit*.27)
@@ -20456,7 +20492,7 @@ function lowerRidgeGrove(q,source,season){
    const mid=season==='winter'?111:pin?62:93,light=(hash(seed+18)-.46)*33+(pin?-2:4)
    for(let j=0;j<p.length;j+=4){
     if(!p[j+3])continue
-    const albedo=.23*p[j]+.65*p[j+1]+.12*p[j+2],grain=(albedo-mid)*.83+light
+    const albedo=.23*p[j]+.65*p[j+1]+.12*p[j+2],grain=(albedo-mid)*(winter?1.09:.83)+light
     for(let k=0;k<3;k++){
      const backdrop=k===0?r:k===1?g:b
      const hue=p[j+k]-albedo
@@ -20464,19 +20500,39 @@ function lowerRidgeGrove(q,source,season){
     }
    }
    paint.putImageData(pic,0,0)
-   out.globalAlpha=.64+o.layer*.12+hash(seed+66)*.096
+   out.globalAlpha=(winter?.79:.64)+o.layer*(winter?.075:.12)+hash(seed+66)*(winter?.066:.096)
    out.drawImage(sprite,fx-w1/2,fy-h1,w1,h1)
   }
   out.globalAlpha=1
   const canopy=out.getImageData(0,0,w,h),v=canopy.data
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
    const j=(y*w+x)*4,m=mask(x+ox,y+oy),cover=v[j+3]/255
-   if(m<.002){v[j+3]=0;continue}
+   if(m<.002){
+    v[j+3]=0
+    if(winter){
+     // The scattered near trees sit just below the main crest. Reinforce
+     // their dark needles without touching plain snow or deeper ridges.
+     const d=(y+oy)-ridgeY(x+ox), inSlope=valleySmooth((d-5)/10)*valleySmooth((80-d)/20)
+     const lum=.25*base[j]+.61*base[j+1]+.14*base[j+2]
+     const soft=.25*bed[j]+.61*bed[j+1]+.14*bed[j+2]
+     const extra=Math.max(-17,Math.min(11,(lum-soft)*.75))
+     const area=valleySmooth((x+ox-997)/85)*inSlope*valleySmooth((198-lum)/53)
+     if(area>.003){
+      for(let k=0;k<3;k++)v[j+k]=base[j+k]+extra
+      v[j+3]=255*area
+     }
+    }
+    continue
+   }
    for(let k=0;k<3;k++){
-    const under=base[j+k]*.62+bed[j+k]*.38
+    const value=base[j+k]
+    // Preserve native snow grain beneath exposed spots. Enhance the low
+    // contrast of the remapped slope rather than blurring the tree silhouette.
+    const delta=Math.max(-12,Math.min(12,(value-bed[j+k])*.15))
+    const under=winter?value+delta:value*.62+bed[j+k]*.38
     v[j+k]=v[j+k]*cover+under*(1-cover)
    }
-   v[j+3]=Math.round(255*m*(.62+.36*valleySmooth((x+ox-994)/118)))
+   v[j+3]=Math.round(255*m*(winter?.98:.62+.36*valleySmooth((x+ox-994)/118)))
   }
   out.putImageData(canopy,0,0)
   lowerRidgeGroveCache.set(source,tile)
@@ -21222,7 +21278,10 @@ function drawLegacy(t){
  if(score>=25){
   ctx.save()
   if(historicalEarth())ctx.clip(rivalVillageTreeClip,'evenodd')
-  grounded(180+Math.min([65,225,575].filter(x=>p.rival>=x).length,Math.floor(epoch/2)),351,187,49)
+  const rivalId=180+Math.min([65,225,575].filter(x=>p.rival>=x).length,Math.floor(epoch/2))
+  // The keep sits uphill behind both pines; the other settlement silhouettes keep their old footprint.
+  if(rivalId===181&&historicalEarth())grounded(rivalId,352,184,66)
+  else grounded(rivalId,351,187,49)
   ctx.restore()
  }
 
