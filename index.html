@@ -6140,14 +6140,20 @@ function placeVerge(q,i,f,p,season,night,amount){
  }
  q.restore()
 }
+// Local fill and material separation for the six close, grass-backed city plots.
+const southCityMaterial=Object.freeze({
+ 0:[.70,3,.2,-1],4:[1.03,14,4,-3],11:[1.08,-1,3,9],
+ 15:[1.10,-4,4,12],16:[1.08,-6,3,13],18:[1.10,-4,2,9]
+})
 function litHouse(im,i,nightOverride=null){
  const v=earthVisual(),cycle=mapDayCycle(),season=Math.max(0,earthSeasonNames.indexOf(v.a.key))
  const shift=Math.round(v.t*4)/4,next=Math.max(0,earthSeasonNames.indexOf(v.b.key))
  const snow=Math.round(winterBlend(v)*4)/4
  const night=nightOverride??Math.round(clamp01(darkness)*8)/8
  const underBlueWash=s.c.world===0&&epoch<5
+ const south=s.c.world===0&&epoch>=5?southCityMaterial[i]:null
  const sun=Math.round((cycle.morning*.68-cycle.evening)*3)/3
- const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)].join('/')
+ const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash),south?1:0].join('/')
  const mobile=mobileMeadow.matches,cache=lightingCache.get(im)||new Map()
  const hit=cache.get(key)
  if(hit){
@@ -6183,6 +6189,11 @@ function litHouse(im,i,nightOverride=null){
    const emission=Math.max(lamp,fire,cool*(mat==='energy'?1:.48))
    const facing=(x/w-.5)*sun
    const light=1+.22*facing-.13*seat
+   // Separate the upper structure from grass without recoloring the planted
+   // apron, reprojecting the sprite, or painting an edge around its alpha.
+   const painted=south?(clamp01((p[j+3]-105)/127)*(.32+.68*(1-seat))
+    *(1-.64*clamp01((g-r+2)/29)*clamp01((g-b-3)/26))*(1-.82*emission)):0
+   const relief=painted?south[0]*(19+23*clamp01((Y-55)/105)-29*clamp01((Y-183)/48)):0
    let cover=0
    if(snow&&!hearth&&x>4&&x<w-5&&y>=cap[x]&&y<h*.8){
     const support=clamp01((y+6-Math.max(cap[x-4],cap[x+4]))*.22)
@@ -6193,8 +6204,10 @@ function litHouse(im,i,nightOverride=null){
     const base=Y+(p[j+k]-Y)*sat
     let a=(base*.84+12)*light*(1-lamp*(hot?.11:.32))
     a+=tint[k]*soil*(.38+ground*.77)*(1-Y/300)+warm[k]*Math.abs(sun)
+    if(painted)a+=painted*(relief+south[k+1])
     a+=(sky[k]-a)*cover
     let reflected=ambient[k]+moon[k]*(a*.57+Y*.43)+.12*(base-Y)
+    if(painted&&night)reflected+=painted*(.30*relief+south[k+1]*.15)
     if(underBlueWash&&night){
      // Lift actual roof/facade midtones before the shared atmospheric pass,
      // preserving crevices/material contrast rather than tinting grass.
@@ -6389,6 +6402,37 @@ function drawLocalSteam(q,g,art,t){
  }
  q.restore()
 }
+// Preserve the sampling transform and cache already-filtered, full-resolution pixels.
+const houseRenderSize=new Map()
+let houseRenderArea=0
+function paintHouseAtRenderSize(im,g){
+ if(!mobileMeadow.matches||!urbanEnabled()||lastEvent===0||lastEvent===2||ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'){
+  ctx.drawImage(im,g.x,g.y,g.w,g.h);return
+ }
+ const old=ctx.getTransform()
+ if(old.b||old.c||!(old.a>0&&old.d>0)){ctx.drawImage(im,g.x,g.y,g.w,g.h);return}
+ const left=g.x*old.a+old.e,top=g.y*old.d+old.f
+ const x=Math.floor(left),y=Math.floor(top),w=Math.ceil(left+g.w*old.a)-x,h=Math.ceil(top+g.h*old.d)-y
+ const key=left-x+'/'+(top-y)+'/'+old.a+'/'+old.d+'/'+g.w+'/'+g.h
+ let entry=houseRenderSize.get(im)
+ if(!entry||entry.key!==key){
+  if(entry){houseRenderSize.delete(im);houseRenderArea-=entry.tile.width*entry.tile.height}
+  const area=w*h
+  if(!area||area>250000){ctx.drawImage(im,g.x,g.y,g.w,g.h);return}
+  while(houseRenderArea+area>1600000&&houseRenderSize.size){
+   const image=houseRenderSize.keys().next().value,drop=houseRenderSize.get(image).tile
+   houseRenderSize.delete(image);houseRenderArea-=drop.width*drop.height
+  }
+  const tile=document.createElement('canvas');tile.width=w;tile.height=h
+  const q=tile.getContext('2d')
+  q.imageSmoothingEnabled=ctx.imageSmoothingEnabled;q.imageSmoothingQuality=ctx.imageSmoothingQuality
+  q.setTransform(old.a,0,0,old.d,old.e-x,old.f-y)
+  q.drawImage(im,g.x,g.y,g.w,g.h)
+  entry={key,tile};houseRenderArea+=area
+ }else houseRenderSize.delete(im)
+ houseRenderSize.set(im,entry)
+ ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(entry.tile,x,y);ctx.setTransform(old)
+}
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
@@ -6400,7 +6444,7 @@ function placeHouse(i,x,y,side,t){
   const amount=clamp01(darkness)*8,step=Math.floor(amount),f=amount-step
   const low=litHouse(im,i,step/8),high=f>.002?litHouse(im,i,Math.min(1,(step+1)/8)):null
   seasonalSprite(ctx,wholeSeasonSprite(low),high&&wholeSeasonSprite(high),f,[g.x,g.y,g.w,g.h])
- }else ctx.drawImage(litHouse(im,i),g.x,g.y,g.w,g.h)
+ }else paintHouseAtRenderSize(litHouse(im,i),g)
  if(i===6)drawLocalSteam(ctx,g,im,t)
  if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
  if(im.fieldTower){
@@ -8777,6 +8821,23 @@ function nightCityPlate(source=urbanPlate){
  if(opaque)opaqueNightPlates.add(c)
  cityNightCache.set(source,c);return c
 }
+// Keep the full-detail plate at the exact backing size, with the original sampling.
+const cityRasterPlates=new Map()
+function paintCityRasterPlate(source){
+ const w=map.width,h=map.height
+ if(!mobileMeadow.matches||quakeView[0]||quakeView[1]||quakeView[2]!==1||
+    !source.width||!source.height||w*h>2000000){paintOpaqueSeason(ctx,source,null,0);return}
+ let plate=cityRasterPlates.get(source)
+ if(!plate||plate.width!==w||plate.height!==h){
+  plate=document.createElement('canvas');plate.width=w;plate.height=h
+  const p=plate.getContext('2d')
+  p.setTransform(w/W,0,0,h/H,0,0);p.imageSmoothingEnabled=true;p.imageSmoothingQuality='high'
+  p.drawImage(source,0,0,W,H)
+ }
+ cityRasterPlates.delete(source);cityRasterPlates.set(source,plate)
+ if(cityRasterPlates.size>2)cityRasterPlates.delete(cityRasterPlates.keys().next().value)
+ ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(plate,0,0);ctx.restore()
+}
 function drawCityBase(level,source,overlay,mix){
  const night=level>=.015?nightCityPlate(source):null
  const alt=night&&overlay?nightCityPlate(overlay):null
@@ -8784,11 +8845,13 @@ function drawCityBase(level,source,overlay,mix){
  // plate. Preserve both layers at twilight or when an asset has transparency.
  const covered=mobileMeadow.matches&&level===1&&opaqueNightPlates.has(night)&&(!alt||opaqueNightPlates.has(alt))
  if(!covered){
-  paintOpaqueSeason(ctx,source,overlay,mix)
+  if(!overlay&&opaqueNightPlates.has(night))paintCityRasterPlate(source)
+  else paintOpaqueSeason(ctx,source,overlay,mix)
   paintForegroundWind(source,overlay,mix)
  }
  if(night){
-  paintOpaqueSeason(ctx,night,alt,mix,level)
+  if(covered&&!alt)paintCityRasterPlate(night)
+  else paintOpaqueSeason(ctx,night,alt,mix,level)
   paintForegroundWind(night,alt,mix,level)
  }
 }
@@ -14522,8 +14585,48 @@ for(const area of [list,lab]){
  area.addEventListener('scroll',scrolling,{passive:true})
  area.addEventListener('touchmove',scrolling,{passive:true})
 }
+// Optional on-device check (?fps=1). Reports game draws, not the
+// display's refresh rate. Samples stay in the tab and are never uploaded.
+const meadowFpsMeter=new URLSearchParams(location.search).get('fps')==='1'?(()=>{
+ const badge=document.createElement('output')
+ badge.setAttribute('aria-label','Скорость отрисовки игры')
+ badge.style.cssText='position:fixed;top:max(8px,env(safe-area-inset-top));right:8px;z-index:2147483647;padding:4px 7px;background:#0b1528f0;color:#ffe8b9;font:11px/1.35 monospace;border-radius:4px;pointer-events:none;white-space:nowrap'
+ badge.textContent='Измерение FPS…';document.body.append(badge)
+ let from=null,previous=null,count=0,gaps=[]
+ const windows=[],recent=[]
+ document.addEventListener('visibilitychange',()=>{
+  from=previous=null;count=0;gaps=[];windows.length=recent.length=0
+  badge.textContent='Измерение FPS…'
+ })
+ return now=>{
+  if(from===null||now-from>=11000){from=now;previous=null;count=0;gaps=[];windows.length=recent.length=0}
+  while(now-from>=1000){
+   windows.push(count);recent.push(gaps)
+   if(windows.length>10){windows.shift();recent.shift()}
+   const ordered=recent.flat().sort((a,b)=>a-b),p=ordered[Math.ceil(.95*ordered.length)-1]
+   badge.textContent=count+' кадров/с · мин. '+Math.min(...windows)+' за '+windows.length+' с'+(p!=null?' · p95 '+Math.round(p)+' мс':'')
+   from+=1000;count=0;gaps=[]
+  }
+  count++
+  if(previous!==null)gaps.push(now-previous)
+  previous=now
+ }
+})():null
+let nextMobileMeadowFrame=null
+const mobileMeadowPeriod=1000/30
 function draw(ms,animate=true){
- if(animate){requestAnimationFrame(draw);if(document.hidden||rotatePhone.matches||ms-last<(performance.now()<sidebarScrollUntil?72:32))return}last=ms
+ if(animate){
+  requestAnimationFrame(draw)
+  if(document.hidden||rotatePhone.matches){nextMobileMeadowFrame=null;return}
+  if(mobileMeadow.matches){
+   // Keep the 30 Hz phase even if a callback is late. Do not reset the
+   // deadline to the late callback or introduce a second 50 ms render gap.
+   if(nextMobileMeadowFrame===null)nextMobileMeadowFrame=ms
+   if(ms+1.25<nextMobileMeadowFrame)return
+   nextMobileMeadowFrame+=mobileMeadowPeriod*(1+Math.max(0,Math.floor((ms+1.25-nextMobileMeadowFrame)/mobileMeadowPeriod)))
+  }else if(ms-last<(performance.now()<sidebarScrollUntil?72:32))return
+ }
+ last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2)
  const cssW=map.clientWidth,cssH=map.clientHeight
  if(document.body.classList.contains('iskra-map-zoom')||innerHeight>=innerWidth||mobileRailLayout.matches)dpr=Math.max(1,Math.min(dpr,1536/Math.max(1,cssW)))
@@ -14546,6 +14649,7 @@ function draw(ms,animate=true){
    ctx.translate(quakeView[0],quakeView[1]);ctx.scale(z,z)
   }
  }
+ if(animate&&meadowFpsMeter)meadowFpsMeter(ms)
  stepMeteorFrame(ms)
  updateCivilianStreetDensity(ms)
  if(urbanEnabled()){arrange();drawUrban(t);weatherVeil(t);paintGameMeteor();ctx.restore();return true}
