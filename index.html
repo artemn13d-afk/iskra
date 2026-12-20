@@ -12823,13 +12823,35 @@ const workTreeRefBounds=new Map()
 function workTreeSpecies(a){
  return /birch/i.test(a.id)?4:/willow/i.test(a.id)?8:/larch/i.test(a.id)?2:3+(a.index??0)%5
 }
+// The pale crown by the upper trail disappeared against grass after thaw.
+// Strengthen only its spring leaves; preserve existing twig and bark pixels.
+const mainTrailSpringCrown=new WeakMap()
+function mainTrailLeafReadability(im,a){
+ if(mainTrailSpringCrown.has(im))return mainTrailSpringCrown.get(im)
+ const c=document.createElement('canvas');c.width=im.width;c.height=im.height
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,0,0)
+ const frame=q.getImageData(0,0,c.width,c.height),px=frame.data
+ const root=a.foot[1]-a.source[1]
+ for(let i=0;i<px.length;i+=4){
+  const A=px[i+3]/255
+  if(!A)continue
+  const y=Math.floor(i/4/c.width),R=px[i],G=px[i+1],B=px[i+2]
+  const leaf=leafRamp(G-R,0,13)*leafRamp(G-B,5,23)*(1-leafRamp(y,root*.73,root*.93))
+  if(leaf<.003)continue
+  px[i]=R*(1-.44*leaf)
+  px[i+1]=G*(1-.30*leaf)
+  px[i+2]=B*(1-.30*leaf)
+  px[i+3]=255*(A+(1-A)*A*.86*leaf)
+ }
+ q.putImageData(frame,0,0);mainTrailSpringCrown.set(im,c);return c
+}
 function workTreeLeaves(a,p){
  if(p.s===3||p.snow>.005||p.green<.60)return null
  const name=p.s===0?'spring':p.s===2&&p.gold>=.50?'autumn':'summer'
  const image=workTreePhoto(name)
  if(!image)return null
  const im=workTreeFitCanopy(a,name==='autumn'?'gold':'green',image,workTreeSpecies(a))
- return im&&{im,name,mix:leafRamp(p.green,.60,.98)}
+ return im&&{im:name==='spring'&&a.id==='main-junction-orange-canopy'?mainTrailLeafReadability(im,a):im,name,mix:leafRamp(p.green,.60,.98)}
 }
 function workTreePine(i,level){
  // Preserve original snowfall and authored snow sprite.
@@ -12841,6 +12863,10 @@ function workTreePine(i,level){
 }
 
 function leafCycleTile(a,p){
+ if(p.s===0&&a.id==='main-junction-orange-canopy'&&p.green>0&&p.green<1){
+  const thaw=1-leafRamp(p.snow,.08,.54)
+  p={...p,green:clamp01(p.green+p.green*(1-p.green)*.74*thaw)}
+ }
  const photo=workTreeLeaves(a,p)
  const {green,gold,snow}=p
  const k=[green,gold,snow].map(v=>Math.round(v*112))
@@ -18725,11 +18751,12 @@ function paintLeftRiverBoulder(v,flood){
 }
 // ISKRA_DAWN_DECOR_HUTS_V1. Non-interactive, native meadow coordinates.
 // Local alternatives keep the marked rows clear of footpaths and parcels.
+// ISKRA_DAWN_HUT_SCALE_V2: 3/4-scale working cottages, clip and paths use their new footprint.
 const dawnDecorHutLots=[
- [0,8.5,[[380,602],[392,588],[344,560],[338,554],[351,555],[344,574],[329,562],[361,560]]],
- [1,8.9,[[370,451],[418,465],[406,460],[429,465],[419,477],[406,475],[440,456]]],
- [4,8.6,[[525,553],[513,525],[498,528],[526,518],[510,538],[525,535],[497,547],[548,524],[537,544],[556,545],[544,554],[558,516],[482,526],[563,534]]],
- [7,9.3,[[692,492],[676,493],[704,496],[695,480],[693,508],[717,486]]]
+ [0,14.7,[[380,602],[392,588],[344,560],[338,554],[351,555],[344,574],[329,562],[361,560]]],
+ [1,15.4,[[370,451],[418,465],[406,460],[429,465],[419,477],[406,475],[440,456]]],
+ [4,15.1,[[525,553],[513,525],[498,528],[526,518],[510,538],[525,535],[497,547],[548,524],[537,544],[556,545],[544,554],[558,516],[482,526],[563,534]]],
+ [7,16.1,[[692,492],[676,493],[704,496],[695,480],[693,508],[717,486]]]
 ]
 let dawnDecorPlanKey='',dawnDecorPlan=[]
 function dawnHutDecorPlan(){
