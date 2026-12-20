@@ -6501,7 +6501,8 @@ function paintSagaHomesteads(flood,add=null){
    floodDecorRipples(flood,x,y,[x+g.x*sx,y+g.y*sy,g.w*sx,g.h*sy],im,null,68)
   }
   ctx.save();clipFloodBuilding(flood,y,x,68);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
-  drawSeated(ctx,im,0,0,w,w,'normal',id+40,sceneBrightness(1+sceneNightBand()*.38))
+  if(!epoch)firstBacklight(seatGeometry(im,0,0,w,w),-1,q=>drawTonedSprite(q,im,0,0,320,320,sceneBrightness(1+sceneNightBand()*.38)),x,y)
+  else drawSeated(ctx,im,0,0,w,w,'normal',id+40,sceneBrightness(1+sceneNightBand()*.38))
   if(darkness>.18)glow(0,-w*.31,w*.24,w*.17,'rgba(255,157,58,'+darkness*.45+')')
   if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(im,seatGeometry(im,0,0,w))
   ctx.restore()
@@ -6577,7 +6578,12 @@ function villageHud(){
 }
 function advisorEra(i){return [2,3,5,5,7,9,2,5,4,6][i]??[2,2,2,2,2,3,4,4,6,7][i%10]}
 function campKeepers(t,flood,add=null){
- if(s.c.world||epoch||activeCount!==1)return
+ if(s.c.world||epoch||!s.l[0]||flood||streetSheltering())return
+ if(add){
+  const [x,y]=hearthPlace(),h=walkerSceneH(y),u=x-h*.79*aspect
+  add(y+.25,'camp-keeper-0',()=>firstPose('keeper',0,u,y+.25,h),5)
+  return
+ }
  for(let j=0;j<1;j++){
   if(offer?.who?.j===j||locals.some(p=>p.j===j&&p.onValleyRoute))continue
   if(!ordinaryResidentVisible(historicStreetOpacity(civilianStreetDensity(),j+1)))continue
@@ -8105,7 +8111,7 @@ function litHouse(im,i,nightOverride=null){
  const underBlueWash=s.c.world===0&&epoch<5&&!naturalValleyNight
  const earthCityMoon=s.c.world===0&&epoch>=5&&night>0
  const south=s.c.world===0&&epoch>=5?southCityMaterial[i]:null
- const sun=Math.round((cycle.morning*.68-cycle.evening)*3)/3
+ const sun=epoch===0&&s.c.world===0?0:Math.round((cycle.morning*.68-cycle.evening)*3)/3
  const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)+2*Number(earthCityMoon),south?1:0].join('/')
  const mobile=mobileMeadow.matches,cache=lightingCache.get(im)||new Map()
  const hit=cache.get(key)
@@ -8150,7 +8156,7 @@ function litHouse(im,i,nightOverride=null){
     night*clamp01((p[j+3]-86)/160)*clamp01((204-y)/21)*clamp01((Y-45)/105):0
    const cool=clamp01((b-r-58)/102)*clamp01((b-135)/110)
    const fire=hot?clamp01((r-b-53)/104)*clamp01((r-135)/93):0
-   const emission=Math.max(lamp,fire,cool*(mat==='energy'?1:.48))
+   const emission=timberFarm&&naturalValleyNight&&!farmWindow?0:Math.max(lamp,fire,cool*(mat==='energy'?1:.48))
    const facing=(x/w-.5)*sun
    const light=1+.22*facing-.13*seat
    // Separate the upper structure from grass without recoloring the planted
@@ -9410,23 +9416,34 @@ function drawWorkshopChimney(q,g,art,t){
 // not across the facade. Smooth overlapping tongues sit on the painted coal.
 const forgeFirebox=new Path2D('M185 227 L185 206 C186 188 204 171 223 165 C240 159 247 171 247 188 L248 207 C235 217 217 224 202 231 Z')
 const forgeFlameSeeds=[[196,225,10,19,1.8],[207,223,13,31,2.4],[218,219,11,30,3.8],[231,214,11,25,4.7],[240,209,7,17,5.9]]
+// Local emission: the opening clips the bloom before village lighting and weather.
+const workshopNightGlow=night=>{const x=clamp01((night-.18)/.68);return x*x*(3-2*x)}
+function workshopFlameCore(q,x,y,rx,ry,alpha){
+ if(alpha<=0)return
+ q.save();q.translate(x,y);q.scale(rx,ry);q.globalCompositeOperation='screen';q.globalAlpha=alpha
+ const g=q.createRadialGradient(0,0,0,0,0,1)
+ g.addColorStop(0,'rgba(255,235,154,.91)');g.addColorStop(.33,'rgba(255,177,71,.52)')
+ g.addColorStop(.69,'rgba(255,106,27,.21)');g.addColorStop(1,'rgba(255,106,27,0)')
+ q.fillStyle=g;q.fillRect(-1,-1,2,2);q.restore()
+}
 function paintForgeFirebox(q,g,t,night){
- const quiet=cityGeneratorMotionPreference.matches,alpha=q.globalAlpha,phase=quiet?.46:t
+ const quiet=cityGeneratorMotionPreference.matches,alpha=q.globalAlpha,phase=quiet?.46:t,n=workshopNightGlow(night)
  q.save();q.translate(g.x,g.y);q.scale(g.w/320,g.h/320);q.clip(forgeFirebox)
  q.beginPath();q.ellipse(217,222,25,6.5,-.29,0,Math.PI*2)
- q.globalAlpha=alpha*(.42+.17*night);q.fillStyle='#ff842b';q.fill()
+ q.globalAlpha=alpha*(.42+.17*night+.19*n);q.fillStyle='#ff842b';q.fill()
+ workshopFlameCore(q,218,217,27,19,alpha*n*.92)
  for(let j=0;j<forgeFlameSeeds.length;j++){
   const [x,y,w,base,seed]=forgeFlameSeeds[j]
   const wave=Math.sin(phase*7.5+seed),sway=Math.sin(phase*5.2+seed*3)
   const h=base*(.79+.16*wave+.08*Math.sin(phase*11.4+seed))
   for(let k=0;k<2;k++){
-   const height=h*(k?.61:1),width=w*(k?.51:1),lean=sway*(k?2.3:4.7)
+   const height=h*(k?.61+.11*n:1),width=w*(k?.51+.12*n:1),lean=sway*(k?2.3:4.7)
    q.beginPath();q.moveTo(x-width*.77,y)
    q.bezierCurveTo(x-width*1.12,y-height*.28,x+width*.24,y-height*.48,x+lean,y-height)
    q.bezierCurveTo(x+width*.37+lean,y-height*.57,x+width*.92,y-height*.39,x+width*.80,y)
    q.closePath()
-   q.globalAlpha=alpha*(k?.83:.79+j%2*.13)
-   q.fillStyle=k?(j%2?'#ffffa5':'#ffd656'):(j%2?'#ff8b20':'#ffb62b')
+   q.globalAlpha=alpha*(k?.83+.15*n:.79+j%2*.13)
+   q.fillStyle=k?(n>.45?'#fff5b4':j%2?'#ffffa5':'#ffd656'):(j%2?'#ff8b20':'#ffb62b')
    q.fill()
   }
  }
@@ -9449,7 +9466,7 @@ const tripleKilnMouths=[
  [207,163,'M192 164 L195 156 Q203 149 214 149 L220 159 Z']
 ].map(([x,y,d])=>[x,y,new Path2D(d)])
 function paintTripleKilnFire(q,g,t,night){
- const still=cityGeneratorMotionPreference.matches,phase=still?0:t,puff=foundryPuff(night)
+ const still=cityGeneratorMotionPreference.matches,phase=still?0:t,puff=foundryPuff(night),alpha=q.globalAlpha,n=workshopNightGlow(night)
  q.save();q.translate(g.x,g.y);q.scale(g.w/288,g.h/288)
  for(const [j,[x,y]] of tripleKilnFlues.entries()){
   for(let k=4;k>=0;k--){
@@ -9462,10 +9479,11 @@ function paintTripleKilnFire(q,g,t,night){
  }
  for(const [j,[x,y,opening]] of tripleKilnMouths.entries()){
   q.save();q.clip(opening);q.globalCompositeOperation='screen'
+  workshopFlameCore(q,x,y-3,13,9,alpha*n*.9)
   for(let k=0;k<3;k++){
    const f=(phase*(.94+k*.13)+j*.34+k*.23)%1
    const lift=Math.sin(f*Math.PI),u=x+(k-1)*4.1
-   q.globalAlpha=.2+lift*.48;q.fillStyle=k===1?'#ffe09a':'#ffa354'
+   q.globalAlpha=.2+lift*.48+n*(k===1?.26:.17);q.fillStyle=k===1&&n>.45?'#fff2ac':k===1?'#ffe09a':'#ffa354'
    q.beginPath();q.moveTo(u-3,y);q.quadraticCurveTo(u-2,y-3-lift*7,u+1.6,y-5-lift*11)
    q.quadraticCurveTo(u+3,y-4,u+3,y);q.fill()
   }
@@ -9475,7 +9493,7 @@ function paintTripleKilnFire(q,g,t,night){
 }
 function paintFirstKilnFire(q,g,t,night){
  const still=cityGeneratorMotionPreference.matches,phase=still?0:t
- const puff=foundryPuff(night),opacity=q.globalAlpha
+ const puff=foundryPuff(night),opacity=q.globalAlpha,n=workshopNightGlow(night)
  q.save();q.translate(g.x,g.y);q.scale(g.w/288,g.h/288)
  // Chimney mouth and arch manually registered against cell 0 at native size.
  for(let j=still?2:6;j>=0;j--){
@@ -9491,11 +9509,12 @@ function paintFirstKilnFire(q,g,t,night){
  q.bezierCurveTo(163,132,180,131,186,139);q.bezierCurveTo(191,147,192,157,191,160)
  q.lineTo(140,173);q.closePath();q.clip()
  q.globalCompositeOperation='screen'
+ workshopFlameCore(q,164,159,26,17,opacity*n*.94)
  for(let i=0;i<5;i++){
   const f=still?.15+i*.092:(phase*(.69+i*.048)+i*.173)%1
   const u=147+i*8.6+Math.sin(phase*5+i*2.7)*2,v=173-i*2.6
-  const power=Math.sin(Math.PI*f),top=v-(8+20*power)*(1-.05*i),wide=2.2+power*3.1
-  q.globalAlpha=opacity*(.15+power*.33)*(1+.17*night);q.fillStyle=i%2?'#f78a29':'#ffc660'
+  const power=Math.sin(Math.PI*f),top=v-(8+20*power)*(1-.05*i),wide=2.2+power*3.1+.75*n
+  q.globalAlpha=opacity*((.15+power*.33)*(1+.17*night)+n*(.16+.13*power));q.fillStyle=i%2?'#f78a29':n>.45?'#ffe398':'#ffc660'
   q.beginPath();q.moveTo(u-wide,v);q.quadraticCurveTo(u-wide,top+8,u+Math.sin(phase*4+i)*3,top)
   q.quadraticCurveTo(u+wide*1.7,top+12,u+wide,v);q.closePath();q.fill()
  }
@@ -9617,13 +9636,416 @@ function paintWorkingFarm(q,g,im,t){
  }
  q.restore();q.restore()
 }
+// ISKRA_DAWN_VIEWS_64. Eight adjacent views per file. Heading 0 is east.
+// The visual clock never advances an errand or an economic event.
+const firstRects={
+ attack0:[37,58,179,140],
+ attack1:[57,65,147,137],
+ attack2:[42,65,137,138],
+ attack3:[25,59,179,141],
+ attack4:[25,53,179,147],
+ attack5:[37,50,147,151],
+ attack6:[62,50,137,151],
+ attack7:[37,52,179,148],
+ basket0:[83,33,87,161],
+ basket1:[85,34,83,161],
+ basket2:[75,34,81,161],
+ basket3:[71,33,87,161],
+ basket4:[71,32,87,161],
+ basket5:[73,31,83,162],
+ basket6:[85,31,81,162],
+ basket7:[83,32,87,161],
+ bread0:[84,33,89,161],
+ bread1:[87,34,80,161],
+ bread2:[76,34,76,161],
+ bread3:[68,33,89,161],
+ bread4:[68,32,89,161],
+ bread5:[74,31,80,162],
+ bread6:[89,31,76,162],
+ bread7:[84,32,89,161],
+ build0:[91,25,120,166],
+ build1:[92,29,95,162],
+ build2:[60,29,89,162],
+ build3:[30,26,120,163],
+ build4:[30,22,120,168],
+ build5:[54,20,95,170],
+ build6:[92,20,89,169],
+ build7:[91,22,120,167],
+ calf0:[37,65,167,132],
+ calf1:[51,67,138,131],
+ calf2:[56,67,130,131],
+ calf3:[37,65,167,133],
+ calf4:[37,63,167,139],
+ calf5:[52,60,138,145],
+ calf6:[55,59,130,146],
+ calf7:[37,62,167,141],
+ calfrest0:[37,65,167,130],
+ calfrest1:[57,67,132,128],
+ calfrest2:[56,67,123,128],
+ calfrest3:[37,65,167,130],
+ calfrest4:[37,63,167,137],
+ calfrest5:[52,60,132,141],
+ calfrest6:[62,59,123,142],
+ calfrest7:[37,62,167,138],
+ chop0:[91,12,135,186],
+ chop1:[77,15,129,189],
+ chop2:[18,15,152,192],
+ chop3:[10,12,140,195],
+ chop4:[15,9,135,189],
+ chop5:[35,7,128,183],
+ chop6:[71,7,151,182],
+ chop7:[91,9,140,180],
+ elder0:[91,37,61,154],
+ elder1:[87,38,67,153],
+ elder2:[87,38,67,153],
+ elder3:[91,37,59,154],
+ elder4:[89,36,61,154],
+ elder5:[87,35,67,155],
+ elder6:[87,35,67,154],
+ elder7:[91,36,59,153],
+ fall0:[37,65,179,151],
+ fall1:[48,67,156,152],
+ fall2:[27,67,185,153],
+ fall3:[20,65,192,155],
+ fall4:[25,63,179,162],
+ fall5:[37,60,156,167],
+ fall6:[29,60,185,166],
+ fall7:[29,62,192,160],
+ fallen0:[60,38,154,185],
+ fallen1:[70,39,121,181],
+ fallen2:[56,39,113,179],
+ fallen3:[28,38,154,180],
+ fallen4:[27,37,154,184],
+ fallen5:[50,36,121,189],
+ fallen6:[72,36,113,190],
+ fallen7:[59,37,154,188],
+ grain0:[83,33,87,161],
+ grain1:[80,34,88,161],
+ grain2:[82,32,74,163],
+ grain3:[75,32,82,162],
+ grain4:[71,32,87,161],
+ grain5:[73,31,88,162],
+ grain6:[85,31,74,162],
+ grain7:[84,32,82,161],
+ guest0:[91,37,61,154],
+ guest1:[87,38,67,153],
+ guest2:[87,38,67,153],
+ guest3:[91,37,59,154],
+ guest4:[89,36,61,154],
+ guest5:[87,35,67,155],
+ guest6:[87,35,67,154],
+ guest7:[91,36,59,153],
+ haul0:[84,33,95,161],
+ haul1:[87,36,87,159],
+ haul2:[70,37,82,158],
+ haul3:[61,33,96,161],
+ haul4:[62,29,95,164],
+ haul5:[67,28,87,165],
+ haul6:[89,28,82,165],
+ haul7:[84,29,96,164],
+ hunter0:[84,26,93,168],
+ hunter1:[87,34,81,161],
+ hunter2:[72,31,84,164],
+ hunter3:[62,20,95,174],
+ hunter4:[64,11,93,182],
+ hunter5:[73,8,81,185],
+ hunter6:[85,9,84,184],
+ hunter7:[84,16,95,177],
+ idle0:[91,37,59,154],
+ idle1:[87,38,67,153],
+ idle2:[87,38,67,153],
+ idle3:[91,37,59,152],
+ idle4:[91,36,59,154],
+ idle5:[87,35,67,155],
+ idle6:[87,35,67,154],
+ idle7:[91,36,59,153],
+ keeper0:[91,35,135,187],
+ keeper1:[90,35,118,193],
+ keeper2:[39,35,113,193],
+ keeper3:[16,35,134,189],
+ keeper4:[15,35,135,174],
+ keeper5:[33,35,118,156],
+ keeper6:[89,35,113,154],
+ keeper7:[91,35,134,171],
+ man0:[84,33,86,161],
+ man1:[85,34,83,161],
+ man2:[75,34,81,161],
+ man3:[71,33,86,161],
+ man4:[71,32,86,161],
+ man5:[73,31,83,162],
+ man6:[85,31,81,162],
+ man7:[84,32,86,161],
+ pack0:[83,33,87,161],
+ pack1:[85,34,83,161],
+ pack2:[75,34,81,161],
+ pack3:[71,33,87,161],
+ pack4:[71,32,87,161],
+ pack5:[73,31,83,162],
+ pack6:[85,31,81,162],
+ pack7:[83,32,87,161],
+ pot0:[84,33,89,161],
+ pot1:[87,34,75,161],
+ pot2:[80,34,72,161],
+ pot3:[68,33,89,161],
+ pot4:[68,32,89,161],
+ pot5:[79,31,75,162],
+ pot6:[89,31,72,162],
+ pot7:[84,32,89,161],
+ rest0:[37,65,179,130],
+ rest1:[57,67,147,128],
+ rest2:[42,67,137,128],
+ rest3:[25,65,179,130],
+ rest4:[25,63,179,137],
+ rest5:[37,60,147,141],
+ rest6:[62,59,137,142],
+ rest7:[37,62,179,138],
+ smith0:[84,33,93,161],
+ smith1:[87,34,82,161],
+ smith2:[74,34,78,161],
+ smith3:[64,33,93,161],
+ smith4:[64,32,93,161],
+ smith5:[72,31,82,162],
+ smith6:[89,31,78,162],
+ smith7:[84,32,93,161],
+ strike0:[91,37,122,154],
+ strike1:[92,38,84,153],
+ strike2:[50,38,104,153],
+ strike3:[27,37,123,152],
+ strike4:[28,36,122,154],
+ strike5:[65,35,84,155],
+ strike6:[87,35,104,154],
+ strike7:[91,36,123,153],
+ wait0:[91,37,59,154],
+ wait1:[87,38,67,153],
+ wait2:[87,38,67,153],
+ wait3:[91,37,59,152],
+ wait4:[91,36,59,154],
+ wait5:[87,35,67,155],
+ wait6:[87,35,67,154],
+ wait7:[91,36,59,153],
+ walk0:[37,65,179,132],
+ walk1:[51,67,153,131],
+ walk2:[42,67,144,131],
+ walk3:[25,65,179,133],
+ walk4:[25,63,179,139],
+ walk5:[37,60,153,145],
+ walk6:[55,59,144,146],
+ walk7:[37,62,179,141],
+ water0:[84,33,86,161],
+ water1:[76,34,92,161],
+ water2:[70,34,86,161],
+ water3:[72,33,85,161],
+ water4:[71,32,86,161],
+ water5:[73,31,92,162],
+ water6:[85,31,86,162],
+ water7:[84,32,85,161],
+ woman0:[84,33,86,161],
+ woman1:[85,34,83,161],
+ woman2:[75,34,81,161],
+ woman3:[71,33,86,161],
+ woman4:[71,32,86,161],
+ woman5:[73,31,83,162],
+ woman6:[85,31,81,162],
+ woman7:[84,32,86,161],
+ wood0:[84,33,88,161],
+ wood1:[87,34,84,161],
+ wood2:[71,34,81,161],
+ wood3:[69,33,88,161],
+ wood4:[69,32,88,161],
+ wood5:[70,31,84,162],
+ wood6:[89,31,81,162],
+ wood7:[84,32,88,161],
+}
+const firstViews=new Map(),dawnTracks=new Map(),dawnTrades=[{},{}]
+let dawnTick=0,dawnSun=null
+function firstStrip(role,octant){
+ const key=role+octant
+ let im=firstViews.get(key)
+ if(!im){
+  im=new Image();im.decoding='async';im.onload=()=>{
+   im.onload=null
+   if(firstViews.get(key)!==im||(!mobileMeadow.matches&&map.width>1800))return
+   const [, ,w,h]=firstRects[key],c=document.createElement('canvas')
+   c.cellW=Math.ceil(w/3);c.cellH=Math.ceil(h/3)
+   c.naturalWidth=im.naturalWidth
+   c.width=c.cellW*(im.naturalWidth/w);c.height=8*c.cellH
+   const q=c.getContext('2d')
+   q.imageSmoothingQuality='high'
+   q.drawImage(im,0,0,c.width,c.height)
+   firstViews.set(key,c)
+  }
+  im.src='dawn/views/'+key+'.webp?v=photo64r3'
+ }else firstViews.delete(key)
+ firstViews.set(key,im)
+ if(firstViews.size>30)firstViews.delete(firstViews.keys().next().value)
+ return im.naturalWidth?im:null
+}
+function firstPose(role,yaw,x,y,h,frame=dawnTick,rx=aspect,shadow=true){
+ yaw=(Math.round(yaw)%64+64)%64
+ let sheet=firstStrip(role,yaw>>3)
+ if(!sheet){
+  // Hold a neighbouring loaded view during a turn, never drop the load.
+  let found=false
+  for(let d=1;d<=8&&!found;d++)for(const sign of [-1,1]){
+   const view=(yaw+d*sign+64)%64,near=firstViews.get(role+(view>>3))
+   if(near?.naturalWidth){yaw=view;sheet=near;found=true;break}
+  }
+  if(!found)return false
+ }
+ const [l,top,w,height]=firstRects[role+(yaw>>3)],frames=sheet.naturalWidth/w,z=h/48
+ const col=calamityReduced()?(role==='fall'||role==='fallen'?frames-1:0):((Math.floor(frame)%frames)+frames)%frames
+ ctx.save();ctx.translate(x,y);ctx.scale(z*rx,z)
+ if(shadow)oval(0,0,11,2.4,'#221b1560')
+ const sw=sheet.cellW||w,sh=sheet.cellH||height
+ ctx.drawImage(sheet,col*sw,(yaw&7)*sh,sw,sh,l/3-40,top/3-62,w/3,height/3)
+ ctx.restore();return true
+}
+function firstCitizen(p,x,y,h,bearing){
+ const cargo=p.farmCargo,walking=p.moving
+ const role=p.camper?'keeper':({grain:'grain',flour:'grain',water:'water',pail:'water',bread:'bread',wood:'wood',pot:'pot',smith:'smith'})[cargo]||
+  (p.cargo?'basket':resident(p.j).female?(walking?'woman':'wait'):walking?'man':p.j%5===0?'elder':'idle')
+ ctx.save();ctx.globalAlpha*=p.alpha??1
+ const ok=firstPose(role,bearing-16,x,y,h*(1-(p.farmBend||0)),cargo&&!walking?0:dawnTick+(p.j||0)*7)
+ if(ok&&p.social>21)oval(x+h*.12*aspect,y-h*1.12,h*.115*aspect,h*.10,'#fff5d5')
+ ctx.restore()
+ return ok
+}
+function firstHerd(kind,a,pose,p,size,x,y,sy){
+ const human=kind==='hunter',baby=size===mammothCalfSpan
+ const role=human?({fall:'fallen',haul:'haul',attack:'strike',walk:'hunter'})[a]:
+   a==='idle'?(baby?'calfrest':'rest'):a==='walk'&&baby?'calf':a
+ if(!role)return false
+ const key=pose.track,now=mammothSession.clock
+ let yaw=(pose.dir??0)*8
+ const prev=dawnTracks.get(key),dt=prev?now-prev.time:0
+ if(prev&&dt>=0&&dt<.25&&!calamityReduced()){
+  const dx=(x-prev.x)/aspect,dy=(y-prev.y)/.61
+  if(a==='walk'||a==='haul'){
+   if(Math.hypot(dx,dy)>.0001)yaw=Math.atan2(dy,dx)*32/Math.PI
+   else yaw=prev.yaw
+  }
+  const delta=((yaw-prev.yaw+160)%64)-32
+  yaw=prev.yaw+Math.max(-dt*54,Math.min(dt*54,delta))
+ }
+ yaw=(yaw+64)%64
+ dawnTracks.set(key,{time:now,x,y,yaw})
+ const frames=human?20:24
+ const frame=a==="fall"?Math.min(frames-1,Math.floor(p*frames)):Math.floor(now*20)+key*5
+ return firstPose(role,yaw,x,y,sy*(human?.54:baby?.44:.55),frame,aspect,false)
+}
+function firstTradeFrame(ms,flood,add){
+ if(epoch!==0||s.c.world||flood||streetSheltering()||calamityReduced()||nightRestFactor()!==1)return
+ for(const [k,id] of [3,17].entries()){
+  if(!s.l[id]||!s.l[0])continue
+  const p=dawnTrades[k]
+  if(p.key!==plotKey||!p.route){p.key=plotKey;p.route=farmRouteBetween(id,0)}
+  const r=p.route;if(!r)continue
+  const travel=r.len/10,age=(ms/1000+k*13)%(2*travel+16)
+  if(age>2*travel)continue
+  const outward=age<travel
+  onRoute(r,10*(outward?age:2*travel-age),outward?1:-1,p)
+  p.j=5+k;p.moving=true;p.farmCargo=outward?(k?'pot':'smith'):null
+  p.alpha=clamp01(Math.min(age,2*travel-age)*2)
+  add(p.y,'trade-'+id,()=>drawWalker(p,p.x,p.y,ms/1000),2)
+ }
+}
+// One shared lighting calculation for the settlement. The sun is beyond
+// the mountains. Its projection runs from the disk through each ground anchor.
+const dawnLightTile=document.createElement('canvas'),dawnEdgeTile=document.createElement('canvas')
+for(const c of [dawnLightTile,dawnEdgeTile])c.width=c.height=320
+function firstSun(){
+ const at=clockNow(),sun=skyObjectPose(at).sun,weights=weatherMixAt()
+ const direct=weights.reduce((sum,k,i)=>sum+k*(i===1?.93:solarDirectByWeather[i]??.22),0)
+ const open=sun.alpha>0?ridgeTransmission(sun,4):0
+ return {sun,snow:shadowSnowStrength(),power:direct*sun.alpha*open*(1-clamp01(darkness))}
+}
+function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86){
+ const q=dawnLightTile.getContext('2d'),edge=dawnEdgeTile.getContext('2d')
+ const {sun,snow,power}=dawnSun||firstSun()
+ const direct=power*(1-clamp01(solarCloudCoverAt(wx,wy)))
+ const slope=Math.max(-1.3,Math.min(1.3,(wx-sun.x)*2.1/Math.max(16,wy-sun.y)))
+ const low=clamp01((sun.y-17)/43),day=1-clamp01(darkness)
+ q.clearRect(0,0,320,320);q.save()
+ paint(q)
+ q.globalCompositeOperation='source-atop'
+ const roof=({0:188,1:135,2:136,3:142,4:142,15:126,16:145,17:104,20:160})[id]??138
+ const shade=q.createLinearGradient(-slope*34,roof-80,0,roof+96)
+ shade.addColorStop(0,'rgba(28,38,53,.03)');shade.addColorStop(.58,'rgba(18,30,47,.37)')
+ shade.addColorStop(.83,'rgba(15,26,41,.40)');shade.addColorStop(1,'rgba(24,33,45,.21)')
+ q.globalAlpha=day*(.51+.49*direct)*(1-.32*snow)*(id===0?.53:1)
+ q.fillStyle=shade;q.fillRect(0,0,320,320)
+ if(id===15){
+  q.fillStyle='#192439';q.globalAlpha=day*(.13+.10*direct)*(1-.39*snow)
+  q.fill(new Path2D('M134 134L188 70 238 116 238 181 134 196Z'))
+ }
+ if(direct>.001){
+  const sunward=q.createLinearGradient(160-slope*59,roof-119,160,roof+9)
+  sunward.addColorStop(0,'rgb(255,'+Math.round(240-31*low)+','+Math.round(204-63*low)+')');sunward.addColorStop(1,'rgba(255,215,154,0)')
+  q.globalAlpha=direct*(.20+.12*low)*(1-.57*snow);q.fillStyle=sunward;q.fillRect(0,0,320,320)
+  edge.clearRect(0,0,320,320);edge.save();edge.drawImage(q.canvas,0,0)
+  edge.globalCompositeOperation='destination-out';edge.drawImage(q.canvas,slope*3,3+low*2)
+  edge.globalCompositeOperation='source-in';edge.fillStyle='rgb('+Math.round(255-19*snow)+','+Math.round(230+16*snow)+','+Math.round(185+70*snow)+')';edge.fillRect(0,0,320,320)
+  edge.restore();q.globalAlpha=direct*(.36+.19*low);q.drawImage(edge.canvas,0,0)
+ }
+ q.restore();ctx.drawImage(q.canvas,g.x,g.y,g.w,g.h)
+}
+function firstHouse(i,im,g,t){
+ const n=clamp01(darkness)*8,k=Math.floor(n),f=n-k
+ const lo=litHouse(im,i,k/8),hi=f>.002?litHouse(im,i,(k+1)/8):null
+ firstBacklight(g,i,q=>{
+  seasonalSprite(q,wholeSeasonSprite(lo),hi&&wholeSeasonSprite(hi),f,[0,0,320,320])
+  const tile={x:0,y:0,w:320,h:320}
+  if(i===2&&im.atelier===120)waterMillWheel(q,lo,hi,f,tile,t)
+  if(i===15&&im.atelier===375)paintFirstFarmWheat(q,tile,t)
+  if(i===15&&im.atelier===376)paintWorkingFarm(q,tile,f>.5&&hi?hi:lo,t)
+  if(i===16&&im.atelier===111)paintStationPump(q,tile,f>.5&&hi?hi:lo,t)
+  if(i===20&&im.atelier===130&&firstSparkEconomy())paintFirstGreenhouseGrowth(q,tile)
+ })
+}
+function firstHut(dst,left,right,f){
+ const [x,y,w,h]=dst
+ firstBacklight({x,y,w,h},-1,q=>seasonalSprite(q,left,right,f,[0,0,320,320]))
+}
+const firstSoil=new Image()
+firstSoil.onload=()=>{roadKey=null}
+firstSoil.src='dawn/views/earth.webp'
+function firstSoilPattern(q){
+ if(!firstSoil.naturalWidth)return null
+ const pat=q.createPattern(firstSoil,'repeat')
+ if(pat)pat.setTransform(new DOMMatrix().scale(.097*aspect,.063))
+ return pat
+}
+function firstTrailDetail(q,ribbons,snow){
+ q.save()
+ for(const [k,rows] of ribbons.entries())for(let j=1;j<rows.length;j++){
+  const a=rows[j-1],b=rows[j],n=Math.ceil((b.d-a.d)*2.1)
+  for(let m=0;m<n;m++){
+   const seed=j*1937+k*239+m*47,r=sceneryRandom(seed,21),u=(m+r)/n
+   const flank=(r>.5?1:-1),f=sceneryRandom(seed,32)
+   const v=[a.v[0]+u*(b.v[0]-a.v[0]),a.v[1]+u*(b.v[1]-a.v[1])]
+   const w=a.w+(b.w-a.w)*u
+   const [x,y]=roadShift(v,b.n,flank*w*(.83+f*.79))
+   q.fillStyle=snow>.55?'#ddeaf371':f>.48?'#52483083':'#8d824882'
+   q.beginPath();q.ellipse(x,y,(.12+.34*r)*aspect,.10+f*.19,r,0,Math.PI*2);q.fill()
+   if(r<.28){
+    const [px,py]=roadShift(v,b.n,w*(f-.5)*1.5)
+    q.fillStyle='#34221780';q.fillRect(px,py,.42*aspect,.31)
+    q.fillStyle=snow>.55?'#f0f3f5aa':'#cfbda199';q.fillRect(px,py-.11,.35*aspect,.16)
+   }
+  }
+ }
+ q.restore()
+}
+
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
  const turningWaterMill=i===2&&im.atelier===120
  const g=seatGeometry(im,x,y,side)
  ctx.save();ctx.filter='none'
- if(im.instruments&&!cityGeneratorMotionPreference.matches)drawObservatory(ctx,im,g,t)
+ const dawn=epoch===0&&s.c.world===0
+ if(dawn)firstHouse(i,im,g,t)
+ else if(im.instruments&&!cityGeneratorMotionPreference.matches)drawObservatory(ctx,im,g,t)
  else if(mobileMeadow.matches&&darkness>0&&darkness<1){
   const amount=clamp01(darkness)*8,step=Math.floor(amount),f=amount-step
   const low=litHouse(im,i,step/8),high=f>.002?litHouse(im,i,Math.min(1,(step+1)/8)):null
@@ -9638,7 +10060,7 @@ function placeHouse(i,x,y,side,t){
   if(i===16&&im.atelier===111)paintStationPump(ctx,g,lit,t)
   if(i===15&&im.atelier===376)paintWorkingFarm(ctx,g,lit,t)
  }
- if(i===15&&s.c.world===0&&im.atelier===375)paintFirstFarmWheat(ctx,g,t)
+ if(!dawn&&i===15&&s.c.world===0&&im.atelier===375)paintFirstFarmWheat(ctx,g,t)
  if(i===16&&s.c.world===0&&im.atelier===110)paintFirstWellCycle(ctx,g,t)
  if(i===4&&im.atelier===320)paintTimberSawmill(ctx,g,t,darkness)
  if(i===3&&im.atelier===315)paintForgeFirebox(ctx,g,t,darkness)
@@ -9648,7 +10070,7 @@ function placeHouse(i,x,y,side,t){
  if(i===6)drawLocalSteam(ctx,g,im,t)
  if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
  if(i===21&&im.aqueductFlow)drawAqueductWater(ctx,g,im,t,darkness,winterBlend())
- if(i===20&&im.atelier===130&&firstSparkEconomy())paintFirstGreenhouseGrowth(ctx,g)
+ if(!dawn&&i===20&&im.atelier===130&&firstSparkEconomy())paintFirstGreenhouseGrowth(ctx,g)
  if(im.fieldTower){
   ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/288,g.h/288)
   fieldRotor(ctx,cityGeneratorMotionPreference.matches?.32:t*1.65,darkness,winterBlend())
@@ -10762,6 +11184,7 @@ function drawUnis(p,x,y,h){
  if(streetSheltering())return
  if((p.alpha??1)>.55)stampTroddenSnow(p,x,y,h)
  const bearing=p.xDir||p.yDir?unisAngle(p.xDir,p.yDir):p.yaw64??(p.dir8??({back:0,right:2,front:4,left:6}[p.face]??4))*8
+ if(!epoch&&!s.c.world&&firstCitizen(p,x,y,h,bearing))return
  const folk=epoch===0&&s.c.world===0?folkTile(p.j,bearing,p.moving&&!calamityReduced()?(p.trailGait??Math.floor(p.walk*2.7)%16):16,p.farmCargo):null
  if(!folk&&p.farmCargo&&drawCargoWalkerAtlas(p,x,y,h))return
  const yaw=p.yaw64??(p.dir8??({back:0,right:2,front:4,left:6}[p.face]??4))*8
@@ -15513,7 +15936,10 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null){
  ctx.save();clipFloodBuilding(flood,y,x)
  if(flood||!historicalEarth())oval(x,y-1,w*.36,h*.105,'#352e1f37')
  const band=sceneNightBand()
- if(band){
+ if(!epoch&&!s.c.world){
+  const tile=set=>{const im=band&&sceneTone(set.village,'archMoon:'+band*.63,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
+  firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
+ }else if(band){
   const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*.63,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else paintSeasonRole(ctx,'village',frame,dst,v)
@@ -18041,6 +18467,11 @@ function mountainDeparture(){
 function drawExpeditionMember(x,y,{n,t,yaw,h,alpha,step}){
   if(streetSheltering())return
   const night=clamp01(darkness),season=climate(),history=unitHistory()
+  if(!epoch&&!s.c.world){
+   ctx.save();ctx.globalAlpha*=alpha
+   const ok=firstPose('pack',yaw-16,x,y,h,dawnTick+n*3)
+   ctx.restore();if(ok)return
+  }
   const tile=(epoch===0&&s.c.world===0&&folkTile([1,4,2,7,5][n],yaw,Math.floor(step*16)%16))||unisTile([1,4,2,7,5][n],epoch,season,yaw,Math.floor(step*16)%16,history,false)
   const band=sceneNightBand(),source=band?sceneTone(tile,'moon:'+band)||tile:tile
   ctx.save()
@@ -18876,7 +19307,7 @@ function paintHandTroddenTrails(q,paths,v,snow){
    const z=roadDepth(r.v[1]),used=epoch===1&&path.kind==='main'?2.51:epoch===1&&path.standCartRoad?1.77:path.kind==='main'?1.29:1.04+Math.min(.26,(path.trailTraffic??0)*.09)
    const far=path.town?clamp01((r.v[1]-raw[0].v[1]+4)/24):clamp01((d+4)/12)
    const tip=path.kind==='main'?clamp01((H-r.v[1]+8)/18):clamp01((roadDistance(r.v,full)+2)/8)
-   const width=used*z*(.35+.65*Math.min(far,tip))*(1+.16*Math.sin(d*.26+k*.73)+.08*Math.sin(d*.75+k*.14)+.07*Math.sin(d*1.35+k))
+   const width=used*z*(epoch===0?1.38:1)*(.35+.65*Math.min(far,tip))*(1+.16*Math.sin(d*.26+k*.73)+.08*Math.sin(d*.75+k*.14)+.07*Math.sin(d*1.35+k))
    return {...r,d,w:width}
   })
  })
@@ -18893,7 +19324,12 @@ function paintHandTroddenTrails(q,paths,v,snow){
    q.closePath()
   }
   q.fillStyle=soil(c,a);q.fill()
+  if(!epoch&&spread===.96){
+   const pattern=firstSoilPattern(q)
+   if(pattern){q.save();q.fillStyle=pattern;q.globalAlpha=.78*(1-.74*snow);q.fill();q.restore()}
+  }
  }
+ if(!epoch)firstTrailDetail(q,ribbons,snow)
  if(epoch===1)for(let k=0;k<ribbons.length;k++){
   if(paths[k].kind==='path')continue
   const rows=ribbons[k]
@@ -19297,7 +19733,7 @@ function valleyKeyLights(){
   const amp=power*direct*b.alpha*(.70+.30*high)
   const open=amp>.001?ridgeTransmission(b,r):0
   const skyFill=lunar?0:(.24*snow+.13*(1-snow)+.055*coldSnow)*soft*b.alpha
-  const directional=lunar?amp*open:Math.max(amp*open,skyFill)
+  const directional=epoch===0&&s.c.world===0?amp*open:lunar?amp*open:Math.max(amp*open,skyFill)
   return {x:b.x,y:b.y,reach:lunar?.32+.27*(1-high)**1.19:sunGroundReach(at),lunar,soft,
    alpha:directional}
  }
@@ -20198,8 +20634,9 @@ const dawnFX=(()=>{
  function chop(t,x,y,w){
   const im=wood();if(!im)return false
   const g=seatGeometry(im,x,y,w,w)
-  drawTonedSprite(ctx,im,g.x,g.y,g.w,g.h,sceneBrightness(1-darkness*.38))
-  const src=image('chopping'),stump=image('stump')
+  firstBacklight(g,4,q=>drawTonedSprite(q,im,0,0,320,320,sceneBrightness(1-darkness*.38)),x,y)
+  const stump=image('stump')
+  const src=firstStrip('chop',0)?null:image('chopping')
   if(src&&!axeSheet){
    const c=sheet(1100,825),q=c.getContext('2d')
    q.drawImage(src,0,0,1100,825)
@@ -20220,6 +20657,7 @@ const dawnFX=(()=>{
   ctx.save();ctx.translate(x+w*.095,y-w*.014);ctx.scale(h/140,h/140)
   oval(0,0,39,6,'#25160e73')
   if(stump)ctx.drawImage(stump,44,-34,62,43)
+  if(firstPose('chop',0,0,0,140,dawnTick,1,false)){ctx.restore();return true}
   if(axeSheet){
    const poses=[[9,10,140,159,61],[180,9,306,159,226],[346,9,476,158,393],[511,0,619,159,557],
     [26,160,119,327,68],[181,168,285,327,235],[349,179,446,327,399],[516,191,645,327,568],
@@ -20323,7 +20761,8 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
   const fuel=hearthWoodTile(im),g=seatGeometry(fuel,x,y,w,h),light=sceneNightBand()
   // Tight contact shadow directly underneath the foreground stones; no floating disk.
   oval(x,y-h*.017,w*.31,h*.027,'#231b136e')
-  drawTonedSprite(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-.48*light))
+  if(!epoch&&!s.c.world)firstBacklight(g,0,q=>drawTonedSprite(q,fuel,0,0,320,320,sceneBrightness(1-.48*light)),x,y)
+  else drawTonedSprite(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-.48*light))
   base=g.y+g.h*(im.atelier===300?.572:.70)
  }
  const water=floodCutY(flood,worldY,worldX)
@@ -20688,7 +21127,7 @@ function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood){
  const dest=[x-w*.61,y-h*.89,w*1.22,h*.98]
  const tile=art=>wholeSeasonSprite(dawnHutConstruction(id,art.key,phase))
  const other=isEarthBlend(v)?tile(v.b):null
- seasonalSprite(ctx,tile(v.a),other,other?v.t:0,dest)
+ firstHut(dest,tile(v.a),other,other?v.t:0)
  if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(dawnHutConstruction(id,v.a.key,phase),{x:dest[0],y:dest[1],w:dest[2],h:dest[3]})
 }
 function queueDawnDecorHuts(v,flood,add){
@@ -20707,6 +21146,12 @@ function queueDawnDecorHuts(v,flood,add){
    if(!p.leaf.source)continue
    const [a,b,c,d]=p.leaf.source
    if(a*W/1536<=x+w*.48&&(a+c)*W/1536>=x-w*.48&&b*H/1024<=y&&(b+d)*H/1024>=y-h&&Math.abs(tx-x)<w+12&&Math.abs(ty-y)<h+12)depth=Math.min(depth,ty-.02)
+  }
+  if(phase<4&&!flood&&!streetSheltering()&&nightRestFactor()===1){
+   for(const side of [-1,1]){
+    const ax=x+side*w*.43,ay=y+(side===1?.68:1.55)
+    add(ay,'builder-'+id+'-'+side,()=>firstPose('build',side===1?35:61,ax,ay,walkerSceneH(ay),dawnTick+id*3+side*4),4)
+   }
   }
   add(depth,'dawn-decor-hut-'+id,()=>{
    if(flood){
@@ -20806,10 +21251,13 @@ function paint_paintDawnHutPaths(q){
   const snow=winterBlend()
   q.strokeStyle=snow>.4?'#b8b8b977':'#88744d79';q.lineWidth=2.3;q.stroke()
   q.strokeStyle=snow>.4?'#d1c7b78a':'#b59d64a2';q.lineWidth=1.2;q.stroke()
+  const soil=firstSoilPattern(q)
+  if(soil){q.globalAlpha*=.73*(1-.75*snow);q.strokeStyle=soil;q.lineWidth=1.43;q.stroke()}
   q.restore()
  }
 }
 function paintGroundDepth(t,ms,flood,historic){
+ dawnTick=Math.floor(ms/50);dawnSun=historic&&!epoch?firstSun():null
  const queue=[]
  const add=(y,id,draw,rank=6)=>{if(Number.isFinite(y))queue.push({y,id,rank,sequence:queue.length,draw})}
  const scene=historic?earthVisual():null
@@ -20826,6 +21274,7 @@ function paintGroundDepth(t,ms,flood,historic){
  },1)
  for(const i of order)if(sourceOnField(i))add(worldSourceFoot(i)[1],'source-'+i,()=>paintGroundSource(i,t,ms,flood,historic),4)
  farmSupplyFrame(ms,flood,add)
+ firstTradeFrame(ms,flood,add)
  villageWoodFrame(ms,flood,add)
  campKeepers(t,flood,add)
  questWorldFoot(questWorldCatalogue(),t,add)
@@ -26436,6 +26885,7 @@ function guestArtHTML(id,large=false){
  return '<span class="guestPbrCard'+(large?' guestPbrLarge':'')+'" data-portrait="'+id+'" aria-hidden="true"><span class="guestPbrFallback">'+fallback+'</span><canvas class="guestPbrPose"></canvas></span>'
 }
 function paintGuestPhoto(id,x,y,h,t){
+ if(!epoch&&!s.c.world&&firstPose(['guest','elder','wait'][id%3],13+id%7,x,y,h,dawnTick+id))return true
  const im=portrait(id)
  if(!im)return false
  const frozen=guestMotionPreference.matches,phase=frozen?0:t*2+id,shade=clamp01(darkness)
@@ -29887,7 +30337,7 @@ function mammothRenderActor(image,kind,pose,scale,rows,cell,foot,size){
  // Narrow contact shadow below weighted feet, never a UI ring.
  oval(x,y+.10,(kind==='hunter'?1.15:2.9)*scale*aspect,(kind==='hunter'?.37:.69)*scale,kind==='hunter'?'#27211844':'#211c1762')
  if(darkness>.32)ctx.filter='brightness('+(1-.42*clamp01((darkness-.32)/.68))+') saturate(.91)'
- if(!alpineLifeFrame(kind,a,col,p,size,x,y,sy))ctx.drawImage(image,col*cell,row*cell,cell,cell,x-sx*.5,y-sy*foot/cell,sx,sy)
+ if(!firstHerd(kind,a,pose,p,size,x,y,sy)&&!alpineLifeFrame(kind,a,col,p,size,x,y,sy))ctx.drawImage(image,col*cell,row*cell,cell,cell,x-sx*.5,y-sy*foot/cell,sx,sy)
  ctx.restore()
 }
 function queueMammothLife(add,flood,ms){
@@ -29928,23 +30378,25 @@ function queueMammothLife(add,flood,ms){
   if(st.missing===i)p.alpha=(p.alpha??1)*ease25((clock-st.replaceAt)/8)
   if((p.alpha??1)<.005)continue
   const image=m.age==='adult'?adult:baby
-  add(p.y,'mammoth-'+i,()=>mammothRenderActor(image,'mammoth',p,m.size,mammothAtlasRows,112,81,m.age==='adult'?mammothAdultSpan:mammothCalfSpan),2)
+  add(p.y,'mammoth-'+i,()=>mammothRenderActor(image,'mammoth',{...p,track:i},m.size,mammothAtlasRows,112,81,m.age==='adult'?mammothAdultSpan:mammothCalfSpan),2)
  }
  if(scene?.corpse){
-  const p=scene.corpse;add(p.y,'mammoth-load',()=>mammothRenderActor(adult,'mammoth',p,.94,mammothAtlasRows,112,81,mammothAdultSpan),1)
+  const p=scene.corpse;add(p.y,'mammoth-load',()=>mammothRenderActor(adult,'mammoth',{...p,track:2},.94,mammothAtlasRows,112,81,mammothAdultSpan),1)
   // Put each thin rope in moving hands, not at a generic shoulder marker.
   if(scene.hunters[1]?.alpha>.03)add(p.y-.01,'mammoth-haul-line',()=>{
    ctx.save();ctx.globalAlpha*=scene.hunters[1].alpha*.73;ctx.strokeStyle='#665238';ctx.lineWidth=.30;ctx.beginPath()
    for(const [i,h] of scene.hunters.entries()){
     const frame=Math.floor(((h.p%1+1)%1)*6),[u,v]=hunterHaulHand[frame][h.dir??0],size=(1+i*.025)*mammothHunterSpan/96
-    const x=h.x+(u-48)*size*aspect,y=h.y+(v-75.19)*size
+    const yaw=dawnTracks.get(10+i)?.yaw??(h.dir??0)*8,angle=yaw*Math.PI/32
+    const ready=firstViews.get('haul'+((Math.round(yaw)&63)>>3))?.naturalWidth
+    const x=h.x+(ready?Math.cos(angle)*16:u-48)*size*aspect,y=h.y+(ready?Math.sin(angle)*6.5-28:v-75.19)*size
     const start=p.x+(i-1)*.52
     ctx.moveTo(start,p.y-.9);ctx.quadraticCurveTo((start+x)/2,(p.y+y)/2+.26,x,y)
    }
    ctx.stroke();ctx.restore()
   },1)
  }
- for(const [i,p] of (scene?.hunters??[]).entries())add(p.y,'mammoth-hunter-'+i,()=>mammothRenderActor(hunters,'hunter',p,1+i*.025,hunterAtlasRows,96,75.19,mammothHunterSpan),2)
+ for(const [i,p] of (scene?.hunters??[]).entries())add(p.y,'mammoth-hunter-'+i,()=>mammothRenderActor(hunters,'hunter',{...p,track:10+i},1+i*.025,hunterAtlasRows,96,75.19,mammothHunterSpan),2)
 }
 
 async function startIskra(){
