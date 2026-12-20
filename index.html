@@ -1986,7 +1986,7 @@ function questWorldFoot(rows,t,add=null){
 function questWorldPaintProp(kind,x,y,h,t,shadow=true){
  const grade=1-.18*sceneNightBand(),shade=color=>questWorldBrightness(color,grade)
  const q=ctx; q.save();q.translate(x,y);q.scale(Math.min(1.35,Math.max(.7,aspect))*h,h)
- if(shadow&&kind!=='tracks')oval(.03,-.01,.63,.14,'#17151063')
+ if(shadow&&kind!=='tracks')oval(.03,-.01,.63,.14,'#17151077')
  const poly=(fill,points,edge='#352819',width=.035)=>{
   q.beginPath();q.moveTo(points[0],points[1])
   for(let i=2;i<points.length;i+=2)q.lineTo(points[i],points[i+1])
@@ -7271,6 +7271,8 @@ if(r.sourceDetails!==extra){head.lastElementChild.innerHTML=extra;r.sourceDetail
 if(r.dataset.a!=a||r.dataset.era!=epoch||r.dataset.land!=s.c.world){buildingThumb(r.firstChild,i,a,true);r.dataset.a=a;r.dataset.era=epoch;r.dataset.land=s.c.world}})
 }
 const W=400,H=340,ctx=map.getContext('2d')
+// ISKRA_WORLD_SHADOW_DENSITY_V2: opacity only; no changes to projection or softness.
+const worldShadowDensity=1.20
 const mobileMeadow=matchMedia('(pointer:coarse)')
 const sheets=['base','industry','space','icons','works','facilities','citizens','costumes','wonders','heritage','frontier','legacy','encounters'].map(file=>{let im=new Image();im.src=file+'.webp';return im})
 const tiles=[]
@@ -8162,6 +8164,70 @@ function timberFarmWinterArt(im,snow){
  }
  q.restore();variants.set(snow,c);return c
 }
+// ISKRA_SOURCE_MATERIAL_AO_V1. Interior texture finish only; shadow
+// silhouettes, light passes, window masks, snow overlays and soil stay separate.
+const sourceRecessFields=new WeakMap(),sourceSurfaceTiles=new Map()
+let sourceSurfacePixels=0
+const sourceSurfaceLimit=3200000
+function sourceSurfaceRecess(im,p,w,h){
+ const old=sourceRecessFields.get(im)
+ if(old&&old.length===w*h)return old
+ const field=new Uint8Array(w*h),light=new Uint8Array(w*h)
+ for(let k=0,j=0;k<light.length;k++,j+=4)
+  light[k]=Math.round(.2126*p[j]+.7152*p[j+1]+.0722*p[j+2])
+ const radius=Math.max(2,Math.min(7,Math.round(Math.min(w,h)*.016)))
+ const outer=radius*2,alpha=205,at=(a,b,k)=>p[4*a+3]>alpha&&p[4*b+3]>alpha?Math.min(light[a],light[b])-light[k]:0
+ for(let y=outer;y<h-outer;y++)for(let x=outer;x<w-outer;x++){
+  const k=y*w+x,j=k*4,l=light[k]
+  if(p[j+3]<216||l>181)continue
+  const dr=radius*w
+  // Local concavity needs brighter material on both sides: an outline or
+  // a uniformly shaded facade alone cannot form a recess.
+  const tight=Math.max(at(k-radius,k+radius,k),at(k-dr,k+dr,k),at(k-dr-radius,k+dr+radius,k),at(k-dr+radius,k+dr-radius,k))
+  const wide=Math.max(at(k-outer,k+outer,k),at(k-2*dr,k+2*dr,k),at(k-2*dr-outer,k+2*dr+outer,k),at(k-2*dr+outer,k+2*dr-outer,k))
+  if(tight<7&&wide<16)continue
+  const greens=clamp01((p[j+1]-p[j]-12)/26)*clamp01((p[j+1]-p[j+2]-18)/35)
+  field[k]=255*clamp01((.69*tight+.31*wide-6)/54)*(1-.68*greens)
+ }
+ sourceRecessFields.set(im,field);return field
+}
+function sourcePaintEmission(r,g,b){
+ const warm=r>=165&&g>=87&&r-b>=68&&g-b>=25
+ const cold=b>=182&&g>=135&&b-r>=67
+ return warm||cold?1:0
+}
+function sourceSurfaceArt(im,emissiveDay=null){
+ if(!im?.width||!im?.height)return im
+ const hit=sourceSurfaceTiles.get(im)
+ if(hit){sourceSurfaceTiles.delete(im);sourceSurfaceTiles.set(im,hit);return hit}
+ const c=document.createElement('canvas'),w=c.width=im.width,h=c.height=im.height
+ if(w*h>sourceSurfaceLimit)return im
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,0,0)
+ const f=q.getImageData(0,0,w,h),p=f.data
+ const e=emissiveDay&&emissiveDay.width===w&&emissiveDay.height===h?
+  emissiveDay.getContext?.('2d')?.getImageData(0,0,w,h)?.data:null
+ const recess=sourceSurfaceRecess(im,p,w,h),mask=firstValleyWindowMask(im)
+ for(let j=0,k=0;j<p.length;j+=4,k++){
+  if(p[j+3]<24)continue
+  const r=p[j],g=p[j+1],b=p[j+2]
+  if(sourcePaintEmission(r,g,b)||mask?.[j+3]||
+      e&&r>=114&&g>=62&&r-b>=48&&g-(e[j+1]??g)>=14)continue
+  const Y=.2126*r+.7152*g+.0722*b
+  const a=1-.132*recess[k]/255
+  p[j]=(Y+(r-Y)*1.10)*a;p[j+1]=(Y+(g-Y)*1.10)*a;p[j+2]=(Y+(b-Y)*1.10)*a
+ }
+ q.putImageData(f,0,0)
+ while(sourceSurfacePixels+w*h>sourceSurfaceLimit&&sourceSurfaceTiles.size){
+  const first=sourceSurfaceTiles.keys().next().value,drop=sourceSurfaceTiles.get(first)
+  sourceSurfacePixels-=drop.width*drop.height;sourceSurfaceTiles.delete(first)
+ }
+ sourceSurfaceTiles.set(im,c);sourceSurfacePixels+=w*h;return c
+}
+function drawFinishedSource(q,im,x,y,w,h,tone='none'){
+ if(!im)return
+ // Grade the source identity once; weather/solar tone can still vary every frame.
+ drawTonedSprite(q,sourceSurfaceArt(im),x,y,w,h,tone)
+}
 function litHouse(im,i,nightOverride=null){
  const v=earthVisual(),cycle=mapDayCycle(),season=Math.max(0,earthSeasonNames.indexOf(v.a.key))
  const shift=Math.round(v.t*4)/4,next=Math.max(0,earthSeasonNames.indexOf(v.b.key))
@@ -8190,6 +8256,7 @@ function litHouse(im,i,nightOverride=null){
  const innerPower=innerMask?.length?clamp01((night-.2)/.67):0
  const paintSource=timberFarm?timberFarmWinterArt(im,snow):im
  const data=houseSourceFrame(q,paintSource,w,h),p=data.data
+ const materialRecess=sourceSurfaceRecess(paintSource,p,w,h)
  const mat=plotSurfaces[i],hot=mat==='fire',hearth=i===0&&im.atelier===300
  const [sat,soil,hold]=plotPalettes[mat]
  const palette=[[8,15,4],[12,13,2],[23,11,2],[7,13,23]]
@@ -8234,11 +8301,15 @@ function litHouse(im,i,nightOverride=null){
     const thickness=h*(.063+.009*Math.sin(x*.17)+.016*Math.cos(x*.069+i))*hold
     cover=snow*support*clamp01(1-(y-cap[x])/thickness)*(.91-emission*.81)
    }
+   const protect=sourcePaintEmission(r,g,b)||innerMask?.[j+3]||millWindow>.008||farmWindow>.008
+   const finish=protect?0:(1-emission)*(1-cover)
+   const localAO=1-.132*finish*materialRecess[j/4]/255
    for(let k=0;k<3;k++){
-    const base=Y+(p[j+k]-Y)*sat
+    const base=Y+(p[j+k]-Y)*sat*(1+.10*finish)
     let a=(base*.84+12)*light*(1-lamp*(hot?.11:.32))
     a+=tint[k]*soil*(.38+ground*.77)*(1-Y/300)+warm[k]*Math.abs(sun)
     if(painted)a+=painted*(relief+south[k+1])
+    a*=localAO
     a+=(sky[k]-a)*cover
     let reflected=ambient[k]+moon[k]*(a*.57+Y*.43)+.12*(base-Y)
     if(painted&&night)reflected+=painted*(.30*relief+south[k+1]*.15)
@@ -10036,7 +10107,7 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
   if(a<.009)continue
   const p=dawnShadowDirection(light,x,y,rx,ry),m=meadowActorShadowMask(im,sx,sy,sw,sh,soft)
   const kw=w/m.w,kh=h/m.h
-  ctx.save();ctx.globalAlpha=opacity*Math.min(.65,a)
+  ctx.save();ctx.globalAlpha=opacity*worldShadowDensity*Math.min(.65,a)
   // Sprite geometry already contains the screen aspect factor. Keep the
   // projected origin fixed at (0,0), even when a gait or bearing changes.
   ctx.transform(flip?-1:1,0,-p.x*rx,-p.y*ry,0,0)
@@ -10048,7 +10119,7 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
  }
  // The silhouette reaches the ground through this tight foot contact
  // gradient, with a wider contact for a body lying across the ground.
- ctx.globalAlpha=opacity*((cast?.33:.44)+.12*snow)*(1-.32*darkness)
+ ctx.globalAlpha=opacity*worldShadowDensity*((cast?.33:.44)+.12*snow)*(1-.32*darkness)
  ctx.drawImage(root,-footW*.5,-footH*.47,footW,footH)
  ctx.restore();return true
 }
@@ -10071,7 +10142,7 @@ function firstPose(role,yaw,x,y,h,frame=dawnTick,rx=aspect,shadow=true){
  const actorShadow=shadow&&paintMeadowActorShadow(sheet,focal*sw,(yaw&7)*sh,sw,sh,x,y,dx*z*rx,dy*z,w/3*z*rx,height/3*z,shadow===true?'human':shadow)
  if(shadow===true&&!actorShadow){
   ctx.save();ctx.translate(x,y);ctx.scale(z*rx,z)
-  oval(0,0,11,2.4,'#221b1560')
+  oval(0,0,11,2.4,'#221b1573')
   ctx.drawImage(sheet,col*sw,(yaw&7)*sh,sw,sh,dx,dy,w/3,height/3)
   ctx.restore()
  }else{
@@ -11366,7 +11437,7 @@ function drawCargoWalkerAtlas(p,x,y,h){
  ctx.save();ctx.globalAlpha*=p.alpha??1
  const cast=paintMeadowActorShadow(im,col*96,row*144,96,144,x,y,-24*z*aspect,-62*z*crouch,48*z*aspect,72*z*crouch)
  ctx.translate(x,y);ctx.scale(aspect,1)
- if(!cast)oval(0,0,h*.23,h*.048,'#1c1c1277')
+ if(!cast)oval(0,0,h*.23,h*.048,'#1c1c128f')
  ctx.drawImage(im,col*96,row*144,96,144,-24*z,-62*z*crouch,48*z,72*z*crouch)
  ctx.restore();return true
 }
@@ -11405,7 +11476,7 @@ function drawUnis(p,x,y,h){
  const crouch=p.farmBend??0
  const cast=paintMeadowActorShadow(tile,0,0,tile.width,tile.height,x,y,-24*z*aspect,-62*z*(1-crouch),48*z*aspect,72*z*(1-crouch))
  ctx.translate(x,y);ctx.scale(aspect,1)
- if(!cast)oval(0,0,h*.23,h*.048,tone('#1c1c1277'))
+ if(!cast)oval(0,0,h*.23,h*.048,tone('#1c1c128f'))
  ctx.drawImage(sprite,-24*z,-62*z*(1-crouch),48*z,72*z*(1-crouch))
  ctx.scale(h,h)
  if(p.farmCargo&&(!folk||p.farmCargo==="bread"||p.farmCargo==="wood"))drawFarmCarry(ctx,p)
@@ -13811,7 +13882,7 @@ function paintStrategySkyline(visual,q=ctx,lit=true,footing=true){
  const phase=lit?clamp01(darkness):0
  if(footing){
   const [x,y,w,h]=dest,s=season=>wholeSeasonSprite(townFoundationShadow(strategySkyCanvas(kind,stage,season,phase===1,variant,epoch)))
-  q.save();q.globalAlpha*=.47-.14*phase
+  q.save();q.globalAlpha*=worldShadowDensity*(.47-.14*phase)
   seasonalSprite(q,s(a.key),alt?s(alt):null,t,[x,y+h*.89,w,24*H/1024]);q.restore()
  }
  q.save();q.globalAlpha*=.92
@@ -15323,8 +15394,8 @@ function cityGeneratorNightTile(art,frame,g){
  if(!im)return false
  const d=cityGeneratorTile,k=moving?frame.cityGeneratorMotionSlot:art.cityGeneratorSlot,cols=moving?6:cityGeneratorColumns
  const tile=sceneTone(im,'archMoon:0.86:native',(k%cols)*d,Math.floor(k/cols)*d,d,d)
- const lit=tile?wholeSeasonSprite(tile):[im,(k%cols)*d,Math.floor(k/cols)*d,d,d]
- seasonalSprite(ctx,wholeSeasonSprite(frame),lit,dark,[g.x,g.y,g.w,g.h])
+ const lit=tile?wholeSeasonSprite(sourceSurfaceArt(tile,frame)):[im,(k%cols)*d,Math.floor(k/cols)*d,d,d]
+ seasonalSprite(ctx,wholeSeasonSprite(sourceSurfaceArt(frame)),lit,dark,[g.x,g.y,g.w,g.h])
  return true
 }
 function cityGeneratorWeatherSheet(effect){
@@ -17058,7 +17129,7 @@ function prepareRidgeCelestial(im,opacity,keys,sky){
    if(alpha<.005)continue
    const lateral=Math.abs(side),wing=side<0?0:2
    for(let band=0;band<2;band++){
-    const amp=alpha*(band?altitude:1-altitude)
+    const amp=Math.min(1,worldShadowDensity*alpha)*(band?altitude:1-altitude)
     if(amp<.004)continue
     q.globalAlpha=amp*lateral
     q.drawImage(art.masks[band*3+wing],0,0)
@@ -17645,7 +17716,7 @@ function urbanBuilding(i,x,y,baked,t,flood=null,ms=performance.now()){
   const nightMotion=Number.isInteger(frame.cityGeneratorMotionSlot)
   const haveNativeNight=blend>.004&&!!cityGeneratorNightPass(nightMotion)
   const palette=haveNativeNight||blend<=.004?'none':'brightness('+(1-.32*lightBand)+') saturate('+(1-.17*lightBand)+')'
-  if(!haveNativeNight||!cityGeneratorNightTile(art,frame,g))drawTonedSprite(ctx,frame,g.x,g.y,g.w,g.h,palette)
+  if(!haveNativeNight||!cityGeneratorNightTile(art,frame,g))drawFinishedSource(ctx,frame,g.x,g.y,g.w,g.h,palette)
   const snow=winterBlend(),snowTone=sceneBrightness(1-.53*lightBand)
   if(snow>.006&&!cityGeneratorWeatherTile(art,'snow',g,.82*snow,snowTone))frost(frame,0,0,side,side,g,snowTone)
   cityGeneratorWeatherTile(art,'window',g,.50*clamp01((darkness-.18)/.57))
@@ -18279,7 +18350,7 @@ function paintVergeBench([left,top,yaw,facing],flood,weather){
  ctx.save();clipFloodBuilding(flood,y)
  ctx.translate(x,y);ctx.scale(scale,scale);ctx.translate(-x,-y)
  const shadow=point(.7,-.3)
- oval(shadow[0],shadow[1],8.3*sx,2.4*sy,'rgba(31,35,29,.28)',true,a)
+ oval(shadow[0],shadow[1],8.3*sx,2.4*sy,'rgba(31,35,29,.336)',true,a)
  const legs=[-5.8,5.8]
  const leg=l=>{
   line([[l,-1.7,0],[l,-1.7,5.4]],iron,1.18)
@@ -18643,7 +18714,7 @@ function paintForgeSapling(flood,v,city=true){
 }
 function paintCityDepth(t,flood,composition,aircraft,ms){
  const benchWeather=earthVisual(),snow=winterBlend(benchWeather),light=1-clamp01(darkness)
- const fenceShadow=light>.1?'rgba(40,29,25,'+.32*light+')':null
+ const fenceShadow=light>.1?'rgba(40,29,25,'+worldShadowDensity*.32*light+')':null
  const depthQueue=cityLayerQueue(aircraft,flood,t)
  paintCloudGroundShadows(t,flood)
  sourceSolarGround(flood,false,depthQueue)
@@ -18982,7 +19053,7 @@ function drawExpeditionMember(x,y,{n,t,yaw,h,alpha,step}){
   ctx.globalAlpha*=alpha
   const cast=paintMeadowActorShadow(tile,0,0,tile.width,tile.height,x,y,-24/56*aspect*h,-62/56*h,48/56*aspect*h,72/56*h)
   ctx.translate(x,y);ctx.scale(aspect*h,h)
-  if(!cast){ctx.fillStyle='#1920216b';ctx.beginPath();ctx.ellipse(0,0,.26,.055,0,0,Math.PI*2);ctx.fill()}
+  if(!cast){ctx.fillStyle='#19202180';ctx.beginPath();ctx.ellipse(0,0,.26,.055,0,0,Math.PI*2);ctx.fill()}
   ctx.drawImage(source,-24/56,-62/56,48/56,72/56)
   const wave=Math.sin(step*Math.PI*2),side=Math.sin(yaw*Math.PI/32)
   ctx.translate(-.185*side,-.60-.024*wave*wave)
@@ -20218,11 +20289,11 @@ function paintSourceSolarFoot(i,im,x,y,side,light){
   if(!key||key.cast<.012)continue
   const soft=lightShadowCover(key.soft,cover)
   const cast=dawnUnifiedCast(-2,im,m,key,key.lunar,soft)
-  ctx.globalAlpha=a*key.cast*shadeLightVisibility(soft,cover)
+  ctx.globalAlpha=a*Math.min(1,worldShadowDensity*key.cast*shadeLightVisibility(soft,cover))
   ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
  }
  ctx.globalAlpha=a
- if(i!==0)paintDawnShadowJoin(ctx,m.contactEdge,g,null,.16+.52*light.contact+.23*shadowSnowStrength())
+ if(i!==0)paintDawnShadowJoin(ctx,m.contactEdge,g,null,worldShadowDensity*(.16+.52*light.contact+.23*shadowSnowStrength()))
  ctx.restore()
 }
 // ISKRA_DAWN_FOOT_SHADOWS_V1. Keep ridge occlusion and project each seated sprite separately.
@@ -20434,12 +20505,12 @@ function paintDawnSourceShadow(i,im,x,y,side,lights){
   const soft=lightShadowCover(light.soft,cover),a=light.alpha*shadeLightVisibility(soft,cover)
   if(a<.014)continue
   const p=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,im,m,p,light.lunar,soft)
-  ctx.globalAlpha=opacity*Math.min(.68,a)
+  ctx.globalAlpha=opacity*worldShadowDensity*Math.min(.68,a)
   ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
   hasCast=true
  }
  ctx.globalAlpha=opacity
- paintDawnShadowJoin(ctx,m.contactEdge,g,null,((hasCast?.23:(i===0?.34:.46))+.29*shadowSnowStrength())*(1-.30*darkness))
+ paintDawnShadowJoin(ctx,m.contactEdge,g,null,worldShadowDensity*((hasCast?.23:(i===0?.34:.46))+.29*shadowSnowStrength())*(1-.30*darkness))
  ctx.restore()
 }
 // ISKRA_DECOR_CONTACT_SHADOWS_V1. Found terrain pixels are not sprites:
@@ -20503,12 +20574,12 @@ function paintValleyDecorShadows(){
    const m=decorTreeShadeMask(im,ux,uy,soft);if(!m)continue
    const wx=w/m.w,hy=h/m.h
    const ray=dawnShadowDirection(light,x,y,1,1)
-   ctx.save();ctx.globalAlpha=opacity*a
+   ctx.save();ctx.globalAlpha=opacity*Math.min(1,worldShadowDensity*a)
    ctx.transform(flip?-1:1,0,-ray.x*.82,-ray.y*.78,0,.13)
    ctx.drawImage(m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy)
    ctx.restore()
   }
-  ctx.globalAlpha=opacity*weight*(.28+.20*snow)*(1-.28*darkness)
+  ctx.globalAlpha=opacity*worldShadowDensity*weight*(.28+.20*snow)*(1-.28*darkness)
   const rootWidth=Math.max(.36,Math.min(w*(.061+.026*snow),2.8))
   ctx.drawImage(valleyRootStamp(),-rootWidth,-rootWidth*.50,rootWidth*2,rootWidth)
   ctx.restore()
@@ -20532,12 +20603,12 @@ function paintValleyDecorShadows(){
    if(a<.010)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
    const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft)
-   ctx.globalAlpha=opacity*a
+   ctx.globalAlpha=opacity*Math.min(1,worldShadowDensity*a)
    ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy)
    cast=true
   }
   ctx.globalAlpha=opacity
-  paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,((cast?.21:.39)+.28*snow)*(1-.30*darkness))
+  paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,worldShadowDensity*((cast?.21:.39)+.28*snow)*(1-.30*darkness))
   ctx.restore()
  }
  const atlasHut=(id,x,y,h)=>{
@@ -20802,12 +20873,12 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
 function machine(i,id,x,y,w,h,t,quiet=false,tone='none'){
  const im=buildingArt(i);if(!im)return
  if(im.atelier!=null){placeHouse(i,x,y,w,t);return}
- if(im.isBuildingVariant){drawSeated(ctx,im,x,y,w,h,i===0?'hearth':'work',i+11,tone);if(darkness>.23&&stage(i)<3&&i!==1&&i!==2)glow(x,y-h*.28,w*.21,w*.13,"rgba(255,176,77,"+darkness*(.32+.045*Math.sin(t*2+i))+")");if(!quiet&&stage(i)>=3)glow(x+w*.12,y-h*.33,w*.14,h*.11,tones[sector[i]]+'70');return}
+ if(im.isBuildingVariant){const g=seatGeometry(im,x,y,w,h);drawFinishedSource(ctx,im,g.x,g.y,g.w,g.h,tone);festiveSeated(im,g,i===0?'hearth':'work',i+11);if(darkness>.23&&stage(i)<3&&i!==1&&i!==2)glow(x,y-h*.28,w*.21,w*.13,"rgba(255,176,77,"+darkness*(.32+.045*Math.sin(t*2+i))+")");if(!quiet&&stage(i)>=3)glow(x+w*.12,y-h*.33,w*.14,h*.11,tones[sector[i]]+'70');return}
  const seat=seatGeometry(im,x,y,w,h)
  ctx.save();ctx.translate(seat.x,seat.y);ctx.scale(seat.w/310,seat.h/310)
  if(id===1){
  ctx.save();ctx.beginPath();ctx.moveTo(0,212);ctx.lineTo(70,212);ctx.lineTo(81,126);ctx.lineTo(146,81);ctx.lineTo(184,130);ctx.lineTo(210,210);ctx.lineTo(310,210);ctx.lineTo(310,310);ctx.lineTo(0,310);ctx.clip()
- drawTonedSprite(ctx,im,0,0,310,310,tone);ctx.restore()
+ drawFinishedSource(ctx,im,0,0,310,310,tone);ctx.restore()
  ctx.fillStyle='#774728';ctx.beginPath();ctx.moveTo(79,208);ctx.lineTo(102,131);ctx.lineTo(168,130);ctx.lineTo(192,208);ctx.fill()
  for(let k=0;k<8;k++)line(104-k*3,135+k*10,170+k*3,135+k*10,'#4e311e',2)
  ctx.translate(150,106);ctx.rotate(t*(boostedBy(1)?2.7:.74))
@@ -20816,11 +20887,11 @@ function machine(i,id,x,y,w,h,t,quiet=false,tone='none'){
  line(31,-144,31,-34,'#59301d',4)}
  oval(0,0,13,13,'#423028');oval(0,0,6,6,'#cc9d56')
  }else if(id===17){
- drawTonedCrop(ctx,im,0,im.height*.62,im.width,im.height*.38,0,192,310,118,tone)
+ drawTonedCrop(ctx,sourceSurfaceArt(im),0,im.height*.62,im.width,im.height*.38,0,192,310,118,tone)
  line(148,205,149,101,'#c7c6bb',8);ctx.translate(149,101);ctx.rotate(t*1.1)
  for(let j=0;j<3;j++){ctx.rotate(2*Math.PI/3);ctx.fillStyle='#e7e9ef';ctx.beginPath();ctx.moveTo(-2,0);ctx.lineTo(-7,-27);ctx.lineTo(2,-100);ctx.lineTo(4,-17);ctx.fill()}oval(0,0,8,8,'#777')
  }else{
- drawTonedSprite(ctx,im,0,0,310,310,tone)
+ drawFinishedSource(ctx,im,0,0,310,310,tone)
  if(id===2||id===6||id===22){
  ctx.save();ctx.translate(id===2?104:213,id===2?217:172);ctx.scale(id===2?.73:1,1);ctx.rotate(t*(id===2?-flowSpeed():1.75))
  oval(0,0,54,54,'#2d180ee0');oval(0,0,56,56,'#ac6937',false,0,7)
@@ -21162,7 +21233,7 @@ const dawnFX=(()=>{
  function chop(t,x,y,w){
   const im=wood();if(!im)return false
   const g=seatGeometry(im,x,y,w,w)
-  firstBacklight(g,4,q=>drawTonedSprite(q,im,0,0,320,320,sceneBrightness(1-darkness*.38)),x,y)
+  firstBacklight(g,4,q=>drawFinishedSource(q,im,0,0,320,320,sceneBrightness(1-darkness*.38)),x,y)
   const stump=image('stump')
   const src=firstStrip('chop',0)?null:image('chopping')
   if(src&&!axeSheet){
@@ -21288,9 +21359,9 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
  if(im){
   const fuel=hearthWoodTile(im),g=seatGeometry(fuel,x,y,w,h),light=sceneNightBand()
   // Tight contact shadow directly underneath the foreground stones; no floating disk.
-  oval(x,y-h*.017,w*.31,h*.027,'#231b136e')
-  if(!epoch&&!s.c.world)firstBacklight(g,0,q=>drawTonedSprite(q,fuel,0,0,320,320,sceneBrightness(1-.48*light)),x,y)
-  else drawTonedSprite(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-.48*light))
+  oval(x,y-h*.017,w*.31,h*.027,'#231b1384')
+  if(!epoch&&!s.c.world)firstBacklight(g,0,q=>drawFinishedSource(q,fuel,0,0,320,320,sceneBrightness(1-.48*light)),x,y)
+  else drawFinishedSource(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-.48*light))
   base=g.y+g.h*(im.atelier===300?.572:.70)
  }
  const water=floodCutY(flood,worldY,worldX)
@@ -25089,7 +25160,7 @@ function shade(im,x,y,w,h){
   q=document.createElement('canvas');q.width=128;q.height=128
   let d=q.getContext('2d');d.filter='blur(2px)';d.drawImage(im,4,4,120,120);d.globalCompositeOperation='source-in';d.fillStyle='#19140f';d.fillRect(0,0,128,128);shadeCache.set(im,q)
  }
- ctx.save();ctx.globalAlpha*=.38*(1-darkness);ctx.translate(x,y-h*.035);ctx.transform(1,0,-.52,-.22,0,0);ctx.drawImage(q,-w*.5,-h,w,h);ctx.restore()
+ ctx.save();ctx.globalAlpha*=.38*worldShadowDensity*(1-darkness);ctx.translate(x,y-h*.035);ctx.transform(1,0,-.52,-.22,0,0);ctx.drawImage(q,-w*.5,-h,w,h);ctx.restore()
 }
 function lightWellStream(){
  const a=wellAfterLight;wellAfterLight=null
@@ -27270,7 +27341,7 @@ function groundedFrame(im,x,y,h,dir=1,ratio=0,shadow=true){
  if(!im)return
  ctx.save();ctx.translate(x,y);ctx.scale(aspect*dir,1)
  let w=h*(ratio||im.width/im.height)
- if(shadow)oval(0,0,w*.45,h*.054,'#10100c52')
+ if(shadow)oval(0,0,w*.45,h*.054,'#10100c62')
  ctx.drawImage(im,-w/2,-h,w,h)
  ctx.restore()
 }
@@ -28105,7 +28176,7 @@ function paintCloudGroundShadows(t,flood,q=ctx){
   const sx=cloudWrap(1-scroll+g[2]+projection,1)*192
   const opacity=strength*rate*clamp01(layers[id]/(front?.25:.63)),sampleWidth=192*W/run
   cloudGroundCast.push([mask,sx,sampleWidth,top,h,opacity])
-  q.globalAlpha=alpha*opacity;q.drawImage(mask,sx,0,sampleWidth,66,0,top,W,h)
+  q.globalAlpha=alpha*Math.min(1,worldShadowDensity*opacity);q.drawImage(mask,sx,0,sampleWidth,66,0,top,W,h)
  }
  q.restore()
 }
@@ -31126,7 +31197,7 @@ function mammothRenderActor(image,kind,pose,scale,rows,cell,foot,size){
  const sy=scale*size,sx=sy*aspect,x=pose.x,y=pose.y
  ctx.save();ctx.globalAlpha*=pose.alpha??1
  // Keep the original contact only outside the meadow shadow pass.
- if(!meadowActorLighting)oval(x,y+.10,(kind==='hunter'?1.15:2.9)*scale*aspect,(kind==='hunter'?.37:.69)*scale,kind==='hunter'?'#27211844':'#211c1762')
+ if(!meadowActorLighting)oval(x,y+.10,(kind==='hunter'?1.15:2.9)*scale*aspect,(kind==='hunter'?.37:.69)*scale,kind==='hunter'?'#27211852':'#211c1776')
  if(darkness>.32)ctx.filter='brightness('+(1-.42*clamp01((darkness-.32)/.68))+') saturate(.91)'
  if(!firstHerd(kind,a,pose,p,size,x,y,sy)&&!alpineLifeFrame(kind,a,col,p,size,x,y,sy)){
   paintMeadowActorShadow(image,col*cell,row*cell,cell,cell,x,y,-sx*.5,-sy*foot/cell,sx,sy,a==='fall'&&p>.48?'fallen':kind)
