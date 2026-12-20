@@ -23214,9 +23214,14 @@ function decontaminateMountainRidge(q){
  // Only the pixels touching the matte are recolored. All opaque interior
  // snow, silhouettes and alpha coverage stay intact.
  const w=q.canvas.width,h=Math.min(228,q.canvas.height),part=q.getImageData(0,0,w,h),d=part.data
+ const edge=new Uint16Array(w)
  for(let x=0;x<w;x++){
   let y=0
   while(y<h-10&&d[(y*w+x)*4+3]<8)y++
+  edge[x]=y
+ }
+ for(let x=0;x<w;x++){
+  const y=edge[x]
   if(y===0||y>=h-10)continue
   let full=y
   while(full<y+6&&d[(full*w+x)*4+3]<247)full++
@@ -23227,6 +23232,14 @@ function decontaminateMountainRidge(q){
    const snow=chroma<32&&d[k]>155
    const mix=a<.96?.93:snow?.0:Math.max(0,.69-(j-full)*.21)
    for(let c=0;c<3;c++)d[k+c]+=mix*(d[pick+c]-d[k+c])
+  }
+  // Soften the photographed silhouette against clear sky as well. Only
+  // fade land-side alpha, so old baked sky cannot leak out as a blue rim.
+  const lo=edge[Math.max(0,x-3)],hi=edge[Math.min(w-1,x+3)]
+  const slope=Math.min(1.7,Math.abs(hi-lo)/6),width=3.6*Math.hypot(1,slope)
+  for(let j=y;j<y+width&&j<h;j++){
+   const k=(j*w+x)*4+3
+   d[k]*=seasonEase(clamp01((j-y+.7)/width))
   }
  }
  q.putImageData(part,0,0)
@@ -26168,6 +26181,51 @@ const precipitationCloudDeck=Object.freeze({
  [snowShowerCode]:[.94,[226,237,246]],
  [freezingRainCode]:[.84,[129,153,176]]
 })
+// Shared by the weather deck and the rear cloud bank. Build the distance
+// from the actual surveyed ridge once per seasonal/Dawn silhouette.
+const earthRidgeAtmospheres=new WeakMap()
+function earthRidgeAtmosphere(sky){
+ if(earthRidgeAtmospheres.has(sky))return earthRidgeAtmospheres.get(sky)
+ const scale=2,w=W*scale,h=192,n=w*h
+ const mask=document.createElement('canvas');mask.width=w;mask.height=h
+ const q=mask.getContext('2d',{willReadFrequently:true})
+ q.save();q.scale(scale,scale);q.fill(sky);q.restore()
+ const frame=q.getImageData(0,0,w,h),hard=new Uint8ClampedArray(frame.data)
+ const inside=new Float32Array(n),outside=new Float32Array(n),diag=Math.SQRT2
+ for(let j=0;j<n;j++){
+  const a=hard[j*4+3]
+  inside[j]=a>=128?0:64;outside[j]=a>=128?64:0
+ }
+ const spread=d=>{
+  for(let y=0,k=0;y<h;y++)for(let x=0;x<w;x++,k++){
+   let f=d[k]
+   if(x)f=Math.min(f,d[k-1]+1)
+   if(y){f=Math.min(f,d[k-w]+1)
+    if(x)f=Math.min(f,d[k-w-1]+diag);if(x+1<w)f=Math.min(f,d[k-w+1]+diag)}
+   d[k]=f
+  }
+  for(let y=h-1,k=n-1;y>=0;y--)for(let x=w-1;x>=0;x--,k--){
+   let f=d[k]
+   if(x+1<w)f=Math.min(f,d[k+1]+1)
+   if(y+1<h){f=Math.min(f,d[k+w]+1)
+    if(x)f=Math.min(f,d[k+w-1]+diag);if(x+1<w)f=Math.min(f,d[k+w+1]+diag)}
+   d[k]=f
+  }
+ }
+ spread(inside);spread(outside)
+ const far=new Uint8Array(n)
+ for(let j=0;j<n;j++){
+  const a=hard[j*4+3],signed=(a===0?(inside[j]-.5):a===255?(.5-outside[j]):(.5-a/255))/scale
+  const deck=1-seasonEase(clamp01((signed+1.55)/5.25))
+  frame.data[j*4+3]=255*deck
+  // Distant photo clouds retain a tight edge; foreground clouds keep
+  // their existing unrestricted density up to the shared lower boundary.
+  far[j]=255*(1-seasonEase(clamp01((signed+1.10)/1.95)))
+ }
+ q.putImageData(frame,0,0)
+ const bank={mask,hard,far};earthRidgeAtmospheres.set(sky,bank);return bank
+}
+const earthPrecipitationDeck={canvas:null,key:'',mask:null}
 function paintPrecipitationCloudDeck(q,sky,weights,night,opacity){
  let total=0,r=0,g=0,b=0,snow=0
  for(const k of [4,5,8,9,10,13,14,wetSnowCode,snowShowerCode,freezingRainCode]){
@@ -26181,12 +26239,19 @@ function paintPrecipitationCloudDeck(q,sky,weights,night,opacity){
   const dark=[.42,.48,.56],snowLight=snow/total*.14
   return 'rgba('+rgb.map((v,i)=>Math.round(Math.min(255,v)*(1-light*(1-dark[i]-snowLight))))+','+a+')'
  }
- const veil=q.createLinearGradient(0,0,0,166)
- veil.addColorStop(0,tone(-14,-13,-10,1));veil.addColorStop(.28,tone(-3,-4,-4,1))
- veil.addColorStop(.58,tone(9,8,7,.99));veil.addColorStop(.80,tone(21,19,17,.94))
- veil.addColorStop(1,tone(22,20,18,.64))
- q.save();q.clip(sky);q.globalAlpha=opacity*clamp01(total)
- q.fillStyle=veil;q.fillRect(0,0,W,166);q.restore()
+ const stops=[[0,tone(-14,-13,-10,1)],[.28,tone(-3,-4,-4,1)],[.58,tone(9,8,7,.99)],
+  [.80,tone(21,19,17,.94)],[1,tone(22,20,18,.64)]]
+ const bank=earthPrecipitationDeck,{mask}=earthRidgeAtmosphere(sky)
+ const cv=bank.canvas??=document.createElement('canvas'),key=stops.map(a=>a[1]).join('/')
+ if(bank.key!==key||bank.mask!==mask){
+  if(cv.width!==mask.width||cv.height!==mask.height){cv.width=mask.width;cv.height=mask.height}
+  const p=cv.getContext('2d'),veil=p.createLinearGradient(0,0,0,332)
+  for(const [at,color] of stops)veil.addColorStop(at,color)
+  p.clearRect(0,0,cv.width,cv.height);p.fillStyle=veil;p.fillRect(0,0,cv.width,cv.height)
+  p.globalCompositeOperation='destination-in';p.drawImage(mask,0,0);p.globalCompositeOperation='source-over'
+  bank.key=key;bank.mask=mask
+ }
+ q.save();q.globalAlpha=opacity*clamp01(total);q.drawImage(cv,0,0,W,cv.height/2);q.restore()
 }
 function cloudWeatherBlend(weights){
  const far=new Float32Array(6),near=new Float32Array(6)
@@ -26365,10 +26430,10 @@ function paintSkyDensity(q,sky,blend,flow,lit,tone){
  const w=2*W,h=192
  if(!skyRaster||skyRaster.sky!==sky){
   const cv=document.createElement('canvas');cv.width=w;cv.height=h
-  const c=cv.getContext('2d');c.save();c.scale(2,2);c.fill(sky);c.restore()
-  skyRaster={sky,cv,c,ridge:c.getImageData(0,0,w,h).data,frame:c.createImageData(w,h),at:-Infinity}
+  const c=cv.getContext('2d'),{hard,far}=earthRidgeAtmosphere(sky)
+  skyRaster={sky,cv,c,ridge:hard,softRidge:far,frame:c.createImageData(w,h),at:-Infinity}
  }
- const {cv,c,ridge,frame}=skyRaster,a=frame.data
+ const {cv,c,softRidge,frame}=skyRaster,a=frame.data
  // Keep full mask resolution on phones; the slower cloud pass can reuse a frame
  // on high-refresh screens. Clear sky always drops the cache immediately.
  const now=performance.now(),hasCloud=skyLayers.some(({id,near})=>(near?blend.near:blend.far)[id]>=.004)
@@ -26391,7 +26456,7 @@ function paintSkyDensity(q,sky,blend,flow,lit,tone){
     const v=l+(data[row+u]-l)*f
     // Distant cloud is clipped by the actual mountain silhouette; a near
     // cloud can cover the snowy crest, but both feather above the same floor.
-    const visible=k*earthCloudFootAlpha[j>>2]*(near?1:ridge[j]/255)
+    const visible=k*earthCloudFootAlpha[j>>2]*(near?1:softRidge[j>>2]/255)
     const d=v/255,density=clamp01(d*d*(2.2-1.2*d)*visible)
     // T = product(1 - density): order-independent, without a strongest-layer seam.
     a[j]+=density*(255-a[j])
@@ -26653,7 +26718,12 @@ function paintMovingClouds(t,weights,night,q=ctx){
  if(noHighWisps){blend.far[0]=0;blend.near[0]=0}
  if(onEarth&&weights[5]>.56)flow.lastStorm=now
  const tone=onEarth?cloudWetTone(weights):0
- if(onEarth){q.save();q.clip(earthCloudBand);paintPrecipitationCloudDeck(q,sky,weights,night,opacity)}
+ if(onEarth){
+  // The sky grade follows the whole crest, even where an outer peak
+  // dips below the cloud-motion floor; only actual moving clouds clip there.
+  paintPrecipitationCloudDeck(q,sky,weights,night,opacity)
+  q.save();q.clip(earthCloudBand)
+ }
  const photos=onEarth&&skyBands.length===6
  if(photos)paintSkyDensity(q,sky,blend,flow,lit,tone)
  else paintCloudPlane(q,sky,flow.scroll,blend.far,lit,opacity,false,tone)
