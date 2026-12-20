@@ -9259,6 +9259,21 @@ const valleyPlans=[
  [15,27,37,35,40],[16,16,21,37,40],[17,17,9,22,57],[18,42,56,42,50],
  [19,19,26,58,59],[20,20,15,49,48],[21,21,37,60,61],[22,22,17,56,62]]
 const valleyLots=new Map()
+// The atlas once carried an oval underneath this lot. Preserve the antialiased
+// fence/base per column and remove only the translucent pixels below it.
+function clearTimberFarmGroundOval(c){
+ const q=c.getContext('2d'),w=c.width,h=c.height,top=Math.floor(h*.72)
+ const cut=q.getImageData(0,top-1,w,h-top+1),data=cut.data
+ for(let x=0;x<w;x++){
+  let last=-3
+  for(let y=cut.height-1;y>=0;y--)if(data[(y*w+x)*4+3]>=190){last=y;break}
+  for(let y=Math.max(1,last+1);y<cut.height;y++){
+   const k=(y*w+x)*4+3
+   data[k]=y===last+1?Math.round(data[k]*.62):y===last+2?Math.round(data[k]*.20):0
+  }
+ }
+ q.putImageData(cut,0,top-1)
+}
 function valleyModel(i,a){
  const plan=valleyPlans[i],key=5*i+a
  if(!plan||!Number.isInteger(a)||a<0||a>4)return null
@@ -9293,6 +9308,7 @@ function valleyModel(i,a){
    c.getContext('2d').drawImage(c.instruments.front,0,0)
   }
  }else if(a===4)draw(aux,65,278,114)
+ if(i===15&&a===0)clearTimberFarmGroundOval(c)
  c.isBuildingVariant=true;c.atelier=300+key;c.valley=true
  c.cityGeneratorFoot={x:160,y:292,half:107};c.bottom=28
  if(a===0&&(i===3||i===4))prepareWorkshopChimney(c.getContext('2d'),c,c.atelier)
@@ -18256,23 +18272,35 @@ function valleyKeyLights(){
   const high=clamp01((66-b.y)/52)
   const amp=power*direct*b.alpha*(.70+.30*high)
   const open=amp>.001?ridgeTransmission(b,r):0
-  return {x:b.x,y:b.y,reach:(lunar?.38:.50)+.48*(1-high)**1.19,lunar,
+  return {x:b.x,y:b.y,reach:(lunar?.38:.50)+.38*(1-high)**1.19,lunar,
    alpha:amp*open}
  }
- return [ray(sun,4,.79),ray(moon,5.25,.31*darkness*(.5-.5*Math.cos(phase*Math.PI*2)),true)]
+ return [ray(sun,4,.63),ray(moon,5.25,.31*darkness*(.5-.5*Math.cos(phase*Math.PI*2)),true)]
 }
 const dawnSeatedShadowMasks=new WeakMap()
+// ISKRA_REFERENCE_SHADOW_20261220. Use the opaque silhouette, not the
+// faint baked ground halo. Keep the body coherent and just soften the edge.
 function dawnSeatedShadowMask(im){
  if(dawnSeatedShadowMasks.has(im))return dawnSeatedShadowMasks.get(im)
  const z=Math.min(1,112/Math.max(im.width,im.height)),w=Math.ceil(im.width*z),h=Math.ceil(im.height*z),pad=6
+ const seed=document.createElement('canvas');seed.width=w;seed.height=h
+ const s=seed.getContext('2d',{willReadFrequently:true});s.drawImage(im,0,0,w,h)
+ const pixels=s.getImageData(0,0,w,h),rgba=pixels.data
+ let top=h
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=(y*w+x)*4,a=rgba[i+3]
+  if(a>=143)top=Math.min(top,y)
+  rgba[i+3]=255*clamp01((a-45)/180)
+ }
+ s.putImageData(pixels,0,0)
  const c=document.createElement('canvas');c.width=w+2*pad;c.height=h+2*pad
  const q=c.getContext('2d'),foot=buildingContact(im),low=pad+h*foot.y/im.height
- q.filter='blur(1.7px)';q.drawImage(im,pad,pad,w,h);q.filter='none'
- q.globalCompositeOperation='source-in';q.fillStyle='#26352d';q.fillRect(0,0,c.width,c.height)
+ q.filter='blur(1.05px)';q.drawImage(seed,pad,pad);q.filter='none'
+ q.globalCompositeOperation='source-in';q.fillStyle='#252830';q.fillRect(0,0,c.width,c.height)
  q.globalCompositeOperation='destination-in'
- const g=q.createLinearGradient(0,pad,0,Math.max(pad+1,low))
- g.addColorStop(0,'#0002');g.addColorStop(.24,'#0009');g.addColorStop(.62,'#000e');g.addColorStop(1,'#000')
- // At the footprint keep full alpha; only the tip of the cast gets feathered.
+ const y=pad+Math.min(top,low-pad-1),g=q.createLinearGradient(0,y,0,Math.max(y+1,low))
+ g.addColorStop(0,'#0009');g.addColorStop(.14,'#000c')
+ g.addColorStop(.40,'#000e');g.addColorStop(.83,'#000e');g.addColorStop(1,'#000')
  q.fillStyle=g;q.fillRect(0,0,c.width,c.height)
  const m={c,pad,w,h};dawnSeatedShadowMasks.set(im,m);return m
 }
@@ -18295,13 +18323,14 @@ function paintDawnSourceShadow(i,im,x,y,side,lights){
   if(a<.006)continue
   const p=dawnShadowDirection(light,x,y,rx,ry)
   ctx.save();ctx.globalAlpha=opacity*a
-  // Local (0,0) remains precisely at the sprite foot at every sun angle.
-  ctx.transform(1,0,-p.x,-p.y,0,0)
+  // Start underneath the base rather than at its lone foremost pixel.
+  // The fenced yard has a deeper visible footprint than compact sources.
+  ctx.transform(1,0,-p.x,-p.y,0,-g.h*(i===15?.083:.022))
   draw();ctx.restore()
  }
  // The low silhouette gives a continuous overlap with the footprint even when
  // the cast is very short or the sun is behind the ridge. No generic disc.
- ctx.save();ctx.globalAlpha=opacity*(i===0?.34:.53)*(1-.30*darkness)
+ ctx.save();ctx.globalAlpha=opacity*(i===0?.32:.44)*(1-.30*darkness)
  ctx.transform(1,0,0,-.094,0,-.79)
  draw();ctx.restore()
  ctx.restore()
