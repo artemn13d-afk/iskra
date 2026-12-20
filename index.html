@@ -16711,7 +16711,17 @@ function trodCrosses(p,lines){
  }
  return false
 }
+// Ground approach to the visible kiln mouth, registered to the same sprite footing.
+function firstKilnApron(){
+ const [x,y]=earthSourceFoot(17),[l,t,r,b]=kilnFrames[0].bounds
+ // Conservative fill (.63) matches the lower bound in earlyVisualSide.
+ const side=(28+16*clamp01((earthSourceAnchors[17][1]-390)/565))/.63
+ const sx=side/288*Math.min(1,aspect),sy=side/288*Math.min(1,1/aspect)
+ return {left:x+(l-158)*sx-2,right:x+(r-158)*sx+2,top:y+(t-249)*sy-1,bottom:y+(b-249)*sy+2.35,
+  frontX:x+(176-158)*sx}
+}
 function trodObstacles(ids,city){
+ const kiln=!city&&epoch===0&&ids.includes(17)?firstKilnApron():null
  const lots=ids.map(i=>{const [x,y]=earthSourceFoot(i),size=reservedPlots[i][2]
   return {i,x,y:y-1.6,rx:Math.max(4,size*.40*W/1536),ry:Math.max(2.5,size*.205*H/1024)}
  })
@@ -16727,6 +16737,7 @@ function trodObstacles(ids,city){
  const noRail=city?[[ulist(urbanRailRaw),3.65]]:[]
  return (p,owner,allowNear=null)=>{
   if(p[0]<7||p[0]>W-7||p[1]<(city?103:121)||p[1]>H-3)return true
+  if(kiln&&p[0]>=kiln.left&&p[0]<=kiln.right&&p[1]>=kiln.top&&p[1]<=kiln.bottom)return true
   if(lots.some(b=>b.i!==owner&&trodEllipse(p,b.x,b.y,b.rx,b.ry))||fixed.some(a=>trodEllipse(p,...a)))return true
   if(trodCrosses(p,wet)||trodCrosses(p,noRail))return true
   return noStreet.length>0&&(!allowNear||trodDist(p,allowNear)>3.15)&&trodCrosses(p,noStreet)
@@ -16734,6 +16745,10 @@ function trodObstacles(ids,city){
 }
 function trodDoorCandidates(i){
  const p=earthSourceFoot(i)
+ if(i===17&&!urbanEnabled()&&epoch===0){
+  const k=firstKilnApron()
+  return [[k.frontX,k.bottom+1.9],[k.frontX+1.7,k.bottom+2.5],[k.frontX-1.6,k.bottom+2.4]]
+ }
  // ISKRA_MILL_FRONT_WALK_V1: the mill's working apron is to the left of the
  // sail/roof, at ground level in the foreground. People stop outside the sprite.
  if(i===1&&!urbanEnabled()&&epoch<2){
@@ -20386,11 +20401,11 @@ function valleyFootItineraries(){
  // The early main and branch ribbons are footpaths, not car lanes. Use
  // the exact painted centerline (including joins) rather than the isolated
  // last few units of each plot driveway or an unpainted sidewalk offset.
- const branches=routes.filter(r=>r.route.length>1).map(r=>r.route)
+ const branches=routes.filter(r=>r.route.length>1)
  const choices=[]
- const add=(points,both)=>{
+ const add=(points,both,kilnEnd=false,kilnStart=false)=>{
   const path=UrbanMotion.path(points,{smooth:false})
-  const start=both?1.8:Math.min(11,path.length*.22),end=path.length-1.8
+  const start=kilnStart?.42:both?1.8:Math.min(11,path.length*.22),end=path.length-(kilnEnd?.42:1.8)
   if(end-start<15)return
   const sliced=[[UrbanMotion.sample(path,start).x,UrbanMotion.sample(path,start).y]]
   for(let i=1;i<path.points.length-1;i++){
@@ -20405,13 +20420,13 @@ function valleyFootItineraries(){
  // While there is only a campfire, walk the surveyed camp access instead
  // of waiting for the first building's driveway and standing at one point.
  if(epoch===0&&!branches.length)for(const path of valleyRoadPaths())if(path.kind==='path'&&path.length>=2)add(path,false)
- for(const branch of branches)add(branch,false)
+ for(const branch of branches)add(branch.route,false,epoch===0&&branch.i===17)
  for(let i=0;i<branches.length;i++)for(let j=i+1;j<branches.length;j++){
-  const a=branches[i],b=branches[j]
+  const a=branches[i].route,b=branches[j].route
   let k=0
   while(k+1<Math.min(a.length,b.length)&&Math.hypot(a[k+1][0]-b[k+1][0],a[k+1][1]-b[k+1][1])<.04)k++
   if(k===0||k>=Math.min(a.length,b.length)-2)continue
-  add([...a.slice(k).reverse(),...b.slice(k+1)],true)
+  add([...a.slice(k).reverse(),...b.slice(k+1)],true,epoch===0&&branches[j].i===17,epoch===0&&branches[i].i===17)
  }
  // Lead with the through trip, then use long alternative paths as buildings
  // appear. These paths are created once per land layout, not per frame.
