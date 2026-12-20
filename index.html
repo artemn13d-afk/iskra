@@ -8003,14 +8003,14 @@ let mobileLightTilePixels=0
 const houseInputCache=new Map(),houseInputLimit=2400000
 let houseInputArea=0
 function houseSourceFrame(q,im,w,h){
- q.drawImage(im,0,0)
- if(!mobileMeadow.matches||w*h>houseInputLimit)return q.getImageData(0,0,w,h)
  let pixels=houseInputCache.get(im)
- if(pixels){
+ if(pixels&&pixels.length===w*h*4){
   houseInputCache.delete(im);houseInputCache.set(im,pixels)
   const data=q.createImageData(w,h);data.data.set(pixels);return data
  }
+ q.drawImage(im,0,0)
  const data=q.getImageData(0,0,w,h)
+ if(w*h>houseInputLimit)return data
  while(houseInputArea+w*h>houseInputLimit){
   const first=houseInputCache.keys().next().value
   houseInputArea-=houseInputCache.get(first).length/4
@@ -8228,8 +8228,8 @@ function drawFinishedSource(q,im,x,y,w,h,tone='none'){
  // Grade the source identity once; weather/solar tone can still vary every frame.
  drawTonedSprite(q,sourceSurfaceArt(im),x,y,w,h,tone)
 }
-function litHouse(im,i,nightOverride=null){
- const v=earthVisual(),cycle=mapDayCycle(),season=Math.max(0,earthSeasonNames.indexOf(v.a.key))
+function houseLightSpec(im,i,nightOverride=null){
+ const v=earthVisual(),first=s.c.world===0&&epoch===0,cycle=first?null:mapDayCycle(),season=Math.max(0,earthSeasonNames.indexOf(v.a.key))
  const shift=Math.round(v.t*4)/4,next=Math.max(0,earthSeasonNames.indexOf(v.b.key))
  const snow=Math.round(winterBlend(v)*4)/4
  const night=nightOverride??Math.round(clamp01(darkness)*8)/8
@@ -8241,15 +8241,30 @@ function litHouse(im,i,nightOverride=null){
  const underBlueWash=s.c.world===0&&epoch<5&&!naturalValleyNight
  const earthCityMoon=s.c.world===0&&epoch>=5&&night>0
  const south=s.c.world===0&&epoch>=5?southCityMaterial[i]:null
- const sun=epoch===0&&s.c.world===0?0:Math.round((cycle.morning*.68-cycle.evening)*3)/3
+ const sun=first?0:Math.round((cycle.morning*.68-cycle.evening)*3)/3
  const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)+2*Number(earthCityMoon),south?1:0].join('/')
- const mobile=mobileMeadow.matches,cache=lightingCache.get(im)||new Map()
- const hit=cache.get(key)
+ return {key,im,i,season,next,shift,snow,night,timberFarm,stoneMillNight,naturalValleyNight,underBlueWash,earthCityMoon,south,sun}
+}
+function houseLightGet(cache,key){
+ const hit=cache?.get(key)
  if(hit){
   const entry=mobileLightTiles.get(hit)
   if(entry){mobileLightTiles.delete(hit);mobileLightTiles.set(hit,entry)}
-  return hit
  }
+ return hit
+}
+function litHouse(im,i,nightOverride=null){
+ const spec=houseLightSpec(im,i,nightOverride),cache=lightingCache.get(im)||new Map()
+ const hit=houseLightGet(cache,spec.key);if(hit)return hit
+ const pending=houseLightWarm.job
+ const resumed=pending?.spec.im===im&&pending.spec.key===spec.key
+ if(resumed)houseLightWarm.job=null
+ const step=resumed?pending.step:buildHouseLight(spec,cache)
+ let result;do{result=step.next()}while(!result.done)
+ return result.value
+}
+function* buildHouseLight(spec,cache){
+ const {key,im,i,season,next,shift,snow,night,timberFarm,stoneMillNight,naturalValleyNight,underBlueWash,earthCityMoon,south,sun}=spec
  const c=document.createElement('canvas');c.width=im.width;c.height=im.height
  const q=c.getContext('2d',{willReadFrequently:true}),f=buildingContact(im),w=c.width,h=c.height
  const innerMask=naturalValleyNight&&night>.2?firstValleyWindowMask(im):null
@@ -8270,7 +8285,9 @@ function litHouse(im,i,nightOverride=null){
    if(p[4*(y*w+x)+3]>204){cap[x]=y;break}
   }
  }
+ yield
  for(let y=0;y<h;y++){
+  if(y&&y%12===0)yield
   const ground=clamp01((y/h-.52)*2.5),seat=clamp01((y-f.y+h*.12)/(h*.14))
   for(let x=0;x<w;x++){
    const j=4*(y*w+x)
@@ -8330,6 +8347,7 @@ function litHouse(im,i,nightOverride=null){
    }
   }
  }
+ yield
  q.putImageData(data,0,0)
  if(night<1&&!im.observatoryPart){
   q.save();q.globalCompositeOperation='destination-over'
@@ -8357,15 +8375,63 @@ function litHouse(im,i,nightOverride=null){
   }
   q.restore()
  }
- if(mobile)keepMobileLightTile(key,c,cache)
- else{
-  // Discard uncapped desktop-only variants, not entries owned by the mobile LRU
-  // (a convertible device can change its primary pointer at runtime).
-  let desktop=0
-  for(const [k,tile] of cache)if(!mobileLightTiles.has(tile)&&desktop++>=1)cache.delete(k)
-  cache.set(key,c)
- }
+ // One pixel budget on both pointer types. Desktop must not discard the
+ // neighboring shades it will need again as the light moves back.
+ keepMobileLightTile(key,c,cache)
  lightingCache.set(im,cache);return c
+}
+// ISKRA_TRANSITION_LIGHT_WARM_V1: only idle work; if a colour is needed
+// before it is ready, resume the very same raster synchronously. No
+// approximated colour, fade delay, image resize or extra gameplay tick.
+const houseLightWarm={owner:null,rows:new Map(),queued:false,job:null}
+function rememberHouseLight(i,im){
+ const z=houseLightWarm
+ if(z.owner!==s.c){z.owner=s.c;z.rows.clear();z.job=null}
+ const now=performance.now(),old=z.rows.get(i)
+ if(old?.im===im&&now<old.check)return
+ const spec=houseLightSpec(im,i,0)
+ if(old?.im===im&&old.signature===spec.key){old.check=now+430;return}
+ z.rows.set(i,{im,signature:spec.key,window:false,check:now+430})
+ wakeHouseLightWarm()
+}
+function wakeHouseLightWarm(){
+ const z=houseLightWarm
+ if(z.queued||typeof requestIdleCallback!=='function')return
+ z.queued=true;requestIdleCallback(stepHouseLightWarm,{timeout:320})
+}
+function stepHouseLightWarm(deadline){
+ const z=houseLightWarm;z.queued=false
+ if(!booted||document.hidden||z.owner!==s.c||!firstSparkEconomy()){z.job=null;return}
+ // A saturated renderer may never get an idle period. In that case do
+ // only one short slice per 320 ms, well before the first twilight.
+ const forced=deadline.didTimeout
+ if(!forced&&deadline.timeRemaining()<3){wakeHouseLightWarm();return}
+ for(let step=0;step<(forced?1:6)&&(forced||deadline.timeRemaining()>1.1);step++){
+  if(z.job){
+   const j=z.job,row=z.rows.get(j.spec.i)
+   if(row?.im!==j.spec.im||row.signature!==j.signature||!sourceOnField(j.spec.i)){z.job=null;continue}
+   if(j.step.next().done)z.job=null
+   continue
+  }
+  let candidate=null
+  const center=Math.round(clamp01(darkness)*8)
+  for(const [i,row] of z.rows){
+   if(!sourceOnField(i))continue
+   const stable=houseLightSpec(row.im,i,0)
+   if(stable.key!==row.signature)continue
+   if(!row.window){row.window=true;valleyIndoorTexture(row.im);wakeHouseLightWarm();return}
+   const cache=lightingCache.get(row.im)||new Map()
+   for(let bin=0;bin<=8;bin++){
+    const spec=bin===0?stable:houseLightSpec(row.im,i,bin/8)
+    if(cache.has(spec.key))continue
+    const distance=Math.abs(center-bin)
+    if(!candidate||distance<candidate.distance)candidate={spec,cache,distance,signature:row.signature}
+   }
+  }
+  if(!candidate)return
+  z.job={spec:candidate.spec,signature:candidate.signature,step:buildHouseLight(candidate.spec,candidate.cache)}
+ }
+ wakeHouseLightWarm()
 }
 // Outlet centres in watermill-cube's 288px cells. Last two stages use turbine basins.
 const millWaterLayout=[
@@ -10299,12 +10365,13 @@ function recordWorkshopFlame(flame,g,x,y){
 }
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
+ const stableLightBody=i===1?im.fieldBody:im
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
  const turningWaterMill=i===2&&im.atelier===120
  const g=seatGeometry(im,x,y,side)
  ctx.save();ctx.filter='none'
  const dawn=epoch===0&&s.c.world===0
- if(dawn)firstHouse(i,im,g,t)
+ if(dawn){firstHouse(i,im,g,t);if(stableLightBody)rememberHouseLight(i,stableLightBody)}
  else if(im.instruments&&!cityGeneratorMotionPreference.matches)drawObservatory(ctx,im,g,t)
  else if(mobileMeadow.matches&&darkness>0&&darkness<1){
   const amount=clamp01(darkness)*8,step=Math.floor(amount),f=amount-step
@@ -14149,13 +14216,35 @@ function paintLeafGround(q,art){
  }
  paintMeadowStarRepairs(q,art)
 }
-function leafCleanTerrain(art){
+// ISKRA_SEASON_RASTER_WARM_V1: use the same generator on demand and in
+// short idle slices. A partly built raster is never used by the renderer.
+const leafPrepJobs=new WeakMap(),riverPrepJobs=new WeakMap(),ridgePrepJobs=new WeakMap(),cityPrepJobs=new Map()
+function seasonRasterPart(map,key,variant,make,warm){
+ let j=map.get(key)
+ if(j?.variant!==variant){j={variant,work:make()};map.set(key,j)}
+ let step
+ do{step=j.work.next()}while(!warm&&!step.done)
+ if(!step.done)return null
+ map.delete(key);return step.value
+}
+function leafCleanTerrain(art,warm=false){
  const ready=detachedReady(art)|historicContactReady(art)
  const terrainVersion=ready|(lowerRidgeReady()?4:0)
  if(earthGroundPatchCache.has(art.terrain)&&detachedTerrainGroundVersion.get(art.terrain)===terrainVersion)return earthGroundPatchCache.get(art.terrain)
+ return seasonRasterPart(leafPrepJobs,art.terrain,terrainVersion,()=>leafGroundWork(art,ready,terrainVersion),warm)
+}
+function* leafGroundWork(art,ready,terrainVersion){
  const c=document.createElement('canvas');c.width=1536;c.height=1024
- const q=c.getContext('2d');paintCleanCelestialTerrain(q,art.terrain,art.key);paintLeafGround(q,art)
- drawDetachedBacking(q,art,ready);paintHistoricContact(q,art,ready);detachedTerrainGroundVersion.set(art.terrain,terrainVersion)
+ const q=c.getContext('2d'),source=art.terrain
+ q.drawImage(source,0,0,1536,1024);yield
+ if(source.naturalWidth){
+ alignValleyEdgeCrowns(q,source);yield
+ lowerRidgeGrove(q,source,art.key);yield
+ cutSummit(q,source);separateMountainSky(q,art.key,false,source);yield
+ }
+ paintLeafGround(q,art);yield
+ drawDetachedBacking(q,art,ready);yield
+ paintHistoricContact(q,art,ready);detachedTerrainGroundVersion.set(art.terrain,terrainVersion)
  isolatedGroveSeason.set(c,[art.key,false]);groveArt(art.key)
  earthGroundPatchCache.set(art.terrain,c);return c
 }
@@ -14898,10 +14987,10 @@ function activeEarthSet(){
  const wanted=preloadEarthSet(key)
  if(earthSceneAvailable(wanted))lastEarthSet=wanted
  // Decode before the turn; keep the old complete pack on screen until all new parts are ready.
- if(time-now>.67)preloadEarthSet(earthSeasonNames[(now+1)%4])
+ if(time-now>EARTH_WARM_START)preloadEarthSet(earthSeasonNames[(now+1)%4])
  if(earthSeasonSets.size>2){
   for(const [id,art] of earthSeasonSets){
-   if(art===wanted||art===lastEarthSet||id===earthSeasonNames[(now+1)%4]&&time-now>.67)continue
+   if(art===wanted||art===lastEarthSet||id===earthSeasonNames[(now+1)%4]&&time-now>EARTH_WARM_START)continue
    earthSeasonSets.delete(id)
    if(earthSeasonSets.size<=2)break
   }
@@ -14910,7 +14999,7 @@ function activeEarthSet(){
 }
 
 /* Phase-locked transition; gameplay seasons and weather still use the existing calendar. */
-const EARTH_BLEND_START=.76
+const EARTH_BLEND_START=.76,EARTH_WARM_START=.59
 const seasonEase=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
 let lastEarthVisualSet=null
 function earthVisual(){
@@ -16143,20 +16232,24 @@ function districtPaving(q,season,roads){
  }
  q.restore()
 }
-function cityComposition(art=activeEarthSet()){
+function cityComposition(art=activeEarthSet(),warm=false){
  const repair=transitRepairPack(art),plan=cityPlan(),useConnector=plan.roads.includes('cross-asphalt')
  const connector=useConnector?loadCrossConnector(art):null
  const dressed=iskraFestiveArtActive(),ready=detachedReady(art)
  const key=ready+"|grove"+Number(lowerRidgeReady())+"|trees|"+epoch+"|airport"+airportShell.naturalWidth+"|plant"+Number(!!s.l[10])+"|"+Number(dressed)+'|'+art.key+'|leaves:'+Number(leafCycleVisible())+'|mini'+cityMiniLotKey()+'|connector:'+Number(!!connector)+'|rail:'+railAssetKey(art)+'|'+Number(!!repair)+'|'+Number(hangarPackComplete(repair))+'|'+plan.roads.join('/')+'|'+plan.houses.join('/')
  if(cityPaintedPlans.has(key))return cityPaintedPlans.get(key)
+ return seasonRasterPart(cityPrepJobs,art.key,key,()=>cityCompositionWork(art,key,plan,repair,connector,useConnector,dressed,ready),warm)
+}
+function* cityCompositionWork(art,key,plan,repair,connector,useConnector,dressed,ready){
  const c=document.createElement('canvas');c.width=1536;c.height=1024
- const q=c.getContext('2d');paintCleanCelestialTerrain(q,art.terrain,art.key)
- paintLeafGround(q,art)
- drawDetachedBacking(q,art,ready)
+ const q=c.getContext('2d');paintCleanCelestialTerrain(q,art.terrain,art.key);yield
+ paintLeafGround(q,art);yield
+ drawDetachedBacking(q,art,ready);yield
  if(plan.roads.includes('rail'))prepareRailVerge(q,art.terrain)
  drawMiniLotsGround(q,art.key)
  if(useConnector)repairAsphaltFootprint(q,art)
  for(const name of plan.roads){
+  yield
   if(name==='bridge'){q.drawImage(art.back,...bridgeSource);q.drawImage(art.front,...bridgeSource)}
   else if(name==='rail')continue
   else if(name==='sidewalk'||name==='main-asphalt'){
@@ -16176,6 +16269,7 @@ function cityComposition(art=activeEarthSet()){
  const objects=plan.houses.filter(n=>n!=='station').flatMap(n=>cityStructureParts(n,art,repair))
  objects.sort((a,b)=>a.source[1]+a.foot[1]-b.source[1]-b.foot[1])
  for(const a of objects){
+  yield
   citySheetTile(q,a.im,a)
   if(dressed)festiveHouseTile(q,a,null,0,a.source,false)
  }
@@ -16354,10 +16448,13 @@ for(let i=1;i<riverRuns.length;i++){
 // independent of the wall clock, season and weather. Only open water is sampled.
 const riverPeriod=8,riverSources=new WeakMap()
 let riverLayer
-function riverSource(art){
+function riverSource(art,warm=false){
  const image=art.terrain
  if(riverSources.has(image))return riverSources.get(image)
- const {x,y,w,h}=riverTile,c=document.createElement('canvas')
+ return seasonRasterPart(riverPrepJobs,image,0,()=>riverSourceWork(art),warm)
+}
+function* riverSourceWork(art){
+ const image=art.terrain,{x,y,w,h}=riverTile,c=document.createElement('canvas')
  c.width=w;c.height=h
  const q=c.getContext('2d',{willReadFrequently:true})
  q.drawImage(leafCleanTerrain(art),-x,-y)
@@ -16370,12 +16467,14 @@ function riverSource(art){
  const cells=new Uint8Array(w*h),stride=w*4
  for(let row=0;row<h-1;row++)for(let col=0;col<w-1;col++){
   const k=row*w+col,b=k*4
+  if(col===0&&row>0&&row%64===0)yield
   cells[k]=(mask[b+3]>=104?1:0)|(mask[b+7]>=104?2:0)|
    (mask[b+stride+3]>=104?4:0)|(mask[b+stride+7]>=104?8:0)
  }
  const rowStarts=new Uint32Array(h+1),surfaceAlpha=art.key==='winter'?.60:.87
  let minX=w,maxX=-1,minY=h,maxY=-1
  for(let k=0;k<w*h;k++){
+  if(k&&k%(w*18)===0)yield
   if(mask[k*4+3]<12)continue
   const X=k%w+x,Y=Math.floor(k/w)+y
   let best=Infinity,dx=0,dy=0
@@ -17020,15 +17119,18 @@ function paintHistoricForegroundTrees(v,flood,slot=-1){
 }
 // ISKRA_RIDGE_CELESTIAL_RELIGHT_V1. Neutral backing + directional slope masks.
 const ridgeCelestialTiles=new WeakMap()
-function ridgeCelestialArt(im,sky){
+function ridgeCelestialArt(im,sky,warm=false){
  if(!im?.width)return null
  const old=ridgeCelestialTiles.get(im)
  if(old?.sky===sky)return old
+ return seasonRasterPart(ridgePrepJobs,im,sky,()=>ridgeCelestialWork(im,sky),warm)
+}
+function* ridgeCelestialWork(im,sky){
  const w=480,h=177,fullH=320,make=()=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}
  const neutral=make(),q=neutral.getContext('2d',{willReadFrequently:true})
  q.save();q.scale(w/W,fullH/H);q.fillRect(0,0,W,H);q.globalCompositeOperation='destination-out';q.fill(sky);q.restore()
  q.globalCompositeOperation='source-in';q.drawImage(im,0,0,w,fullH);q.globalCompositeOperation='source-over'
- const field=q.getImageData(0,0,w,h),v=field.data
+ const field=q.getImageData(0,0,w,h),v=field.data;yield
  const small=document.createElement('canvas');small.width=128;small.height=48
  const sq=small.getContext('2d',{willReadFrequently:true})
  sq.drawImage(neutral,0,0,128,48)
@@ -17078,7 +17180,7 @@ function ridgeCelestialArt(im,sky){
    const facet=seasonEase(clamp01((-.08+nx*vx+ny*vy)*.79+.41))
    shade[y*LW+x]=clamp01(.07+.30*facet+.69*cast)
   }
-  fields.push(shade)
+  fields.push(shade);yield
  }
  const masks=fields.map(make),pens=masks.map(c=>c.getContext('2d')),pixels=pens.map(c=>c.createImageData(w,h))
  function sample(f,x,y){
@@ -17086,6 +17188,7 @@ function ridgeCelestialArt(im,sky){
   return f[k]*(1-dx)*(1-dy)+f[k+1]*dx*(1-dy)+f[k+LW]*(1-dx)*dy+f[k+LW+1]*dx*dy
  }
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  if(x===0&&y>0&&y%30===0)yield
   const j=(y*w+x)*4,a=v[j+3]/255
   if(a<.005)continue
   const fx=x/w*(LW-1),fy=y/h*(LH-1),u=Math.floor(fx),z=Math.floor(fy), lum=.22*v[j]+.67*v[j+1]+.11*v[j+2]
@@ -21165,19 +21268,23 @@ function hearthWoodTile(im){
 }
 // Earth, first era. No simulation state or additional animation loop.
 const dawnFX=(()=>{
- const assets={},plates=new Map(),snow=new Map()
+ const assets={},plates=new Map(),snow=new Map(),landscapeJobs=new WeakMap()
+ let riverMatte=null,warmRiverMatte=null
  function image(key){
   if(!assets[key]){const im=new Image();assets[key]=im;im.src='dawn/'+key+'.webp'}
   return assets[key].naturalWidth?assets[key]:null
  }
  const active=()=>epoch===0&&s.c.world===0
  function sheet(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
- function landscape(art,old){
+ function landscape(art,old,warm=false){
   if(!active())return old
   const im=image(art.key)
-  if(!im||!old.width)return old
+  if(!im||!old?.width)return warm?null:old
   if(plates.has(old))return plates.get(old)
-  const c=sheet(1536,1024),q=c.getContext('2d'),matte=sheet(1536,1024)
+  return seasonRasterPart(landscapeJobs,old,im,()=>landscapeWork(art,old,im),warm)
+ }
+ function* landscapeWork(art,old,im){
+  const c=sheet(1536,1024),q=c.getContext('2d')
   q.drawImage(im,0,0,1536,1024)
   // Remove photographed sky after the river layers have been assembled.
   // Resample the finer middle-distance turf into the foreground once per
@@ -21187,6 +21294,7 @@ const dawnFX=(()=>{
    p.drawImage(im,253,441,1283,570,0,0,1536,470)
    const part=sheet(670,255),a=part.getContext('2d')
    for(let row=0;row<3;row++)for(let col=0;col<4;col++){
+    if(row||col)yield
     const seed=col+row*4
     a.globalCompositeOperation='source-over'
     a.drawImage(im,226+sceneryRandom(16,seed)*109,410+sceneryRandom(42,seed)*99,1180,449,0,0,670,255)
@@ -21207,21 +21315,32 @@ const dawnFX=(()=>{
   // ISKRA_DAWN_TERRAIN_REGISTRATION_V1. Keep the full surveyed river
   // corridor under its animation mask. Smooth each row outward toward the
   // new meadow, and never cut out a hard-edged shoreline rectangle.
-  const m=matte.getContext('2d'),banks=[[302,273],[356,276],[404,254],[465,145],[525,100],[592,140],[641,135],[680,132],[735,110],[800,72],[1024,23]]
+  while(!riverMatte){
+   warmRiverMatte??=buildRiverMatte()
+   const step=warmRiverMatte.next()
+   if(step.done){riverMatte=step.value;warmRiverMatte=null;break}
+   yield
+  }
+  yield
+  q.globalCompositeOperation='destination-out';q.drawImage(riverMatte,0,302)
+  q.globalCompositeOperation='destination-over';q.drawImage(old,0,0,1536,1024)
+  q.globalCompositeOperation='source-over';separateMountainSky(q,art.key,true,im)
+  if(plates.size>=2)plates.delete(plates.keys().next().value)
+  plates.set(old,c);return c
+ }
+ function* buildRiverMatte(){
+  const matte=sheet(360,722),m=matte.getContext('2d'),banks=[[302,273],[356,276],[404,254],[465,145],[525,100],[592,140],[641,135],[680,132],[735,110],[800,72],[1024,23]]
   const soft=u=>{const f=clamp01(u);return f*f*(3-2*f)}
   for(let y=302,i=1;y<1024;y++){
+   if(y!==302&&(y-302)%48===0)yield
    while(i<banks.length-1&&y>banks[i][0])i++
    const [a,x0]=banks[i-1],[b,x1]=banks[i],x=x0+(x1-x0)*soft((y-a)/(b-a))
    m.globalAlpha=soft((y-302)/49)
    const f=m.createLinearGradient(x,0,x+78,0)
    f.addColorStop(0,'#000');f.addColorStop(.26,'#000e');f.addColorStop(.65,'#0006');f.addColorStop(1,'#0000')
-   m.fillStyle=f;m.fillRect(0,y,x+78,1)
+   m.fillStyle=f;m.fillRect(0,y-302,x+78,1)
   }
-  q.globalCompositeOperation='destination-out';q.drawImage(matte,0,0)
-  q.globalCompositeOperation='destination-over';q.drawImage(old,0,0,1536,1024)
-  q.globalCompositeOperation='source-over';separateMountainSky(q,art.key,true,im)
-  if(plates.size>=2)plates.delete(plates.keys().next().value)
-  plates.set(old,c);return c
+  return matte
  }
  let hut
  function wood(){
@@ -21525,10 +21644,59 @@ function advanceWorldHud(ms,force=false){
  if(o.dirty){q.setTransform(m);paintWorldHud(q,ms,o.mode)}
 }
 
+let seasonWarmPending=false,seasonWarmAt=-Infinity,seasonWarmJob=null
+function seasonWarmState(){
+ if(!booted||s.c.world||document.hidden||overlayPause||vkHidden||activeFirstIce())return null
+ const time=seasonTime(),n=Math.floor(time),f=time-n
+ if(f<EARTH_WARM_START||f>=.91)return null
+ const key=earthSeasonNames[(n+1)%4]
+ return {n,key,owner:s.c,era:epoch}
+}
+function queueSeasonWarm(ms){
+ if(seasonWarmPending||ms-seasonWarmAt<85||typeof requestIdleCallback!=='function')return
+ seasonWarmAt=ms
+ const spec=seasonWarmState()
+ if(!spec){seasonWarmJob=null;cityPrepJobs.clear();return}
+ const {n,key,owner,era}=spec
+ if(!seasonWarmJob||seasonWarmJob.owner!==owner||seasonWarmJob.n!==n||seasonWarmJob.era!==era){
+  seasonWarmJob={...spec,stage:0}
+ }
+ const job=seasonWarmJob
+ if(job.stage>=4)return
+ seasonWarmPending=true
+ requestIdleCallback(deadline=>{
+  seasonWarmPending=false
+  const current=seasonWarmState()
+  if(!current||current.owner!==owner||current.n!==n||current.era!==era||!deadline.didTimeout&&deadline.timeRemaining()<5)return
+  const art=preloadEarthSet(key)
+  if(era===0)dawnFX.image(key)
+  if(urbanEnabled()){
+   transitRepairPack(art);loadCrossConnector(art);loadCityDepthProps(key)
+  }
+  if(!earthSceneAvailable(art))return
+  // Only one part of one cache can run per callback. The normal renderer
+  // still owns season timing and can finish an incomplete raster on demand.
+  if(job.stage===0){
+   const ground=leafCleanTerrain(art,true)
+   if(ground){job.ground=ground;job.stage++}
+  }else if(job.stage===1){
+   if(era>=5&&urbanEnabled()){
+    const city=cityComposition(art,true)
+    if(city){job.plate=city;job.stage++}
+   }else{
+    const plate=dawnFX.landscape(art,job.ground,true)
+    if(plate){job.plate=plate;job.stage++}
+   }
+  }else if(job.stage===2){
+   if(era>=5||ridgeCelestialArt(job.plate,era===0?dawnClearSkyPath():earthSkyPath(key),true))job.stage++
+  }else if(riverSheet.naturalWidth===riverTile.w*4&&riverSource(art,true))job.stage++
+ },{timeout:430})
+}
 function draw(ms,animate=true){
  if(animate){
   requestAnimationFrame(draw)
   if(document.hidden||rotatePhone.matches){nextMobileMeadowFrame=null;return}
+  queueSeasonWarm(ms)
   if(mobileMeadow.matches){
    // Keep the 30 Hz phase even if a callback is late. Do not reset the
    // deadline to the late callback or introduce a second 50 ms render gap.
