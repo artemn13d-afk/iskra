@@ -1871,6 +1871,7 @@ function questWorldBrightness(color,grade){
 function questWorldFoot(rows,t,add=null){
  questWorldDrawn=[]
  if(!booted||document.hidden||overlayPause||vkHidden)rows=[]
+ if(streetSheltering())rows=rows.filter(row=>row.resident==null&&!row.live)
  questWorldLayout(rows)
  const flood=activeFlood()
  for(const row of rows){
@@ -8647,7 +8648,7 @@ function villageWoodFrame(ms,flood,add){
  const flow=sparkFlow()
  if(villageWoodRun?.flow!==flow)villageWoodRun={flow,t:0,stamp:null,next:1.6,job:null,count:0,served:new Map()}
  const v=villageWoodRun,prev=v.stamp;v.stamp=ms
- if(flood||calamityReduced()||overlayPause)return
+ if(flood||calamityReduced()||overlayPause||streetSheltering())return
  v.t+=prev===null?0:Math.min(.14,Math.max(0,(ms-prev)/1000))
  const sites=typeof dawnDecorHutDestinations==='function'?dawnDecorHutDestinations():[]
  const origin=routes.find(r=>r.i===4)?.route
@@ -8685,7 +8686,7 @@ function farmSupplyFrame(ms,flood,add){
  if(!reduce){if(s.l[1])prepareCargoWalkAtlas('grain');if(s.l[16]){prepareCargoWalkAtlas('water');prepareCargoWalkAtlas('pail')}}
  const before=a.stamp
  a.stamp=ms
- if(flood||reduce||overlayPause)return
+ if(flood||reduce||overlayPause||streetSheltering())return
  const old=a.time
  a.time+=before==null?0:Math.max(0,Math.min(.14,(ms-before)/1000))
  // Wheat ripens according to the scenery clock; upgrades never change it.
@@ -10345,6 +10346,8 @@ function folkTile(id,yaw,frame,cargo){
  folkCache.set(key,c);return c
 }
 function drawUnis(p,x,y,h){
+ if(streetSheltering())return
+ if((p.alpha??1)>.55)stampTroddenSnow(p,x,y,h)
  const bearing=p.xDir||p.yDir?unisAngle(p.xDir,p.yDir):p.yaw64??(p.dir8??({back:0,right:2,front:4,left:6}[p.face]??4))*8
  const folk=epoch===0&&s.c.world===0?folkTile(p.j,bearing,p.moving&&!calamityReduced()?(p.trailGait??Math.floor(p.walk*2.7)%16):16,p.farmCargo):null
  if(!folk&&p.farmCargo&&drawCargoWalkerAtlas(p,x,y,h))return
@@ -11536,6 +11539,7 @@ function addPromenade(path,j,t,alpha=1){
  walkers.push([p.x,p.y,j,0,{j,yaw64:unisAngle(p.xDir,p.yDir),walk:d*1.56,moving:true,alpha:1}])
 }
 function cityPedestrians(active){
+ if(streetSheltering()){walkers=[];return}
  const prior=new Map(locals.map(o=>[o.j,o]))
  const shown=[],density=civilianStreetDensity()
  const strollers=cityAmbientWalkers(active.signals.time).map((p,i)=>({...p,alpha:streetOpacity(density,[.32,.56][i])}))
@@ -14976,7 +14980,7 @@ const valleyApproaches=[
  [4,[[129,137],[148,139],[168,139],[182,145],[192,164]],2.1]
 ]
 function drawValleyApproaches(){
- ctx.save();ctx.lineJoin='round';ctx.lineCap='round'
+ ctx.save();ctx.globalAlpha*=snowPathVisibility();ctx.lineJoin='round';ctx.lineCap='round'
  for(const [when,path,width] of valleyApproaches){
   if(epoch<when)continue
   ctx.beginPath();ctx.moveTo(...path[0])
@@ -15842,7 +15846,7 @@ function futureDistrict(flood){
 
 const cityPlotEntrances={"24":[[1354,600],[1355,590],[1355,580]],"1":[[201,604],[200,597],[200,586]],"2":[[173,639],[167,678],[161,714]],"4":[[399,908],[405,944],[419,973]],"5":[[1253,602],[1253,593],[1253,581]],"7":[[1162,613],[1161,600],[1160,583]],"12":[[943,852],[1022,907],[1102,958]],"13":[[926,847],[965,895],[1005,940]],"14":[[1463,625],[1463,695],[1463,762]],"16":[[299,876],[261,919],[224,958]],"18":[[661,900],[661,944],[662,984]],"19":[[1230,806],[1238,875],[1246,940]],"20":[[1323,620],[1328,676],[1310,720]],"21":[[643,798],[641,853],[640,905]],"23":[[1372,777],[1375,831],[1379,881]],"25":[[1475,822],[1475,905],[1475,984]],"27":[[554,600],[557,578],[560,553]],"29":[[1455,598],[1455,589],[1455,577]],"26":[[293,604],[290,598],[288,588]]}
 function drawPlotEntrances(){
- ctx.save();ctx.scale(W/1536,H/1024);ctx.lineJoin='round';ctx.lineCap='round'
+ ctx.save();ctx.globalAlpha*=snowPathVisibility();ctx.scale(W/1536,H/1024);ctx.lineJoin='round';ctx.lineCap='round'
  for(const [i,p] of Object.entries(cityPlotEntrances)){
   if(!s.l[i]||cityMiniLots[i]||connectedCityFootpaths.some(r=>r.i===Number(i)))continue
   const [a,c,b]=p
@@ -17143,6 +17147,7 @@ function mountainDeparture(){
  walkers.sort((a,b)=>a[1]-b[1])
 }
 function drawExpeditionMember(x,y,{n,t,yaw,h,alpha,step}){
+  if(streetSheltering())return
   const night=clamp01(darkness),season=climate(),history=unitHistory()
   const tile=(epoch===0&&s.c.world===0&&folkTile([1,4,2,7,5][n],yaw,Math.floor(step*16)%16))||unisTile([1,4,2,7,5][n],epoch,season,yaw,Math.floor(step*16)%16,history,false)
   const band=sceneNightBand(),source=band?sceneTone(tile,'moon:'+band)||tile:tile
@@ -17181,7 +17186,7 @@ function drawUrban(t,ms){
  darkness=urbanNightLevel()
  drawCityBase(darkness,composition.base,composition.overlay,composition.t)
  if(cityRailTime!==null)paintRailBranches(cityRailTime,v)
- paintCelestialSky();paintSummit();paintGameMeteorCrater();monuments(t,true);paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();paintTroddenCity(ctx);wetCityAsphalt(t,composition.a);paintFloodPuddles(t,true);drawZebraRoads(ctx,W,H,composition.a);cityLightPools(darkness)
+ paintCelestialSky();paintSummit();paintGameMeteorCrater();monuments(t,true);paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();paintTroddenCity(ctx);if(!activeFlood())paintTroddenSnow(ctx);wetCityAsphalt(t,composition.a);paintFloodPuddles(t,true);drawZebraRoads(ctx,W,H,composition.a);cityLightPools(darkness)
  if(lastEvent===4)weatherArt(t,false,composition)
  const flood=activeFlood()
  roadActors=[];sceneryQueue=[]
@@ -17550,7 +17555,7 @@ function paintTroddenCity(q){
   const p=cityTroddenRaster.getContext('2d');p.scale(w/W,h/H)
   drawTroddenCityTiles(p,band/8,snow,wet)
  }
- q.drawImage(cityTroddenRaster,0,0,W,H)
+ q.save();q.globalAlpha*=snowPathVisibility();q.drawImage(cityTroddenRaster,0,0,W,H);q.restore()
 }
 function drawTroddenCityTiles(q,night,snow,wet){
  if(!connectedCityFootpaths.length)return
@@ -17694,7 +17699,7 @@ function road(t){
   pavement.width=Math.min(1920,Math.max(v?1200:0,map.width));pavement.height=Math.min(1440,Math.max(v?1020:0,map.height))
   paintStreetNetwork(pavement.getContext('2d'))
  }
- ctx.drawImage(pavement,0,0,W,H)
+ ctx.save();if(s.c.world===0)ctx.globalAlpha*=snowPathVisibility();ctx.drawImage(pavement,0,0,W,H);ctx.restore()
  if(s.c.world===1){
   for(const [x,y] of [streets[0][0],streets[0].at(-1)]){
    oval(x,y,7,3,'#9bb6cb');oval(x,y,5,2,'#49647b')
@@ -19541,6 +19546,7 @@ function draw(ms,animate=true){
  ctx.translate(meadowView[0],meadowView[1]);ctx.scale(meadowView[2],meadowView[2])
  if(animate&&meadowFpsMeter)meadowFpsMeter(ms)
  stepMeteorFrame(ms)
+ tickBlizzardStreets(ms)
  updateCivilianStreetDensity(ms)
  if(sparkLevelVfx.size)for(const [i,at] of sparkLevelVfx)if(ms-at>=650||!s.l[i])sparkLevelVfx.delete(i)
  if(urbanEnabled()){arrange();drawUrban(t,ms);paintVolcanoNight();weatherVeil(t);if(!firstSparkEconomy())paintLateSourceHud();paintDoubleIncomeLabels(ms);paintLaterDoubleTaps(ms);paintGameMeteor();ctx.restore();return true}
@@ -19552,6 +19558,7 @@ function draw(ms,animate=true){
  paintSkyElysium(t);monuments(t);roadActors=[];road(t);paintFloodPuddles(t,false);queueSceneryTrees();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood()
  if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood);paintDawnHutPaths()}
+ if(!flood)paintTroddenSnow()
  paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  mountainDeparture()
  paintCloudGroundShadows(t,flood)
@@ -19858,12 +19865,13 @@ function dawnDecorHutDestinations(){
  })
 }
 function paintDawnHutPaths(){
+ if(snowPathVisibility()<.006)return
  const all=dawnHutDecorPlan()
  for(const h of all){
   if(!dawnDecorHutPhase(h.id))continue
   const p=dawnHutTrail(h,all)
   if(p.length<2)continue
-  ctx.save();ctx.lineJoin='round';ctx.lineCap='round'
+  ctx.save();ctx.globalAlpha*=snowPathVisibility();ctx.lineJoin='round';ctx.lineCap='round'
   ctx.beginPath();ctx.moveTo(...p[0])
   for(let k=1;k+1<p.length;k++){
    const [x,y]=p[k],[u,v]=p[k+1]
@@ -22152,10 +22160,62 @@ function cityTrafficSpawnLimit(at=clockNow()){
  return Math.round(5+5*solar.light+12*Math.max(solar.morning,solar.evening))
 }
 // A shared, unsaved population dial for Earth streets and village paths.
+// ISKRA_BLIZZARD_TRODDEN_SNOW_V1. Keep route geometry and rewards intact.
+ // Only the ground art and outdoor walkers react to the snow. The small
+ // compacted-snow texture is written by moving feet, not by elapsed time.
+const blizzardStreet={key:'',last:null,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0}
+function streetSheltering(){return s.c.world===0&&blizzardStreet.storm}
+function tickBlizzardStreets(ms){
+ const b=blizzardStreet,key=s.c.world+':'+epoch+':'+s.c.runs
+ if(b.key!==key){
+  Object.assign(b,{key,last:ms,storm:false,cover:0,walk:new WeakMap(),trail:null})
+ }
+ const dt=Math.max(0,Math.min(.18,(ms-b.last)/1000))
+ b.last=ms
+ if(s.c.world!==0)return
+ const storm=visibleAir()===9||(weatherMixAt()[9]??0)>.44
+ if(storm!==b.storm){
+  b.storm=storm;b.walk=new WeakMap()
+  if(storm&&b.trail){b.trail.getContext('2d').clearRect(0,0,b.trail.width,b.trail.height);b.stamp=0}
+ }
+ if(storm)b.cover=Math.min(1,b.cover+dt/5)
+ else if(b.cover>0&&climate()!==3&&winterBlend()<.36)b.cover=Math.max(0,b.cover-dt/12)
+}
+function snowPathVisibility(){
+ return 1-blizzardStreet.cover
+}
+function stampTroddenSnow(walker,x,y,h){
+ const b=blizzardStreet
+ if(b.cover<.02||b.storm||s.c.world!==0||!walker.moving||walker.expeditionPose||ctx.globalAlpha<.35)return
+ if(activeFlood())return
+ if(!Number.isFinite(x)||!Number.isFinite(y)||y<112||y>H+4||x<0||x>W)return
+ const old=b.walk.get(walker)
+ if(!old||b.last-old.t>380){b.walk.set(walker,{x,y,t:b.last});return}
+ const d=Math.hypot((x-old.x)/Math.max(.5,aspect),y-old.y)
+ if(d<.58)return
+ b.walk.set(walker,{x,y,t:b.last})
+ if(d>Math.max(4,h*.58))return
+ if(!b.trail){
+  b.trail=document.createElement('canvas');b.trail.width=640
+  b.trail.height=Math.round(640*H/W)
+ }
+ const q=b.trail.getContext('2d')
+ q.save();q.scale(b.trail.width/W,b.trail.height/H);q.lineCap='round'
+ q.beginPath();q.moveTo(old.x,old.y);q.lineTo(x,y)
+ q.lineWidth=Math.max(.90,h*.23);q.strokeStyle='#7d8fa24c';q.stroke()
+ q.lineWidth=Math.max(.48,h*.105);q.strokeStyle='#586c8149';q.stroke()
+ q.restore();b.stamp++
+}
+function paintTroddenSnow(q=ctx){
+ const b=blizzardStreet
+ if(!b.trail||!b.stamp||b.cover<.02||b.storm)return
+ q.save();q.globalAlpha*=b.cover*.79;q.drawImage(b.trail,0,0,W,H);q.restore()
+}
 const streetWeatherComfort=[1,.83,.43,.48,.13,.09,.63,.61,.71,.07,.07,.96,.04,.79,.28]
 let streetDensity=1,streetDensityAt=null,streetDensityWorld=-1
 function streetDensityTarget(now=clockNow()){
  if(s.c.world!==0)return 1
+ if(streetSheltering())return 0
  const bad=lastEvent===0||lastEvent===1||lastEvent===2||lastEvent===NORDOST||lastEvent===RIDGE_WALKER||meteorHudSeconds()!==null
  if(bad)return .055
  const day=mapDayCycle(now)
@@ -25081,6 +25141,7 @@ function paintGuestPhoto(id,x,y,h,t){
 
 function animateGuest(t,add=null){
  const id=life().guest;guestPoint=null
+ if(streetSheltering()){guestButton.hidden=true;return}
  const echo=timeGuestEcho,age=echo?(performance.now()-echo.at)/560:2
  if(echo&&age>=1)timeGuestEcho=null
  if(echo&&age<1&&!guestMotionPreference.matches){
@@ -28273,7 +28334,7 @@ function mammothRenderActor(image,kind,pose,scale,rows,cell,foot,size){
 function queueMammothLife(add,flood,ms){
  const st=mammothSession,key=s.c.world+':'+epoch+':'+s.c.runs
  if(st.key!==key){Object.assign(st,{key,last:null,clock:0,next:54,cycle:0,job:null,missing:-1,replaceAt:0})}
- if(epoch!==0||s.c.world!==0||!s.l[1]||document.hidden||vkHidden||overlayPause){st.last=null;return}
+ if(epoch!==0||s.c.world!==0||!s.l[1]||document.hidden||vkHidden||overlayPause||streetSheltering()){st.last=null;return}
  const visit=mammothVisitAt()
  // Keep an already-started hunt drawing its return, but never start one
  // before the herd is in the glade or when there is too little daylight left.
