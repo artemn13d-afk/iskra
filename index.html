@@ -1820,7 +1820,7 @@ function questWorldFoot(rows,t,add=null){
   let px=x, py=y, clickWidth=Math.max(9,personH*.6)
   if(row.live){
    const p=row.live
-   const paint=()=>drawWalker({...p,moving:false,walk:0},x,y,motion)
+   const paint=()=>drawWalker(p.onValleyRoute?p:{...p,moving:false,walk:0},x,y,motion)
    if(add)add(y,'quest-'+row.key,paint,2);else paint()
   }else{
    const hasProp=row.prop&&(type==='taleItem'||type==='taskItem'||type==='lunarOffer')
@@ -18643,6 +18643,47 @@ function paintGroundUpgradeRings(ms,flood,historic){
   paintSourceUpgradeRing(i,x,y,groundSourceSide(i,a,historic),ms,flood)
  }
 }
+// Only these two first-era work lots own a standing torch. Its foot is
+// independent of the source's upgrade bounce and any actor pose.
+function firstWorkTorchSite(i){
+ if(!firstSparkEconomy()||(i!==4&&i!==16)||!sourceOnField(i))return null
+ const [x,y]=worldSourceFoot(i),w=groundSourceSide(i,stage(i),historicalEarth())
+ const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
+ return [x+w*sx*(i===4?-.39:.37),y+w*sy*(i===4?.015:.038),
+  Math.min(7.5,Math.max(4.5,w*sy*.155))]
+}
+function paintFirstWorkTorch(i,t,flood,relight=false){
+ const alpha=seasonEase(clamp01((darkness-.47)/.48))
+ if(alpha<.006)return
+ const site=firstWorkTorchSite(i);if(!site)return
+ const [x,y,h]=site,cut=floodCutY(flood,y,x,12)
+ if(cut!==null&&y-cut>.25)return
+ const steady=calamityReduced(),phase=steady?0:t,lean=(Math.sin(phase*8.6+i)+Math.sin(phase*13)*.38)*h*.05
+ const span=.94+.085*Math.sin(phase*11.3+i)
+ ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);ctx.globalAlpha*=alpha
+ if(!relight){
+  oval(.08,0,h*.22,h*.049,'#1519277a')
+  ctx.lineCap='round'
+  line(0,0,-h*.055,-h*.83,'#2d2119',h*.115)
+  line(-h*.03,-h*.045,-h*.082,-h*.79,'#745740',h*.047)
+  line(-h*.16,-h*.80,h*.09,-h*.83,'#a1784e',h*.067)
+  line(-h*.15,-h*.74,h*.07,-h*.78,'#5e4930',h*.059)
+ }else{
+  // Limited warm falloff: no halo over the well, tools, or nearby roofs.
+  const g=ctx.createRadialGradient(0,-h*.97,0,0,-h*.97,h*.84)
+  g.addColorStop(0,'#ffb34663');g.addColorStop(.32,'#ed86282d');g.addColorStop(1,'#ed862800')
+  ctx.fillStyle=g;ctx.fillRect(-h*.84,-h*1.81,h*1.68,h*1.68)
+  oval(0,-h*.045,h*.91,h*.14,'#de882622')
+  ctx.translate(-h*.045,-h*.835);ctx.scale(h,h)
+  ctx.fillStyle='#ff8d29';ctx.beginPath()
+  ctx.moveTo(-.115,.015);ctx.bezierCurveTo(-.25,-.11,-.085,-.25,lean/h,-.46*span)
+  ctx.bezierCurveTo(.058,-.29,.242,-.11,.105,.015);ctx.closePath();ctx.fill()
+  ctx.fillStyle='#fff0a5';ctx.beginPath()
+  ctx.moveTo(-.061,.014);ctx.quadraticCurveTo(-.115,-.088,.014+lean/h*.36,-.279*span)
+  ctx.quadraticCurveTo(.115,-.10,.066,.014);ctx.closePath();ctx.fill()
+ }
+ ctx.restore()
+}
 function paintGroundSource(i,t,ms,flood,historic){
   const a=stage(i),id=buildingSlot(i,a,true).id,w=groundSourceSide(i,a,historic)
   const [x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
@@ -18650,6 +18691,7 @@ function paintGroundSource(i,t,ms,flood,historic){
   let sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
   targets[i]=[x,y,Math.max(18,w*sx),Math.max(18,w*sy)]
   if(flood&&i)floodBuildingRipples(flood,t,x,y,w*sx,i)
+  paintFirstWorkTorch(i,t,flood)
   ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(sx,sy);ctx.translate(-x,-y)
   h=w;foundation(i,x,y,w,t)
   const lift=sourceUpgradeLift(i,ms)
@@ -20637,7 +20679,9 @@ function citizens(t){
  for(let j=0;j<streetCount;j++){
   const ambient=j>=count
   const p=(previous.find(v=>v.j===j)||oldExtras.find(v=>v.j===j))||{j,walk:0,rest:0,phase:0,job:[0,1],social:0}
-  const path=footways[j],canWalk=path&&!(p===offer?.who&&!changed)
+  // Offers follow the resident on historical footpaths; the live scene below
+  // already keeps both the sprite and its click target on this same pose.
+  const path=footways[j],canWalk=path&&(shared||p!==offer?.who||changed)
   const dt=changed||p.trailAt==null?0:Math.min(.10,Math.max(0,t-p.trailAt))
   if(changed||!shared||!canWalk){p.trailShelter=null;p.trailDelay=0}
   if(shared&&p.trailShelter)p.trailDelay=(p.trailDelay??0)+dt
@@ -21227,6 +21271,7 @@ function lighting(t,flood=null){
    else glow(x+w*.07,y-h*.05,w*.35,h*.11,'#eb91421e')
   }
   paintValleyIndoorLight(flood,t*1000)
+  ctx.globalAlpha=1;paintFirstWorkTorch(4,t,flood,true);paintFirstWorkTorch(16,t,flood,true)
   ctx.restore();return
  }
  if(earth){
