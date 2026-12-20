@@ -7395,7 +7395,8 @@ function litHouse(im,i,nightOverride=null){
  // not a circular floodlight across the soil and snow.
  const timberFarm=i===15&&im.atelier===375
  const stoneMillNight=i===1&&im.atelier===151&&night>.16
- const underBlueWash=s.c.world===0&&epoch<5
+ const naturalValleyNight=s.c.world===0&&epoch===0&&i!==0
+ const underBlueWash=s.c.world===0&&epoch<5&&!naturalValleyNight
  const earthCityMoon=s.c.world===0&&epoch>=5&&night>0
  const south=s.c.world===0&&epoch>=5?southCityMaterial[i]:null
  const sun=Math.round((cycle.morning*.68-cycle.evening)*3)/3
@@ -7430,7 +7431,7 @@ function litHouse(im,i,nightOverride=null){
    if(p[j+3]<12)continue
    const r=p[j],g=p[j+1],b=p[j+2],Y=.26*r+.63*g+.11*b
    const lamp=clamp01((r-163)/75)*clamp01((g-69)/60)*clamp01((g-b-12)/67)
-   const millWindow=stoneMillNight?stoneMillNightLight(x,y,Y,night):0
+   const millWindow=stoneMillNight?stoneMillNightLight(x,y,Y,night)*(naturalValleyNight?.62:1):0
    const farmWindow=timberFarm&&night>0&&lamp>0&&(
     x>=66&&x<=87&&y>=168&&y<=194||x>=138&&x<=151&&y>=162&&y<=183||x>=226&&x<=242&&y>=144&&y<=166)?lamp*night:0
    const farmWall=timberFarm&&night>0&&x>20&&x<(y<133?222:243)&&y<204?
@@ -7466,9 +7467,12 @@ function litHouse(im,i,nightOverride=null){
      const fill=(29+.29*Y)*support*(1-.89*emission)
      reflected+=fill*(k===0?1.04:k===1?1.0:.95)
     }
-    a+=(reflected-a)*night
-    const lit=emission*(night*.92+(1-night)*(hearth?.96:hot?.47:.05))
-    p[j+k]=a+(p[j+k]-a)*lit+millWindow*(k===0?153:k===1?98:17)+farmWindow*(k===0?93:k===1?49:5)+farmWall*(k===0?38:k===1?32:28)
+    // Timber, clay and stone retain their daytime hue in the first valley.
+    // The scene pass handles the rest of the exposure; avoid a second blue tint.
+    if(naturalValleyNight)a*=1-.14*night
+    else a+=(reflected-a)*night
+    const lit=emission*(night*(naturalValleyNight?.65:.92)+(1-night)*(hearth?.96:hot?.47:.05))
+    p[j+k]=a+(p[j+k]-a)*lit+millWindow*(k===0?153:k===1?98:17)+farmWindow*(naturalValleyNight?.56:1)*(k===0?93:k===1?49:5)+farmWall*(naturalValleyNight?0:1)*(k===0?38:k===1?32:28)
    }
   }
  }
@@ -21047,7 +21051,6 @@ function lightWellStream(){
  ctx.drawImage(wellPulse,a.frame*288,0,288,288,g.x,g.y,g.w,g.h)
  ctx.restore()
 }
-const valleyLightMasks=new WeakMap()
 function lighting(t,flood=null){
  if(darkness<.001)return
  ctx.save();ctx.globalAlpha=darkness
@@ -21056,12 +21059,12 @@ function lighting(t,flood=null){
   // Preserve reflectance and detail on snowy slopes, grass and roofs.
   ctx.globalCompositeOperation='multiply'
   grad.addColorStop(0,'#101e37');grad.addColorStop(.21,'#45618a')
-  grad.addColorStop(.39,'#293952');grad.addColorStop(.77,'#414e6a');grad.addColorStop(1,'#253148')
+  grad.addColorStop(.39,'#57595e');grad.addColorStop(.62,'#656565');grad.addColorStop(1,'#575757')
   ctx.fillStyle=grad;ctx.fillRect(0,0,W,H)
   ctx.globalCompositeOperation='screen'
   const blue=ctx.createLinearGradient(0,0,0,H)
   blue.addColorStop(0,'#020510');blue.addColorStop(.25,'#0b172a')
-  blue.addColorStop(.58,'#040913');blue.addColorStop(1,'#01030b')
+  blue.addColorStop(.54,'#000');blue.addColorStop(1,'#000')
   ctx.fillStyle=blue;ctx.fillRect(0,0,W,H)
   const {moon,phase}=skyObjectPose(clockNow()),veil=skyWeatherVisibility()
   ctx.globalAlpha=darkness*veil*moon.alpha;glow(moon.x,moon.y,106,65,"#6293c92b")
@@ -21086,36 +21089,13 @@ function lighting(t,flood=null){
   for(const i of order)if(sourceOnField(i)&&targets[i]){
    const [x,y,w,h]=targets[i]
    if(floodCutY(flood,y,x)!==null)continue
-   const fire=i===0||i===3||i===17
-   if(!fire&&i!==1&&i!==2&&i!==15)continue
+   // Windows and furnace arches already have authored light in the sprite.
+   // No second color-keyed highlights: they picked up wood/stone speckles.
+   if(i!==0&&i!==3&&i!==17)continue
    const f=calamityReduced()?1:.95+.05*Math.sin(t*5+i)
    ctx.globalAlpha=darkness*f
-   glow(x,y-h*(i===0?.12:.17),w*(i===0?1.26:.62),h*(fire?.27:.15),fire?'#ff82233b':'#e9954218')
-   if(i!==0){
-    const art=buildingArt(i)
-    if(art?.atelier!=null){
-     const key=litHouse(art,i,1)
-     let mask=valleyLightMasks.get(key)
-     if(!mask){
-      mask=document.createElement('canvas');mask.width=key.width;mask.height=key.height
-      const m=mask.getContext('2d');m.drawImage(key,0,0)
-      const frame=m.getImageData(0,0,key.width,key.height),pixels=frame.data
-      for(let j=0;j<pixels.length;j+=4){
-       const row=Math.floor(j/4/key.width)/key.height
-       const col=(j/4%key.width)/key.width
-       if((i===1&&row<.715-.25*col)||(i===2&&row<.69-.25*col)||(i===15&&!(col<.35&&row>.51&&row<.62))){pixels[j+3]=0;continue}
-       const r=pixels[j],g=pixels[j+1],b=pixels[j+2]
-       pixels[j+3]*=clamp01((row-(fire?.32:.39))*18)*clamp01(((i===15?.73:.87)-row)*23)*clamp01((r-b-48)/60)*clamp01((r-156)/65)
-       pixels[j]=255;pixels[j+1]=Math.min(188,g*.92);pixels[j+2]=b*.43
-      }
-      m.putImageData(frame,0,0);valleyLightMasks.set(key,mask)
-     }
-     const size=groundSourceSide(i,stage(i),true),rect=seatGeometry(art,x,y,size)
-     ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
-     ctx.drawImage(mask,rect.x-x,rect.y-y,rect.w,rect.h);ctx.restore()
-    }
-   }
-   if(i===3||i===17)glow(x+w*.095,y-h*.23,w*.16,h*.115,'#ff912a81')
+   if(i===0)glow(x,y-h*.12,w*1.26,h*.27,'#ff82233b')
+   else glow(x+w*.07,y-h*.05,w*.35,h*.11,'#eb91421e')
   }
   ctx.restore();return
  }
