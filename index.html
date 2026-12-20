@@ -20863,7 +20863,10 @@ function airFlybyPose(r,u,side,city,seed=0){
  const wave=seed*6
  let y=33,turn=0,z=.78+.22*ss,visible=1
  switch(mode){
-  case 'streak':return {x:airMix(40,city?255:356,travel),y:8+32*p,turn:.34*side,z:1,visible}
+  case 'streak':{
+   const span=(city?255:356)-40,fall=25+14*p
+   return {x:airMix(40,40+span,travel),y:8+25*p+7*p*p,turn:Math.atan2(fall,side*span),z:1,visible}
+  }
   case 'signal':return {x:city?89:105,y:42-30*p,turn:0,z:.6+.58*p,visible}
   case 'kite':y=42-32*ss+5*Math.sin(p*pi*9+wave);turn=.13*Math.sin(p*pi*5);break
   case 'icarus':y=49-37*ss+7*p;turn=.22*(p-.5);break
@@ -20892,13 +20895,13 @@ function airFlybyPose(r,u,side,city,seed=0){
 }
 function airFlybyTraces(r,p,u,v,city,quiet){
  if(quiet)return
- const mode=r[5],len=mode==='streak'?13:mode==='jet'?19:0
+ const mode=r[5],len=mode==='jet'?19:0
  for(let j=len;j>=1;j--){
   const w=Math.max(0,u-j*(mode==='rocket'?.007:.005))
   if(w===u||w===0)continue
   const q=airFlybyPose(r,w,v.dir,city,v.seed),alpha=(1-j/(len+1))*.42
   ctx.globalAlpha*=alpha
-  oval(q.x,q.y,(len-j)*.12+.6,mode==='rocket'?(j*.12+.37):(.37+j*.014),mode==='streak'?'#ffcd86':'#e6eeff')
+  oval(q.x,q.y,(len-j)*.12+.6,mode==='rocket'?(j*.12+.37):(.37+j*.014),'#e6eeff')
   ctx.globalAlpha/=alpha
  }
  if(mode==='burst'||mode==='portal'){
@@ -21081,6 +21084,49 @@ function paintRocketWake(r,u,v,city,quiet){
   glow(x,y,radius*(.88+.12*Math.sin(j)),radius*.63,'rgba(200,218,225,'+(.185*(1-age)**1.36)+')')
  }
 }
+// ISKRA_COHERENT_BOLIDE_V1 — one path for head and wake, with no atlas tail.
+function paintFlybyStreak(r,p,u,v,city,quiet){
+ const t=quiet?.46:u,earlier=Math.max(0,t-(quiet?.041:.096))
+ const q=airFlybyPose(r,earlier,v.dir,city,v.seed)
+ if(t<=earlier||Math.hypot(p.x-q.x,p.y-q.y)<.06)return
+ const alpha=ctx.globalAlpha
+ const taper=quiet?.33:.65
+ const tail=ctx.createLinearGradient(q.x,q.y,p.x,p.y)
+ tail.addColorStop(0,'#e4a95c00');tail.addColorStop(.24,'#e5a06013')
+ tail.addColorStop(.58,'#ffb35e64');tail.addColorStop(.86,'#ffcb8ab4');tail.addColorStop(1,'#ffdfa1f0')
+ ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=alpha*(quiet?.46:.96)
+ // The cubic centerline sample is shared, so the narrow end of the wake
+ // is tangent to the head in either direction instead of making an elbow.
+ const path=[]
+ for(let i=0;i<8;i++){
+  const f=i/7,pose=airFlybyPose(r,earlier+(t-earlier)*f,v.dir,city,v.seed)
+  const w=(.025+.9*f**1.25)*taper
+  path.push([pose.x,pose.y,-Math.sin(pose.turn)*w,Math.cos(pose.turn)*w])
+ }
+ ctx.beginPath()
+ path.forEach(([x,y,dx,dy],i)=>i?ctx.lineTo(x+dx,y+dy):ctx.moveTo(x+dx,y+dy))
+ for(let i=path.length-1;i>=0;i--){
+  const [x,y,dx,dy]=path[i]
+  ctx.lineTo(x-dx,y-dy)
+ }
+ ctx.closePath();ctx.fillStyle=tail;ctx.fill()
+ if(!quiet){
+  const pulse=.82+.18*Math.sin(u*29+v.seed*8)
+  for(let i=1;i<=4;i++){
+   const k=i*.015,e=t-k
+   if(e<=0)continue
+   const b=airFlybyPose(r,e,v.dir,city,v.seed)
+   const f=Math.sin(11*i+v.seed*4)*i*.12
+   ctx.globalAlpha=alpha*(.22-.027*i)
+   oval(b.x-Math.sin(b.turn)*f,b.y+Math.cos(b.turn)*f,.28+i*.025,.17+i*.017,'#ffd891')
+  }
+  ctx.globalAlpha=alpha*(.60+.28*pulse)
+  glow(p.x,p.y,2.38*pulse,1.98*pulse,'#ffac4bc9')
+  ctx.globalAlpha=alpha
+  oval(p.x,p.y,.71,.55,'#fff2c7')
+ }
+ ctx.restore()
+}
 function paintSkyAirFlyby(t){
  paintSeasonalFlocks()
  const v=airFlybyLive,r=airFlybys[v?.id]
@@ -21100,6 +21146,10 @@ function paintSkyAirFlyby(t){
   ctx.beginPath();ctx.rect(0,0,W,H);ctx.rect(...rect);ctx.clip('evenodd')
  }
  ctx.globalAlpha*=alpha
+ if(r[5]==='streak'){
+  if(alpha>.15)airTarget(r[1],r[8],p.x,p.y,3,2,s.c.world===0?starfallSkyPath():null)
+  paintFlybyStreak(r,p,u,v,city,quiet);ctx.restore();return
+ }
  if(r[5]==='rocket')paintRocketWake(r,u,v,city,quiet);else airFlybyTraces(r,p,u,v,city,quiet)
  ctx.translate(p.x,p.y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  const mirror=v.dir<0&&!['rocket','portal','burst','signal','lantern','balloon'].includes(r[5])
