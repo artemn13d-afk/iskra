@@ -11,15 +11,15 @@
  const tracks=Object.freeze(Object.keys(titles));
  const eras=Object.freeze([
   ['cave'],                                //  1 Первая искра
-  ['mammoth-hunters'],                     //  2 Стойбище
-  ['village'],                             //  3 Деревня + Египет / Рим
-  ['middle-ages'],                         //  4 Средневековый город
-  ['industrial'],                          //  5 Промышленный город / Дикий Запад
-  ['rock-age','industrial'],               //  6 Электрический век
-  ['megapolis'],                           //  7 Мегаполис
-  ['future-city','internet'],              //  8 Город будущего
-  ['sputnik','space-age'],                 //  9 Космопорт
-  ['interstellar'],                        // 10 Межзвёздные полёты
+  ['egypt','mammoth-hunters'],              //  2 Древний Египет
+  ['ancient-rome','village'],               //  3 Древний Рим
+  ['middle-ages'],                         //  4 Раннее Средневековье
+  ['middle-ages','village'],               //  5 Век замков
+  ['middle-ages','charting-the-unknown'],  //  6 Возрождение
+  ['charting-the-unknown','middle-ages'],  //  7 Эпоха великих открытий
+  ['industrial'],                          //  8 Промышленная революция
+  ['industrial','rock-age'],              //  9 Электрический век
+  ['megapolis','internet','rock-age'],      // 10 Современность
   ['elysium'],                             // 11 Элизиум
   ['space-age','future-city'],            // 12 Автономные колонии
   ['charting-the-unknown'],               // 13 Пояс астероидов
@@ -34,8 +34,9 @@
  ].map(Object.freeze));
  function eraTracks(era,history){
   const n=Math.max(0,Math.min(eras.length-1,Number.isInteger(era)?era:0));
-  if(n===2&&(history===0||history===1))return [history===0?'egypt':'ancient-rome','village'];
-  if(n===4&&history===2)return ['wild-west','industrial'];
+  if(n===1&&history===0)return ['egypt','village'];
+  if(n===2&&history===1)return ['ancient-rome','village'];
+  if(n===7&&history===2)return ['wild-west','industrial'];
   return eras[n];
  }
  function trackMode(mode){
