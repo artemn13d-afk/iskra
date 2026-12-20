@@ -7386,6 +7386,33 @@ function stoneMillNightLight(x,y,Y,night){
  }
  return light*clamp01((night-.16)/.68)
 }
+// Authored apertures only; shade the scene visible behind the frames.
+const firstValleyWindowApertures={
+ 150:[[[140,184],[155,178],[155,196],[140,202]],[[201,157],[217,151],[216,172],[201,178]]],
+ 120:[[[144,167],[163,160],[163,181],[144,188]],[[178,151],[197,144],[197,166],[178,174]],[[209,138],[229,130],[230,153],[211,162]]],
+ 315:[[[76,162],[81,157],[87,159],[92,165],[95,171],[95,191],[77,184]]],
+ 375:[[[70,171],[84,176],[84,188],[70,184]]]
+}
+const firstValleyWindowMasks=new Map()
+function firstValleyWindowMask(im){
+ const cells=firstValleyWindowApertures[im.atelier],w=im.width,h=im.height
+ if(!cells||w!==(im.atelier<200?288:320)||h!==w)return null
+ if(firstValleyWindowMasks.has(im.atelier))return firstValleyWindowMasks.get(im.atelier)
+ const c=document.createElement('canvas');c.width=w;c.height=h
+ const q=c.getContext('2d',{willReadFrequently:true})
+ for(const cell of cells){
+  q.save();q.beginPath()
+  cell.forEach(([x,y],i)=>q[i?'lineTo':'moveTo'](x,y));q.closePath();q.clip()
+  const xs=cell.map(p=>p[0]),ys=cell.map(p=>p[1]),l=Math.min(...xs),r=Math.max(...xs),t=Math.min(...ys),b=Math.max(...ys)
+  // Brighter on the lower inner wall, never a flat illuminated rectangle.
+  const x=l+(r-l)*.58,y=t+(b-t)*.65,radius=(b-t)*.72
+  const g=q.createRadialGradient(x,y,0,x,y,radius)
+  g.addColorStop(0,'#fff');g.addColorStop(.52,'#fffc');g.addColorStop(1,'#fff4')
+  q.fillStyle=g;q.fillRect(l,t,r-l,b-t);q.restore()
+ }
+ const mask=q.getImageData(0,0,w,h).data
+ firstValleyWindowMasks.set(im.atelier,mask);return mask
+}
 function litHouse(im,i,nightOverride=null){
  const v=earthVisual(),cycle=mapDayCycle(),season=Math.max(0,earthSeasonNames.indexOf(v.a.key))
  const shift=Math.round(v.t*4)/4,next=Math.max(0,earthSeasonNames.indexOf(v.b.key))
@@ -7410,6 +7437,8 @@ function litHouse(im,i,nightOverride=null){
  }
  const c=document.createElement('canvas');c.width=im.width;c.height=im.height
  const q=c.getContext('2d',{willReadFrequently:true}),f=buildingContact(im),w=c.width,h=c.height
+ const innerMask=naturalValleyNight&&night>.2?firstValleyWindowMask(im):null
+ const innerPower=innerMask?.length?clamp01((night-.2)/.67):0
  const data=houseSourceFrame(q,im,w,h),p=data.data
  const mat=plotSurfaces[i],hot=mat==='fire',hearth=i===0&&im.atelier===300
  const [sat,soil,hold]=plotPalettes[mat]
@@ -7431,6 +7460,9 @@ function litHouse(im,i,nightOverride=null){
    if(p[j+3]<12)continue
    const r=p[j],g=p[j+1],b=p[j+2],Y=.26*r+.63*g+.11*b
    const lamp=clamp01((r-163)/75)*clamp01((g-69)/60)*clamp01((g-b-12)/67)
+   // Sample only the warm material visible through the opening. The darker
+   // bars and sill are occluders, not part of the lit interior.
+   const indoor=innerPower&&innerMask[j+3]?innerPower*(innerMask[j+3]/255)*clamp01((g-87)/82)*clamp01((r-b-53)/75):0
    const millWindow=stoneMillNight?stoneMillNightLight(x,y,Y,night)*(naturalValleyNight?.62:1):0
    const farmWindow=timberFarm&&night>0&&lamp>0&&(
     x>=66&&x<=87&&y>=168&&y<=194||x>=138&&x<=151&&y>=162&&y<=183||x>=226&&x<=242&&y>=144&&y<=166)?lamp*night:0
@@ -7473,6 +7505,7 @@ function litHouse(im,i,nightOverride=null){
     else a+=(reflected-a)*night
     const lit=emission*(night*(naturalValleyNight?.65:.92)+(1-night)*(hearth?.96:hot?.47:.05))
     p[j+k]=a+(p[j+k]-a)*lit+millWindow*(k===0?153:k===1?98:17)+farmWindow*(naturalValleyNight?.56:1)*(k===0?93:k===1?49:5)+farmWall*(naturalValleyNight?0:1)*(k===0?38:k===1?32:28)
+    if(indoor)p[j+k]+=indoor*Math.max(0,(k===0?255:k===1?213:112)-p[j+k])*.69
    }
   }
  }
