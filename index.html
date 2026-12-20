@@ -16431,7 +16431,9 @@ function paintForgeSapling(flood,v,city=true){
 function paintCityDepth(t,flood,composition,aircraft,ms){
  const benchWeather=earthVisual(),snow=winterBlend(benchWeather),light=1-clamp01(darkness)
  const fenceShadow=light>.1?'rgba(40,29,25,'+.32*light+')':null
- for(const a of cityLayerQueue(aircraft,flood,t)){
+ const depthQueue=cityLayerQueue(aircraft,flood,t)
+ sourceSolarGround(flood,false,depthQueue)
+ for(const a of depthQueue){
   const {kind,y,id,data}=a
   if(kind==='house'||kind==='hangar-back'||kind==='hangar-front'){
    const part=kind==='house'?null:kind
@@ -17887,11 +17889,81 @@ function drawSceneryTrees(p){
  ctx.restore()
 }
 
+// ISKRA_SOURCE_SUN_SHADOWS_V1. One ground pass, before depth-sorted actors.
+// The source mask uses the same fitted sprite and foot as the object.
+const solarSourceMasks=new WeakMap()
+const solarDirectByWeather=[1,.27,.11,.08,.025,.02,.78,.92,.07,.015,.025,.30,.15,.13,.025]
+function sourceSolarLight(at=clockNow(),weights=weatherMixAt()){
+ const sun=skyObjectPose(at).sun
+ const east=clamp01((sun.x-23)/354),alt=Math.sin(Math.PI*east)
+ const direct=weights.reduce((sum,k,i)=>sum+k*(solarDirectByWeather[i]??.22),0)
+ const reach=Math.min(1.02,.105+.46*(1-alt)/(alt+.38))
+ return {x:(1-2*east)*reach*1.35,y:reach*(.32+.20*alt),
+  cast:.395*sun.alpha*direct*(1-dusk(at)*.88),contact:.125*(.55+.45*(1-dusk(at)))}
+}
+function sourceSolarMask(im){
+ if(solarSourceMasks.has(im))return solarSourceMasks.get(im)
+ const z=Math.min(1,100/Math.max(im.width,im.height)),w=Math.ceil(im.width*z),h=Math.ceil(im.height*z),pad=5
+ const c=document.createElement('canvas');c.width=w+2*pad;c.height=h+2*pad
+ const q=c.getContext('2d')
+ q.filter='blur(1.5px)';q.drawImage(im,pad,pad,w,h);q.filter='none'
+ q.globalCompositeOperation='source-in';q.fillStyle='#20272a';q.fillRect(0,0,c.width,c.height)
+ q.globalCompositeOperation='destination-in'
+ const foot=buildingContact(im),g=q.createLinearGradient(0,pad,0,pad+h*foot.y/im.height)
+ g.addColorStop(0,'#0009');g.addColorStop(.48,'#000d');g.addColorStop(1,'#000')
+ q.fillStyle=g;q.fillRect(0,0,c.width,c.height)
+ const m={c,pad,w,h};solarSourceMasks.set(im,m);return m
+}
+function paintSourceSolarFoot(i,im,x,y,side,light){
+ if(!im?.width||!im?.height)return
+ const g=seatGeometry(im,0,0,side),m=sourceSolarMask(im)
+ const dx=g.w/m.w,dy=g.h/m.h,rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
+ const a=ctx.globalAlpha
+ ctx.save();ctx.translate(x,y);ctx.scale(rx,ry)
+ // A blurred silhouette compressed at the foot, not a generic oval or plinth.
+ if(i!==0){
+  ctx.save();ctx.globalAlpha=a*light.contact
+  ctx.transform(.90,0,0,-.077,0,-.23)
+  ctx.drawImage(m.c,g.x-m.pad*dx,g.y-m.pad*dy,m.c.width*dx,m.c.height*dy)
+  ctx.restore()
+ }
+ if(light.cast>.012){
+  ctx.globalAlpha=a*light.cast
+  ctx.transform(.94,0,-light.x,-light.y,0,-.07)
+  ctx.drawImage(m.c,g.x-m.pad*dx,g.y-m.pad*dy,m.c.width*dx,m.c.height*dy)
+ }
+ ctx.restore()
+}
+function sourceSolarGround(flood,historic,cityQueue=null){
+ if(s.c.world!==0||flood)return
+ const light=sourceSolarLight()
+ if(cityQueue){
+  for(const a of cityQueue)if(a.kind==='building'){
+   const i=a.id,mini=cityMiniLots[i],art=mini?cityMiniArt(i):buildingArt(i)
+   const side=mini?cityMiniWidth(i,urbanBuildingWidth(a.y)):cityReadableSide(i,a.y,art)
+   paintSourceSolarFoot(i,i===1&&art?.fieldBody&&!mini?art.fieldBody:art,a.data[0],a.y,side,light)
+  }
+  return
+ }
+ for(const i of order){
+  if(!sourceOnField(i))continue
+  const a=stage(i),[x,y]=worldSourceFoot(i)
+  let art=buildingArt(i)
+  if(i===0&&buildingSlot(i,a,true).id===0){
+   if(activeCount===1)continue // keep the introductory campfire's existing contact
+   const camp=buildingArt(0,0)||tile(0)
+   art=camp&&hearthWoodTile(camp) // the material casts a shadow; flames and sparks do not
+  }else if(i===1)art=art?.fieldBody||art
+  else if(i===4&&dawnFX.active())art=dawnFX.wood()||art
+  paintSourceSolarFoot(i,art,x,y,groundSourceSide(i,a,historic),light)
+ }
+}
+
 function foundation(i,x,y,w){
  const im=i===4&&dawnFX.active()?dawnFX.wood()||buildingArt(i):buildingArt(i)
  if(!im||i===0&&stage(i)===0||s.c.world===1)return
  // Project the sprite silhouette, never a generic disk.
- if(im.atelier==null&&darkness<.8)shade(im,x,y,w,w)
+ if(s.c.world!==0&&im.atelier==null&&darkness<.8)shade(im,x,y,w,w)
  if(stage(i)>=3&&i%3===0){
   const u=x+(i%2?1:-1)*w*.32,v=y-w*.025
   landmark(model,u,v,w*.38)
@@ -18700,6 +18772,7 @@ function draw(ms,animate=true){
  if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood);paintDawnHutPaths()}
  paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  mountainDeparture()
+ sourceSolarGround(flood,historic)
  if(sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
  renderOccasion(t);weatherArt(t,true);lighting(t,flood);dawnFX.relight();lamps();drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);drawFirstJourneyDelight(t);if(firstSparkEconomy()){paintSparkSources(ms);paintFirstHearthArrow(ms)}else{paintLateSourceHud();paintLaterDoubleTaps(ms)}paintDoubleIncomeLabels(ms);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
