@@ -23483,6 +23483,18 @@ function skyObjectPose(at=clockNow()){
  const a=6+(winterSunApex()-6)*winter
  return {sun:track(solar,70,a),moon:track(moon,69,11+(1-thisNight.light)*8),phase:lunarSurfacePhase(at)}
 }
+// Lunar spill follows the visible illuminated area and fades with sky transmission.
+function paintPhaseMoonHalo(moon,phase,veil){
+ const illuminated=(1-Math.cos(phase*Math.PI*2))*.5
+ const brightness=moon.alpha*veil*darkness*illuminated**1.65
+ if(brightness<.001)return
+ const reach=.26+.74*Math.sqrt(illuminated*veil*moon.alpha)
+ ctx.save();ctx.globalAlpha*=brightness;ctx.globalCompositeOperation='screen'
+ glow(moon.x,moon.y,106*reach,65*reach,'#6293c92b')
+ ctx.translate(moon.x,moon.y);ctx.scale(aspect,1)
+ glow(0,0,31*reach,31*reach,'#96caf747');glow(0,0,10*reach,10*reach,'#c7e9ff59')
+ ctx.restore()
+}
 function drawMoonDisk(q,x,y,r,phase,soft=true){
  const angle=phase*Math.PI*2,side=phase<.5?1:-1,limb=Math.cos(angle),power=(1-limb)*.5
  if(power<.004)return
@@ -23569,6 +23581,8 @@ function paintCelestialSky(){
   ctx.restore()
  }
  if(moon.alpha>.005){
+  // The prehistoric valley applies the halo later, after its night color pass.
+  if(!(historicalEarth()&&epoch===0))paintPhaseMoonHalo(moon,phase,veil)
   const power=(1-Math.cos(phase*Math.PI*2))*.5
   ctx.save();ctx.globalAlpha=moon.alpha*veil*(.48+.52*darkness);ctx.translate(moon.x,moon.y);ctx.scale(aspect,1)
   if(power>.008){
@@ -24031,10 +24045,11 @@ function lighting(t,flood=null){
   blue.addColorStop(.54,'#000');blue.addColorStop(1,'#000')
   ctx.fillStyle=blue;ctx.fillRect(0,0,W,H)
   const {moon,phase}=skyObjectPose(clockNow()),veil=skyWeatherVisibility()
-  ctx.globalAlpha=darkness*veil*moon.alpha;glow(moon.x,moon.y,106,65,"#6293c92b")
   ctx.save()
   const sky=rainbowSkyPath()
   if(sky)ctx.clip(sky)
+  ctx.globalAlpha=1
+  paintPhaseMoonHalo(moon,phase,veil)
   ctx.globalAlpha=darkness*veil
   for(let j=0;j<93;j++){
    const k=sceneryRandom(237,j)
@@ -24045,7 +24060,6 @@ function lighting(t,flood=null){
    ctx.translate(moon.x,moon.y);ctx.scale(aspect,1)
    const f=(1-Math.cos(phase*Math.PI*2))*.5
    if(f>.008){
-    glow(0,0,31,31,'#96caf747');glow(0,0,10,10,'#c7e9ff59')
     drawMoonDisk(ctx,0,0,5.25,phase)
    }
   }
