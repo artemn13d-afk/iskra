@@ -1589,7 +1589,8 @@ main>header #chronicle.headerGlyph{padding:0}
  #progressNav:has(#research[data-progress-locked]) #sources{grid-column:1/-1}
  #progressNav:has(#encyclopedia[data-progress-locked]) #bulk{grid-column:1/4}
  #progressNav:has(#encyclopedia[data-progress-locked]) #sidebarInfoToggle{grid-column:4/7}
- #unlockCoach{bottom:calc(58px + env(safe-area-inset-bottom));right:8px;width:min(330px,calc(100vw - 16px))}
+ #unlockCoach{bottom:max(calc(58px + env(safe-area-inset-bottom)),var(--coach-clear-guide,0px));right:8px;width:min(330px,calc(100vw - 16px));pointer-events:none}
+ #unlockCoachClose{pointer-events:auto}
 }
 /* ISKRA_CAVE_MASTHEAD_ALIGN_V1 */
 body:not(.iskra-map-focus) main #ticker:is([data-medium=shaman],[data-medium=cavePainting]):not([data-meteor]) #press{
@@ -2231,7 +2232,7 @@ function boost(i,era=epoch){return 1+links[i].reduce((sum,p)=>sum+(sourceEraOpen
 const unlockAt=[0,1,1,3,5,8,12,16,23,30,40,52,68,85,110,1,1,1,1,1,6,6,6,6,6,55,55,55,55,55]
 // ISKRA_SOURCE_GRAPH_V1 — first acquisition only; legacy colonies keep their original availability.
 const earthSourceGraph=Object.freeze([
- [],[],[[1,4],[0,3]],[[1,7],[2,4]],[[1,8],[15,5]],[[3,8],[17,5]],
+ [],[],[[1,4],[0,3]],[[1,7],[2,4]],[[1,8],[15,5]],[[3,8],[2,5]],
  [[2,14],[22,7]],[[5,12],[6,9]],[[6,10],[18,10]],[[8,10],[19,8]],
  [[23,12],[22,12]],[[19,15],[23,14]],[[24,8],[11,12]],[[11,18],[19,20]],
  [[13,12],[29,8]],[[1,3],[0,2]],[[15,3],[1,4]],[[0,5],[16,2]],
@@ -2244,7 +2245,7 @@ const earthSourceGraph=Object.freeze([
 const aqueductSource=21,aqueductEra=2,greenhouseSource=20,greenhouseEra=5
 function sourceEraOpen(i,era=epoch){
  i=Number(i)
- return i===aqueductSource?era>=aqueductEra:i===greenhouseSource?era>=greenhouseEra:true
+ return i===aqueductSource?era>=aqueductEra:i===greenhouseSource?era>=greenhouseEra:i===3?era>=1||s.c.world!==0:i===17?era>=2||s.c.world!==0:true
 }
 const sourceOnField=(i,era=epoch,levels=s.l)=>!!levels[i]&&sourceEraOpen(i,era)
 function earthSourceCanBuy(i,levels=s.l,currentEra=epoch){
@@ -3917,7 +3918,7 @@ const FIRST_ICE_ENABLED=true
 // These are earned production milestones, not time spent online or quotas on actions.
 const firstEraPace=Object.freeze({
  debut:Object.freeze({rate:1500,work:1380000}),
- survival:Object.freeze({rate:800,work:1500000}),
+ survival:Object.freeze({rate:800,work:350000}),
  revisitRate:2500,
 })
 function iceStartRate(attempt,era){return attempt===3?(era>=1?120:80):attempt===2?firstEraPace.survival.rate:firstEraPace.debut.rate}
@@ -7005,6 +7006,15 @@ function dismissProgressionHint(){
  progressionNextHintAt=performance.now()+900
 }
 unlockCoach.querySelector('button').onclick=dismissProgressionHint
+const guideCoachNarrow=matchMedia('(max-width:760px)')
+function positionGuideCoach(){
+ if(unlockCoach.hidden||!guideCoachNarrow.matches)return
+ const top=firstGuide.getBoundingClientRect().top
+ const clearance=firstGuide.hidden?0:Math.max(0,Math.ceil(innerHeight-top+8))
+ unlockCoach.style.setProperty('--coach-clear-guide',clearance+'px')
+}
+if(typeof ResizeObserver==='function')new ResizeObserver(positionGuideCoach).observe(firstGuide)
+addEventListener('resize',positionGuideCoach,{passive:true})
 function progressionUser(){
  if(progressionRecord)return progressionRecord
  let stored=null
@@ -7051,7 +7061,7 @@ function paintProgressionUI(){
  }else if(!progressionCurrent&&progressionQueue.length&&!document.querySelector('dialog[open]')&&performance.now()>=progressionNextHintAt){
   const [key,title,txt]=progressionQueue.shift()
   progressionCurrent=key;progressionPending.delete(key);a.seen.push(key);dirty=true
-  unlockCoachTitle.textContent=title;unlockCoachText.textContent=txt;unlockCoach.hidden=false
+  unlockCoachTitle.textContent=title;unlockCoachText.textContent=txt;unlockCoach.hidden=false;positionGuideCoach()
  }
  if(dirty)writeProgressionUI(progressionRecordKey,JSON.stringify(a))
 }
@@ -14457,9 +14467,52 @@ function greenhouseClearsTree(tree){
  return Math.abs(tx-x)<88&&ty>y-93&&ty<y+62&&
   l+w>x-46&&l<x+46&&top+h>y-72&&top<y+17
 }
+// ISKRA_INTRO_TREE_VIEW_CULL. The canvas itself is the clip here; don't
+// cull against the scrollable DOM viewport, whose compositor can pan ahead
+// of the main thread. Retain the union of canopy, rooted snow/contact and cast.
+const introTreeBounds=new WeakMap()
+let introTreeView=null
+function setIntroTreeView(flood){
+ const [dx,dy,z]=meadowView
+ if(s.c.world!==0||epoch!==0||z<=1.004||quakeView[2]!==1||lastEvent===2||
+    treeQuakeImpulse.energy>.001||flood||iskraFestiveArtActive()){
+  introTreeView=null;return
+ }
+ const guardX=2+2*W/(z*map.width),guardY=2+2*H/(z*map.height)
+ introTreeView=[-dx/z-guardX,-dy/z-guardY,(W-dx)/z+guardX,(H-dy)/z+guardY]
+}
+function introTreeOutside(a){
+ const v=introTreeView
+ if(!v||!a.source||!a.foot||a.firstForestBatch)return false
+ let box=introTreeBounds.get(a)
+ if(!box){
+  const [u,j,nw,nh]=a.source,[ox,oy]=a.foot
+  const pine=!!a.grove&&!a.art,art=a.grove&&a.art?a.art.source:a.source
+  const tw=pine?90:art[2],th=pine?91:art[3]
+  if(!(tw>0&&th>0&&nw>0&&nh>0))return false
+  const x=ox*W/1536,y=oy*H/1024,w=nw*W/1536,h=nh*H/1024
+  const left=(a.flip?2*ox-u-nw:u)*W/1536,top=j*H/1024
+  // broadleaf rig clips drawing to a padded canvas; pine shear is bounded
+  // by < .5 widths with the regular wind and pointer envelopes (quake opts out).
+  const rigX=pine?.5*w:(Math.ceil(th*.23)+2)*w/tw
+  const rigY=pine?0:(Math.ceil(tw*.16)+2)*h/th
+  // Same maximum atlas padding and scale as decorTreeShadeMask. Horizontal
+  // and vertical reach are capped by dawnShadowDirection and sunGroundReach.
+  const scale=Math.min(1,72/Math.max(tw,th))
+  const sx=11*w/Math.ceil(tw*scale),sy=11*h/Math.ceil(th*scale)
+  const dy=Math.max(Math.abs(top-sy-y),Math.abs(top+h+sy-y))
+  const castX=sx+1.32*.82*dy
+  const castY=1.35*.78*dy+.13
+  const overX=Math.max(rigX,castX)
+  box=[Math.min(left-overX,x-Math.max(3,.32*w)),Math.min(top-rigY,y-castY,y-.3*h-2),
+   Math.max(left+w+overX,x+Math.max(3,.32*w)),Math.max(top+h+rigY,y+castY,y+.3*h+2)]
+  introTreeBounds.set(a,box)
+ }
+ return box[2]<v[0]||box[0]>v[2]||box[3]<v[1]||box[1]>v[3]
+}
 function queueValleyLeaves(flood){
  if(!leafCycleVisible())return
- for(const a of Object.values(leafCycleLookup))if(a.kind!=='rail'&&!greenhouseClearsTree(a)){
+ for(const a of Object.values(leafCycleLookup))if(a.kind!=='rail'&&!introTreeOutside(a)&&!greenhouseClearsTree(a)){
   const tx=a.foot[0]*W/1536,ty=a.foot[1]*H/1024
   if(sagaHomesteadPlots.some(([k,id,x])=>archive().sagaEnds?.includes(k)&&Math.abs(tx-x)<18&&Math.abs(ty-155)<26))continue
   // A canopy may overlap a nearby roof. Suppress only trunks rooted on
@@ -14728,7 +14781,7 @@ function paintFirstForestBatch(a){
 function queueEarlyGroves(flood){
  if(!leafCycleVisible())return
  const sites=earlyGroveSites(false)
- for(const a of sites)recordSceneryLeaf(a,a.foot[1]*H/1024,flood)
+ for(const a of sites)if(!introTreeOutside(a))recordSceneryLeaf(a,a.foot[1]*H/1024,flood)
  // The existing phenology queue sorts all natural props directly afterward.
 }
 const earthSeasonSets=new Map()
@@ -16931,7 +16984,7 @@ function ridgeCelestialKey(at){
  }
  return [from(sun,(1-night)*veil*.31),from(moon,night*veil*.15*((1-Math.cos(phase*Math.PI*2))*.5)**1.65)]
 }
-function paintRidgeCelestial(im,opacity,keys,sky){
+function prepareRidgeCelestial(im,opacity,keys,sky){
  if(opacity<.003)return
  const art=ridgeCelestialArt(im,sky);if(!art)return
  if(!art.last||keys.some((v,i)=>Math.abs(v.side-art.last[i].side)>.018||Math.abs(v.alpha-art.last[i].alpha)>.006)){
@@ -16947,22 +17000,60 @@ function paintRidgeCelestial(im,opacity,keys,sky){
    q.drawImage(art.masks[2],0,0)
   }
   q.globalAlpha=1
-  art.last=keys
+  art.last=keys;art.version=(art.version??0)+1
  }
- const start=ctx.globalAlpha
- ctx.globalAlpha=start*opacity
- ctx.drawImage(art.canvas,0,0,W,art.span)
- ctx.globalAlpha=start
+ return art
+}
+function paintReadyRidge(q,art,opacity){
+ if(!art)return
+ const start=q.globalAlpha
+ q.globalAlpha=start*opacity
+ q.drawImage(art.canvas,0,0,W,art.span)
+ q.globalAlpha=start
+}
+// ISKRA_OPAQUE_VALLEY_PLATE_CACHE_V1. Keep the opaque terrain and its
+// already computed ridge shading at native output pixels. Never hold a
+// moving camera, actual season crossfade, sky/weather/water, or a sprite.
+const valleyPlateScreen={canvas:null,draw:null,plate:null,art:null,version:0,matrix:null,valid:false}
+function resetValleyPlateScreen(){
+ const p=valleyPlateScreen
+ if(p.canvas&&(p.canvas.width||p.canvas.height)){p.canvas.width=0;p.canvas.height=0}
+ p.plate=p.art=p.matrix=null;p.valid=false
+}
+function paintValleyPlate(plate,next,t,left,right){
+ const direct=()=>{
+  paintOpaqueSeason(ctx,plate,next,t)
+  paintReadyRidge(ctx,left,next?1-t:1)
+  if(next)paintReadyRidge(ctx,right,t)
+ }
+ if(!firstSparkEconomy()||!left||next||quakeView[2]!==1||lastEvent===2||
+  introCameraPullback?.owner===s.c&&last<introCameraPullback.at+1050||
+  ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'){
+  return direct()
+ }
+ const p=valleyPlateScreen,m=ctx.getTransform(),w=map.width,h=map.height
+ if(!p.canvas){p.canvas=document.createElement('canvas');p.draw=p.canvas.getContext('2d')}
+ const c=p.canvas,q=p.draw
+ if(c.width!==w||c.height!==h){c.width=w;c.height=h;p.valid=false}
+ const old=p.matrix
+ if(!p.valid||p.plate!==plate||p.art!==left||p.version!==left.version||
+  !old||m.a!==old.a||m.d!==old.d||m.e!==old.e||m.f!==old.f){
+  q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,w,h)
+  q.setTransform(m);q.imageSmoothingEnabled=true;q.imageSmoothingQuality='high'
+  paintOpaqueSeason(q,plate,null,0);paintReadyRidge(q,left,1)
+  p.plate=plate;p.art=left;p.version=left.version;p.matrix=m;p.valid=true
+ }
+ ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(c,0,0);ctx.restore()
 }
 function drawValleyTerrain(t){
  const v=earthVisual(),base=leafCleanTerrain(v.a),alt=isEarthBlend(v)?leafCleanTerrain(v.b):null
  setEarthSkyScene(v)
  const plate=dawnFX.landscape(v.a,base),next=alt&&dawnFX.landscape(v.b,alt)
- paintOpaqueSeason(ctx,plate,next,v.t)
  const keys=ridgeCelestialKey(clockNow())
  const ridge=dawnFX.active()?dawnClearSkyPath():earthSkyPath(v.a.key)
- paintRidgeCelestial(plate,next?1-v.t:1,keys,ridge)
- if(next)paintRidgeCelestial(next,v.t,keys,dawnFX.active()?ridge:earthSkyPath(v.b.key))
+ const left=prepareRidgeCelestial(plate,next?1-v.t:1,keys,ridge)
+ const right=next&&prepareRidgeCelestial(next,v.t,keys,dawnFX.active()?ridge:earthSkyPath(v.b.key))
+ paintValleyPlate(plate,next,v.t,left,right)
  if(!dawnFX.active())paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();paintCelestialSky();paintSummit();paintGameMeteorCrater()
  const mix=previous<0?1:clamp01((performance.now()-changedAt)/1200)
@@ -21269,6 +21360,7 @@ function draw(ms,animate=true){
  tickBlizzardStreets(ms)
  updateCivilianStreetDensity(ms)
  if(sparkLevelVfx.size)for(const [i,at] of sparkLevelVfx)if(ms-at>=650||!s.l[i])sparkLevelVfx.delete(i)
+ if(valleyPlateScreen.plate&&!firstSparkEconomy())resetValleyPlateScreen()
  if(urbanEnabled()){arrange();drawUrban(t,ms);paintVolcanoNight();weatherVeil(t);if(!firstSparkEconomy())paintLateSourceHud();paintDoubleIncomeLabels(ms);paintLaterDoubleTaps(ms);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
@@ -21277,6 +21369,7 @@ function draw(ms,animate=true){
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
  paintSkyElysium(t);monuments(t);resetRoadActors();road(t);paintFloodPuddles(t,false);queueSceneryTrees();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood()
+ if(historic)setIntroTreeView(flood)
  if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood);paintDawnHutPaths()}
  paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  mountainDeparture()
@@ -21632,6 +21725,7 @@ function pushMeadowDepth(y,id,draw,rank=6){
  o.y=y;o.id=id;o.rank=rank;o.sequence=meadowDepthQueue.length;o.draw=draw;meadowDepthQueue.push(o)
 }
 function paintGroundDepth(t,ms,flood,historic){
+ mammothTapTargets.length=0
  dawnTick=Math.floor(ms/50);dawnSun=historic&&!epoch?firstSun():null
  const queue=meadowDepthQueue;queue.length=0;meadowDepthRecords.reset()
  const add=pushMeadowDepth
@@ -21970,7 +22064,7 @@ map.onmouseleave=()=>{hoveredLot=-1}
 map.onmousemove=e=>{
  let p=point(e);hoveredLot=p?.[2]==='cast'?p[3]:-1;map.style.cursor=p?'pointer':'default'
  if(document.body.classList.contains('iskra-map-zoom'))map.toggleAttribute('data-map-target',Boolean(p))
- map.title=p?.[2]==='wonder'?'Осмотреть: '+feats[p[3]]:p?.[2]==='air'?'Осмотреть: '+p[3].title:p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Забрать находку':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
+ map.title=p?.[2]==='mammoth'?'Осмотреть мамонта':p?.[2]==='wonder'?'Осмотреть: '+feats[p[3]]:p?.[2]==='air'?'Осмотреть: '+p[3].title:p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Забрать находку':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
 }
 map.onclick=e=>{
  let p=point(e);if(!p)return
@@ -21978,6 +22072,7 @@ map.onclick=e=>{
  if(type==='ridge'){if(e.isTrusted)claimRidgeReward(x,y);return}
  if(type==='quest')book(12)
  if(type==='visitor')guestDialog()
+ if(type==='mammoth'){if(e.isTrusted)mammothDialog(i);return}
  if(type==='wonder')return inspectWonder(i)
  if(type==='air')return inspectAir(i)
  if(type==='peak')mountainPrize()
@@ -22190,6 +22285,7 @@ function migrate(c,b,raw,local){
  h.skyCivilLedger=skyCivilLedger(a.skyCivilLedger)
  h.ridgeReward=normalizeRidgeReward(a.ridgeReward)
  h.firstIce=normalizeFirstIce(a.firstIce)
+ h.mammothRewardDay=mammothRewardStamp(a.mammothRewardDay)
  h.iceResetReceipt=normalizeIceResetRecord(a.iceResetReceipt)
  h.meteorImpact=normalizeMeteorImpact(a.meteorImpact)
  for(const k of ['festiveGiftYear','festiveNoticeYear'])if(Number.isInteger(a[k])&&a[k]>=2000&&a[k]<=9999)h[k]=a[k]
@@ -25114,6 +25210,8 @@ function graphClick(e){
   if(Math.abs(x-u)<=Math.max(.56*w,22*W/(r.width*z))&&Math.abs(y-v+h*.43)<=Math.max(.6*h,22*H/(r.height*z))&&d<best){best=d;found=i}
  }
  if(found<0&&meadowWonderHit?.kind==='ground'&&wonderHitAt(x,y))return [x,y,'wonder',meadowWonderHit.id]
+ const mammoth=found<0?mammothTapAt(x,y,r.width/W*z,r.height/H*z):null
+ if(mammoth)return [x,y,'mammoth',mammoth]
  // ISKRA_PASSIVE_PEDESTRIANS_V1: walkers are scenery and never intercept clicks.
  return found>=0?[x,y,'cast',found]:null
 }
@@ -25389,7 +25487,7 @@ function cycleReset(depth=0,cause=''){
   archive().iceResetReceipt=normalizeIceResetRecord({run:c.runs,attempt:ice.attempt,
    reserve:Math.max(0,s.e),need:ice.goal,multiplier:prestigeMultiplier(s.m+n,eraAfter),seen:false})
  }
- wellPaidAt=-Infinity;sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();sparkTapLabels.fill(null);sparkTapSlot=0;clearDoubleIncome();delete c.doubleGuest;clearFirstEnergyGuide()
+ wellPaidAt=-Infinity;sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();for(const label of sparkTapLabels){label.at=-Infinity;label.amount=0;label.critical=false}sparkTapSlot=0;clearDoubleIncome();delete c.doubleGuest;clearFirstEnergyGuide()
  s={...fresh(depth?1:s.m+n),c,b}
  schedule(s.time);epoch=-1;leader=-1;plotKey='';advance();economy();logYear(9,c.runs)
  if(forced)report(METEOR_NEWS,3,impact.attempt)
@@ -27240,6 +27338,7 @@ function preserve(data){
  if(data.c.runs===s.c.runs&&data.c.world===s.c.world&&s.b.council?.serial)
   data.b.council=civicNormalize(s.b.council)
  data.c.library.highTech=highArchiveIds([...(data.c.library.highTech??[]),...(archive().highTech??[])])
+ data.c.library.mammothRewardDay=Math.max(mammothRewardStamp(data.c.library.mammothRewardDay),mammothRewardStamp(archive().mammothRewardDay))
  data.c.library.musicVariants=knownMusicVariants([...(data.c.library.musicVariants??[]),...(archive().musicVariants??[])])
  data.c.long.prestigePoints=Math.max(latePrestigePoints(data),latePrestigePoints())
  const pastFolklore=normalizeFolklore(data.c.library.folklore), liveFolklore=archive().folklore
@@ -28827,9 +28926,9 @@ const lateFinds=[1,2,2,3,3,4,4,5,6,7]
 // Founding sources share the local prerequisite chains. Later inventions
 // open in their assigned era, including the Roman and Renaissance gates.
 const eraSignatureSources=Object.freeze([0,5,22,6,18,8,7,19,23,9,10,11,24,12,26,25,13,27,28,29,14])
-const foundingEraSources=Object.freeze([1,2,3,4,15,16,17])
+const foundingEraSources=Object.freeze([1,2,4,15,16])
 const sourceEraGates=Object.freeze(Object.fromEntries([
- ...foundingEraSources.map(source=>[source,0]),...eraSignatureSources.map((source,era)=>[source,era]),[aqueductSource,aqueductEra],[greenhouseSource,greenhouseEra]
+ ...foundingEraSources.map(source=>[source,0]),...eraSignatureSources.map((source,era)=>[source,era]),[aqueductSource,aqueductEra],[greenhouseSource,greenhouseEra],[3,1],[17,2]
 ]))
 const eraSignatureName=(e)=>names[eraSignatureSources[e]][stage(eraSignatureSources[e],e)]
 function sourceWait(i){
@@ -30635,7 +30734,7 @@ function mammothAtlas(name){
  }
  return mammothAssets[name].naturalWidth?mammothAssets[name]:null
 }
-const mammothSession={last:null,clock:0,next:55,cycle:0,job:null,missing:-1,replaceAt:0,key:null}
+const mammothSession={last:null,clock:0,next:55,cycle:0,job:null,missing:-1,replaceAt:0,key:null,stamp:-1,entryAt:0,depart:null,lastPos:[]}
 const mammothTrailHome=()=>dawnHutDecorPlan().filter(h=>dawnDecorHutPhase(h.id)===4).sort((a,b)=>b.x-a.x)[0]??null
 const mammothDirection=(dx,dy,fallback=0)=>Math.hypot(dx,dy)<.018?fallback:((Math.round(Math.atan2(dy,dx)/Math.PI*4)+8)%8)
 function mammothHerdPose(clock,i){
@@ -30648,7 +30747,10 @@ function mammothHerdPose(clock,i){
   action:walk?'walk':'idle',p:clock*(walk?.73:.34)+m.phase,alpha:1}
 }
 // ISKRA_SEASONAL_MAMMOTH_VISITS_V1. Select whole visit days, not a random roll per frame.
-const mammothSeasonDays=[2,1,3,1],mammothVisitEdges=11
+const mammothSeasonDays=[2,1,3,1],mammothVisitEdges=18
+const mammothVisitGap=24
+const mammothTapTargets=[]
+function mammothRewardStamp(n){return typeof n==='number'&&Number.isSafeInteger(n)&&n>=0?n:-1}
 function mammothVisitAt(at=clockNow(),season=climate(),anchor=seasonClockAnchor(at)){
  const day=Math.floor((at-anchor)/celestialDayMS),slot=((day%5)+5)%5,block=Math.floor(day/5)
  const offset=Math.floor(sceneryRandom(block,63+season)*5)
@@ -30659,21 +30761,66 @@ function mammothVisitAt(at=clockNow(),season=climate(),anchor=seasonClockAnchor(
  const seconds=(at-anchor-day*celestialDayMS-seasonalSolarDay(at).rise*celestialDayMS)/1000,daylight=dayLength(at)*celestialDayMS/1000
  const start=daylight*(.12+.05*sceneryRandom(day,149)),end=daylight*(.84+.04*sceneryRandom(day,173))
  if(seconds<start||seconds>=end)return null
- return {elapsed:seconds-start,remaining:end-seconds}
+ return {elapsed:seconds-start,remaining:end-seconds,stamp:Math.floor((anchor+day*celestialDayMS)/celestialDayMS)}
 }
-function mammothVisitorPose(clock,i,visit,quiet=false){
- const p=mammothHerdPose(clock,i),m=mammothMembers[i]
- const stagger=i*.46,inward=visit.elapsed<=visit.remaining
- const mix=ease25(clamp01((Math.min(visit.elapsed,visit.remaining)-stagger)/mammothVisitEdges))
- const x=m.x+(i%2?7:-3),y=117.4+(i%3)*1.12
- if(!quiet&&mix<1){
-  const sign=inward?1:-1
-  p.dir=mammothDirection((p.x-x)*sign,(p.y-y)*sign,p.dir)
-  p.x=x+(p.x-x)*mix;p.y=y+(p.y-y)*mix
-  p.action='walk';p.p=clock*.73+m.phase
- }
- p.alpha=ease25(clamp01(mix/.42))
+function mammothMapExit(i){
+ // A full adult silhouette and its shadow fit beyond the right edge,
+ // even on the widest landscape. Stay in the treeline until the glade.
+ return [W+Math.max(33,22*aspect)+i*4,136.5+(i%3)*1.7]
+}
+function mammothPathLeg(i,p,mix,inward,clock){
+ const [x,y]=mammothMapExit(i),m=mammothMembers[i]
+ const n=ease25(clamp01(mix)),wave=Math.sin(Math.PI*n)*(2.7+.45*i)
+ const endX=p.x,endY=p.y
+ p.x=x+(endX-x)*n;p.y=y+(endY-y)*n-wave
+ const sign=inward?1:-1
+ p.dir=mammothDirection((endX-x)*sign,((endY-y)-Math.PI*Math.cos(Math.PI*n)*(2.7+.45*i))*sign,p.dir)
+ p.action='walk';p.p=clock*.73+m.phase
  return p
+}
+function mammothVisitorPose(clock,i,visit,entryAge=visit.elapsed){
+ const p=mammothHerdPose(mammothVisualMotion.matches?0:clock,i),stagger=i*.62
+ const coming=(Math.min(visit.elapsed,entryAge)-stagger)/mammothVisitEdges
+ const leaving=(visit.remaining-(4-i)*.54)/mammothVisitEdges
+ if(coming>=1&&leaving>=1)return p
+ const mix=Math.min(coming,leaving)
+ if(mix<=0)return null
+ return mammothPathLeg(i,p,mix,coming<=leaving,clock)
+}
+function mammothTapAt(x,y,scaleX,scaleY){
+ if(epoch!==0||s.c.world!==0)return null
+ let hit=null
+ for(const o of mammothTapTargets){
+  const u=(x-o.x)/Math.max(o.rx,8/scaleX),v=(y-o.y)/Math.max(o.ry,8/scaleY),d=u*u+v*v
+  if(d<=1&&(!hit||o.foot>hit.foot))hit=o
+ }
+ return hit
+}
+const mammothRewardKey='iskraMammothVisitV1'
+function mammothRewardClaimed(stamp){
+ if(mammothRewardStamp(archive().mammothRewardDay)>=stamp)return true
+ try{const item=localStorage.getItem(mammothRewardKey)
+     return item!==null&&mammothRewardStamp(Number(item))>=stamp}catch{return false}
+}
+function mammothDialog(o){
+ if(modal.open||!o||o.stamp!==mammothVisitAt()?.stamp)return
+ const adult=mammothMembers[o.i]?.age==='adult'
+ const title=adult?'Шерстистый мамонт':'Молодой мамонт'
+ const lore=adult?'Густая шерсть защищает его от ветра и снега. Мамонты приходят на дальнюю поляну за травой, а потом уходят обратно за лес.':
+ 'Мамонтёнок держится рядом со взрослыми. Взрослые прокладывают тропу и защищают его, пока стадо пасётся.'
+ const reward=Math.max(3,Math.min(800,Math.round(civilOutput*5))),claimed=mammothRewardClaimed(o.stamp)
+ show(title,'<canvas id="mammothPortrait" class="guestPortrait" width="112" height="112" aria-hidden="true"></canvas><p class="found"><b>Встреча на поляне</b> · Доисторическая эпоха</p><p>'+lore+'</p>'+
+ (claimed?'<p>Награда за этот визит стада уже получена.</p>':'<p>Награда за наблюдение: <b>+'+fmt(reward)+' ϟ</b>. Один раз за визит стада.</p><p><button id="acceptMammoth">Забрать награду</button></p>'))
+ const portrait=document.getElementById('mammothPortrait'),art=mammothAtlas(adult?'adult':'juvenile')
+ if(art)portrait.getContext('2d').drawImage(art,112,0,112,112,0,0,112,112)
+ const accept=document.getElementById('acceptMammoth')
+ if(!accept)return
+ accept.onclick=()=>{
+  if(epoch!==0||s.c.world!==0||o.stamp!==mammothVisitAt()?.stamp||mammothRewardClaimed(o.stamp)){modal.close();return}
+  archive().mammothRewardDay=o.stamp
+  try{localStorage.setItem(mammothRewardKey,String(o.stamp))}catch{}
+  add(reward);save();modal.close();render();explain('Встреча с мамонтами · +'+fmt(reward)+' ϟ')
+ }
 }
 function mammothShortestPath(start,end,blocked){
  const step=5,cols=76,rows=42,x0=14,y0=121
@@ -30848,22 +30995,31 @@ function mammothRenderActor(image,kind,pose,scale,rows,cell,foot,size){
 }
 function queueMammothLife(add,flood,ms){
  const st=mammothSession,key=s.c.world+':'+epoch+':'+s.c.runs
- if(st.key!==key){Object.assign(st,{key,last:null,clock:0,next:54,cycle:0,job:null,missing:-1,replaceAt:0})}
- if(epoch!==0||s.c.world!==0||!s.l[1]||document.hidden||vkHidden||overlayPause||streetSheltering()){st.last=null;return}
+ if(st.key!==key){Object.assign(st,{key,last:null,clock:0,next:54,cycle:0,job:null,missing:-1,replaceAt:0,stamp:-1,entryAt:0,depart:null,lastPos:[]})}
+ if(epoch!==0||s.c.world!==0||!s.l[1]||document.hidden||vkHidden||overlayPause){st.last=null;return}
  const visit=mammothVisitAt()
  // Keep an already-started hunt drawing its return, but never start one
  // before the herd is in the glade or when there is too little daylight left.
- if(!visit&&!st.job){st.last=null;return}
+ if(!visit&&!st.job&&!st.depart){st.last=null;st.lastPos.length=0;return}
  const adult=mammothAtlas('adult'),baby=mammothAtlas('juvenile'),hunters=mammothAtlas('hunter')
  if(!adult||!baby||!hunters){st.last=null;return}
  const dt=st.last===null?0:Math.min(.10,Math.max(0,(ms-st.last)/1000))
  st.last=ms
- const bad=!!flood||[4,5,9,10,12,snowShowerCode,freezingRainCode].includes(visibleAir())||!!activeFirstIce()
- if(bad){if(st.job){st.job=null;st.next=st.clock+36;if(st.replaceAt===Infinity)st.replaceAt=st.clock+35}return}
+ const bad=!!flood||streetSheltering()||[4,5,9,10,12,snowShowerCode,freezingRainCode].includes(visibleAir())||!!activeFirstIce()
  const quiet=mammothVisualMotion.matches
- if(!quiet)st.clock+=dt
+ st.clock+=dt
  const clock=st.clock
- if(!quiet&&clock>=st.next&&!st.job&&darkness<.42&&visit&&visit.elapsed>=mammothVisitEdges+2&&visit.remaining>28){
+ if(visit&&st.stamp!==visit.stamp){st.stamp=visit.stamp;st.entryAt=clock;st.lastPos.length=0;st.depart=null}
+ if(bad){
+  if(st.job){st.job=null;st.next=clock+36;if(st.replaceAt===Infinity)st.replaceAt=clock+35}
+  if(!st.depart&&st.lastPos.some(Boolean))st.depart={at:clock,poses:st.lastPos.slice()}
+  st.lastPos.length=0
+  if(!st.depart)return
+ }else if(!st.depart&&!st.lastPos.some(Boolean)&&clock-st.entryAt>mammothVisitGap&&visit?.remaining>mammothVisitGap){
+  // If weather cleared during a scheduled visit, start again outside the map.
+  st.entryAt=clock
+ }
+ if(!quiet&&!bad&&!st.depart&&clock>=st.next&&!st.job&&darkness<.42&&visit&&Math.min(visit.elapsed,clock-st.entryAt)>=mammothVisitGap&&visit.remaining>mammothVisitGap+7){
   const home=mammothTrailHome(),job=home?mammothStartHunt(clock,home,Math.random()):null
   if(job&&job.out+7+job.returnTime<=visit.remaining){st.job=job;st.cycle++}
   else st.next=clock+8
@@ -30876,15 +31032,34 @@ function queueMammothLife(add,flood,ms){
   else report(CAVE_HUNT_NEWS,2)
   st.job=null;scene=null;st.next=clock+188+Math.random()*124
  }
- if(st.replaceAt!==Infinity&&clock>=st.replaceAt+8)st.missing=-1
+ if(st.replaceAt!==Infinity&&clock>=st.replaceAt+mammothVisitEdges+4)st.missing=-1
+ if(st.depart&&clock-st.depart.at>=mammothVisitEdges){
+  st.depart=null;st.entryAt=clock
+  if(bad||!visit)return
+ }
  for(const [i,m] of mammothMembers.entries()){
+  st.lastPos[i]=null
   if(i===2&&scene?.corpse)continue
-  const p=i===2&&scene?.target?scene.target:visit?mammothVisitorPose(clock,i,visit,quiet):null
-  if(!p)continue
-  if(st.missing===i)p.alpha=(p.alpha??1)*ease25((clock-st.replaceAt)/8)
-  if((p.alpha??1)<.005)continue
-  const image=m.age==='adult'?adult:baby
-  add(p.y,'mammoth-'+i,()=>mammothRenderActor(image,'mammoth',{...p,track:i},m.size,mammothAtlasRows,112,81,m.age==='adult'?mammothAdultSpan:mammothCalfSpan),2)
+  let p=null
+  if(st.depart){const last=st.depart.poses[i]
+   if(last)p=mammothPathLeg(i,{...last},1-(clock-st.depart.at)/mammothVisitEdges,false,clock)
+  }else if(i===2&&scene?.target)p=scene.target
+  else if(visit){
+   const age=st.missing===i?clock-st.replaceAt:clock-st.entryAt
+   p=mammothVisitorPose(clock,i,visit,age)
+  }
+  if(!p||(p.alpha??1)<.005)continue
+  st.lastPos[i]=p
+  const image=m.age==='adult'?adult:baby,span=m.age==='adult'?mammothAdultSpan:mammothCalfSpan
+  if(visit&&!st.depart&&p.action!=='fall'){
+   const size=m.size*span*(.62+.10*clamp01((p.y-129)/25))
+   mammothTapTargets.push({i,stamp:visit.stamp,x:p.x,y:p.y-size*.33,foot:p.y,rx:size*.41*aspect,ry:size*.34})
+  }
+  add(p.y,'mammoth-'+i,()=>{
+   if(flood){ctx.save();clipFloodBuilding(flood,p.y,p.x)}
+   mammothRenderActor(image,'mammoth',{...p,track:i},m.size,mammothAtlasRows,112,81,span)
+   if(flood)ctx.restore()
+  },2)
  }
  if(scene?.corpse){
   const p=scene.corpse;add(p.y,'mammoth-load',()=>mammothRenderActor(adult,'mammoth',{...p,track:2},.94,mammothAtlasRows,112,81,mammothAdultSpan),1)
