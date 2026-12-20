@@ -6066,10 +6066,9 @@ function campKeepers(t,flood,add=null){
  if(s.c.world||epoch||activeCount!==1)return
  for(let j=0;j<1;j++){
   if(offer?.who?.j===j||locals.some(p=>p.j===j&&p.onValleyRoute))continue
-  const alpha=historicStreetOpacity(civilianStreetDensity(),j+1)
-  if(alpha<=.008)continue
+  if(!ordinaryResidentVisible(historicStreetOpacity(civilianStreetDensity(),j+1)))continue
   const u=j?224:175,y=263+2*j
-  const paint=()=>{ctx.save();ctx.globalAlpha*=alpha;clipFloodBuilding(flood,y,u);drawWalker({j,camper:true,face:j?'left':'right',walk:0,moving:false,cargo:false},u,y,t);ctx.restore()}
+  const paint=()=>{ctx.save();clipFloodBuilding(flood,y,u);drawWalker({j,camper:true,face:j?'left':'right',walk:0,moving:false,cargo:false},u,y,t);ctx.restore()}
   if(add)add(y,'camp-keeper-'+j,paint,2);else paint()
  }
 }
@@ -8126,7 +8125,20 @@ function farmProp(kind,band){
   q.drawImage(im,13-w/2,24-h,w,h);q.filter='none'
   farmSupplyProps.set(key,c);return c
  }
- if(kind==='grain'||kind==='flour'){
+ if(kind==='wood'){
+  // Temporary hand-held faggot. Keep the bundle in the body's local space.
+  q.save();q.translate(13,14);q.rotate(-.30);q.translate(-13,-14)
+  for(const [x,y,w] of [[4,7,17],[2,11,21],[4,15,20],[3,19,17]]){
+   const g=q.createLinearGradient(0,y-1,0,y+3.5)
+   g.addColorStop(0,t([172,126,77],[196,153,100],.28));g.addColorStop(1,t([69,45,29],[91,60,37],.25))
+   q.fillStyle=g;q.beginPath();q.roundRect(x,y,w,4,1.3);q.fill()
+   q.fillStyle=t([213,164,103],[230,188,121],.24);q.beginPath();q.ellipse(x+w-1,y+2,1.75,2,0,0,Math.PI*2);q.fill()
+   q.fillStyle=t([127,84,47],[148,105,66],.24);q.fillRect(x+3,y+1.5,w*.61,.65)
+  }
+  q.strokeStyle=t([208,186,128],[226,201,147],.33);q.lineWidth=1.5
+  for(const x of [9,16])farmStroke(q,x,6,x-1,22)
+  q.restore()
+ }else if(kind==='grain'||kind==='flour'){
   const flour=kind==='flour'
   const outline=new Path2D('M8 5 Q6 3 10 3 L16 3 18 5 15 8 C20 10 23 14 22 20 C22 25 6 26 4 21 C3 16 6 11 11 8Z')
   const g=q.createLinearGradient(3,8,24,22)
@@ -8167,6 +8179,7 @@ function farmProp(kind,band){
 // ISKRA_STEADY_FARM_CARGO_V1: screen-local hand position is continuous
 // through the gait loop and heading changes. Only the deliberate lift bends it.
 function farmCarryAnchor(kind,bend=0){
+ if(kind==='wood')return [-.05,-.62+Math.max(0,Math.min(.18,bend))*.46,.56,.56]
  const grain=kind==='grain'||kind==='flour',size=kind==='flour'?.49:.42
  const x=grain?.19:.27,y=(grain?-.50:-.36)+Math.max(0,Math.min(.18,bend))*.46
  return [x-size*.5,y-size*.5,size,size]
@@ -8335,6 +8348,70 @@ function hearthSupplyFrame(a,ms,add,band){
  }
 }
 
+// ISKRA_WOOD_DELIVERY_V1: a visible delivery, not a second economy.
+let villageWoodRun=null
+function joinWoodDelivery(origin,branch){
+ if(!origin?.length||branch?.length<2||!branch)return null
+ let pick=null
+ for(const {route} of routes){
+  if(route?.length<2)continue
+  let common=0
+  while(common+1<Math.min(origin.length,route.length)&&trodDist(origin[common+1],route[common+1])<.045)common++
+  if(trodDist(origin[common],route[common])>.05)continue
+  const joint=branch[0]
+  for(let j=1;j<route.length;j++){
+   const hit=trodProject(joint,route[j-1],route[j]),gap=trodDist(hit,joint)
+   if(gap>1.3)continue
+   const mark=pathTable(route.slice(0,j)).len+trodDist(route[j-1],hit)
+   const commonDist=pathTable(route.slice(0,common+1)).len
+   const points=mark<=commonDist+.05?[...origin.slice(j).reverse(),hit]:
+      [...origin.slice(common).reverse(),...route.slice(common+1,j),hit]
+   if(!points.length)continue
+   if(trodDist(hit,joint)>.025)points.push(joint)
+   points.push(...branch.slice(1))
+   const r=pathTable(points.filter((p,k)=>!k||trodDist(points[k-1],p)>.025))
+   if(r.len>1&&(!pick||gap<pick.g-.08||Math.abs(gap-pick.g)<=.08&&r.len<pick.r.len))pick={g:gap,r}
+  }
+ }
+ return pick?.r??null
+}
+function villageWoodFrame(ms,flood,add){
+ if(!firstSparkEconomy()||!s.l[4]||!s.l[0]){villageWoodRun=null;return}
+ const flow=sparkFlow()
+ if(villageWoodRun?.flow!==flow)villageWoodRun={flow,t:0,stamp:null,next:1.6,job:null,count:0,served:new Map()}
+ const v=villageWoodRun,prev=v.stamp;v.stamp=ms
+ if(flood||calamityReduced()||overlayPause)return
+ v.t+=prev===null?0:Math.min(.14,Math.max(0,(ms-prev)/1000))
+ const sites=typeof dawnDecorHutDestinations==='function'?dawnDecorHutDestinations():[]
+ const origin=routes.find(r=>r.i===4)?.route
+ if(!v.job&&v.t>=v.next){
+  const home=farmRouteBetween(4,0)
+  const priority=Boolean(v.count%2)
+  const slot=sites.length?sites[Math.floor(v.count/2)%sites.length]:null
+  const supply=priority&&slot?joinWoodDelivery(origin,slot.path):null
+  const r=supply??home
+  if(r){
+   const job=newHearthErrand(r,4,supply?'hut-'+slot.id:0,'wood',v.t,9)
+   job.travel=Math.max(1.7,r.len/11.9);v.job=job;v.count++
+  }else v.next=v.t+2
+ }
+ const j=v.job,band=Math.round(clamp01(darkness)*4)
+ if(j){
+  const k=v.t-j.start,take=.33,arr=take+j.travel,leave=arr+.58,done=leave+j.travel+.25
+  const back=k>=leave,f=clamp01(back?(k-leave)/j.travel:(k-take)/j.travel)
+  const active=j.to===0||sites.some(s=>'hut-'+s.id===j.to)
+  if(k>=done){v.job=null;v.next=v.t+2.6}
+  else{
+   if(k>=arr+.15&&!j.sent){j.sent=true;if(active)v.served.set(j.to,{t:v.t,point:j.r.path.at(-1)})}
+   paintHearthCarrier(j,back?1-f:f,back?-1:1,back?1+f:f,k>=take*.65&&!j.sent?'wood':null,k<take||k>=arr-.10&&k<leave,f>0&&f<1,ms,add,'wood-delivery')
+  }
+ }
+ for(const [id,d] of v.served){
+  const f=v.t-d.t
+  if(f>4.5||id!==0&&!sites.some(s=>'hut-'+s.id===id)){v.served.delete(id);continue}
+  hearthSupplyProp(add,band,d.point,'wood',.36,.06,.47,Math.min(1,f*7,(4.5-f)*1.3),'wood-drop-'+id)
+ }
+}
 function farmSupplyFrame(ms,flood,add){
  if(!firstSparkEconomy()||!s.l[15])return
  const a=farmSupplyState(),reduce=cityGeneratorMotionPreference.matches
@@ -10006,7 +10083,7 @@ function drawUnis(p,x,y,h){
  const crouch=p.farmBend??0
  ctx.drawImage(sprite,-24*z,-62*z*(1-crouch),48*z,72*z*(1-crouch))
  ctx.scale(h,h)
- if(p.farmCargo&&(!folk||p.farmCargo==="bread"))drawFarmCarry(ctx,p)
+ if(p.farmCargo&&(!folk||p.farmCargo==="bread"||p.farmCargo==="wood"))drawFarmCarry(ctx,p)
  if(epoch>=2&&!noelData&&festiveMovingActive())festiveMovingResidentMark(eraSkin(),p.j,Math.abs(Math.sin(yaw*Math.PI/32))>.7,yaw<8||yaw>56,false,grade)
  if(p.cargo)oval(.16,-.44,.115,.1,tone('#b07b47'))
  if(p.social>21)oval(.12,-1.12,.14,.08,tone('#fff5d5'))
@@ -11176,21 +11253,21 @@ const promenadeCrowdThreshold=[.025,.25,.34,.105,.43,.48,.36,.66,.77,.71]
 let unisCityPaths=null
 function addPromenade(path,j,t,alpha=1){
  const L=path.length
- if(L<3||alpha<=.008)return
+ if(L<3||!ordinaryResidentVisible(alpha))return
  const d=t*(3.25+j%4*.41)+L*((j*.618)%1),u=d%(2*L),rev=u>=L
  const p=UrbanMotion.sample(path,rev?2*L-u:u,rev)
- walkers.push([p.x,p.y,j,0,{j,yaw64:unisAngle(p.xDir,p.yDir),walk:d*1.56,moving:true,alpha}])
+ walkers.push([p.x,p.y,j,0,{j,yaw64:unisAngle(p.xDir,p.yDir),walk:d*1.56,moving:true,alpha:1}])
 }
 function cityPedestrians(active){
  const prior=new Map(locals.map(o=>[o.j,o]))
  const shown=[],density=civilianStreetDensity()
  const strollers=cityAmbientWalkers(active.signals.time).map((p,i)=>({...p,alpha:streetOpacity(density,[.32,.56][i])}))
  for(const s of active.pedestrians.concat(strollers)){
-  if(!s.visible||s.phase==='stroll'&&s.alpha<=.008&&s.id!==offer?.who?.j)continue
+  if(!s.visible||(!ordinaryResidentVisible(s.alpha)&&s.id!==offer?.who?.j))continue
   const j=s.id,o=prior.get(j)||{j,walk:0,rest:0,phase:0,job:[0,1],social:0}
   if(o===offer?.who&&s.phase==='crossing'){offer=null;offerDelay=10}
   if(s.speed>.35||o.yaw64==null)o.yaw64=unisAngle(s.xDir,s.yDir)
-  Object.assign(o,{x:s.x,y:s.y,alpha:s.alpha,face:s.dirIndex===6?'back':s.dirIndex===2?'front':s.xDir<0?'left':'right',dir8:angle8(s.xDir,s.yDir),
+  Object.assign(o,{x:s.x,y:s.y,alpha:1,face:s.dirIndex===6?'back':s.dirIndex===2?'front':s.xDir<0?'left':'right',dir8:angle8(s.xDir,s.yDir),
    walk:s.distance*1.56,moving:s.speed>.35,onCrosswalk:s.phase==='crossing',
    say:s.phase==='wait'?'Ждёт зелёного сигнала':s.phase==='crossing'?'Переходит дорогу по зебре':'Идёт по тротуару'})
   shown.push(o)
@@ -14494,8 +14571,8 @@ function earlyVisualSide(i){
  return (28+16*clamp01((earthSourceAnchors[i][1]-390)/565))/fill*scale
 }
 const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
-function valleyBuilding(id,x,y,h,flood=null,widthFactor=1){
- const frame=valleyAtlas[id],v=earthVisual();if(!frame||!v.a.village.naturalWidth)return false
+function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null){
+ const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
  if(flood)floodBuildingRipples(flood,last/1000,x,y,w,id+31,W*.5)
  ctx.save();clipFloodBuilding(flood,y)
@@ -18542,19 +18619,20 @@ function draw(ms,animate=true){
  stepMeteorFrame(ms)
  updateCivilianStreetDensity(ms)
  if(sparkLevelVfx.size)for(const [i,at] of sparkLevelVfx)if(ms-at>=650||!s.l[i])sparkLevelVfx.delete(i)
- if(urbanEnabled()){arrange();drawUrban(t,ms);weatherVeil(t);if(!firstSparkEconomy())paintLateSourceHud();paintDoubleIncomeLabels(ms);paintLaterDoubleTaps(ms);paintGameMeteor();ctx.restore();return true}
+ if(urbanEnabled()){arrange();drawUrban(t,ms);paintVolcanoNight();weatherVeil(t);if(!firstSparkEconomy())paintLateSourceHud();paintDoubleIncomeLabels(ms);paintLaterDoubleTaps(ms);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
  paintSkyAirFlyby(t);mountScene();if(!historic&&s.c.world!==1)stream(t)
  if(lastEvent!==2)weatherArt(t,false);drawLegacy(t)
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
  paintSkyElysium(t);monuments(t);roadActors=[];road(t);paintFloodPuddles(t,false);queueSceneryTrees();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
- const flood=activeFlood();paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
- if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood)}
+ const flood=activeFlood()
+ if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood);paintDawnHutPaths()}
+ paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  mountainDeparture()
  if(sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
- renderOccasion(t);weatherArt(t,true);lighting(t,flood);dawnFX.relight();lamps();drawMystic(t);overlay(t);weatherVeil(t);drawFirstJourneyDelight(t);if(firstSparkEconomy()){paintSparkSources(ms);paintFirstHearthArrow(ms)}else{paintLateSourceHud();paintLaterDoubleTaps(ms)}paintDoubleIncomeLabels(ms);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
+ renderOccasion(t);weatherArt(t,true);lighting(t,flood);dawnFX.relight();lamps();drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);drawFirstJourneyDelight(t);if(firstSparkEconomy()){paintSparkSources(ms);paintFirstHearthArrow(ms)}else{paintLateSourceHud();paintLaterDoubleTaps(ms)}paintDoubleIncomeLabels(ms);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers
@@ -18645,6 +18723,236 @@ function paintLeftRiverBoulder(v,flood){
  seasonalSprite(ctx,wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,b?v.t:0,dst)
  ctx.restore()
 }
+// ISKRA_DAWN_DECOR_HUTS_V1. Non-interactive, native meadow coordinates.
+// Local alternatives keep the marked rows clear of footpaths and parcels.
+const dawnDecorHutLots=[
+ [0,8.5,[[380,602],[392,588],[344,560],[338,554],[351,555],[344,574],[329,562],[361,560]]],
+ [1,8.9,[[370,451],[418,465],[406,460],[429,465],[419,477],[406,475],[440,456]]],
+ [4,8.6,[[525,553],[513,525],[498,528],[526,518],[510,538],[525,535],[497,547],[548,524],[537,544],[556,545],[544,554],[558,516],[482,526],[563,534]]],
+ [7,9.3,[[692,492],[676,493],[704,496],[695,480],[693,508],[717,486]]]
+]
+let dawnDecorPlanKey='',dawnDecorPlan=[]
+function dawnHutDecorPlan(){
+ if(epoch!==0||s.c.world!==0)return []
+ const key=[plotKey,aspect.toFixed(3),sceneryQueue.length].join('/')
+ if(key===dawnDecorPlanKey)return dawnDecorPlan
+ const roads=streets.filter(path=>path.length>1)
+ const canopies=sceneryQueue.flatMap(o=>o.leaf?.firstForestBatch??(o.leaf?.source?[o.leaf]:[])).map(t=>{
+  const [x,y,w,h]=t.source,[fx,fy]=t.foot
+  return {x:(t.flip?2*fx-x-w:x)*W/1536,y:y*H/1024,w:w*W/1536,h:h*H/1024,fx:fx*W/1536,fy:fy*H/1024}
+ })
+ const overlap=(x,y,w,h)=>{
+  let cost=0
+  for(const t of canopies){
+   const u=Math.min(x+w*.40,t.x+t.w*.82)-Math.max(x-w*.40,t.x+t.w*.18)
+   const v=Math.min(y,t.y+t.h*.98)-Math.max(y-h*.83,t.y+t.h*.13)
+   if(u>0&&v>0)cost+=u*v/(w*h||1)
+  }
+  return cost
+ }
+ const available=(x,y,w,h,chosen)=>{
+  // Keep the entire footprint off existing lanes and reserve future lots,
+  // even when a generator is not constructed in this particular save.
+  for(const path of roads){
+   const spec=roadSpec[path.kind]??roadSpec.path
+   const gap=(spec.lane+spec.curb+spec.walk)*roadDepth(y)+w*.45+1
+   for(let i=1;i<path.length;i++)if(sceneryPointSegment(x,y,path[i-1],path[i])<gap)return false
+  }
+  for(const [i,[u,v]] of earthSourceAnchors.entries())
+   if((appearanceStartEras[i]===0||sourceOnField(i))&&(Math.abs(x-u*W/1536)<12+w*.5&&Math.abs(y-v*H/1024)<11+h*.34))return false
+  if(chosen.some(k=>Math.abs(k.x-x)<(k.w+w)*.72&&Math.abs(k.y-y)<Math.min(k.h,h)*1.12))return false
+  return !sceneryQueue.some(({leaf,p,x:gx,y:gy,r})=>{
+   const dx=leaf?leaf.foot[0]*W/1536:gx,dy=leaf?leaf.foot[1]*H/1024:gy
+   if(leaf)return Math.abs(x-dx)<w*.5+2.7&&Math.abs(y-dy)<3.7
+   return Number.isFinite(dx)&&Number.isFinite(dy)&&!p&&r&&Math.abs(x-dx)<w*.5+2.1&&Math.abs(y-dy)<3
+  })
+ }
+ const chosen=[]
+ for(const [id,h,sites] of dawnDecorHutLots){
+  const f=valleyAtlas[id],w=h*f[2]/f[3]
+  const [ax,ay]=sites[0],choices=sites.slice()
+  for(let u=-48;u<=48;u+=12)for(let v=-42;v<=42;v+=14)choices.push([ax+u,ay+v])
+  let best=null,penalty=Infinity
+  for(const site of choices){
+   const [x,y]=uxy(site)
+   if(!available(x,y,w,h,chosen))continue
+   const c=site===sites[0]?-1:overlap(x,y,w,h)*17+Math.hypot(site[0]-ax,site[1]-ay)*.056
+   if(c<penalty){best={id,x,y,w,h};penalty=c}
+  }
+  if(best)chosen.push(best)
+ }
+ dawnDecorPlanKey=key;return dawnDecorPlan=chosen
+}
+const dawnDecorHutMilestones={0:[80,115,160,220],1:[440,580,730,900],4:[1500,2000,2550,3200],7:[5400,6900,8700,11000]}
+function dawnDecorHutPhase(id,earned=s.sum){
+ return (dawnDecorHutMilestones[id]??[]).reduce((stage,need)=>stage+(earned>=need),0)
+}
+const dawnHutConstructionCache=new Map()
+function dawnHutConstruction(id,key,phase){
+ const tag=id+':'+key+':'+phase
+ if(dawnHutConstructionCache.has(tag))return dawnHutConstructionCache.get(tag)
+ const c=detachedTreeCanvas(144,104),q=c.getContext('2d')
+ const snow=key==='winter',round=id===1,front=id===0?70:id===4?86:79
+ const base=snow?'#c5dae0':key==='autumn'?'#77703c':'#64663a'
+ const plaster=id===4?'#a18154':'#756341'
+ const poly=(ps,color)=>{q.beginPath();ps.forEach(([x,y],j)=>q[j?'lineTo':'moveTo'](x,y));q.closePath();q.fillStyle=color;q.fill()}
+ const beam=(x,y,u,v,size,color)=>{
+  q.beginPath();q.moveTo(x,y);q.lineTo(u,v);q.lineCap='round';q.lineWidth=size+1.8
+  q.strokeStyle='#392d1e';q.stroke()
+  q.lineWidth=size;q.strokeStyle=color;q.stroke()
+  q.lineWidth=.8;q.strokeStyle='#d2ad7366';q.beginPath();q.moveTo(x-.6,y-1);q.lineTo(u-.6,v-1);q.stroke()
+ }
+ q.fillStyle='#25261766';q.beginPath();q.ellipse(70,91,53,8,.03,0,Math.PI*2);q.fill()
+ poly([[25,80],[72,70],[119,80],[111,91],[84,95],[47,93],[22,88]],base)
+ if(phase===1){
+  for(const [x,y] of [[30,78],[42,73],[57,70],[74,68],[90,69],[107,73],[117,78],[105,84],[91,89],[74,91],[59,90],[45,87]]){
+   poly([[x-4,y],[x,y-3],[x+5,y-2],[x+7,y+1],[x+3,y+3],[x-3,y+2]],snow?'#dce4e4':'#928572')
+  }
+ }else if(round){
+  q.fillStyle=snow?'#b4c9d2':'#938460';q.beginPath();q.ellipse(70,80,40,13,0,0,Math.PI*2);q.fill()
+  for(let i=0;i<8;i++){const a=i*Math.PI/4;const x=70+Math.cos(a)*39,y=80+Math.sin(a)*11;beam(x,y,70,26,2.1,i%2?'#977745':'#b58b55')}
+  beam(31,80,40,73,3,'#9b7952');beam(100,74,109,80,3,'#9b7952')
+  if(phase===3)poly([[70,26],[86,42],[99,60],[84,57],[71,53],[65,42]],snow?'#d8dbcc':'#a38653')
+ }else{
+  const loft=id===0?29:38,x0=26,x1=112,by=87,fy=78
+  for(const [x,y] of [[x0,by],[x1,by-1],[x0+10,fy],[x1+8,fy-1]])beam(x,y,x,y-24,3.8,'#987441')
+  poly([[x0+3,by-3],[x0+25,by-3],[x0+28,by-21],[x0+3,by-21]],plaster)
+  beam(x0,by-4,x1,by-4,2.8,'#927340')
+  beam(x0,by-24,x1,by-24,3.5,'#ae8957')
+  beam(x0+10,fy-24,x1+8,fy-24,3,'#8e6d44')
+  beam(x0-3,by-22,front,loft,4.2,'#b38954')
+  beam(front,loft,x1+4,by-22,3.8,'#a6814c')
+  beam(front,loft,front+12,loft-9,4,'#b99156')
+  beam(front+12,loft-9,x1+11,fy-23,3.3,'#997349')
+  beam(front,loft+4,x0+24,by-23,2,'#ac854f')
+  if(phase===3)poly([[front,loft],[front+12,loft-9],[x1+11,fy-23],[x1-2,fy-18],[front+17,loft+10]],snow?'#d8dbcc':'#957348')
+ }
+ for(let i=0;i<7;i++){
+  const x=18+i*3.1,y=90+(i%3)*1.2
+  beam(x,y,x+12,y-3,1.3,'#b48b58')
+ }
+ for(let i=0;i<9;i++){
+  const x=30+i*9.5+Math.sin(i)*3,y=89+3*Math.sin(i*1.07)
+  q.fillStyle=i%2?'#999081':'#686f65';q.fillRect(x,y,3.4,1.8)
+ }
+ dawnHutConstructionCache.set(tag,c);return c
+}
+function drawDawnHutConstruction(v,id,x,y,w,h,phase){
+ const dest=[x-w*.61,y-h*.89,w*1.22,h*.98]
+ const tile=art=>wholeSeasonSprite(dawnHutConstruction(id,art.key,phase))
+ const other=isEarthBlend(v)?tile(v.b):null
+ seasonalSprite(ctx,tile(v.a),other,other?v.t:0,dest)
+}
+function queueDawnDecorHuts(v,flood,add){
+ for(const {id,x,y,w,h} of dawnHutDecorPlan()){
+  const phase=dawnDecorHutPhase(id)
+  if(!phase)continue
+  // The wall and roof may lie behind the edge of a crown, never above it.
+  // This is paint order only, not a displacement or a collision change.
+  let depth=y
+  for(const p of sceneryQueue){
+   if(!p.leaf){
+    if(!p.valley&&Number.isFinite(p.x)&&Math.abs(p.x-x)<w/2+8&&Math.abs(p.y-y)<h+9)depth=Math.min(depth,p.y-2)
+    continue
+   }
+   const [tx,ty]=uxy(p.leaf.foot)
+   if(!p.leaf.source)continue
+   const [a,b,c,d]=p.leaf.source
+   if(a*W/1536<=x+w*.48&&(a+c)*W/1536>=x-w*.48&&b*H/1024<=y&&(b+d)*H/1024>=y-h&&Math.abs(tx-x)<w+12&&Math.abs(ty-y)<h+12)depth=Math.min(depth,ty-.02)
+  }
+  add(depth,'dawn-decor-hut-'+id,()=>{
+   ctx.save();clipFloodBuilding(flood,y,x,17)
+   if(phase<4)drawDawnHutConstruction(v,id,x,y,w,h,phase)
+   else valleyBuilding(id,x,y,h,null,1,v)
+   ctx.restore()
+  },3)
+ }
+}
+const dawnHutTrailCache=new Map()
+function dawnHutTrail(hut,all){
+ const approach=[hut.x,hut.y+1.6],key=[plotKey,hut.id,hut.x,hut.y,...all.flatMap(a=>[a.x,a.y])].join(':')
+ if(dawnHutTrailCache.has(key))return dawnHutTrailCache.get(key)
+ let near=Infinity,join=null
+ for(const path of streets)for(let i=1;i<path.length;i++){
+  const [x,y]=path[i-1],[u,v]=path[i],a=u-x,b=v-y
+  const p=clamp01(((approach[0]-x)*a+(approach[1]-y)*b)/(a*a+b*b||1))
+  const n=[x+a*p,y+b*p],d=Math.hypot(n[0]-approach[0],n[1]-approach[1])
+  if(d<near){near=d;join=n}
+ }
+ if(!join)return []
+ const root=([x,y])=>Math.hypot(x-join[0],y-join[1])
+ const rocks=sceneryQueue.filter(o=>o.leaf).map(({leaf})=>uxy(leaf.foot)).filter(([x,y])=>x>Math.min(join[0],approach[0])-18&&x<Math.max(join[0],approach[0])+18&&y>Math.min(join[1],approach[1])-18&&y<Math.max(join[1],approach[1])+18)
+ const lots=earthSourceAnchors.flatMap((p,i)=>appearanceStartEras[i]===0||sourceOnField(i)?[uxy(p)]:[])
+ const blocked=(x,y)=>rocks.some(([u,v])=>Math.hypot(x-u,(y-v)*1.25)<2.7)||
+  lots.some(([u,v])=>Math.hypot(x-u,(y-v)*1.28)<9)||
+  all.some(o=>o.id!==hut.id&&Math.abs(x-o.x)<o.w*.72&&y>o.y-o.h*.83&&y<o.y+2.2)
+ const step=3.0,limit=Math.ceil((near+19)/step)
+ const open=[{ix:0,iy:0,p:approach,cost:0,total:near}],known=new Map([['0,0',0]])
+ let done=null
+ for(let turn=0;open.length&&turn<1200;turn++){
+  open.sort((a,b)=>a.total-b.total)
+  const k=open.shift()
+  if(k.cost>known.get(k.ix+','+k.iy)+.001)continue
+  if(root(k.p)<step*1.35&&!blocked((k.p[0]+join[0])/2,(k.p[1]+join[1])/2)){
+   done=k;break
+  }
+  for(const dx of [-1,0,1])for(const dy of [-1,0,1]){
+   if(!dx&&!dy)continue
+   const ix=k.ix+dx,iy=k.iy+dy
+   if(Math.abs(ix)>limit||Math.abs(iy)>limit)continue
+   const p=[approach[0]+ix*step,approach[1]+iy*step]
+   if(p[0]<20||p[0]>380||p[1]<123||p[1]>326||blocked(...p)||blocked((k.p[0]+p[0])/2,(k.p[1]+p[1])/2))continue
+   const id=ix+','+iy,cost=k.cost+step*Math.hypot(dx,dy)
+   if(known.has(id)&&known.get(id)<=cost)continue
+   known.set(id,cost); open.push({ix,iy,p,cost,total:cost+root(p)*1.04,parent:k})
+  }
+ }
+ const path=[]
+ if(done){
+  path.push(join)
+  for(let k=done;k;k=k.parent)path.push(k.p)
+  // Soft meanders use the same validated points that the carriers follow.
+  // Leave the connection to the public trail and the hut doorstep intact.
+  const legClear=(a,b)=>[.25,.5,.75].every(f=>!blocked(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f))
+  for(let i=2;i+2<path.length;i++){
+   const a=path[i-1],b=path[i+1],p=path[i],dx=b[0]-a[0],dy=b[1]-a[1],d=Math.hypot(dx,dy)
+   if(d<3)continue
+   const wave=(Math.sin(i*.27+hut.id*.9)*.95+Math.sin(i*.53+1.4)*.36)*Math.min(1,i*.22,(path.length-i)*.21)
+   const q=[p[0]-dy/d*wave,p[1]+dx/d*wave]
+   if(!blocked(...q)&&legClear(a,q)&&legClear(q,b))path[i]=q
+  }
+ }
+ if(dawnHutTrailCache.size>=24)dawnHutTrailCache.delete(dawnHutTrailCache.keys().next().value)
+ dawnHutTrailCache.set(key,path);return path
+}
+function dawnDecorHutDestinations(){
+ const all=dawnHutDecorPlan()
+ return all.flatMap(h=>{
+  const phase=dawnDecorHutPhase(h.id)
+  if(phase<=0||phase>=4)return []
+  const path=dawnHutTrail(h,all)
+  return path.length>1?[{...h,phase,foot:[h.x,h.y],approach:path.at(-1),path}]:[]
+ })
+}
+function paintDawnHutPaths(){
+ const all=dawnHutDecorPlan()
+ for(const h of all){
+  if(!dawnDecorHutPhase(h.id))continue
+  const p=dawnHutTrail(h,all)
+  if(p.length<2)continue
+  ctx.save();ctx.lineJoin='round';ctx.lineCap='round'
+  ctx.beginPath();ctx.moveTo(...p[0])
+  for(let k=1;k+1<p.length;k++){
+   const [x,y]=p[k],[u,v]=p[k+1]
+   ctx.quadraticCurveTo(x,y,(x+u)/2,(y+v)/2)
+  }
+  ctx.lineTo(...p.at(-1))
+  const snow=winterBlend()
+  ctx.strokeStyle=snow>.4?'#b8b8b977':'#88744d79';ctx.lineWidth=2.3;ctx.stroke()
+  ctx.strokeStyle=snow>.4?'#d1c7b78a':'#b59d64a2';ctx.lineWidth=1.2;ctx.stroke()
+  ctx.restore()
+ }
+}
 function paintGroundDepth(t,ms,flood,historic){
  const queue=[]
  const add=(y,id,draw,rank=6)=>{if(Number.isFinite(y))queue.push({y,id,rank,sequence:queue.length,draw})}
@@ -18662,11 +18970,13 @@ function paintGroundDepth(t,ms,flood,historic){
  },1)
  for(const i of order)if(sourceOnField(i))add(worldSourceFoot(i)[1],'source-'+i,()=>paintGroundSource(i,t,ms,flood,historic),4)
  farmSupplyFrame(ms,flood,add)
+ villageWoodFrame(ms,flood,add)
  campKeepers(t,flood,add)
  questWorldFoot(questWorldCatalogue(),t,add)
  if(iskraFestiveArtActive()&&!flood)add(festiveSpot()[1],'holiday-tree',()=>drawFestiveGrove(t,flood))
  animateGuest(t,add)
  if(historic){
+  queueDawnDecorHuts(scene,flood,add)
   paintSagaHomesteads(flood,add)
   if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++)
    add(historicTreeSlots[i][6]*H/1024,'near-tree-'+i,()=>paintHistoricForegroundTrees(scene,flood,i))
@@ -20726,6 +21036,10 @@ function valleyWalkerFrame(p,v,frame,t,dt){
   dir:dx*sign<0?-1:1,walk:shelter.lapse,say:running?(outStep>0?'Возвращается на тропу':'Отбегает к обочине'):'Пропускает транспорт'}
 }
 let historicStreetExtras=[]
+// This value expresses how many ordinary locals should be outside, not
+// how much scenery should show through a person's body. Nearby actors
+// crossing a genuine doorway can use their own separate masking/clipping.
+const ordinaryResidentVisible=presence=>presence>=.5
 function historicStreetOpacity(d,j){
  const lo=[.07,.20,.33,.46,.55,.63,.70,.76,.82,.88][j]??.88
  return seasonEase(clamp01((d-lo)/.11))
@@ -20773,8 +21087,7 @@ function citizens(t){
   }else if(!path)Object.assign(p,{x:hx-19,y:hy+15,moving:false,dir:1,say:'У костра'})
   else p.moving=false
   p.onCrosswalk=false;p.alpha=1;(ambient?historicStreetExtras:locals).push(p)
-  const alpha=historicStreetOpacity(density,j)
-  if(path&&p!==offer?.who&&alpha>.008)walkers.push([p.x,p.y,j,p.dir,p,alpha])
+  if(path&&p!==offer?.who&&ordinaryResidentVisible(historicStreetOpacity(density,j)))walkers.push([p.x,p.y,j,p.dir,p,1])
  }
  if(offer&&!locals.includes(offer.who)){offer=null;offerDelay=10}
  if(!valleyFootTraffic())for(let i=count;i<n&&i<8;i++)addPromenade(footways[i],10+i,t,historicStreetOpacity(density,i))
@@ -24245,6 +24558,47 @@ const summitFace=(()=>{
  }
  q.putImageData(im,0,0);return c
 })()
+// ISKRA_SUMMIT_NIGHT_GLOW_V1: baked emissive layers, visible only with hot lava at night.
+const summitEmissive=(()=>{
+ const sky=document.createElement('canvas'),pool=document.createElement('canvas')
+ sky.width=208;sky.height=112;pool.width=108;pool.height=36
+ const g=sky.getContext('2d')
+ g.save();g.translate(104,75);g.scale(94,35)
+ const bloom=g.createRadialGradient(0,.02,0,0,0,1.10)
+ for(const [p,c] of [[0,'#ff9348df'],[.11,'#ff762dd4'],[.31,'#ed4e26b1'],[.59,'#cb3f255b'],[.81,'#9b34232a'],[1,'#792a1d00']])bloom.addColorStop(p,c)
+ g.fillStyle=bloom;g.fillRect(-1.11,-1.11,2.22,2.22);g.restore()
+ const q=pool.getContext('2d');q.translate(54,18);q.scale(4.5,4.5)
+ q.beginPath()
+ const lip=[[-11,.18],[-8,-1.64],[-4,-1.42],[-1,-1.94],[4,-1.80],[8,-1.04],[11,.17],[7,1.08],[2,1.65],[-4,1.61],[-7,.92]]
+ lip.forEach(([x,y],i)=>i?q.lineTo(x,y):q.moveTo(x,y));q.closePath();q.clip()
+ const heat=q.createLinearGradient(0,-2.1,0,1.75)
+ for(const [p,c] of [[0,'#76251920'],[.24,'#d33e1cc7'],[.48,'#ff7b26f1'],[.66,'#ffb34aff'],[.79,'#ffd472ff'],[.96,'#ed5a1ddc'],[1,'#a6331700']])heat.addColorStop(p,c)
+ q.fillStyle=heat;q.fillRect(-11,-2.1,22,3.85)
+ const cracks=[[-7,-.02,2.7],[-2.8,.65,2.2],[1.8,.16,3.1],[5.9,-.19,2.8]]
+ for(const [x,y,w] of cracks){
+  q.lineCap='round';q.lineWidth=.21;q.strokeStyle='#ffde8bdc'
+  q.beginPath();q.moveTo(x,y+.13);q.lineTo(x+w*.49,y-.11);q.lineTo(x+w,y+.01);q.stroke()
+ }
+ return {sky,pool}
+})()
+function paintVolcanoNight(){
+ if(s.c.world!==0||darkness<=.29||!summitCoolingEnd)return
+ const ease=v=>{v=clamp01(v);return v*v*(3-2*v)},duration=eventSeconds(1)
+ const age=duration+26-(summitCoolingEnd-clockNow())/1000
+ const strength=ease((darkness-.29)/.58)*ease(age/2.6)*(1-ease((age-duration)/12))
+ if(strength<=.006)return
+ const sx=798,sy=dawnFX.active()?82:87,x=W*sx/1536,y=H*sy/1024
+ // Render after the global night grade (which otherwise mutes lava to blue),
+ // but before cloud/weather veil. Mountain silhouette occludes the sky glow.
+ ctx.save();ctx.clip(earthSkyPath());ctx.globalAlpha*=strength*.88
+ ctx.globalCompositeOperation='screen'
+ ctx.drawImage(summitEmissive.sky,x-W*.21,y-H*.198,W*.42,H*.265)
+ ctx.restore()
+ ctx.save();ctx.globalAlpha*=strength;ctx.globalCompositeOperation='screen'
+ ctx.scale(W/1536,H/1024);ctx.translate(sx,sy)
+ ctx.drawImage(summitEmissive.pool,-12,-4,24,8)
+ ctx.restore()
+}
 let summitCoolingEnd=0
 function paintSummit(){
  if(s.c.world!==0)return
