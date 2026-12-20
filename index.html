@@ -5484,6 +5484,7 @@ function settleSparkFlow(at,seconds,bonus){
   f.work[i]=[residual,residual*each,credit?residual*each:0];addProducedEnergy(payout,credit?priorCredit+payout-pending:0)
   if(canDoubleIncome()&&payout>0){
    const now=performance.now(),prior=sparkVfx.get(i)
+   if(i===16&&firstSparkEconomy())wellPaidAt=now
    const first=sparkFirstPayout.delete(i),chance=doubleIncomeChance(at+seconds*1000)
    let critical=0,extra=0
    for(let j=0;j<Math.min(loops,32);j++){
@@ -6853,6 +6854,22 @@ function aqueductSprite(a){
 }
 // Every source 16 variant uses the surveyed tower camera, without changing its plot size.
 const towerFrames=[{"flow":[[0.45178,0.45171],[0.47071,0.55773]],"half":80.66,"bounds":[16,32,234,258]},{"flow":[[0.65473,0.63823],[0.67701,0.69335]],"half":77.7,"bounds":[29,32,239,257]},{"flow":[[0.46598,0.35959],[0.45209,0.28177]],"half":61.79,"bounds":[54,31,221,256]},{"flow":[[0.47856,0.43474],[0.46861,0.37899]],"half":83.25,"bounds":[36,64,261,258]},{"flow":[[0.53717,0.41357],[0.52405,0.3401]],"half":80.66,"bounds":[24,32,242,257]}]
+// First era. Both sprites use the same 288px cell and contact point.
+const wellDry=new Image(),wellPulse=new Image()
+let carvedWell=null,wellPaidAt=-Infinity,wellAfterLight=null
+wellDry.onload=()=>{
+ if(wellDry.naturalWidth!==288||wellDry.naturalHeight!==288)return
+ const c=document.createElement('canvas');c.width=c.height=288
+ c.getContext('2d').drawImage(wellDry,0,0)
+ c.isBuildingVariant=true;c.atelier=110;c.bottom=39
+ c.cityGeneratorFoot={x:158,y:249,half:towerFrames[0].half}
+ carvedWell=c
+ for(const el of document.querySelectorAll('canvas[data-building-art^="16:0:"]')){
+  buildingThumb(el,16,0,el.dataset.buildingArt.endsWith(':1'))
+ }
+}
+wellDry.src='Iskra-Well.png'
+wellPulse.src='Iskra-Well-Stream.png'
 const towerTiles=new Map()
 const waterTowerImage=new Image()
 function preloadWaterTower(){
@@ -6879,6 +6896,7 @@ function waterTowerSprite(a){
 }
 // A delayed or failed sheet must not make an owned source disappear.
 function waterTowerDisplayArt(a){
+ if(!a&&carvedWell&&firstSparkEconomy())return carvedWell
  return waterTowerSprite(a)||craftArt(16,a)||cityGeneratorSprite(16,a)||tile(buildingSlot(16,a,false).id)
 }
 // The river source and moving wheel share the same reference camera and ground pin.
@@ -8474,6 +8492,17 @@ function firstWellPoseFrame(frame,light,short){
  firstWellFrames.set(key,c);return c
 }
 function paintFirstWellCycle(q,g,t=0){
+ if(firstSparkEconomy()){
+  const elapsed=performance.now()-wellPaidAt
+  if(elapsed<0||elapsed>=560||!carvedWell||wellPulse.naturalWidth!==4032)return
+  const frame=Math.floor(elapsed/40)
+  q.save()
+  if(darkness>.1)wellAfterLight={pose:q.getTransform(),g,frame,alpha:q.globalAlpha}
+  q.globalAlpha*=1-.14*clamp01(darkness)
+  q.drawImage(wellPulse,288*frame,0,288,288,g.x,g.y,g.w,g.h)
+  q.restore()
+  return
+ }
  const reduced=cityGeneratorMotionPreference.matches,productive=firstSparkEconomy(),short=productive&&firstSparkPeriod(16)<=1.5
  const count=short?8:24,phase=productive?firstSparkPhase(16):t%6/6
  const frame=reduced?0:Math.min(count-1,Math.floor(phase*count))*(24/count)
@@ -17663,7 +17692,7 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
    dot(u+.055*f,.59+f*.075,.007,cold,(1-f)*.54)}
   break
  case 16: {
-  if(!art.towerMotion||art.atelier===111)break
+  if(firstSparkEconomy()||!art.towerMotion||art.atelier===111)break
   const [[u,v],[p0,q0]]=art.towerMotion,f=.54+.38*sw(.82)
   const X=u+(p0-u)*f,Y=v+(q0-v)*f
   if(a===0){
@@ -20837,6 +20866,14 @@ function shade(im,x,y,w,h){
  }
  ctx.save();ctx.globalAlpha*=.38*(1-darkness);ctx.translate(x,y-h*.035);ctx.transform(1,0,-.52,-.22,0,0);ctx.drawImage(q,-w*.5,-h,w,h);ctx.restore()
 }
+function lightWellStream(){
+ const a=wellAfterLight;wellAfterLight=null
+ if(!a||!firstSparkEconomy())return
+ ctx.save();ctx.setTransform(a.pose);ctx.globalAlpha=a.alpha*.43*darkness
+ const g=a.g
+ ctx.drawImage(wellPulse,a.frame*288,0,288,288,g.x,g.y,g.w,g.h)
+ ctx.restore()
+}
 function lighting(t,flood=null){
  if(darkness<.001)return
  ctx.save();ctx.globalAlpha=darkness
@@ -20856,7 +20893,7 @@ function lighting(t,flood=null){
   const cut=floodCutY(flood,y,x)
   if(!i&&!stage(i)){
    if(cut===null||y-cut<2)glow(x,y-h*.013,w*.42,h*.082,'#f28a3248')
-  }else if((i!==15||!earth||stage(i)!==0)&&(cut===null||y-h*.24<cut)){
+  }else if(!(i===16&&firstSparkEconomy())&&(i!==15||!earth||stage(i)!==0)&&(cut===null||y-h*.24<cut)){
    // Window lighting resides on the building art; never draw detached fallback dots.
    ctx.save();clipFloodBuilding(flood,y,x)
    glow(x,y-h*.24,w*.4,h*.3,col+'61')
@@ -21212,7 +21249,7 @@ function cycleReset(depth=0,cause=''){
   archive().iceResetReceipt=normalizeIceResetRecord({run:c.runs,attempt:ice.attempt,
    reserve:Math.max(0,s.e),need:ice.goal,multiplier:prestigeMultiplier(s.m+n,eraAfter),seen:false})
  }
- sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();sparkTapLabels.fill(null);sparkTapSlot=0;clearDoubleIncome();delete c.doubleGuest;clearFirstEnergyGuide()
+ wellPaidAt=-Infinity;sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();sparkTapLabels.fill(null);sparkTapSlot=0;clearDoubleIncome();delete c.doubleGuest;clearFirstEnergyGuide()
  s={...fresh(depth?1:s.m+n),c,b}
  schedule(s.time);epoch=-1;leader=-1;plotKey='';advance();economy();logYear(9,c.runs)
  if(forced)report(METEOR_NEWS,3,impact.attempt)
@@ -23821,6 +23858,7 @@ function historicTrailLamps(){
  return historicLampSpots
 }
 function lamps(){
+ lightWellStream()
  if(epoch<1)return
  const historical=historicalEarth()
  const spots=historical?historicTrailLamps():streets.filter(r=>r.kind!=='path'&&r.length>14).map(r=>{
