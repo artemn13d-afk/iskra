@@ -18537,6 +18537,51 @@ function paintDawnForegroundRock(v,flood){
  }
  ctx.restore()
 }
+// ISKRA_LEFT_RIVER_BOULDER_OCCLUSION_V1. Redraw only the surveyed stone
+// above the swaying foreground trees, using exactly the terrain already shown.
+const leftRiverBoulderCanvas=new WeakMap(),leftRiverBoulderRect=[0,924,250,100]
+const leftRiverBoulderPath=[
+ [0,985],[15,980],[34,968],[51,961],[69,952],[86,945],[111,939],
+ [130,937],[147,934],[168,932],[183,933],[199,935],[213,940],
+ [225,947],[234,956],[242,971],[241,980],[233,990],[219,998],
+ [198,1005],[174,1009],[146,1012],[118,1016],[93,1018],[72,1018],
+ [51,1014],[33,1010],[15,1008],[0,1008]
+]
+const leftRiverBoulderSnow=[
+ [0,981],[16,972],[31,964],[51,956],[68,948],[86,942],[108,937],
+ [129,931],[151,929],[169,929],[183,931],[197,935],[211,941],
+ [224,950],[234,960],[240,973],[244,983],[240,991],
+ [226,986],[211,985],[198,981],[182,982],[163,987],[145,993],
+ [129,998],[111,1007],[92,1010],[73,1011],[51,1009],[33,1007],[15,1010],[0,1013]
+]
+function leftRiverBoulderTile(art){
+ if(!art?.terrain.naturalWidth)return null
+ const terrain=leafCleanTerrain(art),visible=dawnFX.landscape(art,terrain)
+ if(leftRiverBoulderCanvas.has(visible))return leftRiverBoulderCanvas.get(visible)
+ const [x,y,w,h]=leftRiverBoulderRect,c=detachedTreeCanvas(w,h),q=c.getContext('2d')
+ const points=art.key==='winter'?leftRiverBoulderSnow:leftRiverBoulderPath
+ q.save()
+ q.beginPath()
+ points.forEach(([u,v],k)=>q[k?'lineTo':'moveTo'](u-x,v-y));q.closePath()
+ q.clip();q.drawImage(visible,x,y,w,h,0,0,w,h);q.restore()
+ if(visible!==terrain){
+  // The dawn meadow feathers out the eastern edge of the old riverbank.
+  // Never bring back the upper stone on terrain that currently shows grass.
+  q.globalCompositeOperation='destination-in'
+  const f=q.createLinearGradient(46,0,94,0)
+  f.addColorStop(0,'#000');f.addColorStop(.55,'#0009');f.addColorStop(1,'#0000')
+  q.fillStyle=f;q.fillRect(0,0,w,h)
+ }
+ leftRiverBoulderCanvas.set(visible,c);return c
+}
+function paintLeftRiverBoulder(v,flood){
+ const a=leftRiverBoulderTile(v.a),blend=isEarthBlend(v),b=blend?leftRiverBoulderTile(v.b):null
+ if(!a)return
+ const [x,y,w,h]=leftRiverBoulderRect,dst=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
+ ctx.save();clipFloodBuilding(flood,1016*H/1024,113*W/1536,23)
+ seasonalSprite(ctx,wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,b?v.t:0,dst)
+ ctx.restore()
+}
 function paintGroundDepth(t,ms,flood,historic){
  const queue=[]
  const add=(y,id,draw,rank=6)=>{if(Number.isFinite(y))queue.push({y,id,rank,sequence:queue.length,draw})}
@@ -18564,6 +18609,7 @@ function paintGroundDepth(t,ms,flood,historic){
    add(historicTreeSlots[i][6]*H/1024,'near-tree-'+i,()=>paintHistoricForegroundTrees(scene,flood,i))
   if(s.l[3])for(let i=0;i<forgePineFeet.length;i++)add(forgePineFeet[i][1]*H/1024,'forge-pine-'+i,()=>paintForgeConifers(scene,flood,i))
   if(typeof queueDetachedTerrainTrees==='function')queueDetachedTerrainTrees(scene,flood,false,add)
+  add(H,'left-river-boulder',()=>paintLeftRiverBoulder(scene,flood),8)
   if(dawnFX.active())add(H,'dawn-native-foreground-rock',()=>paintDawnForegroundRock(scene,flood),8)
  }
  queue.sort(groundOcclusionOrder)
@@ -21084,6 +21130,43 @@ function lightWellStream(){
  ctx.drawImage(wellPulse,a.frame*288,0,288,288,g.x,g.y,g.w,g.h)
  ctx.restore()
 }
+// Interior light is emissive, unlike the exterior lit by the night sky.
+const valleyIndoorArt=new Map()
+function valleyIndoorTexture(art){
+ const mask=firstValleyWindowMask(art)
+ if(!mask)return null
+ const id=art.atelier
+ if(valleyIndoorArt.has(id))return valleyIndoorArt.get(id)
+ const c=document.createElement('canvas'),w=c.width=art.width,h=c.height=art.height
+ const q=c.getContext('2d',{willReadFrequently:true})
+ q.drawImage(art,0,0)
+ const frame=q.getImageData(0,0,w,h),p=frame.data
+ for(let k=0;k<p.length;k+=4){
+  const r=p[k],g=p[k+1],b=p[k+2],a=p[k+3]
+  const ink=mask[k+3]/255*clamp01((g-105)/75)*clamp01((r-b-68)/93)
+  p[k]=238;p[k+1]=171;p[k+2]=73
+  p[k+3]=a*ink*.94
+ }
+ q.putImageData(frame,0,0);valleyIndoorArt.set(id,c);return c
+}
+function paintValleyIndoorLight(flood,ms){
+ const strength=seasonEase(clamp01((darkness-.16)/.64))
+ if(strength<.005)return
+ ctx.save();ctx.globalCompositeOperation='color-dodge';ctx.globalAlpha=strength
+ for(const i of [1,2,3,15]){
+  if(!sourceOnField(i)||!targets[i])continue
+  let art=buildingArt(i);if(!art)continue
+  if(i===1)art=art.fieldBody||art
+  const lamp=valleyIndoorTexture(art);if(!lamp)continue
+  const [x,y]=targets[i],size=groundSourceSide(i,stage(i),true),rect=seatGeometry(art,x,y,size)
+  ctx.save();clipFloodBuilding(flood,y,x,30)
+  ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
+  const lift=sourceUpgradeLift(i,ms);ctx.scale(lift,lift)
+  ctx.drawImage(lamp,rect.x-x,rect.y-y,rect.w,rect.h)
+  ctx.restore()
+ }
+ ctx.restore()
+}
 function lighting(t,flood=null){
  if(darkness<.001)return
  ctx.save();ctx.globalAlpha=darkness
@@ -21130,6 +21213,7 @@ function lighting(t,flood=null){
    if(i===0)glow(x,y-h*.12,w*1.26,h*.27,'#ff82233b')
    else glow(x+w*.07,y-h*.05,w*.35,h*.11,'#eb91421e')
   }
+  paintValleyIndoorLight(flood,t*1000)
   ctx.restore();return
  }
  if(earth){
