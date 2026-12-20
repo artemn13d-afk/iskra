@@ -24898,10 +24898,102 @@ function paintExoticCloud(q,rare,sky,lit,opacity,quiet){
 }
 // ISKRA_CLOUD_GROUND_SHADOWS. Convert the actual moving cloud alpha to
 // soft daylight penumbrae, once per cloud texture. Never darken the sky.
+// Merge optical density before tinting. A second overlapping patch never
+// brightens the first one. Each strip wraps in world space, including its shadow.
+const skyPhoto=new Image(),skyBands=[],skyLayers=[]
+skyPhoto.onload=()=>{
+ const layout=[
+  [[0,2,0,410,111],[1,385,6,352,96]],
+  [[2,-61,1,464,111],[2,309,14,435,96]],
+  [[3,-72,0,425,112],[5,304,16,430,89]],
+  [[4,22,0,252,110],[5,258,5,306,81],[4,545,33,179,73]],
+  [[6,-68,0,404,112],[7,267,3,436,108]],
+  [[7,-78,0,439,112],[2,295,18,452,93]]
+ ]
+ for(const [id,parts] of layout.entries()){
+  const strip=document.createElement('canvas');strip.width=1536;strip.height=112
+  const p=strip.getContext('2d',{willReadFrequently:true})
+  p.fillStyle='black';p.fillRect(0,0,1536,112);p.globalCompositeOperation='lighten'
+  for(const [k,x,y,w,h] of parts)for(const d of [-768,0,768,1536])
+   p.drawImage(skyPhoto,k%2*896,Math.floor(k/2)*448,896,448,x+d,y,w,h)
+  const frame=p.getImageData(0,0,1536,112),a=frame.data
+  for(let j=0;j<a.length;j+=4){
+   const v=Math.max(0,(a[j]-5)/250),y=Math.floor(j/6144)
+   a[j+3]=255*Math.min(1,y/6,(111-y)/6)*Math.min(1,v*(id===0?1.65:1.26))
+   a[j]=a[j+1]=a[j+2]=255
+  }
+  p.putImageData(frame,0,0);skyBands.push(strip)
+  for(const near of [0,1]){
+   const g=cloudGeometries[id][near];if(!g)continue
+   const [run,top,h]=g,cv=document.createElement('canvas')
+   cv.width=run*2;cv.height=h*2
+   const c=cv.getContext('2d');c.drawImage(strip,0,0,768,112,0,0,cv.width,cv.height)
+   const rgba=c.getImageData(0,0,cv.width,cv.height).data,data=new Uint8Array(rgba.length/4)
+   for(let j=0;j<data.length;j++)data[j]=rgba[j*4+3]
+   skyLayers.push({id,near,top:top*2,width:cv.width,height:cv.height,data})
+  }
+ }
+}
+skyPhoto.src='dawn/skyforms.webp?v=work-cloud-photo-1'
+// The reference line crosses the bottom of the snow belt and slopes up
+// slightly eastwards (map units, independent of resolution and camera zoom).
+const earthCloudFloor=Object.freeze({left:64,right:55,feather:5})
+const earthCloudBand=new Path2D()
+earthCloudBand.moveTo(0,0);earthCloudBand.lineTo(W,0)
+earthCloudBand.lineTo(W,earthCloudFloor.right);earthCloudBand.lineTo(0,earthCloudFloor.left);earthCloudBand.closePath()
+const earthCloudFootAlpha=new Float32Array(2*W*192)
+for(let y=0;y<192;y++)for(let x=0;x<2*W;x++)
+ earthCloudFootAlpha[y*2*W+x]=clamp01((earthCloudFloor.left+(earthCloudFloor.right-earthCloudFloor.left)*(x+.5)/(2*W)-(y+.5)/2)/earthCloudFloor.feather)
+let skyRaster
+function paintSkyDensity(q,sky,blend,flow,lit,tone){
+ const w=2*W,h=192
+ if(!skyRaster||skyRaster.sky!==sky){
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h
+  const c=cv.getContext('2d');c.save();c.scale(2,2);c.fill(sky);c.restore()
+  skyRaster={sky,cv,c,ridge:c.getImageData(0,0,w,h).data,frame:c.createImageData(w,h),at:-Infinity}
+ }
+ const {cv,c,ridge,frame}=skyRaster,a=frame.data
+ // Keep full mask resolution on phones; the slower cloud pass can reuse a frame
+ // on high-refresh screens. Clear sky always drops the cache immediately.
+ const now=performance.now(),hasCloud=skyLayers.some(({id,near})=>(near?blend.near:blend.far)[id]>=.004)
+ if(!hasCloud){skyRaster.at=-Infinity;return}
+ if(now-skyRaster.at<31){q.drawImage(cv,0,0,W,96);return}
+ skyRaster.at=now
+ a.fill(0)
+ let visible=false
+ for(const {id,near,top,width,height,data} of skyLayers){
+  const strength=(near?blend.near:blend.far)[id]
+  if(strength<.004)continue
+  visible=true
+  const pos=cloudWrap(1-(near?flow.nearScroll:flow.scroll)+cloudGeometries[id][2],1)*width
+  const start=Math.floor(pos),f=pos-start
+  for(let y=Math.max(0,top);y<Math.min(2*earthCloudFloor.left,top+height);y++){
+   const row=(y-top)*width,k=strength*(near?clamp01((y-46)/15):1)
+   for(let x=0,j=y*w*4+3,u=start;x<w;x++,j+=4){
+    const l=data[row+u]
+    if(++u===width)u=0
+    const v=l+(data[row+u]-l)*f
+    // Distant cloud is clipped by the actual mountain silhouette; a near
+    // cloud can cover the snowy crest, but both feather above the same floor.
+    const visible=k*earthCloudFootAlpha[j>>2]*(near?1:ridge[j]/255)
+    const density=v*(1.85-.85*v/255)*visible
+    if(density>a[j])a[j]=density
+    const light=v*v/255*visible
+    if(light>a[j-3])a[j-3]=light
+   }
+  }
+ }
+ if(!visible)return
+ for(let j=0;j<a.length;j+=4)if(a[j+3]){
+  const l=Math.min(1,Math.max(0,1.85*a[j]/(a[j+3]+.85*a[j]))),b=(104+151*l+tone*17)*(1-.81*lit)
+  a[j]=b-12*(1-l);a[j+1]=b+5;a[j+2]=b+19+lit*12
+ }
+ c.putImageData(frame,0,0);q.drawImage(cv,0,0,W,96)
+}
 const cloudShadowMaskCache=new WeakMap(),cloudShadowSamples=new WeakMap()
 const cloudGroundCast=[]
 function cloudShadowMask(id){
- const from=cloudBandTexture(id,false)
+ const from=skyBands[id]||cloudBandTexture(id,false)
  if(!from)return null
  if(cloudShadowMaskCache.has(from))return cloudShadowMaskCache.get(from)
  const W0=192,H0=66,small=document.createElement('canvas'),out=document.createElement('canvas')
@@ -24979,11 +25071,14 @@ function paintMovingClouds(t,weights,night,q=ctx){
  if(noHighWisps){blend.far[0]=0;blend.near[0]=0}
  if(onEarth&&weights[5]>.56)flow.lastStorm=now
  const tone=onEarth?cloudWetTone(weights):0
- if(onEarth)paintPrecipitationCloudDeck(q,sky,weights,night,opacity)
- paintCloudPlane(q,sky,flow.scroll,blend.far,lit,opacity,false,tone)
+ if(onEarth){q.save();q.clip(earthCloudBand);paintPrecipitationCloudDeck(q,sky,weights,night,opacity)}
+ const photos=onEarth&&skyBands.length===6
+ if(photos)paintSkyDensity(q,sky,blend,flow,lit,tone)
+ else paintCloudPlane(q,sky,flow.scroll,blend.far,lit,opacity,false,tone)
  if(onEarth){
-  paintCloudPlane(q,cloudFrontPlane,flow.nearScroll,blend.near,lit,opacity,true,tone)
+  if(!photos)paintCloudPlane(q,cloudFrontPlane,flow.nearScroll,blend.near,lit,opacity,true,tone)
   if(!noHighWisps)paintExoticCloud(q,exoticCloudAt(now,weights,flow.lastStorm),sky,lit,opacity,quiet)
+  q.restore()
  }
 }
 
