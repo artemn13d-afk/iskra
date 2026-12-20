@@ -4450,20 +4450,28 @@ function floodRippleOrigin(flood,x,y,width,shoreX,body){
  if(cut<=waterEdge+.20)return null
  return {x:ox,y:cut+.20,contactHalf,baseWidth:Math.max(2.4,Math.min(28,width*.33)),wet,shore:waterEdge}
 }
+// ISKRA_FLOOD_FULL_RIPPLE_V1. A closed wave is drawn on the water surface
+ // before the clipped building. The roof can hide the arc behind it, not
+ // arbitrarily cut out the whole back half of the wave.
 function floodBuildingRipples(flood,t,x,y,width,key,shoreX=x,body=null){
  const origin=floodRippleOrigin(flood,x,y,width,shoreX,body)
  if(!origin)return
  const {x:ox,y:oy,baseWidth,contactHalf,wet,shore}=origin
  const still=calamityReduced(),night=clamp01(darkness),alpha=ctx.globalAlpha
  const limit=still?1:2
- ctx.save();ctx.strokeStyle=night>.5?'#b9dbe9':'#e0efe7';ctx.lineCap='round'
+ ctx.save();ctx.strokeStyle=night>.5?'#b9dbe9':'#e0efe7'
  for(let i=0;i<limit;i++){
-  const age=still?.31:(t*.53+((key*23)%37)/37+i*.5)%1
-  const spread=age*(.81+.19*age),rx=Math.max(1.05,contactHalf*.78)+baseWidth*(.12+1.24*spread)
-  const ry=Math.min(rx*.19*Math.max(.52,Math.min(1.38,1/aspect)),(oy-shore)*.42+1)
+  const age=still?.40:(t*.53+((key*23)%37)/37+i*.5)%1
+  const spread=age*(.81+.19*age),rx=Math.max(1.05,contactHalf)+baseWidth*(.17+1.24*spread)
+  const desiredY=rx*.215*Math.max(.52,Math.min(1.38,1/aspect))
+  // Check the wet margin across the wave, not only at its centre.
+  let margin=oy-shore
+  for(const k of [-.85,-.55,.55,.85])margin=Math.min(margin,oy-floodShoreY(flood,ox+rx*k))
+  const ry=Math.min(desiredY,margin-.52)
+  if(ry<.48)continue
   const f=Math.sin(Math.PI*age)**1.35
   ctx.globalAlpha=alpha*wet*f*(.54-.09*night);ctx.lineWidth=(.82-.36*age)*Math.min(1.15,Math.max(.66,baseWidth/7.8))
-  ctx.beginPath();ctx.ellipse(ox,oy,rx,ry,0,.15,Math.PI-.15);ctx.stroke()
+  ctx.beginPath();ctx.ellipse(ox,oy,rx,ry,0,0,Math.PI*2);ctx.closePath();ctx.stroke()
  }
  ctx.restore()
 }
@@ -14926,8 +14934,8 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null){
  const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
  const dst=[x-w/2,y-h,w,h]
- if(flood)floodBuildingRipples(flood,last/1000,x,y,w,id+31,W*.5,floodAtlasContact(v.a.village,frame,dst))
- ctx.save();clipFloodBuilding(flood,y)
+ if(flood)floodBuildingRipples(flood,last/1000,x,y,w,id+31,x,floodAtlasContact(v.a.village,frame,dst))
+ ctx.save();clipFloodBuilding(flood,y,x)
  if(flood||!historicalEarth())oval(x,y-1,w*.36,h*.105,'#352e1f37')
  const band=sceneNightBand()
  if(band){
@@ -18226,19 +18234,31 @@ const solarSourceMasks=new WeakMap()
 const solarDirectByWeather=[1,.27,.11,.08,.025,.02,.78,.92,.07,.015,.025,.30,.15,.13,.025]
 // ISKRA_MOON_SOURCE_SHADOWS_V1. Keep solar and lunar silhouettes independent
 // during twilight; share the cached geometry and draw only a visible cast.
+// ISKRA_WEATHER_SOFT_SHADOWS_V1. Clouds spread the penumbra; they do
+// not freeze the directional shadow. Full moon remains crisp in clear air.
+const shadowWeatherBlur=[.04,.34,.94,.71,.95,1,.30,.15,.76,.98,.89,.41,.35,.64,.90]
+function shadowCloudDiffusion(weights){
+ return clamp01(weights.reduce((a,k,i)=>a+k*(shadowWeatherBlur[i]??.58),0))
+}
+function lightShadowCover(soft,cover){
+ return clamp01(1-(1-soft)*(1-.83*cover))
+}
+function shadeLightVisibility(soft,cover){
+ return 1-Math.min(.59,.47*cover+.08*soft)
+}
 function sourceSolarLight(at=clockNow(),weights=weatherMixAt()){
  const {sun,moon,phase}=skyObjectPose(at),night=dusk(at)
- const direct=weights.reduce((sum,k,i)=>sum+k*(solarDirectByWeather[i]??.22),0)
+ const soft=shadowCloudDiffusion(weights),direct=.19+.81*weights.reduce((sum,k,i)=>sum+k*(solarDirectByWeather[i]??.22),0)
  const projection=(body,cast,lunar=false)=>{
   const east=clamp01((body.x-23)/354),alt=Math.sin(Math.PI*east)
   const reach=lunar?Math.min(.72,.24+.40*(1-alt)):sunGroundReach(at)
-  return {x:(1-2*east)*reach*1.35,y:reach*(.38+.20*alt),cast}
+  return {x:(1-2*east)*reach*1.35,y:reach*(.38+.20*alt),cast,soft,lunar}
  }
  // In broken clouds, use local ground coverage rather than dimming the entire map.
  const sunDirect=direct+(typeof solarCloudCoverAt==='function'?.51*(weights[1]??0):0)
  const solar=projection(sun,.435*sun.alpha*sunDirect*(1-night))
  const lit=(1-Math.cos(phase*Math.PI*2))*.5
- const lunar=projection(moon,.105*moon.alpha*direct**1.48*lit**1.48*seasonEase(clamp01((night-.37)/.61)),true)
+ const lunar=projection(moon,.319*moon.alpha*direct**1.20*lit**1.65*seasonEase(clamp01((night-.37)/.61)),true)
  return {...solar,moon:lunar.cast>.012?lunar:null,contact:.125*(.55+.45*(1-night))}
 }
 function sourceSolarMask(im){
@@ -18256,29 +18276,19 @@ function sourceSolarMask(im){
 }
 function paintSourceSolarFoot(i,im,x,y,side,light){
  if(!im?.width||!im?.height)return
- const g=seatGeometry(im,0,0,side),m=sourceSolarMask(im)
- const dx=g.w/m.w,dy=g.h/m.h,rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
- const a=ctx.globalAlpha
+ const g=seatGeometry(im,0,0,side),m=dawnSeatedShadowMask(im),dx=g.w/m.w,dy=g.h/m.h
+ const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect),a=ctx.globalAlpha
+ const cover=solarCloudCoverAt(x,y)
  ctx.save();ctx.translate(x,y);ctx.scale(rx,ry)
- // A blurred silhouette compressed at the foot, not a generic oval or plinth.
- if(i!==0){
-  ctx.save();ctx.globalAlpha=a*light.contact
-  ctx.transform(.90,0,0,-.077,0,-.23)
-  ctx.drawImage(m.c,g.x-m.pad*dx,g.y-m.pad*dy,m.c.width*dx,m.c.height*dy)
-  ctx.restore()
+ for(const key of [light,light.moon]){
+  if(!key||key.cast<.012)continue
+  const soft=lightShadowCover(key.soft,cover)
+  const cast=dawnUnifiedCast(-2,im,m,key,key.lunar,soft)
+  ctx.globalAlpha=a*key.cast*shadeLightVisibility(soft,cover)
+  ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
  }
- const cast=key=>{
-  if(key.cast<=.012)return
-  ctx.save();ctx.globalAlpha=a*key.cast
-  ctx.transform(.94,0,-key.x,-key.y,0,-.07)
-  ctx.drawImage(m.c,g.x-m.pad*dx,g.y-m.pad*dy,m.c.width*dx,m.c.height*dy)
-  ctx.restore()
- }
- if(light.cast>.012){
-  const cover=typeof solarCloudCoverAt==='function'?solarCloudCoverAt(x,y):0
-  cast(cover>.001?{...light,cast:light.cast*(1-Math.min(.85,1.56*cover))}:light)
- }
- if(light.moon)cast(light.moon)
+ ctx.globalAlpha=a
+ if(i!==0)paintDawnShadowJoin(ctx,m.contactEdge,g,null,.16+.52*light.contact)
  ctx.restore()
 }
 // ISKRA_DAWN_FOOT_SHADOWS_V1. Keep ridge occlusion and project each seated sprite separately.
@@ -18303,15 +18313,15 @@ function ridgeTransmission(body,radius){
 }
 function valleyKeyLights(){
  const at=clockNow(),{sun,moon,phase}=skyObjectPose(at),weights=weatherMixAt()
- const direct=weights.reduce((v,k,i)=>v+k*(i===1?.93:solarDirectByWeather[i]??.22),0)
+ const soft=shadowCloudDiffusion(weights),direct=.22+.78*weights.reduce((v,k,i)=>v+k*(i===1?.90:solarDirectByWeather[i]??.22),0)
  function ray(b,r,power,lunar=false){
   const high=clamp01((66-b.y)/52)
   const amp=power*direct*b.alpha*(.70+.30*high)
   const open=amp>.001?ridgeTransmission(b,r):0
-  return {x:b.x,y:b.y,reach:lunar?.32+.27*(1-high)**1.19:sunGroundReach(at),lunar,
+  return {x:b.x,y:b.y,reach:lunar?.32+.27*(1-high)**1.19:sunGroundReach(at),lunar,soft,
    alpha:amp*open}
  }
- return [ray(sun,4,.63),ray(moon,5.25,.105*darkness*(.5-.5*Math.cos(phase*Math.PI*2)),true)]
+ return [ray(sun,4,.63),ray(moon,5.25,.47*darkness*(.5-.5*Math.cos(phase*Math.PI*2))**1.65,true)]
 }
 const dawnSeatedShadowMasks=new WeakMap()
 // Extracted from the approved farm reference, with the comparison backdrop removed.
@@ -18411,10 +18421,11 @@ function dawnShadowDirection(body,x,y,rx=Math.min(1,aspect),ry=Math.min(1,1/aspe
 // ISKRA_CONTACT_AND_CAST_V3: a single penumbra, from the actual ground
 // contour to its projection. Rasterizing the join and cast together prevents
 // the lawn showing between a dark cast and a separately faded contact strip.
-function dawnUnifiedCast(i,im,m,ray0,lunar){
+function dawnUnifiedCast(i,im,m,ray0,lunar,soft=0){
  const xq=Math.round(ray0.x*48),yq=Math.max(2,Math.round(ray0.y*48))
  const authored=i===15&&im.atelier===375&&dawnFarmCastReference.naturalWidth===279&&!lunar
- const key=xq+','+yq+','+Number(authored),cache=m.casts??=new Map()
+ const blur=Math.round(soft*5)
+ const key=[xq,yq,Number(authored),blur].join(','),cache=m.casts??=new Map()
  if(cache.has(key))return cache.get(key)
  const px=xq/48,py=yq/48,{pad,w,h}=m
  const foot=buildingContact(im),g={x:-foot.x*w/im.width,y:-foot.y*h/im.height,w,h}
@@ -18461,7 +18472,7 @@ function dawnUnifiedCast(i,im,m,ray0,lunar){
  q.restore()
  // Let the land texture show through uniformly; soften only the outer edge.
  const c=document.createElement('canvas');c.width=width;c.height=height
- const b=c.getContext('2d');b.filter='blur(1.55px)';b.drawImage(seed,0,0);b.filter='none'
+ const b=c.getContext('2d');b.filter='blur('+(1.35+blur*.77)+'px)';b.drawImage(seed,0,0);b.filter='none'
  b.globalCompositeOperation='source-in';b.fillStyle='#252830';b.fillRect(0,0,width,height)
  const out={c,left,top}
  if(cache.size>=4)cache.delete(cache.keys().next().value)
@@ -18477,9 +18488,9 @@ function paintDawnSourceShadow(i,im,x,y,side,lights){
  // A tight contact under diffuse sky; much shorter than a directional cast.
  let hasCast=false
  for(const light of lights){
-  const a=light.alpha*(1-Math.min(.84,1.34*cover))
+  const soft=lightShadowCover(light.soft,cover),a=light.alpha*shadeLightVisibility(soft,cover)
   if(a<.014)continue
-  const p=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,im,m,p,light.lunar)
+  const p=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,im,m,p,light.lunar,soft)
   ctx.globalAlpha=opacity*Math.min(.68,a)
   ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
   hasCast=true
@@ -18510,16 +18521,16 @@ function shadowableDecorCrop(image,frame){
  c.width=w;c.height=h;c.getContext('2d').drawImage(image,x,y,w,h,0,0,w,h)
  bank.set(key,c);return c
 }
-function decorTreeShadeMask(im,rootX,rootY){
+function decorTreeShadeMask(im,rootX,rootY,soft=0){
  if(!im?.width||!im?.height)return null
  let bank=treeShadowMasks.get(im)
  if(!bank){bank=new Map();treeShadowMasks.set(im,bank)}
- const key=Math.round(rootX*64)+':'+Math.round(rootY*64)
+ const blur=Math.round(soft*4),key=[Math.round(rootX*64),Math.round(rootY*64),blur].join(':')
  if(bank.has(key))return bank.get(key)
- const z=Math.min(1,72/Math.max(im.width,im.height)),w=Math.ceil(im.width*z),h=Math.ceil(im.height*z),pad=3
+ const z=Math.min(1,72/Math.max(im.width,im.height)),w=Math.ceil(im.width*z),h=Math.ceil(im.height*z),pad=3+blur*2
  const c=document.createElement('canvas');c.width=w+2*pad;c.height=h+2*pad
  const q=c.getContext('2d')
- q.filter='blur(.8px)';q.drawImage(im,pad,pad,w,h);q.filter='none'
+ q.filter='blur('+(.8+blur*.82)+'px)';q.drawImage(im,pad,pad,w,h);q.filter='none'
  // Root the stem at its surveyed point. Especially important for winter
  // cutouts and crowns whose lower alpha pixels were trimmed.
  q.beginPath();q.lineCap='round';q.lineWidth=Math.max(2,w*.027)
@@ -18541,12 +18552,13 @@ function paintValleyDecorShadows(){
   if(!im||weight<=.01)return
   const [u,j,w,h]=dst,[x,y]=root
   if(x < -w || x > W+w || y<0 || y>H+h)return
-  const ux=(x-u)/w,uy=(y-j)/h,m=lights.length?decorTreeShadeMask(im,ux,uy):null
-  const wx=m?w/m.w:0,hy=m?h/m.h:0,cover=lights.length?solarCloudCoverAt(x,y):0
+  const ux=(x-u)/w,uy=(y-j)/h,cover=lights.length?solarCloudCoverAt(x,y):0
   ctx.save();ctx.translate(x,y)
   for(const light of lights){
-   const a=light.alpha*(1-Math.min(.86,1.3*cover))*weight*.78
-   if(!m||a<.009)continue
+   const soft=lightShadowCover(light.soft,cover),a=light.alpha*shadeLightVisibility(soft,cover)*weight*.78
+   if(a<.009)continue
+   const m=decorTreeShadeMask(im,ux,uy,soft);if(!m)continue
+   const wx=w/m.w,hy=h/m.h
    const ray=dawnShadowDirection(light,x,y,1,1)
    ctx.save();ctx.globalAlpha=opacity*a
    ctx.transform(flip?-1:1,0,-ray.x*.82,-ray.y*.78,0,.13)
@@ -18573,10 +18585,10 @@ function paintValleyDecorShadows(){
   ctx.save();ctx.translate(x,y)
   let cast=false
   for(const light of lights){
-   const a=light.alpha*(1-Math.min(.84,1.32*cover))*.83
+   const soft=lightShadowCover(light.soft,cover),a=light.alpha*shadeLightVisibility(soft,cover)*.83
    if(a<.010)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
-   const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar)
+   const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft)
    ctx.globalAlpha=opacity*a
    ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy)
    cast=true
