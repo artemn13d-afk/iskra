@@ -23699,7 +23699,7 @@ function stepMovingClouds(t,speed,quiet,air=smokeWindState.drift){
   else s.wind[j]+=(want-s.wind[j])*easing
   if(!quiet){
    s.band[j]=cloudWrap(s.band[j]+s.wind[j]*dt*.26,715)
-   // Perspective travels in depth even with little crosswind. Strong gusts
+   // Clouds approach along the sky dome even with little crosswind. Strong gusts
    // shorten the traverse, while northeast wind reverses the lateral leg.
    s.depth[j]=cloudWrap(s.depth[j]+dt*((j?.026:.020)+Math.abs(s.wind[j])*.0016),1)
    s.lift[j]=cloudWrap(s.lift[j]+dt*(.24+Math.abs(s.wind[j])*.075),Math.PI*2)
@@ -23738,12 +23738,21 @@ const movingCloudSlots=[
 ]
 function cloudPerspective(sky,x,phase,width,height){
  const f=clamp01(phase),ridge=cloudRidgeY(sky,x)
- const distance=1/(1+f*2.08),w=width*distance,h=height*distance
- const near=ridge+height*.56,far=ridge*.31+1.5
- const y=near+(far-near)*(1-distance)/(1-1/3.08)
- // Fade in beneath the ridge, then dissipate at distance before recycling.
- const fade=seasonEase(clamp01(f/.15))*seasonEase(clamp01((1-f)/.24))
- return {w,h,y,fade}
+ // Project an approach from the distant ridge to the overhead arc.
+ // Perspective is deliberately nonlinear: the cloud grows quickly only
+ // once it gets close. The edges of the dome spread away from its axis.
+ const scale=.32/(1-.76*f),w=width*scale,h=height*scale
+ const approach=(scale-.32)/(4/3-.32)
+ const rim=clamp01(Math.abs(x-W*.5)/(W*.5))
+ const distant=ridge+height*.23+1.6
+ const overhead=-height*(.73+rim*.28)
+ const bend=Math.sin(approach*Math.PI*.5)
+ const y=distant+(overhead-distant)*bend
+ const screenX=x+(x-W*.5)*(.48*approach**1.25)
+ // The same terrain mask hides the first pixels behind the mountain;
+ // the late taper is invisible once the cloud has passed overhead.
+ const fade=seasonEase(clamp01(f/.15))*seasonEase(clamp01((1-f)/.085))
+ return {x:screenX,w,h,y,fade}
 }
 function paintMovingClouds(t,weights,night,q=ctx){
  const sky=cloudSkyPath()
@@ -23759,7 +23768,7 @@ function paintMovingClouds(t,weights,night,q=ctx){
   const center=cloudWrap(x+154+s.band[b],715)-154
   const p=cloudPerspective(sky,center,phase,blend.width*size*(b?1.08:.88),blend.height*size*(b?1.12:.80))
   const width=p.w,height=p.h
-  if(center-width*.5>W||center+width*.5<0)continue
+  if(p.x-width*.5>W||p.x+width*.5<0||p.y+height*.55<0)continue
   const visible=seasonEase(clamp01((blend.density-gate)*6))*p.fade
   if(visible<.006)continue
   const top=p.y-height*.5+Math.sin(s.lift[b]+x*.022)*(b?1.1:.7)*phase
@@ -23768,8 +23777,8 @@ function paintMovingClouds(t,weights,night,q=ctx){
    const strength=ds*blend.styles[style]
    if(strength<.006)continue
    const n=strength*lit
-   if(lit<.998){q.globalAlpha=strength*(1-lit)/(1-n);q.drawImage(cloudCutout(style,variant,false),center-width*.5,top,width,height)}
-   if(lit>.002){q.globalAlpha=n;q.drawImage(cloudCutout(style,variant,true),center-width*.5,top,width,height)}
+   if(lit<.998){q.globalAlpha=strength*(1-lit)/(1-n);q.drawImage(cloudCutout(style,variant,false),p.x-width*.5,top,width,height)}
+   if(lit>.002){q.globalAlpha=n;q.drawImage(cloudCutout(style,variant,true),p.x-width*.5,top,width,height)}
   }
  }
  q.restore()
