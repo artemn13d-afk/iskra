@@ -4714,7 +4714,8 @@ function disasterFade(u){
  const smooth=x=>{x=clamp01(x);return x*x*(3-2*x)}
  return smooth(u/.13)*smooth((1-u)/.15)
 }
-const calamityReduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
+const calamityMotionQuery=matchMedia('(prefers-reduced-motion: reduce)')
+const calamityReduced=()=>calamityMotionQuery.matches
 // Night storm: independent seeded particles fill the whole view rather than wrapping
 // a slanted column. Soft snow whips are small cached cutouts, not canvas filters.
 const nordostSnowSeeds=Array.from({length:3},(_,k)=>Array.from({length:[86,70,44][k]},(_,i)=>{
@@ -9955,10 +9956,20 @@ function firstPose(role,yaw,x,y,h,frame=dawnTick,rx=aspect,shadow=true){
  const sw=sheet.cellW||w,sh=sheet.cellH||height,dx=l/3-40,dy=top/3-62
  const focal=Math.min(frames-1,Math.floor(col/4)*4+1)
  const actorShadow=shadow&&paintMeadowActorShadow(sheet,focal*sw,(yaw&7)*sh,sw,sh,x,y,dx*z*rx,dy*z,w/3*z*rx,height/3*z,shadow===true?'human':shadow)
- ctx.save();ctx.translate(x,y);ctx.scale(z*rx,z)
- if(shadow===true&&!actorShadow)oval(0,0,11,2.4,'#221b1560')
- ctx.drawImage(sheet,col*sw,(yaw&7)*sh,sw,sh,dx,dy,w/3,height/3)
- ctx.restore();return true
+ if(shadow===true&&!actorShadow){
+  ctx.save();ctx.translate(x,y);ctx.scale(z*rx,z)
+  oval(0,0,11,2.4,'#221b1560')
+  ctx.drawImage(sheet,col*sw,(yaw&7)*sh,sw,sh,dx,dy,w/3,height/3)
+  ctx.restore()
+ }else{
+  // Only the matrix changes for a normal pose. Leave all artwork,
+  // frame selection, compositing and smoothing on the original path.
+  const transform=ctx.getTransform()
+  ctx.translate(x,y);ctx.scale(z*rx,z)
+  ctx.drawImage(sheet,col*sw,(yaw&7)*sh,sw,sh,dx,dy,w/3,height/3)
+  ctx.setTransform(transform)
+ }
+ return true
 }
 function firstCitizen(p,x,y,h,bearing){
  const cargo=p.farmCargo,walking=p.moving
@@ -16692,8 +16703,8 @@ function paintHistoricForegroundTrees(v,flood,slot=-1){
   const dst=[x,y,w,h],rootX=(f-x)/w,rootY=(fy-y)/h
   const a=historicTreeTile(v.a.key,i),bb=isEarthBlend(v)?historicTreeTile(v.b.key,i):null
   if(flood)floodDecorRipples(flood,f*W/1536,fy*H/1024,[x*W/1536,y*H/1024,w*W/1536,h*H/1024],bb&&v.t>.5?bb:a,null,45)
-  ctx.save()
-  clipFloodBuilding(flood,fy*H/1024,f*W/1536,45)
+  const matrix=flood?null:ctx.getTransform()
+  if(flood){ctx.save();clipFloodBuilding(flood,fy*H/1024,f*W/1536,45)}
   ctx.scale(W/1536,H/1024)
   const render=(im,art,opacity)=>{
    ctx.globalAlpha=alpha*opacity
@@ -16702,7 +16713,7 @@ function paintHistoricForegroundTrees(v,flood,slot=-1){
    else{ctx.save();if(lean)ctx.transform(1,0,lean,1,-fy*lean,0);ctx.drawImage(lit,...dst);ctx.restore()}
   }
   render(a,v.a,bb?1-v.t:1);if(bb)render(bb,v.b,v.t)
-  ctx.restore()
+  if(flood)ctx.restore();else{ctx.setTransform(matrix);ctx.globalAlpha=alpha}
  }
 }
 function drawValleyTerrain(t){
@@ -17547,18 +17558,26 @@ function coniferLayers(image,rx,ry){
  const q=raw.getContext('2d',{willReadFrequently:true});q.drawImage(image,0,0)
  const source=q.getImageData(0,0,w,h).data
  const layers=Array.from({length:3},()=>({pixels:q.createImageData(w,h),lo:h,hi:0}))
- for(let j=0;j<h;j++)for(let i=0;i<w;i++){
-  const at=(j*w+i)*4,A=source[at+3]/255
-  if(!A)continue
-  const relY=j/root,axis=Math.abs((i+.5)/w-x)
-  const span=1-seasonEase(clamp01((relY-.69)/.23))
-  const outer=Math.max(seasonEase(clamp01((axis-.017)/.145)),.87*(1-seasonEase(clamp01((relY-.32)/.28))))*span
-  const top=1-seasonEase(clamp01((relY-.29)/.37)),a2=A*outer*top,a1=A*outer*(1-top)
-  for(const [k,a] of [[0,(A-a2-a1)/Math.max(.00001,1-a2-a1)],[1,a1/Math.max(.00001,1-a2)],[2,a2]]){
-   const op=Math.round(255*a);if(!op)continue
-   const layer=layers[k],v=layer.pixels.data
-   v[at]=source[at];v[at+1]=source[at+1];v[at+2]=source[at+2];v[at+3]=op
-   layer.lo=Math.min(layer.lo,j);layer.hi=j+1
+ // The unchanging flare is separable by horizontal axis and height; avoid
+ // constructing three short arrays for each pixel while building a pivot.
+ const axisFlare=new Float64Array(w)
+ for(let i=0;i<w;i++)axisFlare[i]=seasonEase(clamp01((Math.abs((i+.5)/w-x)-.017)/.145))
+ const l0=layers[0],l1=layers[1],l2=layers[2]
+ const write=(layer,at,j,op)=>{
+  if(!op)return
+  const v=layer.pixels.data;v[at]=source[at];v[at+1]=source[at+1];v[at+2]=source[at+2];v[at+3]=op
+  layer.lo=Math.min(layer.lo,j);layer.hi=j+1
+ }
+ for(let j=0;j<h;j++){
+  const relY=j/root,span=1-seasonEase(clamp01((relY-.69)/.23))
+  const center=.87*(1-seasonEase(clamp01((relY-.32)/.28))),top=1-seasonEase(clamp01((relY-.29)/.37))
+  for(let i=0;i<w;i++){
+   const at=(j*w+i)*4,A=source[at+3]/255
+   if(!A)continue
+   const outer=Math.max(axisFlare[i],center)*span,a2=A*outer*top,a1=A*outer*(1-top)
+   write(l0,at,j,Math.round(255*((A-a2-a1)/Math.max(.00001,1-a2-a1))))
+   write(l1,at,j,Math.round(255*(a1/Math.max(.00001,1-a2))))
+   write(l2,at,j,Math.round(255*a2))
   }
  }
  const result=layers.map(({pixels,lo,hi})=>{
@@ -17588,16 +17607,18 @@ function paintConiferSprite(q,image,[x,y,w,h],rx,ry,lean,point){
  if(foot===0&&lower===0&&top===0){q.drawImage(image,x,y,w,h);return}
  const a=clamp01(rx),b=clamp01(ry),rootY=y+b*h
  const layers=coniferLayers(image,a,b),ratio=w/h
- q.save()
+ const m=q.getTransform()
+ // Only the transform changes. Apply each shear to the saved base matrix
+ // instead of pushing/popping four full Canvas state objects per fir.
  for(let i=0;i<layers.length;i++){
   const part=layers[i];if(!part)continue
   const speed=i===1?lower:i===2?top:0
   const yHinge=y+b*h*(i===1?.71:.48)
-  const bend=foot+speed
-  q.save();q.transform(1,0,bend*ratio,1,-(foot*rootY+speed*yHinge)*ratio,0)
-  q.drawImage(part.tile,x,y+part.lo*h,w,part.height*h);q.restore()
+  const shear=(foot+speed)*ratio,tx=-(foot*rootY+speed*yHinge)*ratio
+  q.setTransform(m.a,m.b,m.a*shear+m.c,m.b*shear+m.d,m.a*tx+m.e,m.b*tx+m.f)
+  q.drawImage(part.tile,x,y+part.lo*h,w,part.height*h)
  }
- q.restore()
+ q.setTransform(m)
 }
 function paintAtlasTreeLayers(q,day,image,dest,rootXRatio,rootYRatio,lean,leafless=false,point=null){
  if(point?.conifer)return paintConiferSprite(q,image,dest,rootXRatio,rootYRatio,lean,point)
@@ -21069,9 +21090,9 @@ function paintLeftRiverBoulder(v,flood){
  if(!a)return
  const [x,y,w,h]=leftRiverBoulderRect,dst=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
  if(flood)floodDecorRipples(flood,113*W/1536,1016*H/1024,dst,b&&v.t>.5?b:a,null,23)
- ctx.save();clipFloodBuilding(flood,1016*H/1024,113*W/1536,23)
+ if(flood){ctx.save();clipFloodBuilding(flood,1016*H/1024,113*W/1536,23)}
  seasonalSprite(ctx,wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,b?v.t:0,dst)
- ctx.restore()
+ if(flood)ctx.restore()
 }
 // ISKRA_DAWN_DECOR_HUTS_V1. Non-interactive, native meadow coordinates.
 // Local alternatives keep the marked rows clear of footpaths and parcels.
@@ -27375,21 +27396,48 @@ const earthCloudFootAlpha=new Float32Array(2*W*192)
 for(let y=0;y<192;y++)for(let x=0;x<2*W;x++)
  earthCloudFootAlpha[y*2*W+x]=clamp01((earthCloudFloor.left+(earthCloudFloor.right-earthCloudFloor.left)*(x+.5)/(2*W)-(y+.5)/2)/earthCloudFloor.feather)
 let skyRaster
+// Project the same pixel mask, but skip rows/intervals that are provably
+// transparent. Keep the original transmittance and clamped byte arithmetic.
+const skyColorTable=new Uint8ClampedArray(256*4)
+const skyColorWords=new Uint32Array(skyColorTable.buffer)
+function skyPixelSpans(w,h,ridge){
+ return Array.from({length:2},(_,near)=>Array.from({length:h},(_,y)=>{
+  const spans=[],row=y*w
+  let start=-1
+  for(let x=0;x<=w;x++){
+   const k=row+x,draw=x<w&&earthCloudFootAlpha[k]>0&&(near||ridge[k*4+3]>0)
+   if(draw&&start<0)start=x
+   else if(!draw&&start>=0){spans.push(start,x);start=-1}
+  }
+  return spans
+ }))
+}
+function skyToneTable(lit,tone){
+ for(let value=1;value<256;value++){
+  const j=value*4,d=value/255,edge=seasonEase(clamp01(d/.29)),volume=Math.sqrt(d)
+  const day=132+85*volume+tone*11,night=53+31*volume+tone*4
+  skyColorTable[j]=day+(night-day)*lit-4*(1-volume)
+  skyColorTable[j+1]=skyColorTable[j]+6+lit*4
+  skyColorTable[j+2]=skyColorTable[j]+21+lit*13
+  skyColorTable[j+3]=value*((.68+.32*edge)*(1-.16*lit))
+ }
+}
 function paintSkyDensity(q,sky,blend,flow,lit,tone){
  const w=2*W,h=192
  if(!skyRaster||skyRaster.sky!==sky){
   const cv=document.createElement('canvas');cv.width=w;cv.height=h
   const c=cv.getContext('2d');c.save();c.scale(2,2);c.fill(sky);c.restore()
-  skyRaster={sky,cv,c,ridge:c.getImageData(0,0,w,h).data,frame:c.createImageData(w,h),at:-Infinity}
+  const ridge=c.getImageData(0,0,w,h).data,frame=c.createImageData(w,h)
+  skyRaster={sky,cv,c,ridge,frame,words:new Uint32Array(frame.data.buffer),spans:skyPixelSpans(w,2*earthCloudFloor.left,ridge),at:-Infinity}
  }
- const {cv,c,ridge,frame}=skyRaster,a=frame.data
+ const {cv,c,ridge,frame,words,spans}=skyRaster,a=frame.data
  // Keep full mask resolution on phones; the slower cloud pass can reuse a frame
  // on high-refresh screens. Clear sky always drops the cache immediately.
  const now=performance.now(),hasCloud=skyLayers.some(({id,near})=>(near?blend.near:blend.far)[id]>=.004)
  if(!hasCloud){skyRaster.at=-Infinity;return}
  if(now-skyRaster.at<31){q.drawImage(cv,0,0,W,96);return}
  skyRaster.at=now
- a.fill(0)
+ words.fill(0)
  let visible=false
  for(const {id,near,top,width,height,data} of skyLayers){
   const strength=(near?blend.near:blend.far)[id]
@@ -27399,26 +27447,28 @@ function paintSkyDensity(q,sky,blend,flow,lit,tone){
   const start=Math.floor(pos),f=pos-start
   for(let y=Math.max(0,top);y<Math.min(2*earthCloudFloor.left,top+height);y++){
    const row=(y-top)*width,k=strength*(near?seasonEase(clamp01((y-40)/24)):1)
-   for(let x=0,j=y*w*4+3,u=start;x<w;x++,j+=4){
-    const l=data[row+u]
-    if(++u===width)u=0
-    const v=l+(data[row+u]-l)*f
-    // Distant cloud is clipped by the actual mountain silhouette; a near
-    // cloud can cover the snowy crest, but both feather above the same floor.
-    const visible=k*earthCloudFootAlpha[j>>2]*(near?1:ridge[j]/255)
-    const d=v/255,density=clamp01(d*d*(2.2-1.2*d)*visible)
-    // T = product(1 - density): order-independent, without a strongest-layer seam.
-    a[j]+=density*(255-a[j])
+   if(!k)continue
+   const ranges=spans[near][y]
+   for(let r=0;r<ranges.length;r+=2){
+    let u=(start+ranges[r])%width
+    for(let x=ranges[r],j=(y*w+x)*4+3;x<ranges[r+1];x++,j+=4){
+     const l=data[row+u]
+     if(++u===width)u=0
+     const v=l+(data[row+u]-l)*f
+     if(!v)continue
+     const visible=k*earthCloudFootAlpha[j>>2]*(near?1:ridge[j]/255)
+     const d=v/255,density=clamp01(d*d*(2.2-1.2*d)*visible)
+     a[j]+=density*(255-a[j])
+    }
    }
   }
  }
  if(!visible)return
- for(let j=0;j<a.length;j+=4)if(a[j+3]){
-  const d=a[j+3]/255,edge=seasonEase(clamp01(d/.29)),volume=Math.sqrt(d)
-  const day=132+85*volume+tone*11,night=53+31*volume+tone*4
-  a[j]=day+(night-day)*lit-4*(1-volume)
-  a[j+1]=a[j]+6+lit*4;a[j+2]=a[j]+21+lit*13
-  a[j+3]*=(.68+.32*edge)*(1-.16*lit)
+ skyToneTable(lit,tone)
+ const pixels=w*2*earthCloudFloor.left
+ for(let k=0;k<pixels;k++){
+  const v=a[k*4+3]
+  if(v)words[k]=skyColorWords[v]
  }
  c.putImageData(frame,0,0);q.drawImage(cv,0,0,W,96)
 }
