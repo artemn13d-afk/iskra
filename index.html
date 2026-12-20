@@ -7591,94 +7591,49 @@ function paintWheelRunoff(q,phase,alpha,night){
  wood([[54.9,124.3],[58.7,122.4],[88.3,127.5],[84.5,129.2]],deep)
  q.beginPath();q.moveTo(59.3,123.4);q.bezierCurveTo(69.8,124.2,76.8,127.6,86.8,128)
  q.strokeStyle=water;q.lineWidth=1.6;q.globalAlpha=alpha*.94;q.stroke()
- // A long coherent fall is clearly separate from the wheel's crossbars.
- // Its leading edge narrows in the air; the foot splays onto the upper blades.
- q.beginPath();q.moveTo(83.8,128.8);q.quadraticCurveTo(87.8,129.1,90.1,126.2)
- q.bezierCurveTo(94.6,135,94.7,148.8,98.8,160.7)
- q.quadraticCurveTo(102.3,164.1,105.0+ripple,165.1)
- q.quadraticCurveTo(98.8,170.1,91.0,167.1)
- q.bezierCurveTo(87.3,158.7,87.6,147.2,85.6,139.2)
- q.quadraticCurveTo(85.1,133.7,83.8,128.8);q.closePath()
- q.fillStyle=water;q.globalAlpha=alpha*(epoch===0?.82:.97);q.fill()
- if(epoch===0&&riverLayer){
-  q.save();q.clip();q.globalAlpha=alpha*.95
-  const p=frac(phase*16)
-  for(let n=-1;n<=1;n++)q.drawImage(riverLayer,31,238,47,38,81,126+42*(p+n),26,43)
-  q.restore()
+ // The exposed rim turns downward in increasing u. For every slat
+ // sample its actual receiving neighbour, including the exit to the brook.
+ function point(u,lane){
+  const [x,y,a,b]=lip(Math.min(1,u))
+  return [x+(a-x)*lane,y+(b-y)*lane+Math.max(0,u-1)*85]
  }
- q.beginPath();q.moveTo(86.7,129.0);q.bezierCurveTo(90.5,136.5,90.0,153.8,95.3,163.7)
- q.strokeStyle=glint;q.lineWidth=epoch===0?1.38:3.35;q.globalAlpha=alpha*(epoch===0?.68:.94);q.stroke()
- const flight=(d,lane)=>[86.4+3.1*d+5.4*d*d+lane*(3.25+1.35*d),129.0+35.5*d*(.53+.47*d)-1.15*lane]
- for(let j=0;j<9;j++){
-  const u=frac(phase*(8+j%2*4)+j*.371),d=Math.min(1,u+.17+(j%3)*.035),lane=((j%5)-1.9)*.49
-  const [x,y]=flight(u,lane),[x2,y2]=flight(d,lane)
-  q.beginPath();q.moveTo(x,y);q.quadraticCurveTo((x+x2)/2+.31,(y+y2)/2-.18,x2,y2)
-  q.strokeStyle=j%3?glint:deep;q.lineWidth=j%3?1.54:1.75
-  q.globalAlpha=alpha*(.53+.45*Math.sin(Math.PI*u));q.stroke()
+ function thread(from,to,width,color,k){
+  q.beginPath();q.moveTo(...from);q.lineTo(...to)
+  q.strokeStyle=color;q.globalAlpha=alpha*k;q.lineWidth=width;q.stroke()
  }
- for(let j=0;j<7;j++){
-  const u=frac(phase*8+j*.209),x=95+(j-2.8)*2.65+u*(j-2.3)*2.4
-  const y=165-u*(1-u)*(24+j%2*12)+u*7.7
-  q.beginPath();q.ellipse(x,y,1.0+j%2*.28,.83+j%3*.22,0,0,Math.PI*2)
-  q.fillStyle=glint;q.globalAlpha=alpha*Math.sin(Math.PI*u)*.94;q.fill()
- }
- // The water travels blade by blade. Every top and bottom edge comes
- // from the same angular phase and projected rim as the wooden paddles.
- const cross=(edge,f,dy=0)=>[edge[0]+(edge[2]-edge[0])*f,edge[1]+(edge[3]-edge[1])*f+dy]
- for(let j=0;j<8;j++){
-  const u=frac(j/8+2*phase)
-  if(u<.145||u>.99)continue
-  const blade=lip(u),next=lip(Math.min(1,u+.125))
-  const fadeIn=clamp01((u-.145)*10),wrinkle=.46*Math.sin(phase*Math.PI*16+j*1.73)
-  const space=next[1]-blade[1],strength=alpha*(.74+.24*fadeIn)
-  // Wet wood remains visible through the shallow layer across the blade.
-  q.beginPath();q.moveTo(...cross(blade,.018,-1.05));q.lineTo(...cross(blade,.982,-1.15))
-  q.quadraticCurveTo(...cross(blade,.982,.45),...cross(blade,.974,2.15))
-  q.lineTo(...cross(blade,.026,2.3));q.closePath()
-  q.fillStyle=water;q.globalAlpha=strength*.80;q.fill()
-  q.beginPath();q.moveTo(...cross(blade,.019,.7))
-  q.quadraticCurveTo(...cross(blade,.53,1.3+wrinkle),...cross(blade,.985,.55))
-  q.lineWidth=1.38;q.strokeStyle=glint;q.globalAlpha=strength*.84;q.stroke()
-  if(u>.872||space<2.1)continue
-  // Water drapes between two moving slats, landing across the next
-  // slat instead of sliding on an independent stripe in front of the wheel.
-  const trail=(lane,t)=>{
-   const [x,y]=cross(blade,lane,1.35),[xx,yy]=cross(next,lane,-.55)
-   return [x+(xx-x)*t*(.69+.31*t)+.64*Math.sin(Math.PI*t)*Math.sin(lane*13+j*.6),
-           y+(yy-y)*t*(.75+.25*t)]
+ const foam=night>.5?'#b3d5ec':'#e0f6f7'
+ // A curved feed, followed by separate fans of spray. Each fan takes
+ // the velocity of its wooden lip, then falls toward the next one.
+ const seed=k=>frac(Math.sin(k*17.317+4)*381.49)
+ const ink=night>.5?'#43627a':'#436775'
+ for(let j=-1;j<8;j++){
+  const feed=j<0,u=feed?0:frac(j/8+2*phase)
+  const wet=feed?1:clamp01((u-.04)*11)*clamp01((1-u)*13)
+  if(!wet)continue
+  for(let k=0;k<(feed?11:13);k++){
+   const id=j*19+k,l=feed?k/10:.06+.9*seed(id)
+   const a=feed?[84+5*l,129-2*l]:point(u,l)
+   const b=point(feed?.14:u+.125,l)
+   const v=frac(phase*(feed?32:48)+seed(id+62))
+   const wave=Math.sin(phase*Math.PI*16+id*3)
+   const flow=f=>{
+    const d=f*(.21+.79*f)
+    return [a[0]+(b[0]-a[0])*f+(feed?1.9:1.1+wave)*4*f*(1-f)+wave*f*.7,
+     a[1]+(b[1]-a[1])*d]
+   }
+   const strength=wet*(.66+.29*wave)
+   const mid=flow(.51)
+   const color=k%3?water:ink
+   thread(a,mid,1.9,color,strength*.76)
+   thread(mid,flow(1),1.53,color,strength*.64)
+   const end=flow(v)
+   thread(flow(Math.max(0,v-(feed?.18:.26))),end,.65+seed(id+4)*1.15,foam,wet*Math.sin(Math.PI*v)*.98)
+   if(!feed&&k%2){
+    const dx=(2+4*seed(id))*v
+    const x=b[0]+dx,y=b[1]-9*v*(1-v)+v*v*4
+    thread([x,y],[x+.48,y+.4],1.22,foam,strength*(1-v))
+   }
   }
-  q.beginPath();q.moveTo(...trail(.025,0))
-  q.quadraticCurveTo(...trail(.042,.51),...trail(.035,1))
-  q.lineTo(...trail(.977,1))
-  q.quadraticCurveTo(...trail(.969,.52),...trail(.977,0));q.closePath()
-  q.fillStyle=water;q.globalAlpha=strength*(epoch===0?.26:.33+.13*Math.sin(Math.PI*u));q.fill()
-  if(riverLayer&&epoch===0){
-   q.save();q.clip()
-   const [bx,by]=trail(0,0),scroll=(phase*24+j*.37)%1
-   q.globalAlpha=strength*.86
-   q.drawImage(riverLayer,0,122+scroll*52,62,54,bx-5,by-12,36,space+20)
-   q.globalCompositeOperation='screen'
-   q.globalAlpha=strength*.46
-   q.drawImage(riverLayer,55,248+scroll*32,55,38,bx-4,by-10,32,space+14)
-   q.restore()
-  }
-  for(let k=0;k<4;k++){
-   const lane=.15+.235*k+.038*Math.sin(j*2.7+k*1.3)
-   const f=frac(phase*16+j*.07+k*.239),end=Math.min(1,f+.30+k%2*.085)
-   q.beginPath();q.moveTo(...trail(lane,f))
-   q.quadraticCurveTo(...trail(lane,(f+end)*.5),...trail(lane,end))
-   q.strokeStyle=k===1?water:glint;q.lineWidth=.85+(k%2)*.34
-   q.globalAlpha=strength*((epoch===0?.19:.43)+.38*Math.sin(Math.PI*f));q.stroke()
-  }
- }
- // The lowest moving blade empties across its width into the tailrace.
- const lastU=frac(16*phase)/8+.875,lower=lip(lastU)
- for(let j=0;j<5;j++){
-  const f=frac(phase*8+j*.217),[x,y]=cross(lower,.053+.216*j,1)
-  const len=Math.max(2.4,(244-y))*(.48+.52*f)
-  q.beginPath();q.moveTo(x,y);q.quadraticCurveTo(x-.55,y+len*.49,x-1.6-j*.16,y+len)
-  q.strokeStyle=j%3===0?water:glint;q.lineWidth=1.17+j%2*.30
-  q.globalAlpha=alpha*(.56+.23*Math.sin(Math.PI*f));q.stroke()
  }
 }
 function paintMillWheelWater(q,g,t,night,winter,staticPose=false){
@@ -9939,7 +9894,7 @@ function drawCargoWalkerAtlas(p,x,y,h){
  const im=prepareCargoWalkAtlas(p.farmCargo)
  if(!im?.complete||im.naturalWidth!==17*96||im.naturalHeight!==8*144)return false
  const yaw=p.xDir||p.yDir?unisAngle(p.xDir,p.yDir):((p.dir8??4)*8)
- const row=farmAtlasHeading(p,yaw),col=p.moving?(Math.floor((p.walk||0)*2.65)%16+16)%16:16
+ const row=farmAtlasHeading(p,yaw),col=p.moving&&!calamityReduced()?(Math.floor((p.walk||0)*2.65)%16+16)%16:16
  const z=h/56,crouch=1-(p.farmBend??0)
  ctx.save();ctx.globalAlpha*=p.alpha??1;ctx.translate(x,y);ctx.scale(aspect,1)
  oval(0,0,h*.23,h*.048,'#1c1c1277')
@@ -9947,12 +9902,29 @@ function drawCargoWalkerAtlas(p,x,y,h){
  ctx.restore();return true
 }
 
+const firstFolk=new Image(),folkCache=new Map()
+firstFolk.decoding='async'
+function folkTile(id,yaw,frame,cargo){
+ if(!firstFolk.src)firstFolk.src='dawn/people.webp'
+ if(!firstFolk.complete||!firstFolk.naturalWidth)return null
+ const role=cargo==='pail'||cargo==='water'?2:cargo==='grain'||cargo==='flour'?3:+resident(id).female
+ const dir=Math.round(yaw/16)&3,row=dir===0?2:dir===2?1:0
+ const col=frame===16?1:(frame>>2)&3
+ const key=role*16+dir*4+col
+ if(folkCache.has(key))return folkCache.get(key)
+ const c=document.createElement('canvas');c.width=96;c.height=144
+ const q=c.getContext('2d')
+ if(dir===3){q.translate(96,0);q.scale(-1,1)}
+ q.drawImage(firstFolk,128*col,192*(role*3+row),128,192,8,4,80,120)
+ folkCache.set(key,c);return c
+}
 function drawUnis(p,x,y,h){
- if(dawnFX.porter(p,x,y,h))return
- if(p.farmCargo&&drawCargoWalkerAtlas(p,x,y,h))return
+ const bearing=p.xDir||p.yDir?unisAngle(p.xDir,p.yDir):p.yaw64??(p.dir8??({back:0,right:2,front:4,left:6}[p.face]??4))*8
+ const folk=epoch===0&&s.c.world===0?folkTile(p.j,bearing,p.moving&&!calamityReduced()?(p.trailGait??Math.floor(p.walk*2.7)%16):16,p.farmCargo):null
+ if(!folk&&p.farmCargo&&drawCargoWalkerAtlas(p,x,y,h))return
  const yaw=p.yaw64??(p.dir8??({back:0,right:2,front:4,left:6}[p.face]??4))*8
  const pose=p.moving?(p.trailGait??Math.floor(p.walk*2.7)%16):16
- const tile=unisTile(p.j,epoch,climate(),yaw,pose,unitHistory())
+ const tile=folk||unisTile(p.j,epoch,climate(),yaw,pose,unitHistory())
  ctx.save();ctx.globalAlpha*=p.alpha??1;ctx.translate(x,y);ctx.scale(aspect,1)
  const grade=p.questBrightness??1,tone=c=>grade===1?c:questWorldBrightness(c,grade)
  oval(0,0,h*.23,h*.048,tone('#1c1c1277'))
@@ -9962,7 +9934,7 @@ function drawUnis(p,x,y,h){
  const crouch=p.farmBend??0
  ctx.drawImage(sprite,-24*z,-62*z*(1-crouch),48*z,72*z*(1-crouch))
  ctx.scale(h,h)
- if(p.farmCargo)drawFarmCarry(ctx,p)
+ if(p.farmCargo&&(!folk||p.farmCargo==="bread"))drawFarmCarry(ctx,p)
  if(epoch>=2&&!noelData&&festiveMovingActive())festiveMovingResidentMark(eraSkin(),p.j,Math.abs(Math.sin(yaw*Math.PI/32))>.7,yaw<8||yaw>56,false,grade)
  if(p.cargo)oval(.16,-.44,.115,.1,tone('#b07b47'))
  if(p.social>21)oval(.12,-1.12,.14,.08,tone('#fff5d5'))
@@ -16463,7 +16435,7 @@ function mountainDeparture(){
 }
 function drawExpeditionMember(x,y,{n,t,yaw,h,alpha,step}){
   const night=clamp01(darkness),season=climate(),history=unitHistory()
-  const tile=unisTile([1,4,2,7,5][n],epoch,season,yaw,Math.floor(step*16)%16,history,false)
+  const tile=(epoch===0&&s.c.world===0&&folkTile([1,4,2,7,5][n],yaw,Math.floor(step*16)%16))||unisTile([1,4,2,7,5][n],epoch,season,yaw,Math.floor(step*16)%16,history,false)
   const band=sceneNightBand(),source=band?sceneTone(tile,'moon:'+band)||tile:tile
   ctx.save()
   ctx.globalAlpha*=alpha
@@ -18072,6 +18044,30 @@ const dawnFX=(()=>{
   if(plates.has(old))return plates.get(old)
   const c=sheet(1536,1024),q=c.getContext('2d'),matte=sheet(1536,1024)
   q.drawImage(im,0,0,1536,1024)
+  // Resample the finer middle-distance turf into the foreground once per
+  // seasonal plate. Feather the borders and preserve the original river mask.
+  if(art.key!=='winter'){
+   const turf=sheet(1536,470),p=turf.getContext('2d')
+   p.drawImage(im,253,441,1283,570,0,0,1536,470)
+   const part=sheet(670,255),a=part.getContext('2d')
+   for(let row=0;row<3;row++)for(let col=0;col<4;col++){
+    const seed=col+row*4
+    a.globalCompositeOperation='source-over'
+    a.drawImage(im,226+sceneryRandom(16,seed)*109,410+sceneryRandom(42,seed)*99,1180,449,0,0,670,255)
+    a.globalCompositeOperation='destination-in'
+    for(const vertical of [false,true]){
+     const f=a.createLinearGradient(0,0,vertical?0:670,vertical?255:0)
+     f.addColorStop(0,'#0000');f.addColorStop(.14,'#000');f.addColorStop(.86,'#000');f.addColorStop(1,'#0000')
+     a.fillStyle=f;a.fillRect(0,0,670,255)
+    }
+    p.drawImage(part,col*498-160-76*row,row*181-50)
+   }
+   p.globalCompositeOperation='destination-in'
+   const fade=p.createLinearGradient(0,0,0,470)
+   fade.addColorStop(0,'#0000');fade.addColorStop(.52,'#000c');fade.addColorStop(1,'#000e')
+   p.fillStyle=fade;p.fillRect(0,0,1536,470)
+   q.drawImage(turf,0,554)
+  }
   // ISKRA_DAWN_TERRAIN_REGISTRATION_V1. Keep the full surveyed river
   // corridor under its animation mask. Smooth each row outward toward the
   // new meadow, and never cut out a hard-edged shoreline rectangle.
@@ -18096,37 +18092,45 @@ const dawnFX=(()=>{
   if(!hut){hut=sheet(320,320);hut.getContext('2d').drawImage(im,0,70,615,500,0,55,320,260)}
   return hut
  }
+ let axeSheet=null
  function chop(t,x,y,w){
   const im=wood();if(!im)return false
   const g=seatGeometry(im,x,y,w,w)
   drawTonedSprite(ctx,im,g.x,g.y,g.w,g.h,sceneBrightness(1-darkness*.38))
-  const axe=image('axe'),u=calamityReduced()?0:(t*.61)%1
-  ctx.save();ctx.translate(x+w*.16,y-w*.028);ctx.scale(w/100,w/100)
-  const stump=image('stump')
-  if(stump)ctx.drawImage(stump,3,-17,27,22)
-  if(axe){
-   const k=u<.18?0:u<.51?1:u<.60?2:u<.84?3:2
-   // Register feet using the original strip, preserve the axe's reach.
-   const sx=[0,544,1086,1626][k]
-   ctx.drawImage(axe,sx,0,542,724,-24,-54,42,56)
+  const src=image('chopping'),stump=image('stump')
+  if(src&&!axeSheet){
+   const c=sheet(1100,825),q=c.getContext('2d')
+   q.drawImage(src,0,0,1100,825)
+   const rgba=q.getImageData(0,0,1100,825),p=rgba.data
+   for(let j=0;j<p.length;j+=4){
+    if(p[j+3]<38)p[j+3]=0
+    else if(p[j+3]<230){
+     const shade=.55+.45*p[j+3]/230
+     p[j]*=shade;p[j+1]*=shade;p[j+2]*=shade
+    }
+   }
+   q.putImageData(rgba,0,0);axeSheet=c
   }
-  if(u>=.60)for(let j=0;j<8;j++){
-   const a=(u-.6)*2.5
-   ctx.globalAlpha=1-a;ctx.fillStyle=j%2?'#ffde97':'#b26f35'
-   ctx.fillRect(17+(j-2)*a*5,-8-58*a*(1-a)*(1-j*.07)+a*8,2,1.2)
+  const u=calamityReduced()?0:(t*.61)%1
+  // Local source transform cancels the scene aspect. Use the same height
+  // in screen pixels as a walking resident at these feet.
+  const h=walkerSceneH(y)*Math.max(1,aspect)
+  ctx.save();ctx.translate(x+w*.095,y-w*.014);ctx.scale(h/140,h/140)
+  oval(0,0,39,6,'#25160e73')
+  if(stump)ctx.drawImage(stump,44,-34,62,43)
+  if(axeSheet){
+   const poses=[[9,10,140,159,61],[180,9,306,159,226],[346,9,476,158,393],[511,0,619,159,557],
+    [26,160,119,327,68],[181,168,285,327,235],[349,179,446,327,399],[516,191,645,327,568],
+    [15,348,159,490,68],[181,354,307,491,233],[347,370,457,491,399],[512,355,623,491,565]]
+   const k=[0,0,1,2,3,4,5,5,6,7,8,9,10,10,11,11][Math.floor(u*16)]
+   const [l,b,r,d,cx]=poses[k],z=1100/660
+   ctx.drawImage(axeSheet,l*z,b*z,(r-l)*z,(d-b)*z,l-cx,b-d,r-l,d-b)
+   if(u>=.75)for(let j=0;j<7;j++){
+    const a=4*(u-.75)
+    ctx.globalAlpha=1-a;ctx.fillStyle=j%2?'#f7ce87':'#b57844'
+    ctx.fillRect(65+(j-2)*a*18,-16-135*a*(1-a)*(1-j*.07)+a*12,6,3)
+   }
   }
-  ctx.restore();return true
- }
- function porter(p,x,y,h){
-  if(!active()||!['water','grain','flour'].includes(p.farmCargo))return false
-  const im=image('camp');if(!im||Math.abs(p.yDir||0)>Math.abs(p.xDir||0)*1.6)return false
-  const sack=p.farmCargo!=='water',flip=(p.xDir<0)!==sack
-  const stride=p.moving&&!calamityReduced()?Math.sin((p.walk||0)*3.1):0
-  ctx.save();ctx.translate(x,y);ctx.scale(aspect*h*(flip?-1:1),h)
-  ctx.globalAlpha*=p.alpha??1
-  oval(0,0,.26,.055,'#21160f63')
-  ctx.translate(0,-.035*Math.abs(stride));ctx.rotate(stride*.033)
-  ctx.drawImage(im,sack?745:154,635,392,592,-.35,-1.03+(p.farmBend||0),.7,1.06-(p.farmBend||0))
   ctx.restore();return true
  }
  let hearthLight=null
@@ -18194,7 +18198,7 @@ const dawnFX=(()=>{
   const g=seatGeometry(im,x,y,w,w)
   ctx.drawImage(item.c,g.x,g.y,g.w,g.h)
  }
- return {relight,landscape,active,wood,chop,porter,fire,ice,image}
+ return {relight,landscape,active,wood,chop,fire,ice,image}
 })()
 
 function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
@@ -20904,10 +20908,78 @@ function lightWellStream(){
  ctx.drawImage(wellPulse,a.frame*288,0,288,288,g.x,g.y,g.w,g.h)
  ctx.restore()
 }
+const valleyLightMasks=new WeakMap()
 function lighting(t,flood=null){
  if(darkness<.001)return
  ctx.save();ctx.globalAlpha=darkness
  const earth=historicalEarth(),grad=ctx.createLinearGradient(0,0,0,H)
+ if(earth&&epoch===0){
+  // Preserve reflectance and detail on snowy slopes, grass and roofs.
+  ctx.globalCompositeOperation='multiply'
+  grad.addColorStop(0,'#101e37');grad.addColorStop(.21,'#45618a')
+  grad.addColorStop(.39,'#293952');grad.addColorStop(.77,'#414e6a');grad.addColorStop(1,'#253148')
+  ctx.fillStyle=grad;ctx.fillRect(0,0,W,H)
+  ctx.globalCompositeOperation='screen'
+  const blue=ctx.createLinearGradient(0,0,0,H)
+  blue.addColorStop(0,'#020510');blue.addColorStop(.25,'#0b172a')
+  blue.addColorStop(.58,'#040913');blue.addColorStop(1,'#01030b')
+  ctx.fillStyle=blue;ctx.fillRect(0,0,W,H)
+  const {moon,phase}=skyObjectPose(clockNow()),veil=skyWeatherVisibility()
+  ctx.globalAlpha=darkness*veil*moon.alpha;glow(moon.x,moon.y,106,65,"#6293c92b")
+  ctx.save()
+  const sky=rainbowSkyPath()
+  if(sky)ctx.clip(sky)
+  ctx.globalAlpha=darkness*veil
+  for(let j=0;j<93;j++){
+   const k=sceneryRandom(237,j)
+   oval(k*W,sceneryRandom(31,j)*62,.21+.27*k,.21+.27*k,j%5?'#b0d5f688':'#fff3dcdd')
+  }
+  if(moon.alpha>.005){
+   ctx.globalAlpha*=moon.alpha
+   ctx.translate(moon.x,moon.y);ctx.scale(aspect,1)
+   const f=(1-Math.cos(phase*Math.PI*2))*.5
+   if(f>.008){
+    glow(0,0,31,31,'#96caf747');glow(0,0,10,10,'#c7e9ff59')
+    drawMoonDisk(ctx,0,0,5.25,phase)
+   }
+  }
+  ctx.restore()
+  for(const i of order)if(sourceOnField(i)&&targets[i]){
+   const [x,y,w,h]=targets[i]
+   if(floodCutY(flood,y,x)!==null)continue
+   const fire=i===0||i===3||i===17
+   if(!fire&&i!==1&&i!==2&&i!==15)continue
+   const f=calamityReduced()?1:.95+.05*Math.sin(t*5+i)
+   ctx.globalAlpha=darkness*f
+   glow(x,y-h*(i===0?.12:.17),w*(i===0?1.26:.62),h*(fire?.27:.15),fire?'#ff82233b':'#e9954218')
+   if(i!==0){
+    const art=buildingArt(i)
+    if(art?.atelier!=null){
+     const key=litHouse(art,i,1)
+     let mask=valleyLightMasks.get(key)
+     if(!mask){
+      mask=document.createElement('canvas');mask.width=key.width;mask.height=key.height
+      const m=mask.getContext('2d');m.drawImage(key,0,0)
+      const frame=m.getImageData(0,0,key.width,key.height),pixels=frame.data
+      for(let j=0;j<pixels.length;j+=4){
+       const row=Math.floor(j/4/key.width)/key.height
+       const col=(j/4%key.width)/key.width
+       if((i===1&&row<.715-.25*col)||(i===2&&row<.69-.25*col)||(i===15&&!(col<.35&&row>.51&&row<.62))){pixels[j+3]=0;continue}
+       const r=pixels[j],g=pixels[j+1],b=pixels[j+2]
+       pixels[j+3]*=clamp01((row-(fire?.32:.39))*18)*clamp01(((i===15?.73:.87)-row)*23)*clamp01((r-b-48)/60)*clamp01((r-156)/65)
+       pixels[j]=255;pixels[j+1]=Math.min(188,g*.92);pixels[j+2]=b*.43
+      }
+      m.putImageData(frame,0,0);valleyLightMasks.set(key,mask)
+     }
+     const size=groundSourceSide(i,stage(i),true),rect=seatGeometry(art,x,y,size)
+     ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
+     ctx.drawImage(mask,rect.x-x,rect.y-y,rect.w,rect.h);ctx.restore()
+    }
+   }
+   if(i===3||i===17)glow(x+w*.095,y-h*.23,w*.16,h*.115,'#ff912a81')
+  }
+  ctx.restore();return
+ }
  if(earth){
   // Dark indigo above the ridge, then a softer moonlit ground wash.
   grad.addColorStop(0,'#0b163ec7')
