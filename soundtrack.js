@@ -2,7 +2,7 @@
 (function(root){
  'use strict';
  const titles=Object.freeze({
-  'cave':'Пещера','mammoth-hunters':'Охотники на мамонтов','village':'Деревня','egypt':'Древний Египет',
+  'cave':'Пещера','mammoth-hunters':'Охотники на мамонтов','village':'Деревня','egypt':'Пески',
   'ancient-rome':'Древний Рим','middle-ages':'Средневековье','wild-west':'Дикий Запад','industrial':'Промышленная революция',
   'rock-age':'Эпоха рока','megapolis':'Мегаполис','future-city':'Город будущего','internet':'Интернет',
   'internet-2':'Интернет II','sputnik':'Спутник','space-age':'Космическая эра','interstellar':'Межзвёздные полёты',
@@ -11,7 +11,7 @@
  const tracks=Object.freeze(Object.keys(titles));
  const eras=Object.freeze([
   ['cave'],                                //  1 Первая искра
-  ['egypt','mammoth-hunters'],              //  2 Древний Египет
+  ['village','mammoth-hunters'],              //  2 Древний Китай
   ['ancient-rome','village'],               //  3 Древний Рим
   ['middle-ages'],                         //  4 Раннее Средневековье
   ['middle-ages','village'],               //  5 Век замков
@@ -34,7 +34,7 @@
  ].map(Object.freeze));
  function eraTracks(era,history){
   const n=Math.max(0,Math.min(eras.length-1,Number.isInteger(era)?era:0));
-  if(n===1&&history===0)return ['egypt','village'];
+  if(n===1&&history===0)return ['village','mammoth-hunters'];
   if(n===2&&history===1)return ['ancient-rome','village'];
   if(n===7&&history===2)return ['wild-west','industrial'];
   return eras[n];
