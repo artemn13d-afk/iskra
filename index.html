@@ -19044,6 +19044,7 @@ function paintGroundDepth(t,ms,flood,historic){
  if(historic){
   queueDawnDecorHuts(scene,flood,add)
   paintSagaHomesteads(flood,add)
+  queueMammothLife(add,flood,ms)
   if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++)
    add(historicTreeSlots[i][6]*H/1024,'near-tree-'+i,()=>paintHistoricForegroundTrees(scene,flood,i))
   if(s.l[3])for(let i=0;i<forgePineFeet.length;i++)add(forgePineFeet[i][1]*H/1024,'forge-pine-'+i,()=>paintForgeConifers(scene,flood,i))
@@ -19910,8 +19911,8 @@ function newsHeadlinePrefix(row){
 }
 const caveHuntStories=[
  ['Кабан у опушки. Охотники идут по его следам.',['boar','hunters']],
- ['Удачная охота: охотники нашли мамонта, принесли добычу к костру и устроили танец.',['mammoth','hunters','hearthMammoth','dancers']],
- ['Неудачная охота: охотники заметили мамонта, бросились бежать, а вслед за ними погнались три мамонта.',['mammoth','hunters','flee','threeMammoths']]
+ ['Удачная охота: охотники вместе приволокли добычу в деревню.',['mammoth','hunters','hearthMammoth','dancers']],
+ ['Неудачная охота: стадо отбилось, охотники отступили в деревню.',['mammoth','hunters','flee','threeMammoths']]
 ]
 const caveHuntMammoth='<path d="M3 19v-5q0-5 5-6l8-1 6 3 2 3 3 1v7q0 3-3 3m-2-9q2 6 7 3M5 18v6m4-5v5m7-5v5m4-7v7m4-10h.1"/>'
 const caveHuntPerson='<circle cx="9" cy="8" r="2"/><path d="m9 10 2 8-5 6m5-6 5 5m-6-10 5 3 3-3m-8 0-5 4"/>'
@@ -25211,16 +25212,14 @@ function decorateNews(item=festiveNewsRows()[0]){
 function ambientNews(){
  let a=story(),now=clockNow()
  if(epoch===0){
-  const hunts=a.news.filter(row=>row[0]===CAVE_HUNT_NEWS).length
+  const hasBoarNote=a.news.some(row=>row[0]===CAVE_HUNT_NEWS&&row[1]===0)
   if(requiredIceAttempt()&&!a.news.some(row=>row[0]===SHAMAN_OMEN_NEWS&&row[1]===0)){
    report(SHAMAN_OMEN_NEWS,0,iceStartRate(requiredIceAttempt(),epoch));return
   }
   if(a.news.length>1&&!a.news.slice(0,5).some(row=>row[0]===SHAMAN_OMEN_NEWS)&&Math.random()<.20){
    const slot=skyCycle()+1;report(SHAMAN_OMEN_NEWS,1+slot%2,air(slot));return
   }
-  if(!hunts||(!a.news.slice(0,4).some(row=>row[0]===CAVE_HUNT_NEWS)&&Math.random()<.30)){
-   report(CAVE_HUNT_NEWS,hunts%caveHuntStories.length);return
-  }
+  if(!hasBoarNote&&Math.random()<.16){report(CAVE_HUNT_NEWS,0);return}
  }
  if(now>=(a.jokeAt||0)&&Math.random()<.22){
   a.jokeAt=now+7*60000;report(13,nextJoke());return
@@ -26674,6 +26673,220 @@ document.getElementById('cityRouteConfirmYes').onclick=()=>{
 }
 cityRoutesDialog.addEventListener('keydown',e=>{if(e.code==='Space')e.stopPropagation()})
 cityRoutesDialog.addEventListener('cancel',e=>{if(cityRouteDraft>=0){e.preventDefault();document.getElementById('cityRouteConfirmNo').click()}})
+
+/* ISKRA_MAMMOTH_HUNT_V1 — little vignettes on the Stone Age meadow.
+   All world art is pre-rendered (eight true directions), no frame readback.
+   Purely cosmetic: none of these states adds or removes energy or workers. */
+const mammothVisualMotion=matchMedia('(prefers-reduced-motion: reduce)')
+const mammothMembers=[
+ {age:'adult',size:1.21,x:-16,y:7,phase:.03},
+ {age:'adult',size:1.05,x:11,y:-5,phase:.32},
+ {age:'adult',size:.94,x:12,y:14,phase:.61},
+ {age:'juvenile',size:.90,x:-7,y:-7,phase:.44},
+ {age:'juvenile',size:.74,x:-24,y:0,phase:.77}
+]
+const mammothAtlasRows={idle:[0,5],walk:[5,8],attack:[13,6],fall:[19,6]}
+const hunterAtlasRows={walk:[0,6],attack:[6,4],fall:[10,4],haul:[14,6]}
+const hunterHaulHand=[[[55.79,46.31],[53.5,49.02],[48.0,50.14],[42.5,49.02],[40.21,46.31],[42.5,43.61],[48.0,42.49],[53.5,43.61]],[[55.79,45.82],[53.51,48.53],[48.0,49.64],[42.49,48.52],[40.21,45.83],[42.49,43.12],[48.0,42.0],[53.51,43.12]],[[55.79,45.82],[53.51,48.53],[48.0,49.64],[42.49,48.52],[40.21,45.83],[42.49,43.12],[48.0,42.0],[53.51,43.12]],[[55.79,46.31],[53.5,49.02],[48.0,50.14],[42.5,49.02],[40.21,46.31],[42.5,43.61],[48.0,42.49],[53.5,43.61]],[[55.79,45.83],[53.51,48.52],[48.0,49.64],[42.49,48.53],[40.21,45.82],[42.49,43.12],[48.0,42.0],[53.51,43.12]],[[55.79,45.83],[53.51,48.52],[48.0,49.64],[42.49,48.53],[40.21,45.82],[42.49,43.12],[48.0,42.0],[53.51,43.12]]]
+const mammothArtFiles={
+ adult:'wildlife/mammoth-adult.webp?v=1',juvenile:'wildlife/mammoth-juvenile.webp?v=1',hunter:'wildlife/hunter-atlas.webp?v=1'
+}
+const mammothAssets=Object.create(null)
+function mammothAtlas(name){
+ if(!mammothAssets[name]){
+  const im=new Image();im.decoding='async';im.src=mammothArtFiles[name];mammothAssets[name]=im
+ }
+ return mammothAssets[name].naturalWidth?mammothAssets[name]:null
+}
+const mammothSession={last:null,clock:0,next:55,cycle:0,job:null,missing:-1,replaceAt:0,key:null}
+const mammothTrailHome=()=>dawnHutDecorPlan().filter(h=>dawnDecorHutPhase(h.id)===4).sort((a,b)=>b.x-a.x)[0]??null
+const mammothDirection=(dx,dy,fallback=0)=>Math.hypot(dx,dy)<.018?fallback:((Math.round(Math.atan2(dy,dx)/Math.PI*4)+8)%8)
+function mammothHerdPose(clock,i){
+ const m=mammothMembers[i],loop=clock/47,f=loop+m.phase*.043,a=f*Math.PI*2
+ const b=a*.99+.15*Math.sin(a+m.phase),walk=Math.abs(Math.cos(b))>.27
+ return {x:334+19*Math.sin(b)+m.x+2.35*Math.sin(a*2+m.phase*8),
+  y:160+6.6*Math.cos(b)+m.y+1.6*Math.sin(a*2.15+i),
+  dir:mammothDirection(19*Math.cos(b),-6.6*Math.sin(b)),
+  action:walk?'walk':'idle',p:clock*(walk?.73:.34)+m.phase,alpha:1}
+}
+function mammothShortestPath(start,end,blocked){
+ const step=5,cols=76,rows=42,x0=14,y0=121
+ const point=(x,y)=>[x0+x*step,y0+y*step]
+ const ix=([x,y])=>[Math.max(0,Math.min(cols-1,Math.round((x-x0)/step))),Math.max(0,Math.min(rows-1,Math.round((y-y0)/step)))]
+ const [sx,sy]=ix(start),[ex,ey]=ix(end)
+ const target=ey*cols+ex,first=sy*cols+sx
+ const open=[[sx,sy,0,Math.hypot(ex-sx,ey-sy)]],cost=new Map([[first,0]]),parent=new Map()
+ let seen=0
+ while(open.length&&seen++<1300){
+  open.sort((a,b)=>b[3]-a[3]);const [x,y,g]=open.pop(),key=y*cols+x
+  if(g>cost.get(key)+.001)continue
+  if(key===target){
+   const path=[];let k=key
+   for(;k!==first;k=parent.get(k))path.push(point(k%cols,Math.floor(k/cols)))
+   return [start,...path.slice(1).reverse(),end]
+  }
+  for(const [dx,dy] of [[0,1],[0,-1],[1,0],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]]){
+   const X=x+dx,Y=y+dy,id=Y*cols+X
+   if(X<0||X>=cols||Y<0||Y>=rows)continue
+   const [u,v]=point(X,Y),[a,b]=point(x,y),[r,s]=[(u+a)/2,(v+b)/2]
+   if(id!==target&&blocked(u,v)||blocked(r,s))continue
+   const n=g+Math.hypot(dx,dy)
+   if((cost.get(id)??Infinity)<=n)continue
+   cost.set(id,n);parent.set(id,key);open.push([X,Y,n,n+Math.hypot(ex-X,ey-Y)])
+  }
+ }
+ return null
+}
+function mammothRoute(home,target){
+ const hutPath=dawnHutTrail(home,dawnHutDecorPlan()),door=[home.x,home.y+2.6],edge=[target.x-15,target.y+8]
+ const prefix=hutPath.length>=2?hutPath.slice().reverse():[door]
+ const begin=prefix.at(-1),staticFoots=Array.from(earthSourceAnchors,(_,i)=>sourceOnField(i)?worldSourceFoot(i):null).filter(Boolean)
+ const groves=sceneryQueue.flatMap(a=>a.leaf?[uxy(a.leaf.foot)]:Number.isFinite(a.x+a.y)?[[a.x,a.y]]:[])
+ const blocked=(x,y)=>Math.hypot(x-begin[0],y-begin[1])>9&&Math.hypot(x-edge[0],y-edge[1])>8&&
+  (staticFoots.some(([u,v])=>Math.hypot(x-u,(y-v)*1.20)<8.6)||groves.some(([u,v])=>Math.hypot(x-u,(y-v)*1.08)<4.4))
+ const path=mammothShortestPath(begin,edge,blocked)
+ if(!path)return null
+ const all=[...prefix,...path.slice(1)],cum=[0]
+ for(let i=1;i<all.length;i++)cum.push(cum[i-1]+Math.hypot(all[i][0]-all[i-1][0],all[i][1]-all[i-1][1]))
+ return {points:all,cum,length:cum.at(-1)}
+}
+function mammothRoadPose(route,p,reverse=false){
+ const u=clamp01(reverse?1-p:p)*route.length,{points,cum}=route
+ let a=1,b=points.length-1
+ while(a<b){const m=(a+b)>>1;if(cum[m]<u)a=m+1;else b=m}
+ const prior=points[a-1],next=points[a],delta=cum[a]-cum[a-1],f=delta?(u-cum[a-1])/delta:0
+ const dx=next[0]-prior[0],dy=next[1]-prior[1],sign=reverse?-1:1,mag=Math.hypot(dx,dy)||1
+ return {x:prior[0]+dx*f,y:prior[1]+dy*f,dir:mammothDirection(dx*sign,dy*sign),ux:dx*sign/mag,uy:dy*sign/mag}
+}
+function mammothStartHunt(clock,home,roll){
+ let target=mammothHerdPose(clock+14,2),route=mammothRoute(home,target)
+ if(!route||route.length<14)return null
+ const predicted=mammothHerdPose(clock+Math.max(11,route.length/7.1),2),best=mammothRoute(home,predicted)
+ if(best&&best.length>=14){target=predicted;route=best}
+ const outcome=roll<.20?'loss':roll<.38?'retreat':'success',out=Math.max(11,route.length/7.1)
+ return {start:clock,target,route,out,returnTime:Math.max(13,route.length/(outcome==='success'?4.15:7.3)),outcome}
+}
+function mammothHuntFrame(job,clock){
+ const elapsed=Math.max(0,clock-job.start),engage=elapsed-job.out,contact=4.8,collapse=2.1,back=engage-contact-collapse
+ const pack=[], target=job.target,success=job.outcome==='success',loss=job.outcome==='loss'
+ const hunters=[]
+ if(engage<0){
+  for(let i=0;i<3;i++){
+   const p=mammothRoadPose(job.route,clamp01((elapsed-i*.51)/Math.max(1,job.out-i*.51)))
+   hunters.push({...p,action:'walk',p:clock*1.17+i*.37,x:p.x-p.uy*(i-1)*1.8,y:p.y+p.ux*(i-1)*1.8})
+  }
+  const near=clamp01((engage+7)/7), roaming=mammothHerdPose(clock,2)
+  const pose=near<=0?null:{...roaming,x:roaming.x+(target.x-roaming.x)*ease25(near),y:roaming.y+(target.y-roaming.y)*ease25(near),
+   dir:near>.70?mammothDirection(job.route.points.at(-1)[0]-target.x,job.route.points.at(-1)[1]-target.y):roaming.dir}
+  return {hunters,target:pose,corpse:null,pack,done:false}
+ }
+ if(engage<contact+collapse){
+  const progress=clamp01(engage/2.2),entry=mammothRoadPose(job.route,1)
+  for(let i=0;i<3;i++){
+   let bx=target.x-7.9-i*1.45,by=target.y+(i-1)*3.9+3.1
+   const x=entry.x+(bx-entry.x)*progress,y=entry.y+(by-entry.y)*progress
+   hunters.push({x,y,dir:mammothDirection(target.x-x,target.y-y),
+    action:loss&&i===0&&engage>=contact?'fall':engage<2.1?'walk':'attack',
+    p:loss&&i===0&&engage>=contact?clamp01((engage-contact)/.83):clock*(engage<2.1?1.13:1.24)+i*.23})
+  }
+  const impact=clamp01((engage-contact)/collapse)
+  const pose={...target,dir:mammothDirection(entry.x-target.x,entry.y-target.y),
+   action:success&&engage>=contact?'fall':engage>1.65?'attack':'idle',
+   p:success&&engage>=contact?impact:clock*(engage>1.65?.73:.40)}
+  return {hunters,target:pose,corpse:null,pack,done:false}
+ }
+ const fraction=clamp01(back/job.returnTime),p=mammothRoadPose(job.route,fraction,true)
+ let corpse=null
+ if(success){
+  // The three hunters keep a single shared load at a fixed offset; no
+  // separate wobbling layer. They slow down together on the way home.
+  const gap=8.5,leadFrac=clamp01(fraction+gap/job.route.length),lead=mammothRoadPose(job.route,leadFrac,true),spread=3.0
+  for(let i=0;i<3;i++)
+   hunters.push({...lead,x:lead.x-lead.uy*(i-1)*spread,y:lead.y+lead.ux*(i-1)*spread,action:'haul',p:clock*.89+i*.16})
+  corpse={...p,x:p.x+(target.x-job.route.points.at(-1)[0])*(1-ease25(fraction*6)),y:p.y+(target.y-job.route.points.at(-1)[1])*(1-ease25(fraction*6)),action:'fall',p:1}
+ }else{
+  for(let i=0;i<3;i++){
+   if(loss&&i===0){hunters.push({x:target.x-8,y:target.y-.8,dir:1,action:'fall',p:1,alpha:1-ease25(fraction/.9)});continue}
+   const r=mammothRoadPose(job.route,Math.max(0,fraction-i*.023),true)
+   hunters.push({...r,x:r.x-r.uy*i*2,y:r.y+r.ux*i*2,action:'walk',p:clock*1.65+i*.23})
+  }
+ }
+ const fade=1-ease25((fraction-.945)/.055)
+ for(const h of hunters)h.alpha=(h.alpha??1)*fade
+ if(corpse)corpse.alpha=fade
+ const drift=success?null:mammothHerdPose(clock,2),settle=ease25(back/8)
+ const fallback=drift?{...drift,x:target.x+(drift.x-target.x)*settle,y:target.y+(drift.y-target.y)*settle}:null
+ return {hunters,target:fallback,corpse,pack,done:back>=job.returnTime}
+}
+function ease25(x){const t=clamp01(x);return t*t*(3-2*t)}
+function mammothRenderActor(image,kind,pose,scale,rows,cell,foot,size){
+ if(!image||!pose||pose.alpha<=.005)return
+ const a=pose.action,range=rows[a];if(!range)return
+ const loop=a!=='fall'
+ const p=loop?((pose.p%1)+1)%1:clamp01(pose.p)
+ const col=pose.dir??0,row=range[0]+Math.min(range[1]-1,Math.floor(p*range[1]))
+ const sy=scale*size,sx=sy*aspect,x=pose.x,y=pose.y
+ ctx.save();ctx.globalAlpha*=pose.alpha??1
+ // Narrow contact shadow below weighted feet, never a UI ring.
+ oval(x,y+.10,(kind==='hunter'?1.15:2.9)*scale*aspect,(kind==='hunter'?.37:.69)*scale,kind==='hunter'?'#27211844':'#211c1762')
+ if(darkness>.32)ctx.filter='brightness('+(1-.42*clamp01((darkness-.32)/.68))+') saturate(.91)'
+ ctx.drawImage(image,col*cell,row*cell,cell,cell,x-sx*.5,y-sy*foot/cell,sx,sy)
+ ctx.restore()
+}
+function queueMammothLife(add,flood,ms){
+ const st=mammothSession,key=s.c.world+':'+epoch+':'+s.c.runs
+ if(st.key!==key){Object.assign(st,{key,last:null,clock:0,next:54,cycle:0,job:null,missing:-1,replaceAt:0})}
+ if(epoch!==0||s.c.world!==0||!s.l[1]||document.hidden||vkHidden||overlayPause){st.last=null;return}
+ const adult=mammothAtlas('adult'),baby=mammothAtlas('juvenile'),hunters=mammothAtlas('hunter')
+ if(!adult||!baby||!hunters){st.last=null;return}
+ const dt=st.last===null?0:Math.min(.10,Math.max(0,(ms-st.last)/1000))
+ st.last=ms
+ const bad=!!flood||[4,5,9,10,12].includes(visibleAir())||!!activeFirstIce()
+ if(bad){if(st.job){st.job=null;st.next=st.clock+36;if(st.replaceAt===Infinity)st.replaceAt=st.clock+35}return}
+ const quiet=mammothVisualMotion.matches
+ if(!quiet)st.clock+=dt
+ const clock=st.clock
+ if(!quiet&&clock>=st.next&&!st.job&&darkness<.42){
+  const home=mammothTrailHome()
+  if(home){st.job=mammothStartHunt(clock,home,Math.random());st.cycle++}
+  if(!st.job)st.next=clock+14
+ }
+ let scene=st.job?mammothHuntFrame(st.job,clock):null
+ if(scene?.corpse&&st.replaceAt!==Infinity){st.missing=2;st.replaceAt=Infinity}
+ if(scene?.done){
+  const job=st.job
+  if(job.outcome==='success'){report(CAVE_HUNT_NEWS,1);st.replaceAt=clock+95}
+  else report(CAVE_HUNT_NEWS,2)
+  st.job=null;scene=null;st.next=clock+188+Math.random()*124
+ }
+ if(st.replaceAt!==Infinity&&clock>=st.replaceAt+8)st.missing=-1
+ for(const [i,m] of mammothMembers.entries()){
+  if(i===2&&scene?.corpse)continue
+  const p=i===2&&scene?.target?scene.target:mammothHerdPose(clock,i)
+  if(st.missing===i){
+   const alpha=ease25((clock-st.replaceAt)/8)
+   if(alpha<.005)continue
+   p.alpha=alpha
+  }
+  const image=m.age==='adult'?adult:baby
+  add(p.y,'mammoth-'+i,()=>mammothRenderActor(image,'mammoth',p,m.size,mammothAtlasRows,112,81,m.age==='adult'?31:29),2)
+ }
+ if(scene?.corpse){
+  const p=scene.corpse;add(p.y,'mammoth-load',()=>mammothRenderActor(adult,'mammoth',p,.94,mammothAtlasRows,112,81,31),1)
+  // Put each thin rope in moving hands, not at a generic shoulder marker.
+  if(scene.hunters[1]?.alpha>.03)add(p.y-.01,'mammoth-haul-line',()=>{
+   ctx.save();ctx.globalAlpha*=scene.hunters[1].alpha*.73;ctx.strokeStyle='#665238';ctx.lineWidth=.30;ctx.beginPath()
+   for(const [i,h] of scene.hunters.entries()){
+    const frame=Math.floor(((h.p%1+1)%1)*6),[u,v]=hunterHaulHand[frame][h.dir??0],size=(1+i*.025)*10.3/96
+    const x=h.x+(u-48)*size*aspect,y=h.y+(v-75.19)*size
+    const start=p.x+(i-1)*.52
+    ctx.moveTo(start,p.y-.9);ctx.quadraticCurveTo((start+x)/2,(p.y+y)/2+.26,x,y)
+   }
+   ctx.stroke();ctx.restore()
+  },1)
+ }
+ for(const [i,p] of (scene?.hunters??[]).entries())add(p.y,'mammoth-hunter-'+i,()=>mammothRenderActor(hunters,'hunter',p,1+i*.025,hunterAtlasRows,96,75.19,10.3),2)
+}
 
 async function startIskra(){
  const dock=document.getElementById('readouts'),live=document.getElementById('eventTrayLive')
