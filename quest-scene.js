@@ -51,7 +51,7 @@ function questErrandProgress(id,a=story()){
 const questWorldTales=[
  [['tracks','mill','босые следы у мельницы'],['lantern','reeds','фонарь на берегу'],['sack','grove','мешок у старого амбара'],['timber','camp','брёвна для нового дома'],['rope','dock','причальный канат лодочника'],['sack','loft','мешки со спасённым зерном'],['plans','work','карту под досками']],
  [['pick','ridge','кирку у входа в шахту'],['hammer','ridge','молоток у стены'],['timber','ridge','подпорки у шахты'],['lantern','upper','сигнальный фонарь у тропы спасателей'],['plans','ridge','план скрытых тоннелей'],['bucket','bank','ведро у подземной воды'],['lantern','work','шахтёрскую лампу']],
- [['radio','work','радиоприёмник Ады'],['post','camp','стол с предупреждением'],['radio','loft','аномальный передатчик'],['satchel','upper','сумку разведчика перевала'],['timber','ridge','материалы для укрытия'],['antenna','upper','работающую антенну'],['reel','work','плёнку из приёмника']],
+ [['radio','work','радиоприёмник связистки'],['post','camp','стол с предупреждением'],['radio','loft','аномальный передатчик'],['satchel','upper','сумку разведчика перевала'],['timber','ridge','материалы для укрытия'],['antenna','upper','работающую антенну'],['reel','work','плёнку из приёмника']],
  [['case','upper','контейнер с бортовой меткой'],['plans','loft','карту исчезнувшей Земли'],['antenna','upper','приёмник импульсов с орбиты'],['lens','ridge','навигационный визир'],['stakes','work','стойки второго причала'],['lantern','upper','орбитальный маяк'],['book','loft','бортовой журнал']],
  [['bottle','bank','бутылку с красной нитью'],['post','loft','тайник для послания'],['letter','camp','письмо с картой'],['letter','trail','письмо адресату'],['tablet','loft','футляр для музейного письма'],['plans','trail','карту с первой улицей'],['letter','camp','лист с отметкой о доставке']],
  [['gear','mill','деталь от незнакомой мельницы'],['bench','work','верстак с новым крылом'],['lantern','grove','сигнальный фонарь'],['gear','loft','крыло с подписью'],['tablet','mill','дощечку с именем механизма'],['satchel','ridge','сумку гонца соседней долины'],['letter','loft','письма от соседей']],
@@ -77,12 +77,12 @@ function questErrandHint(id){
 }
 function questWorldCatalogue(){
  const a=story(),rows=[],q=a.quest
- if(offer&&q<0)rows.push({key:'offer',kind:'offer',id:offer.task,resident:offer.who.j,label:resident(offer.who.j).name+' · '+questTitles[offer.task],live:offer.who})
+ if(offer&&q<0)rows.push({key:'offer',kind:'offer',id:offer.task,resident:offer.who.j,label:residentLabel(resident(offer.who.j))+' · '+questTitles[offer.task],live:offer.who})
  if(q>=0&&questWorldErrands[q]){
   const lq=lunarQuest(q),ready=completed(),found=questErrandProp(q,a),stage=questErrandStage(q,a)
   const open=lq?lunarQuestVisible(lq):questWindow(questErrandWindow(q))
   if(!lq||ready)rows.push({key:'task-'+q,kind:ready?'taskReward':'taskTalk',id:q,prop:questWorldErrands[q],
-   resident:questResidentId(a,q),label:resident(questResidentId(a,q)).name+' · '+(ready?'Награда: ':'')+questTitles[q]})
+   resident:questResidentId(a,q),label:residentLabel(resident(questResidentId(a,q)))+' · '+(ready?'Награда: ':'')+questTitles[q]})
   if(!ready&&open)rows.push({key:'task-item-'+q+'-'+stage,kind:'taskItem',id:q,prop:found,label:questTitles[q]+' · '+found[2]})
 
  }
@@ -156,7 +156,7 @@ function questWorldActivate(row){
    a.questSceneStep=1;soundFX('quest_step',6);save();render();explain(missionText(row.id));return true
   }
   a.count=questGoal[row.id];report(6,row.id);offerDelay=0;soundFX('quest_step',6);save();render()
-  explain('Находка записана. Вернитесь за наградой: '+resident(questResidentId(a,row.id)).name+' на поляне.');return true
+  explain('Находка записана. Вернитесь за наградой: '+residentLabel(resident(questResidentId(a,row.id)))+' ждёт на поляне.');return true
  }
  book(12);return true
 }
