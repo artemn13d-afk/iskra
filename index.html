@@ -13249,6 +13249,20 @@ function groveRoadNear(x,y,path,wide){
  }
  return false
 }
+// ISKRA_MAMMOTH_GLADE_TREES_V1. Red outline registered against the Dawn plate.
+// Native coordinates are independent of browser aspect ratio and zoom.
+const dawnMammothGlade=[[1184,374],[1261,353],[1340,352],[1404,361],
+ [1460,364],[1520,377],[1512,420],[1498,448],[1457,469],[1391,479],
+ [1304,478],[1216,463],[1198,448],[1183,412]]
+const dawnMammothGladeSpecimens=new Set([1191,1308,1475])
+function inDawnMammothGlade([x,y]){
+ let inside=false
+ for(let i=0,j=dawnMammothGlade.length-1;i<dawnMammothGlade.length;j=i++){
+  const [a,b]=dawnMammothGlade[i],[c,d]=dawnMammothGlade[j]
+  if((b>y)!==(d>y)&&x<(c-a)*(y-b)/(d-b)+a)inside=!inside
+ }
+ return inside
+}
 let earlyGrovePlan={key:'',trees:[]}
 function earlyGroveSites(city){
  const key=[plotKey,epoch,+city,city?cityPlan().houses.join(','):valleyRoadStyle()].join('/')
@@ -13268,6 +13282,7 @@ function earlyGroveSites(city){
  const trees=earlyGroveStands.filter(a=>{
   const [x,y]=a.foot,[l,v,w,h]=a.source
   if(a.firstOnly&&(city||epoch!==0)||greenhouseClearsTree(a))return false
+  if(!city&&epoch===0&&s.c.world===0&&inDawnMammothGlade(a.foot)&&!dawnMammothGladeSpecimens.has(x))return false
   if(s.l[a.owner]||roads.some(([path,width])=>groveRoadNear(x,y,path,width)))return false
   if(city){
    if(treeInParcel(a))return false
@@ -13356,7 +13371,7 @@ function firstForestDrawOrder(sites){
  if(firstForestClusters.has(sites))return firstForestClusters.get(sites)
  const out=[],pieces=new Map()
  for(const a of sites){
-  if(!a.firstOnly){out.push(a);continue}
+  if(!a.firstOnly||inDawnMammothGlade(a.foot)){out.push(a);continue}
   const key=a.owner+':'+Math.floor(a.foot[1]/42)
   if(!pieces.has(key))pieces.set(key,[])
   pieces.get(key).push(a)
@@ -27206,13 +27221,16 @@ cityRoutesDialog.addEventListener('cancel',e=>{if(cityRouteDraft>=0){e.preventDe
    All world art is pre-rendered (eight true directions), no frame readback.
    Purely cosmetic: none of these states adds or removes energy or workers. */
 const mammothVisualMotion=matchMedia('(prefers-reduced-motion: reduce)')
+// ISKRA_MAMMOTH_MARKED_GLADE_V2. Five overlapping lanes across the surveyed
+// east clearing, with their footpaths inset from the hand-drawn boundary.
 const mammothMembers=[
- {age:'adult',size:1.21,x:-16,y:7,phase:.03},
- {age:'adult',size:1.05,x:11,y:-5,phase:.32},
- {age:'adult',size:.94,x:12,y:14,phase:.61},
- {age:'juvenile',size:.90,x:-7,y:-7,phase:.44},
- {age:'juvenile',size:.74,x:-24,y:0,phase:.77}
+ {age:'adult',size:1.21,x:345,y:140,rx:23,ry:8.7,phase:.08},
+ {age:'adult',size:1.05,x:364,y:138,rx:17.5,ry:8.3,phase:.32},
+ {age:'adult',size:.94,x:352,y:144,rx:21,ry:9.1,phase:.61},
+ {age:'juvenile',size:.90,x:331.5,y:138,rx:15,ry:6.7,phase:.44},
+ {age:'juvenile',size:.74,x:372,y:145,rx:11.5,ry:7.8,phase:.77}
 ]
+const mammothAdultSpan=37,mammothCalfSpan=34,mammothHunterSpan=12.8
 const mammothAtlasRows={idle:[0,5],walk:[5,8],attack:[13,6],fall:[19,6]}
 const hunterAtlasRows={walk:[0,6],attack:[6,4],fall:[10,4],haul:[14,6]}
 const hunterHaulHand=[[[55.79,46.31],[53.5,49.02],[48.0,50.14],[42.5,49.02],[40.21,46.31],[42.5,43.61],[48.0,42.49],[53.5,43.61]],[[55.79,45.82],[53.51,48.53],[48.0,49.64],[42.49,48.52],[40.21,45.83],[42.49,43.12],[48.0,42.0],[53.51,43.12]],[[55.79,45.82],[53.51,48.53],[48.0,49.64],[42.49,48.52],[40.21,45.83],[42.49,43.12],[48.0,42.0],[53.51,43.12]],[[55.79,46.31],[53.5,49.02],[48.0,50.14],[42.5,49.02],[40.21,46.31],[42.5,43.61],[48.0,42.49],[53.5,43.61]],[[55.79,45.83],[53.51,48.52],[48.0,49.64],[42.49,48.53],[40.21,45.82],[42.49,43.12],[48.0,42.0],[53.51,43.12]],[[55.79,45.83],[53.51,48.52],[48.0,49.64],[42.49,48.53],[40.21,45.82],[42.49,43.12],[48.0,42.0],[53.51,43.12]]]
@@ -27230,11 +27248,12 @@ const mammothSession={last:null,clock:0,next:55,cycle:0,job:null,missing:-1,repl
 const mammothTrailHome=()=>dawnHutDecorPlan().filter(h=>dawnDecorHutPhase(h.id)===4).sort((a,b)=>b.x-a.x)[0]??null
 const mammothDirection=(dx,dy,fallback=0)=>Math.hypot(dx,dy)<.018?fallback:((Math.round(Math.atan2(dy,dx)/Math.PI*4)+8)%8)
 function mammothHerdPose(clock,i){
- const m=mammothMembers[i],loop=clock/47,f=loop+m.phase*.043,a=f*Math.PI*2
- const b=a*.99+.15*Math.sin(a+m.phase),walk=Math.abs(Math.cos(b))>.27
- return {x:334+19*Math.sin(b)+m.x+2.35*Math.sin(a*2+m.phase*8),
-  y:160+6.6*Math.cos(b)+m.y+1.6*Math.sin(a*2.15+i),
-  dir:mammothDirection(19*Math.cos(b),-6.6*Math.sin(b)),
+ const m=mammothMembers[i],loop=clock/58+m.phase,a=loop*Math.PI*2
+ const b=a+.14*Math.sin(a+m.phase),dx=m.rx*Math.cos(b),dy=-m.ry*Math.sin(b)
+ const walk=Math.abs(Math.cos(b))>.19
+ const x=m.x+m.rx*Math.sin(b)+1.15*Math.sin(2*a+m.phase*8)
+ const y=m.y+m.ry*Math.cos(b)+.60*Math.sin(2*a+i)
+ return {x,y,dir:mammothDirection(dx+2.3*Math.cos(2*a+m.phase*8),dy+1.2*Math.cos(2*a+i)),
   action:walk?'walk':'idle',p:clock*(walk?.73:.34)+m.phase,alpha:1}
 }
 function mammothShortestPath(start,end,blocked){
@@ -27269,7 +27288,9 @@ function mammothRoute(home,target){
  const hutPath=dawnHutTrail(home,dawnHutDecorPlan()),door=[home.x,home.y+2.6],edge=[target.x-15,target.y+8]
  const prefix=hutPath.length>=2?hutPath.slice().reverse():[door]
  const begin=prefix.at(-1),staticFoots=Array.from(earthSourceAnchors,(_,i)=>sourceOnField(i)?worldSourceFoot(i):null).filter(Boolean)
- const groves=sceneryQueue.flatMap(a=>a.leaf?[uxy(a.leaf.foot)]:Number.isFinite(a.x+a.y)?[[a.x,a.y]]:[])
+ const groves=sceneryQueue.flatMap(a=>a.leaf
+  ?(a.leaf.firstForestBatch??[a.leaf]).map(tree=>uxy(tree.foot))
+  :Number.isFinite(a.x+a.y)?[[a.x,a.y]]:[])
  const blocked=(x,y)=>Math.hypot(x-begin[0],y-begin[1])>9&&Math.hypot(x-edge[0],y-edge[1])>8&&
   (staticFoots.some(([u,v])=>Math.hypot(x-u,(y-v)*1.20)<8.6)||groves.some(([u,v])=>Math.hypot(x-u,(y-v)*1.08)<4.4))
  const path=mammothShortestPath(begin,edge,blocked)
@@ -27397,15 +27418,15 @@ function queueMammothLife(add,flood,ms){
    p.alpha=alpha
   }
   const image=m.age==='adult'?adult:baby
-  add(p.y,'mammoth-'+i,()=>mammothRenderActor(image,'mammoth',p,m.size,mammothAtlasRows,112,81,m.age==='adult'?31:29),2)
+  add(p.y,'mammoth-'+i,()=>mammothRenderActor(image,'mammoth',p,m.size,mammothAtlasRows,112,81,m.age==='adult'?mammothAdultSpan:mammothCalfSpan),2)
  }
  if(scene?.corpse){
-  const p=scene.corpse;add(p.y,'mammoth-load',()=>mammothRenderActor(adult,'mammoth',p,.94,mammothAtlasRows,112,81,31),1)
+  const p=scene.corpse;add(p.y,'mammoth-load',()=>mammothRenderActor(adult,'mammoth',p,.94,mammothAtlasRows,112,81,mammothAdultSpan),1)
   // Put each thin rope in moving hands, not at a generic shoulder marker.
   if(scene.hunters[1]?.alpha>.03)add(p.y-.01,'mammoth-haul-line',()=>{
    ctx.save();ctx.globalAlpha*=scene.hunters[1].alpha*.73;ctx.strokeStyle='#665238';ctx.lineWidth=.30;ctx.beginPath()
    for(const [i,h] of scene.hunters.entries()){
-    const frame=Math.floor(((h.p%1+1)%1)*6),[u,v]=hunterHaulHand[frame][h.dir??0],size=(1+i*.025)*10.3/96
+    const frame=Math.floor(((h.p%1+1)%1)*6),[u,v]=hunterHaulHand[frame][h.dir??0],size=(1+i*.025)*mammothHunterSpan/96
     const x=h.x+(u-48)*size*aspect,y=h.y+(v-75.19)*size
     const start=p.x+(i-1)*.52
     ctx.moveTo(start,p.y-.9);ctx.quadraticCurveTo((start+x)/2,(p.y+y)/2+.26,x,y)
@@ -27413,7 +27434,7 @@ function queueMammothLife(add,flood,ms){
    ctx.stroke();ctx.restore()
   },1)
  }
- for(const [i,p] of (scene?.hunters??[]).entries())add(p.y,'mammoth-hunter-'+i,()=>mammothRenderActor(hunters,'hunter',p,1+i*.025,hunterAtlasRows,96,75.19,10.3),2)
+ for(const [i,p] of (scene?.hunters??[]).entries())add(p.y,'mammoth-hunter-'+i,()=>mammothRenderActor(hunters,'hunter',p,1+i*.025,hunterAtlasRows,96,75.19,mammothHunterSpan),2)
 }
 
 async function startIskra(){
