@@ -18799,7 +18799,8 @@ function sourceSolarLight(at=clockNow(),weights=weatherMixAt()){
  }
  // In broken clouds, use local ground coverage rather than dimming the entire map.
  const sunDirect=direct+(typeof solarCloudCoverAt==='function'?.51*(weights[1]??0):0)
- const solar=projection(sun,.435*sun.alpha*sunDirect*(1-night))
+ const coldSnow=winterShadowWeight(seasonalSolarDay(at))*shadowSnowStrength()
+ const solar=projection(sun,.435*sun.alpha*Math.max(sunDirect,.33*coldSnow*soft)*(1-night))
  const lit=(1-Math.cos(phase*Math.PI*2))*.5
  const lunar=projection(moon,.319*moon.alpha*direct**1.20*lit**1.65*seasonEase(clamp01((night-.37)/.61)),true)
  return {...solar,moon:lunar.cast>.012?lunar:null,contact:.125*(.55+.45*(1-night))}
@@ -18862,11 +18863,12 @@ function shadowSnowStrength(){
 function valleyKeyLights(){
  const at=clockNow(),{sun,moon,phase}=skyObjectPose(at),weights=weatherMixAt()
  const snow=shadowSnowStrength(),soft=shadowCloudDiffusion(weights),direct=(.22+.78*weights.reduce((v,k,i)=>v+k*(i===1?.90:solarDirectByWeather[i]??.22),0))
+ const coldSnow=winterShadowWeight(seasonalSolarDay(at))*snow
  function ray(b,r,power,lunar=false){
   const high=clamp01((66-b.y)/52)
   const amp=power*direct*b.alpha*(.70+.30*high)
   const open=amp>.001?ridgeTransmission(b,r):0
-  const skyFill=lunar?0:(.24*snow+.13*(1-snow))*soft*b.alpha
+  const skyFill=lunar?0:(.24*snow+.13*(1-snow)+.055*coldSnow)*soft*b.alpha
   const directional=lunar?amp*open:Math.max(amp*open,skyFill)
   return {x:b.x,y:b.y,reach:lunar?.32+.27*(1-high)**1.19:sunGroundReach(at),lunar,soft,
    alpha:directional}
@@ -22954,11 +22956,16 @@ function seasonalSolarDay(at=clockNow()){
  const result={tick,month,date,delta,light,rise,set,label:date+' '+solarMonthNames[month-1]}
  solarDayCache.set(tick,result);return result
 }
+function winterShadowWeight(day){
+ return seasonEase(clamp01((-day.delta-.10)/.295))
+}
 function sunGroundReach(at=clockNow()){
- const d=seasonalSolarDay(at),f=solar(at)
+ const d=seasonalSolarDay(at),f=solar(at),cold=winterShadowWeight(d)
  const sinH=(Math.sin(d.delta)+Math.cos(d.delta)*Math.cos(2*Math.PI*(f-.5)))*Math.SQRT1_2
  const h=Math.max(.16,Math.min(.999,sinH))
- return Math.min(.95,.095+.185*Math.sqrt(1-h*h)/h)
+ // The game's foreshortened terrain otherwise hides the extra reach of
+ // the low winter sun. Lengthen its cast without changing the root mask.
+ return Math.min(.95+.40*cold,(.095+.185*Math.sqrt(1-h*h)/h)*(1+.90*cold))
 }
 function gameSolarHour(f){
  const n=Math.round(f*1440);return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
