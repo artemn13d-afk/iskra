@@ -20149,15 +20149,27 @@ function flockParticles(f){
    return [cx-dir*(step*gap+group*62)+1.8*Math.sin(v+t*.95),cy+step*side*spread+group*4.5+1.25*Math.sin(z+t*.92),.55+l*.38,z,a*(.51+.33*k)]
   })
  }
- const cx=85+p*210+18*Math.sin(t*.72+j),cy=26+6*Math.sin(t*.65+j)
- const pulse=.90+.26*Math.sin(t*.75+j),turn=.43*Math.sin(t*.83+j)
- const cos=Math.cos(turn),sin=Math.sin(turn)
+ // Advect fixed cohorts in an airy volume. An S-shaped bank travels from
+ // front to tail: the flock bends as a body rather than orbiting its center.
+ const sec=p*27
+ const roll=sec*.70+j,course=sec*.52+j*.75
+ const cx=76+p*249+12*Math.sin(course),cy=31+4.8*Math.sin(course+.8)+2.4*Math.sin(sec*.31+j)
+ const pulse=.5+.5*Math.sin(roll),long=28+19*pulse
+ const thick=9.0-3.1*pulse
+ const tilt=.21*Math.cos(course+.8)+.20*Math.sin(roll-.5)
  return flockSeeds.map(([v,r,z,l,k])=>{
-  const angle=v+t*(.16+.10*l)
-  const wave=Math.sin(angle*2.7+t*.96+j),curl=Math.sin(angle*3.1-t*.58+z)
-  const x=r*(34*pulse+7*wave)*Math.cos(angle)+7*(l-.5)
-  const y=r*(9+6*curl+4*Math.sin(t*.7))*Math.sin(angle)+3*Math.sin(z+t*1.22+r*3)
-  return [cx+x*cos-y*sin,cy+x*sin*.55+y*cos,.41+l*.53,z,a*(.43+.44*k)]
+  const fore=r*Math.cos(v),side=r*Math.sin(v)
+  const wave=Math.sin(roll-fore*2.35-side*.48)
+  const bank=tilt+.23*wave
+  const depth=side*(.83+.33*Math.sin(roll-fore*1.72+1.6))+(l-.5)*.24
+  const longOffset=fore*long+(l-.5)*5.5+1.1*Math.sin(sec*1.43+z)
+  const tall=depth*thick+.12*longOffset*wave+.8*Math.sin(sec*1.83+z)
+  const x=cx+longOffset-tall*bank*.82,y=cy+tall+longOffset*bank*.64
+  // Project wing attitude as the turning wave reaches the individual. Size
+  // and imperfect phase differ by depth, so there is no unified wing flash.
+  const projected=.91+.17*depth,phase=z+sec*(10.3+3.1*k)
+  const pitch=bank*.7+.21*Math.sin(z+sec*1.17)
+  return [x,y,(.4+l*.49)*projected,phase,a*(.44+.42*k)*(.89+.11*wave),pitch]
  })
 }
 function paintSeasonalFlocks(){
@@ -20173,12 +20185,13 @@ function paintSeasonalFlocks(){
    const [x,y]=visible[Math.floor(visible.length/2)]
    airTarget(f.kind==='murmuration'?'Мурмурация':'Перелётная стая',f.kind==='murmuration'?'Стая меняет форму прямо в полёте.':'Юнисы следят за сезонным перелётом птиц.',x,y,14,7,rainbowSkyPath())
   }
-  for(const [x,y,z,wing,alpha] of flock){
+  for(const [x,y,z,wing,alpha,pitch] of flock){
   if(x<-4||x>W+4)continue
-  const spread=z*(.72+.28*Math.sin(f.p*108+wing)),bend=z*(.28+.49*Math.sin(f.p*115+wing))
+  const fresh=f.kind==='murmuration',spread=z*(.72+.28*Math.sin(fresh?wing:f.p*108+wing)),bend=z*(.28+.49*Math.sin(fresh?wing+.55:f.p*115+wing))
+  const bank=fresh?z*pitch:0
   ctx.globalAlpha=alpha*(1-shade*.45);ctx.lineWidth=.28+z*.48
-  ctx.beginPath();ctx.moveTo(x-spread*aspect,y-bend);ctx.quadraticCurveTo(x-.23*aspect,y-.05,x,y+.10)
-  ctx.quadraticCurveTo(x+.23*aspect,y-.05,x+spread*aspect,y-bend);ctx.stroke()
+  ctx.beginPath();ctx.moveTo(x-spread*aspect,y-bend-bank);ctx.quadraticCurveTo(x-.23*aspect,y-.05-bank*.3,x,y+.10)
+  ctx.quadraticCurveTo(x+.23*aspect,y-.05+bank*.3,x+spread*aspect,y-bend+bank);ctx.stroke()
   }
  }
  ctx.restore()
@@ -21851,6 +21864,17 @@ for(const points of [
  points.forEach(([x,y],i)=>rivalVillageTreeClip[i?'lineTo':'moveTo'](x*W/1536,y*H/1024))
  rivalVillageTreeClip.closePath()
 }
+// Only the front thatched roof belongs in front of the left pine. Its
+// footing is nearer than that pine; the rest of the hamlet stays masked.
+const primitiveRivalFrontRoof=new Path2D('M21 160 L32 148 L46 136 L55 128 L65 124 L69 121 L75 126 L83 135 L92 148 L105 158 L102 162 L83 161 L67 161 L50 161 L34 163 Z')
+function drawPrimitiveRivalFrontRoof(x,y,w){
+ const im=cleanRivalSprite(tile(180),180);if(!im)return
+ ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
+ const g=seatGeometry(im,0,0,w)
+ ctx.translate(g.x,g.y);ctx.scale(g.w/240,g.h/221)
+ ctx.clip(primitiveRivalFrontRoof);ctx.drawImage(im,0,0,240,221)
+ ctx.restore()
+}
 function drawLegacy(t){
  let p=life(),d=ecology()
  if(d>.04){
@@ -21910,6 +21934,7 @@ function drawLegacy(t){
   if(rivalId===181&&historicalEarth())grounded(rivalId,352,184,66)
   else grounded(rivalId,351,187,49)
   ctx.restore()
+  if(rivalId===180&&historicalEarth())drawPrimitiveRivalFrontRoof(351,187,49)
  }
 
  if(p.strain>=0)grounded(184+p.strain,290,187,34)
@@ -23548,121 +23573,121 @@ function paintDistantRainbow(){
  }
  ctx.restore()
 }
-/* ISKRA_CLOUD_MOTION_V1. Two atmospheric bands use cached turbulent cutouts.
-   The same surveyed sky path as rainbows/luminaries masks mountain and trees.
-   Existing diffuse lighting/fog and precipitation stay in weatherVeil. */
+/* ISKRA_CLOUD_MOTION_V2 — cached, irregular cloud bodies advected by the same
+   wind field as the smoke. Only the sky is touched; the terrain veil stays separate. */
 const movingCloudQuiet=matchMedia('(prefers-reduced-motion: reduce)')
-const movingCloudTiles=new Map(),movingCloudState={band:[27,149],lift:[0,0],kind:-1,from:-1,mix:1,t:null,wind:[0,0]}
+const movingCloudTiles=new Map(),movingCloudState={band:[24,122],lift:[0,0],t:null,north:0,wind:[0,0]}
 const movingCloudProfiles=[
- // style, opacity, cover, width, height, sky speed: far / near; drift down.
- [0,.38,2,111,12,1.05,1.88,.08], // clear: high wisps
- [1,.75,4,126,21,2.4,4.0,.10], // layered overcast
- [1,.40*fogVisualDensity,3,155,25,1.4,2.4,.08], // fog: ground treatment remains separate
- [2,.68,4,158,24,2.8,4.7,.12], // drizzle
- [2,.87,5,174,33,4.8,7.2,.19], // downpour
- [2,.94,5,179,34,6.6,9.3,.28], // thunder
- [1,.71,4,123,20,5.5,8.0,.15], // wind
- [0,.30,2,103,10,1.18,1.92,.045], // heat
- [3,.73,5,153,29,3.8,6.2,.21], // snow
- [3,.91,5,167,34,7.2,10.7,.30], // blizzard
- [2,.89,5,146,29,5.9,8.5,.25], // hail
- [0,.46,3,114,14,2.2,3.6,.11], // rainbow weather
- [3,.94,5,165,32,-7.2,-11.2,.49], // NORDOST (internal index, not in the forecast).
- [3,.57,3,136,18,2.1,3.8,.12], // light snow
- [3,.85,5,161,31,5.0,7.3,.24] // snowfall
+ // style, opacity, density, width, height, speed multiplier
+ [0,.31,.44,105,14,.62], [1,.75,.91,120,31,.82], [1,.40*fogVisualDensity,.70,142,28,.58],
+ [2,.70,.85,142,38,.85], [2,.88,1,152,45,1.15], [2,.97,1,163,50,1.35],
+ [1,.73,.85,131,32,1.12], [0,.24,.35,102,13,.49], [3,.78,.9,137,40,.96],
+ [3,.92,1,148,45,1.34], [2,.87,.91,145,42,1.19], [0,.36,.63,112,17,.75],
+ [3,.96,1,157,49,1.4], [3,.55,.72,123,30,.76], [3,.8,.93,144,42,1.1]
 ]
 const movingCloudColors=[
- [[208,223,236],[248,248,242],[40,59,80],[124,145,166]],
- [[140,163,187],[229,235,239],[36,49,71],[115,134,157]],
- [[62,82,107],[150,168,190],[19,30,51],[78,97,123]],
- [[119,147,177],[224,231,236],[30,46,66],[118,146,173]]
+ [[184,207,230],[249,248,241],[35,52,74],[125,147,172]],
+ [[110,136,166],[231,235,237],[31,44,65],[106,132,161]],
+ [[42,59,86],[141,157,176],[16,25,42],[70,92,122]],
+ [[93,119,150],[217,226,235],[25,40,59],[109,135,165]]
 ]
 const cloudWrap=(x,m)=>((x%m)+m)%m
 function cloudNoise(x,y,k){
- const mix=(a,b,u)=>a+(b-a)*u
  const rnd=(x,y)=>(Math.imul(Math.imul(x+521*k+891,374761393)^Math.imul(y+101*k+327,668265263),1274126177)>>>9)/8388608
- const a=Math.floor(x),b=Math.floor(y),u=x-a,v=y-b
- const p=u*u*(3-2*u),q=v*v*(3-2*v)
- return mix(mix(rnd(a,b),rnd(a+1,b),p),mix(rnd(a,b+1),rnd(a+1,b+1),p),q)
+ const a=Math.floor(x),b=Math.floor(y),u=x-a,v=y-b,p=u*u*(3-2*u),q=v*v*(3-2*v)
+ const A=rnd(a,b),B=rnd(a+1,b),C=rnd(a,b+1),D=rnd(a+1,b+1)
+ return (A+(B-A)*p)*(1-q)+(C+(D-C)*p)*q
 }
 function cloudCutout(style,variant,night){
  const key=style*16+variant*2+Number(night)
  if(movingCloudTiles.has(key))return movingCloudTiles.get(key)
- const c=document.createElement('canvas');c.width=288;c.height=76
+ const c=document.createElement('canvas');c.width=288;c.height=88
  const q=c.getContext('2d'),im=q.createImageData(c.width,c.height),a=im.data
  const [dark,light]=movingCloudColors[style].slice(night?2:0,night?4:2)
- const k=variant+style*7+1,lean=variant*.083-.1
+ const k=variant+style*7+1,lean=variant*.097-.115
+ const lobes=Array.from({length:6},(_,j)=>{
+  const random=(i)=>cloudNoise(j+19,i,k)
+  return [.14+j*.145+(random(1)-.5)*.11,.45+(random(2)-.5)*(style===0?.34:.53),
+   .095+random(3)*.10,(style===0?.084:.17)+random(4)*(style===0?.13:.16)]
+ })
  for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
-  const u=x/(c.width-1),v=y/(c.height-1),x0=u-v*lean
-  const dx=(x0-.5)*2.12,dy=(v-(style===0?.58:.52))*2
-  const z1=cloudNoise(u*8.6+.27,v*4.9,k),z2=cloudNoise(u*20.8,v*10.4,k+7),z3=cloudNoise(u*46.1,v*24.6,k+12)
-  const texture=.50*z1+.31*z2+.19*z3
-  const rim=Math.max(0,1-Math.abs(dx)**(style===0?1.8:3.3)-Math.abs(dy)**(style===0?1.15:2.4))
-  const fade=Math.min(1,u*7,(1-u)*7,v*8,(1-v)*10)
-  const a0=(rim*(.76+texture*.80)-[.64,.52,.45,.46][style])*[2.45,2.8,2.7,2.7][style]
-  const alpha=clamp01(a0)*Math.max(0,fade)
-  if(alpha<.006)continue
-  const color=clamp01((1-v)*.68+texture*.72-.14+(style===0?.21:0))
+  const u=x/(c.width-1),v=y/(c.height-1)
+  const coarse=cloudNoise(u*8.15,v*5.45,k),detail=cloudNoise(u*24.8,v*14.5,k+7),fine=cloudNoise(u*61.2,v*34.8,k+12)
+  const U=u-(v-.5)*lean+(detail-.5)*.032,V=v+(coarse-.5)*.113
+  let body=0
+  for(const [px,py,rx,ry] of lobes){
+   const f=clamp01(1-((U-px)/rx)**2-((V-py)/ry)**2)
+   body=1-(1-body)*(1-f*f)
+  }
+  const fade=seasonEase(clamp01(Math.min(u,1-u)*6))*seasonEase(clamp01(Math.min(v,1-v)*7))
+  const core=body*(.75+coarse*.43)+(detail-.45)*.19+(fine-.5)*.072
+  const alpha=clamp01((core-(style===0?.12:.074))*(style===0?1.13:1.75))*fade
+  if(alpha<.005)continue
+  const top=(1-v)*.68
+  const color=clamp01(top+coarse*.26+detail*.36+fine*.09-.25*body+(style===0?.19:style===2?-.07:.08))
   const i=(y*c.width+x)*4
-  a[i]=dark[0]+(light[0]-dark[0])*color
-  a[i+1]=dark[1]+(light[1]-dark[1])*color
-  a[i+2]=dark[2]+(light[2]-dark[2])*color
+  for(let n=0;n<3;n++)a[i+n]=dark[n]+(light[n]-dark[n])*color
   a[i+3]=255*alpha
  }
  q.putImageData(im,0,0);movingCloudTiles.set(key,c)
  return c
 }
-function movingCloudWeather(code){return lastEvent===NORDOST?12:code}
-function stepMovingClouds(t,kind,quiet){
- const s=movingCloudState,dt=s.t===null?0:Math.min(.10,Math.max(0,t-s.t))
- s.t=t
- if(s.kind!==kind){
-  if(s.kind<0){s.from=kind;s.wind=movingCloudProfiles[kind].slice(5,7);s.mix=1}
-  else{s.from=s.kind;s.mix=quiet?1:0}
-  s.kind=kind
+const cloudSkyPath=()=>starfallSkyPath()
+function cloudWeatherBlend(weights,north=0){
+ const styles=[0,0,0,0]
+ let density=0,width=0,height=0,speed=0,total=0
+ for(let k=0;k<weights.length;k++){
+  const amount=weights[k],p=movingCloudProfiles[k]
+  if(!p||amount<=.0001)continue
+  const q=movingCloudProfiles[12],a=amount*(1-north),b=amount*north
+  styles[p[0]]+=a*p[1];styles[q[0]]+=b*q[1];density+=a*p[2]+b*q[2];width+=a*p[3]+b*q[3]
+  height+=a*p[4]+b*q[4];speed+=a*p[5]+b*q[5];total+=amount
  }
- const next=movingCloudProfiles[kind]
+ return total?{styles,density:density/total,width:width/total,height:height/total,speed:speed/total}:{styles:[.31,0,0,0],density:.44,width:105,height:14,speed:.62}
+}
+function stepMovingClouds(t,speed,quiet,air=smokeWindState.drift){
+ const s=movingCloudState,dt=s.t===null?0:Math.min(.10,Math.max(0,t-s.t))
+ const easing=1-Math.exp(-dt*1.25)
  for(let j=0;j<2;j++){
-  const v=1-Math.exp(-dt*.86)
-  s.wind[j]+=(next[j+5]-s.wind[j])*v
+  const want=air*speed*(j?10.4:5.7)
+  if(s.t===null)s.wind[j]=want
+  else s.wind[j]+=(want-s.wind[j])*easing
   if(!quiet){
    s.band[j]=cloudWrap(s.band[j]+s.wind[j]*dt,715)
-   // Vertical gusts are bounded and continuous, avoiding y position jumps at horizontal wrap.
-   s.lift[j]=cloudWrap(s.lift[j]+dt*Math.abs(s.wind[j])*next[7]*.10,Math.PI*2)
+   s.lift[j]=cloudWrap(s.lift[j]+dt*(.24+Math.abs(s.wind[j])*.075),Math.PI*2)
   }
  }
- s.mix=Math.min(1,s.mix+dt*.49)
- return s
+ s.t=t;return s
 }
-function cloudSkyPath(){return starfallSkyPath()}
-function paintMovingClouds(t,code,night,q=ctx){
+const movingCloudSlots=[
+ [[15,11,.77,0,.03],[157,18,1.04,2,.56],[294,7,.81,1,.26],[448,16,1.10,0,.81],[543,13,.91,2,.41]],
+ [[62,32,.88,1,.15],[235,45,1.12,0,.47],[375,31,1.01,2,.34],[550,40,1.17,1,.80]]
+]
+function paintMovingClouds(t,weights,night,q=ctx){
  const sky=cloudSkyPath()
  if(!sky)return
- const quiet=movingCloudQuiet.matches,s=stepMovingClouds(t,movingCloudWeather(code),quiet)
+ const quiet=movingCloudQuiet.matches,current=movingCloudState,target=lastEvent===NORDOST?1:0
+ const dt=current.t===null?10:Math.min(.10,Math.max(0,t-current.t))
+ current.north+=(target-current.north)*(1-Math.exp(-dt*.82))
+ const blend=cloudWeatherBlend(weights,current.north),s=stepMovingClouds(t,blend.speed,quiet)
  const opacity=q.globalAlpha,lit=seasonEase(clamp01((night-.21)/.62))
  q.save();q.clip(sky)
- function pass(kind,amount){
-  if(amount<.01)return
-  const [style,alpha,n,w,h]=movingCloudProfiles[kind]
-  for(let b=0;b<2;b++){
-   const jmax=b?Math.max(1,n-1):n
-   for(let j=0;j<jmax;j++){
-    const u=j*715/jmax+(b?185:61)+(j%2?34:-15),p=cloudWrap(u+s.band[b],715)-154
-    const scale=.75+(j%3)*.125+b*.10,width=scale*w
-    if(p-width*.5>W||p+width*.5<0)continue
-    const y=(b?23:9)+(j%3-1)*(b?6:5)+Math.sin(s.lift[b]+j*2.7)*(b?4:2.6)
-    const height=h*(b?1.15:.77)*scale,variant=(j+2*b)%3,edge=seasonEase(clamp01(Math.min(p+32,W+32-p)/74)),strength=opacity*alpha*amount*(b?.78:.66)*edge
-    const dst=[p-width*.5,y-height*.45,width,height]
-    // Gradually grade the same cutout to night, with no switch threshold.
-    const n=strength*lit
-    if(lit<.998){q.globalAlpha=strength*(1-lit)/(1-n);q.drawImage(cloudCutout(style,variant,false),...dst)}
-    if(lit>.002){q.globalAlpha=n;q.drawImage(cloudCutout(style,variant,true),...dst)}
-   }
+ for(let b=0;b<2;b++)for(const [x,y,size,variant,gate] of movingCloudSlots[b]){
+  const center=cloudWrap(x+154+s.band[b],715)-154
+  const width=blend.width*size*(b?1.08:.88),height=blend.height*size*(b?1.12:.80)
+  if(center-width*.5>W||center+width*.5<0)continue
+  const visible=seasonEase(clamp01((blend.density-gate)*6))
+  if(visible<.006)continue
+  const top=y-height*.56+Math.sin(s.lift[b]+x*.022)*(b?3.9:2.2)
+  const ds=opacity*visible*(b?.92:.64)
+  for(let style=0;style<4;style++){
+   const strength=ds*blend.styles[style]
+   if(strength<.006)continue
+   const n=strength*lit
+   if(lit<.998){q.globalAlpha=strength*(1-lit)/(1-n);q.drawImage(cloudCutout(style,variant,false),center-width*.5,top,width,height)}
+   if(lit>.002){q.globalAlpha=n;q.drawImage(cloudCutout(style,variant,true),center-width*.5,top,width,height)}
   }
  }
- const mix=s.mix*s.mix*(3-2*s.mix)
- if(s.from!==s.kind)pass(s.from,1-mix)
- pass(s.kind,mix)
  q.restore()
 }
 
@@ -23952,7 +23977,7 @@ function paintWeatherParticles(t,w,night,amount,dryAir){
 function weatherVeil(t){
  const weights=weatherMixAt(),night=clamp01(darkness)
  for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherAtmosphere(t,w,night,weights[w])
- paintMovingClouds(t,weatherVisual.target,night)
+ paintMovingClouds(t,weights,night)
  // Wet weather suppresses the ordinary dry-air streaks.
  const rain=weights[3]+weights[4]+weights[5]+weights[hailWeatherCode]
  const dryAir=clamp01(1-rain/.72)
