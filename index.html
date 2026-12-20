@@ -24185,6 +24185,41 @@ const cloudWeatherProfiles=[
  [.84,[1,.26,.23],[2,.56,.27]],
  [.98,[2,.46,.29],[5,.37,.31]]
 ]
+// Backlit cloud decks are continuous only for sustained, heavy precipitation.
+ // Coverage strength follows the same blended weather weights as the particles.
+ // The moving textured genera still scroll on the existing two depth planes.
+const severeCloudPrecipitation=[4,5,9,10,14]
+function cloudsSuppressHighWisps(weights,target){
+ return severeCloudPrecipitation.includes(target)||severeCloudPrecipitation.reduce((sum,id)=>sum+(weights[id]??0),0)>.44
+}
+const precipitationCloudDeck=Object.freeze({
+ 4:[.89,[133,149,162]],    // downpour
+ 5:[.97,[86,105,126]],     // thunder
+ 8:[.49,[179,193,201]],    // ordinary snow: allow broad openings
+ 9:[.97,[159,176,195]],    // blizzard
+ 10:[.94,[122,141,161]],   // hail
+ 13:[.13,[184,197,208]],   // scattered flurries
+ 14:[.91,[165,181,196]]    // heavy snow
+})
+function paintPrecipitationCloudDeck(q,sky,weights,night,opacity){
+ let total=0,r=0,g=0,b=0
+ for(const k of [4,5,8,9,10,13,14]){
+  const [cover,tint]=precipitationCloudDeck[k],a=(weights[k]??0)*cover
+  total+=a;r+=tint[0]*a;g+=tint[1]*a;b+=tint[2]*a
+ }
+ if(total<.004)return
+ const light=seasonEase(clamp01(night)),tone=(dr,dg,db,a)=>{
+  const rgb=[r/total+dr,g/total+dg,b/total+db]
+  const dark=[.37,.42,.50]
+  return 'rgba('+rgb.map((v,i)=>Math.round(v*(1-light*(1-dark[i]))))+','+a+')'
+ }
+ const veil=q.createLinearGradient(0,0,0,166)
+ veil.addColorStop(0,tone(-14,-13,-10,1));veil.addColorStop(.28,tone(-3,-4,-4,1))
+ veil.addColorStop(.58,tone(9,8,7,.99));veil.addColorStop(.80,tone(21,19,17,.94))
+ veil.addColorStop(1,tone(22,20,18,.64))
+ q.save();q.clip(sky);q.globalAlpha=opacity*clamp01(total)
+ q.fillStyle=veil;q.fillRect(0,0,W,166);q.restore()
+}
 function cloudWeatherBlend(weights){
  const far=new Float32Array(6),near=new Float32Array(6)
  let speed=0,total=0
@@ -24271,12 +24306,14 @@ function paintMovingClouds(t,weights,night,q=ctx){
  if(!sky)return
  const quiet=movingCloudQuiet.matches,blend=cloudWeatherBlend(weights),flow=stepMovingClouds(t,blend.speed,quiet)
  const lit=seasonEase(clamp01((night-.21)/.62)),opacity=q.globalAlpha
- const now=clockNow()
+ const now=clockNow(),noHighWisps=cloudsSuppressHighWisps(weights,visualWeatherTarget())
+ if(noHighWisps){blend.far[0]=0;blend.near[0]=0}
  if(onEarth&&weights[5]>.56)flow.lastStorm=now
+ if(onEarth)paintPrecipitationCloudDeck(q,sky,weights,night,opacity)
  paintCloudPlane(q,sky,flow.scroll,blend.far,lit,opacity,false)
  if(onEarth){
   paintCloudPlane(q,cloudFrontPlane,flow.nearScroll,blend.near,lit,opacity,true)
-  paintExoticCloud(q,exoticCloudAt(now,weights,flow.lastStorm),sky,lit,opacity,quiet)
+  if(!noHighWisps)paintExoticCloud(q,exoticCloudAt(now,weights,flow.lastStorm),sky,lit,opacity,quiet)
  }
 }
 
