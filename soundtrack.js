@@ -2,17 +2,22 @@
 (function(root){
  'use strict';
  const titles=Object.freeze({
-  'cave':'Пещера','mammoth-hunters':'Охотники на мамонтов','village':'Деревня','egypt':'Пески',
-  'ancient-rome':'Древний Рим','middle-ages':'Средневековье','wild-west':'Дикий Запад','industrial':'Промышленная революция',
+  'cave':'Пещера','mammoth-hunters':'Охотники на мамонтов','village':'Деревня',
+  'ancient-china':'Древний Китай I','ancient-china-2':'Древний Китай II',
+  'ancient-rome':'Древний Рим I','ancient-rome-2':'Древний Рим II','middle-ages':'Средневековье','wild-west':'Дикий Запад','industrial':'Промышленная революция',
   'rock-age':'Эпоха рока','megapolis':'Мегаполис','future-city':'Город будущего','internet':'Интернет',
   'internet-2':'Интернет II','sputnik':'Спутник','space-age':'Космическая эра','interstellar':'Межзвёздные полёты',
   'elysium':'Элизиум','charting-the-unknown':'Карты неизведанного'
  });
  const tracks=Object.freeze(Object.keys(titles));
+ const files=new Map([
+  ['ancient-china','ancient-china-theme-1'],['ancient-china-2','ancient-china-theme-2'],
+  ['ancient-rome','ancient-rome-theme-1'],['ancient-rome-2','ancient-rome-theme-2']
+ ]);
  const eras=Object.freeze([
   ['cave'],                                //  1 Первая искра
-  ['village','mammoth-hunters'],              //  2 Древний Китай
-  ['ancient-rome','village'],               //  3 Древний Рим
+  ['ancient-china','ancient-china-2'],              //  2 Древний Китай
+  ['ancient-rome','ancient-rome-2'],               //  3 Древний Рим
   ['middle-ages'],                         //  4 Раннее Средневековье
   ['middle-ages','village'],               //  5 Век замков
   ['middle-ages','charting-the-unknown'],  //  6 Возрождение
@@ -34,8 +39,6 @@
  ].map(Object.freeze));
  function eraTracks(era,history){
   const n=Math.max(0,Math.min(eras.length-1,Number.isInteger(era)?era:0));
-  if(n===1&&history===0)return ['village','mammoth-hunters'];
-  if(n===2&&history===1)return ['ancient-rome','village'];
   if(n===7&&history===2)return ['wild-west','industrial'];
   return eras[n];
  }
@@ -125,7 +128,7 @@
    element.loop=mode==='shuffle'?allowed.length===1:!list||list.length===1;
    if(id!==track||force&&failed){
     pause();serial++;track=id;lastTrack=id;waitingReset();
-    element.src=directory+id+'.mp3';
+    element.src=directory+(files.get(id)||id)+'.mp3';
     update();
    }
    if((blocked&&!force)||failed||awaiting||!element.paused)return;
