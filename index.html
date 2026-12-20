@@ -22163,23 +22163,45 @@ function cityTrafficSpawnLimit(at=clockNow()){
 // ISKRA_BLIZZARD_TRODDEN_SNOW_V1. Keep route geometry and rewards intact.
  // Only the ground art and outdoor walkers react to the snow. The small
  // compacted-snow texture is written by moving feet, not by elapsed time.
-const blizzardStreet={key:'',last:null,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0}
+// ISKRA_SETTLING_SNOW_V1. Retain the same trails and route geometry.
+const blizzardStreet={key:'',last:null,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0,burial:0}
 function streetSheltering(){return s.c.world===0&&blizzardStreet.storm}
 function tickBlizzardStreets(ms){
  const b=blizzardStreet,key=s.c.world+':'+epoch+':'+s.c.runs
  if(b.key!==key){
-  Object.assign(b,{key,last:ms,storm:false,cover:0,walk:new WeakMap(),trail:null})
+  Object.assign(b,{key,last:ms,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0,burial:0})
  }
  const dt=Math.max(0,Math.min(.18,(ms-b.last)/1000))
  b.last=ms
  if(s.c.world!==0)return
- const storm=visibleAir()===9||(weatherMixAt()[9]??0)>.44
+ const mix=weatherMixAt(),storm=visibleAir()===9||(mix[9]??0)>.44
  if(storm!==b.storm){
-  b.storm=storm;b.walk=new WeakMap()
+  b.storm=storm;b.walk=new WeakMap();b.burial=0
   if(storm&&b.trail){b.trail.getContext('2d').clearRect(0,0,b.trail.width,b.trail.height);b.stamp=0}
  }
- if(storm)b.cover=Math.min(1,b.cover+dt/5)
- else if(b.cover>0&&climate()!==3&&winterBlend()<.36)b.cover=Math.max(0,b.cover-dt/12)
+ if(storm){b.cover=Math.min(1,b.cover+dt/5);return}
+ const light=mix[lightSnowCode]??0,medium=mix[8]??0,heavy=mix[heavySnowCode]??0
+ const surge=heavy>.01?precipitationBurst(heavySnowCode):0
+ const ceiling=.22*light+.44*medium+(.68+.14*surge)*heavy
+ const settle=.024*light+.057*medium+(.10+.05*surge)*heavy
+ if(settle>.0006){
+  // A lighter snowfall never clears deeper snow left by an earlier storm.
+  if(b.cover<ceiling)b.cover=Math.min(ceiling,b.cover+dt*settle)
+  if(b.stamp&&b.trail){
+   // Fade old footsteps in one small raster operation, not per person/frame.
+   b.burial+=dt*(.055*light+.16*medium+.34*heavy)
+   if(b.burial>=.06){
+    const c=b.trail,q=c.getContext('2d')
+    q.save();q.globalCompositeOperation='destination-out';q.globalAlpha=1-Math.exp(-b.burial)
+    q.fillRect(0,0,c.width,c.height);q.restore()
+    b.burial=0
+   }
+  }
+ }else if(b.cover>0&&climate()!==3&&winterBlend()<.36){
+  b.burial=0
+  b.cover=Math.max(0,b.cover-dt/12)
+  if(b.cover===0){b.trail=null;b.stamp=0;b.walk=new WeakMap()}
+ }else b.burial=0
 }
 function snowPathVisibility(){
  return 1-blizzardStreet.cover
@@ -24726,7 +24748,8 @@ function air(n=skyCycle(),at=clockNow(),festive=holidayWinterActive()){
  if(p===3){
   const l=lightSnowCode,h=heavySnowCode
   // Building and easing off in fronts; all four modes use the same calendar and forecasts.
-  return [l,8,h,9,h,8,l,1,2,0,1,l,8,h,h,9,9,h,8,l,1,6,0,l][n%weatherSlotsPerSeason]
+  const snow=[l,8,h,9,h,8,l,1,2,0,1,l,8,h,h,9,9,h,8,l,1,6,0,l][n%weatherSlotsPerSeason]
+  return s.c.world===0&&snow===9&&seasonalPrecipitationRoll(n,21)>=.23?h:snow
  }
  const set=[[2,3,4,11,0,6,1,0,2,5,0,1],[0,1,7,0,6,5,4,11,0,10,1,0],[6,4,2,1,5,6,3,2,1,4,11,0]][p]
  const raw=s.c.world===0?earthSeasonalAir(n,p):set[n%12]
@@ -24734,6 +24757,19 @@ function air(n=skyCycle(),at=clockNow(),festive=holidayWinterActive()){
  // Live weather uses the current sun; an explicit forecast uses that slot's midpoint.
  const when=n===skyCycle(at)?at:seasonClockAnchor(at)+(n+.5)*weatherSlotMS
  return rainbowDaylight(when)>.001?RAINBOW_WEATHER:AFTER_RAIN_CLOUDS
+}
+// ISKRA_PRECIPITATION_DENSITY_V1: a rare stronger pulse inside an already wet slot.
+const extremePrecipitationNames={4:'Экстремальный ливень',5:'Экстремальный ливень с грозой',9:'Очень сильная метель',10:'Очень сильный град',[heavySnowCode]:'Очень сильный снегопад'}
+function isExtremePrecipitation(code,slot,at){
+ return Boolean(s.c.world===0&&extremePrecipitationNames[code]&&
+  seasonalPrecipitationRoll(slot,28)<.035&&air(slot,at)===code)
+}
+function precipitationBurst(code,at=clockNow()){
+ if(!extremePrecipitationNames[code]||s.c.world!==0)return 0
+ const slot=skyCycle(at)
+ if(!isExtremePrecipitation(code,slot,at))return 0
+ const f=clamp01((at-seasonClockAnchor(at))/weatherSlotMS-slot)
+ return seasonEase(clamp01(f/.15))*seasonEase(clamp01((1-f)/.16))
 }
 const dayLength=(at=clockNow())=>seasonalSolarDay(at).light
 const moonAge=()=>lunarSurfacePhase()
@@ -25671,10 +25707,10 @@ function paintSnowDrift(t,night,q,gust,quiet){
  }
 }
 const snowProfiles={
- [lightSnowCode]:{counts:[20,26,12],wind:6,fall:9,size:.78,veil:.26,eddies:0},
- 8:{counts:[59,74,32],wind:13,fall:13,size:1.04,veil:.58,eddies:0},
- [heavySnowCode]:{counts:[118,168,88],wind:23,fall:20,size:1.18,veil:.81,eddies:0},
- 9:{counts:[195,260,137],wind:83,fall:21,size:.72,veil:.85,eddies:3}
+ [lightSnowCode]:{counts:[28,33,16],wind:6,fall:9,size:.82,veil:.26,eddies:0},
+ 8:{counts:[96,126,60],wind:13,fall:13,size:1.07,veil:.58,eddies:0},
+ [heavySnowCode]:{counts:[168,232,114],wind:23,fall:20,size:1.13,veil:.81,eddies:0},
+ 9:{counts:[234,302,145],wind:83,fall:21,size:.78,veil:.85,eddies:3}
 }
 // Draw in three batches by depth (two paths per batch), with stable seeds and no per-frame images.
 function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
@@ -25684,7 +25720,7 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
  q.save()
  if(blizzard)paintSnowDrift(t,night,q,gust,quiet)
  const time=quiet?0:t,windTime=blizzard?time-.31*Math.cos(time*.83)-.12*Math.cos(time*1.69+1.6):time
- const ratio=quiet?.19:narrow?.80:1
+ const ratio=(quiet?.19:narrow?.84:1)*(1+.44*precipitationBurst(mode))
  for(let k=0;k<3;k++){
   const n=Math.max(2,Math.round(spec.counts[k]*ratio)),speed=spec.wind*(.62+k*.29),fall=spec.fall*(.7+k*.27)
   const depth=.52+k*.23,flakeSize=spec.size*depth,trail=blizzard?(.75+k*.63)*(1+.40*gust):.28+k*.18
@@ -25761,15 +25797,16 @@ function paintWeatherAtmosphere(t,w,night,amount){
  ctx.restore()
 }
 // Separate near, middle and distant rain. Paths are batched by depth, not drawn drop by drop.
-const rainProfiles={3:[42,53,22,82],4:[99,128,62,149],5:[107,143,69,169]}
+const rainProfiles={3:[40,50,24,82],4:[145,186,91,149],5:[168,218,108,169]}
 function paintRain(t,night,w,q=ctx,quiet=calamityReduced()){
  if(quiet)return
  const p=rainProfiles[w],narrow=map.clientWidth<500,alpha=q.globalAlpha
+ const density=(narrow?.79:1)*(1+.50*precipitationBurst(w))
  const gust=.57+.28*Math.sin(t*.72)+.15*Math.sin(t*1.93+.4)
  const wind=t*.62-.30*Math.cos(t*.72)-.09*Math.cos(t*1.93+.4)
  q.save()
  for(let k=0;k<3;k++){
-  const n=Math.round(p[k]*(narrow?.72:1)),depth=.58+.31*k
+  const n=Math.round(p[k]*density),depth=.58+.31*k
   q.globalAlpha=alpha*(.25+.13*k)*(1-.18*night)
   q.strokeStyle=k?'#dceefa':'#c6daea';q.lineWidth=.21+k*.135;q.lineCap='round';q.beginPath()
   for(let j=0;j<n;j++){
@@ -25787,8 +25824,8 @@ function paintRain(t,night,w,q=ctx,quiet=calamityReduced()){
 // Hail hits a fixed ground point, rebounds twice and settles. Render impacts
 // beneath scenery/traffic, and falling ice in the weather layer above it.
 const hailWeatherCode=10
-const hailBands=[45,58,51]
-const hailSeeds=hailBands.map((count,k)=>Array.from({length:count},(_,i)=>{
+const hailBands=[59,77,65]
+const hailSeeds=hailBands.map((count,k)=>Array.from({length:Math.ceil(count*1.63)},(_,i)=>{
  const rnd=salt=>{
   let h=Math.imul(i+1+197*k+541*salt,0x9e3779b1)
   h=Math.imul(h^(h>>>16),0x85ebca6b)
@@ -25808,8 +25845,9 @@ function paintHail(t,night,amount,impacts,q=ctx,quiet=calamityReduced()){
  if(amount<=.004||quiet&&!impacts)return
  q.save()
  const alpha=q.globalAlpha*amount,narrow=map.clientWidth<500
+ const density=(quiet?.30:narrow?.76:1)*(1+.62*precipitationBurst(hailWeatherCode))
  for(let k=0;k<hailBands.length;k++){
-  const n=Math.ceil(hailBands[k]*(quiet?.30:narrow?.68:1)),stones=new Path2D(),glints=new Path2D(),taps=new Path2D(),trails=new Path2D()
+  const n=Math.ceil(hailBands[k]*density),stones=new Path2D(),glints=new Path2D(),taps=new Path2D(),trails=new Path2D()
   for(let i=0;i<n;i++){
    const p=hailSeeds[k][i],cycle=1.48+p.seed*.74
    const age=t+p.phase*cycle,lap=quiet?0:Math.floor(age/cycle),u=quiet?.52:age/cycle-lap
@@ -26541,6 +26579,7 @@ function weatherCloudCover(n){
 function weatherBriefAt(at=clockNow(),code=dominantWeatherVisual(),predict=false){
  if(s.c.world!==0)return null
  const [cover,precip,offset]=weatherBriefTypes[code]??weatherBriefTypes[0]
+ const extreme=isExtremePrecipitation(code,skyCycle(at),at)
  const ice=activeFirstIce(),value=seasonTime(at),year=Math.floor(value),blend=seasonEase(clamp01((value-year-.73)/.27))
  const temperatures=[11,24,10,-7],season=year%4,base=temperatures[season]*(1-blend)+temperatures[(season+1)%4]*blend
  const hour=skyModulo(at,celestialDayMS)/celestialDayMS,diurnal=Math.cos((hour-.54)*Math.PI*2)*(8-cover*.052)
@@ -26554,7 +26593,7 @@ function weatherBriefAt(at=clockNow(),code=dominantWeatherVisual(),predict=false
  const wind=Math.max(1,Math.round(2+11*Math.max(0,Math.abs(actual)-.20)))
  const dir=northeasterly||actual<-.22?'СВ':'З',gust=wind>=8?' · порывы до '+(wind+4)+' м/с':''
  const speed=(wind<=2?'Слабый':wind<=6?'Умеренный':'Сильный')+' · '+dir+', '+wind+' м/с'+gust
- return {temp:(deg<0?'−':deg>0?'+':'')+Math.abs(deg)+'°',precip:ice?'Снег, обледенение':precip,
+ return {temp:(deg<0?'−':deg>0?'+':'')+Math.abs(deg)+'°',precip:ice?'Снег, обледенение':extreme?extremePrecipitationNames[code]:precip,
   cloud:code===2?'Небо скрыто туманом':weatherCloudCover(ice?Math.max(cover,95):cover),wind:speed,
   cloudShort:code===2?'Туман':'Обл. '+(ice?Math.max(cover,95):cover)+'%',windShort:dir+' '+wind+' м/с',
   precipShort:ice?'Гололёд':(['Осадки: нет','Осадки: нет','Осадки: нет','Морось','Ливень','Гроза','Осадки: нет','Осадки: нет','Снег','Метель','Град','Дождь стих','Осадки: нет','Мелкий снег','Снегопад'][code]??'Осадки: нет')}
