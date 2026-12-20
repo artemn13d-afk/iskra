@@ -16880,10 +16880,89 @@ function paintHistoricForegroundTrees(v,flood,slot=-1){
   if(flood)ctx.restore();else{ctx.setTransform(matrix);ctx.globalAlpha=alpha}
  }
 }
+// ISKRA_RIDGE_CELESTIAL_RELIGHT_V1. Neutral backing + directional slope masks.
+const ridgeCelestialTiles=new WeakMap()
+function ridgeCelestialArt(im,sky){
+ if(!im?.width)return null
+ const old=ridgeCelestialTiles.get(im)
+ if(old?.sky===sky)return old
+ const w=640,h=236,fullH=427,make=()=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+ const neutral=make(),q=neutral.getContext('2d',{willReadFrequently:true})
+ q.save();q.scale(w/W,fullH/H);q.fillRect(0,0,W,H);q.globalCompositeOperation='destination-out';q.fill(sky);q.restore()
+ q.globalCompositeOperation='source-in';q.drawImage(im,0,0,w,fullH);q.globalCompositeOperation='source-over'
+ const field=q.getImageData(0,0,w,h),v=field.data
+ const small=document.createElement('canvas');small.width=128;small.height=48
+ const sq=small.getContext('2d',{willReadFrequently:true})
+ sq.drawImage(neutral,0,0,128,48)
+ const low=sq.getImageData(0,0,128,48).data
+ const tone=(x,y)=>{const j=(Math.max(0,Math.min(47,y))*128+Math.max(0,Math.min(127,x)))*4
+  return low[j+3]<180?null:.22*low[j]+.67*low[j+1]+.11*low[j+2]}
+ const masks=Array.from({length:3},make),pens=masks.map(c=>c.getContext('2d')),pixels=pens.map(c=>c.createImageData(w,h))
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const j=(y*w+x)*4,a=v[j+3]/255
+  if(a<.005)continue
+  const u=Math.floor(x/5),z=Math.min(47,Math.floor(y/5)), lum=.22*v[j]+.67*v[j+1]+.11*v[j+2]
+  const front=1-seasonEase(clamp01((y/fullH-.292)/.188))
+  const center=tone(u,z)??lum
+  const left=tone(u-2,z)??center,right=tone(u+2,z)??center
+  const broad=1-seasonEase(clamp01((center-45)/97))
+  // Recover the low-frequency fill, not the creases and snow texture.
+  const gain=front*broad*.16
+  v[j]=173;v[j+1]=189;v[j+2]=204
+  v[j+3]=255*a*gain
+  const slope=Math.max(-1,Math.min(1,(right-left)/43))
+  for(let k=0;k<3;k++){
+   const p=pixels[k].data
+   const d=k===0?.37+.53*slope:k===1?.37-.53*slope:.29+.16*Math.abs(slope)
+   p[j]=42;p[j+1]=55;p[j+2]=73
+   p[j+3]=255*a*front*clamp01(d)
+  }
+ }
+ q.putImageData(field,0,0);pens.forEach((c,i)=>c.putImageData(pixels[i],0,0))
+ const result={sky,neutral,masks,span:H*h/fullH,canvas:make(),last:null}
+ ridgeCelestialTiles.set(im,result);return result
+}
+function ridgeCelestialKey(at){
+ const {sun,moon,phase}=skyObjectPose(at),night=dusk(at),veil=skyWeatherVisibility()
+ const from=(b,power)=>{
+  const side=Math.max(-1,Math.min(1,(b.x-W*.5)/(W*.36)))
+  const low=seasonEase(clamp01(b.y/72))
+  return {side,alpha:power*b.alpha*(.66+.34*low)}
+ }
+ return [from(sun,(1-night)*veil*.31),from(moon,night*veil*.15*((1-Math.cos(phase*Math.PI*2))*.5)**1.65)]
+}
+function paintRidgeCelestial(im,opacity,keys,sky){
+ if(opacity<.003)return
+ const art=ridgeCelestialArt(im,sky);if(!art)return
+ if(!art.last||keys.some((v,i)=>Math.abs(v.side-art.last[i].side)>.018||Math.abs(v.alpha-art.last[i].alpha)>.006)){
+  const q=art.canvas.getContext('2d')
+  q.clearRect(0,0,art.canvas.width,art.canvas.height)
+  q.drawImage(art.neutral,0,0)
+  for(const {side,alpha} of keys){
+   if(alpha<.005)continue
+   const lateral=Math.abs(side)
+   q.globalAlpha=alpha*lateral
+   q.drawImage(art.masks[side<0?0:1],0,0)
+   q.globalAlpha=alpha*(1-lateral)*.73
+   q.drawImage(art.masks[2],0,0)
+  }
+  q.globalAlpha=1
+  art.last=keys
+ }
+ const start=ctx.globalAlpha
+ ctx.globalAlpha=start*opacity
+ ctx.drawImage(art.canvas,0,0,W,art.span)
+ ctx.globalAlpha=start
+}
 function drawValleyTerrain(t){
  const v=earthVisual(),base=leafCleanTerrain(v.a),alt=isEarthBlend(v)?leafCleanTerrain(v.b):null
  setEarthSkyScene(v)
- paintOpaqueSeason(ctx,dawnFX.landscape(v.a,base),alt&&dawnFX.landscape(v.b,alt),v.t)
+ const plate=dawnFX.landscape(v.a,base),next=alt&&dawnFX.landscape(v.b,alt)
+ paintOpaqueSeason(ctx,plate,next,v.t)
+ const keys=ridgeCelestialKey(clockNow())
+ const ridge=dawnFX.active()?dawnClearSkyPath():earthSkyPath(v.a.key)
+ paintRidgeCelestial(plate,next?1-v.t:1,keys,ridge)
+ if(next)paintRidgeCelestial(next,v.t,keys,dawnFX.active()?ridge:earthSkyPath(v.b.key))
  if(!dawnFX.active())paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();paintCelestialSky();paintSummit();paintGameMeteorCrater()
  const mix=previous<0?1:clamp01((performance.now()-changedAt)/1200)
