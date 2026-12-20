@@ -13131,6 +13131,23 @@ const workAlpineSeasonKeys=['spring','summer','autumn','winter']
 const workAlpineReady=()=>workAlpineForest.naturalWidth===768&&workAlpineForest.naturalHeight===3072
 const workAlpineSpecies=(i)=>[3,5,7,6,8,2,4,4,7,5,4,3,6,8,7][i]??3
 const workAlpineSeason=()=>workAlpineSeasonKeys[Math.floor(seasonTime())%4]
+const cleanAlpineCells=new Map()
+// Scanned the 36 atlas cells. These rectangles contain only isolated bits
+// of adjacent cells near the borders, some with fully opaque colour.
+const alpineAtlasScraps={
+ '0:7':[[248,95,8,35]],'2:4':[[246,115,10,20]],
+ '2:6':[[93,0,15,10],[163,0,12,8]],'2:7':[[243,122,13,48]],
+ '3:4':[[244,91,12,69]],'3:7':[[244,51,12,89]]
+}
+function cleanAlpineAtlasCell(row,i){
+ const k=row+':'+i
+ if(cleanAlpineCells.has(k))return cleanAlpineCells.get(k)
+ const c=document.createElement('canvas');c.width=256;c.height=249
+ const q=c.getContext('2d',{willReadFrequently:true})
+ q.drawImage(workAlpineForest,256*(i%3),768*row+256*Math.floor(i/3)+3,256,249,0,0,256,249)
+ for(const box of alpineAtlasScraps[k]??[])q.clearRect(...box)
+ cleanTreeMatte(q);cleanAlpineCells.set(k,c);return c
+}
 function workAlpineTile(season,i,w,h,footX=w/2,footY=h,span=w){
  if(!workAlpineReady())return null
  const row=Math.max(0,workAlpineSeasonKeys.indexOf(season)),k=[row,i,w,h,footX,footY,span].join('/')
@@ -13142,8 +13159,8 @@ function workAlpineTile(season,i,w,h,footX=w/2,footY=h,span=w){
  const z=Math.min(span/256,2*footX/256,2*(w-footX)/256,footY/249)
  if(z<=0)return null
  const width=256*z
- q.drawImage(workAlpineForest,256*(i%3),768*row+256*Math.floor(i/3)+3,
-  256,249,footX-width*.5,footY-249*z,width,249*z)
+ q.drawImage(cleanAlpineAtlasCell(row,i),footX-width*.5,footY-249*z,width,249*z)
+ treeMatteClean.add(c)
  if(workAlpineTiles.size>=420)workAlpineTiles.delete(workAlpineTiles.keys().next().value)
  workAlpineTiles.set(k,c);return c
 }
@@ -13212,7 +13229,7 @@ function leafCycleTile(a,p){
   q.fillRect(0,0,w,h);q.globalCompositeOperation='lighter'
   q.drawImage(photo.im,0,0);q.globalCompositeOperation='source-over';q.globalAlpha=1
  }
- leafCycleTileCache.set(a.id,{key,im});return im
+ cleanTreeMatte(q,false,'color');leafCycleTileCache.set(a.id,{key,im});return im
 }
 function paintPhenologyTree(a,flood,city=false){
  if(!a||!leafCycleVisible())return false
@@ -15340,6 +15357,7 @@ function detachedLayers(art,k){
   T.data[i+3]=t*255;L.data[i+3]=l*255
  }
  q.putImageData(T,0,0);r.putImageData(L,0,0)
+ cleanTreeMatte(q,false,'color');cleanTreeMatte(r,false,'color')
  d.layers={stem,leaves,leafArt:art.key!=='winter',tone:new Map()}
  return d.layers
 }
@@ -15559,7 +15577,7 @@ function historicTreeTile(key,i){
  const [sx,,,w,h]=historicTreeSlots[i],out=document.createElement('canvas')
  out.width=w;out.height=h
  out.getContext('2d').drawImage(historicForegroundTrees,sx,row*112,w,h,0,0,w,h)
- historicTreeCache.set(id,out);return out
+ cleanTreeMatte(out.getContext('2d'));historicTreeCache.set(id,out);return out
 }
 // This registered pine pair is in front of the forge, not the distant
 // backdrop. Paint it after that lot but before anything nearer to the viewer.
@@ -15576,7 +15594,7 @@ function forgePineTile(key,i){
  for(const point of seam)q.lineTo(...point)
  q.lineTo(i?128:0,134);q.closePath();q.clip()
  q.drawImage(forgeConifers,0,(historicTreeSeasons[key]??0)*134,128,134,0,0,128,134)
- forgePineTiles.set(id,c);return c
+ cleanTreeMatte(q);forgePineTiles.set(id,c);return c
 }
 function paintForgeConifers(v,flood,i){
  if(!forgeConifers.naturalWidth)return
@@ -16286,6 +16304,60 @@ function atlasTreeFoot(foot,source,lean,leafless=false){
  const [x,y,w,h]=source
  return [(foot[0]-x)/w,(foot[1]-y)/h,lean,leafless]
 }
+// ISKRA_TREE_MATTE_INTERIOR_V1. Treat transparent holes in a canopy
+// exactly like its outside edge; never erode the solid bark/snow silhouette.
+const treeMatteClean=new WeakSet()
+function cleanTreeMatte(q,alreadyClean=false,mode='edge'){
+ const {width:w,height:h}=q.canvas
+ if(!w||!h||alreadyClean||treeMatteClean.has(q.canvas))return
+ const image=q.getImageData(0,0,w,h),a=image.data,raw=new Uint8ClampedArray(a),N=w*h
+ const alpha=k=>raw[k*4+3]
+ if(mode==='edge'){
+  // Keep the large connected crown and all opaque detached leaf details.
+  // Delete only tiny faint islands completely detached from the crown.
+  const seen=new Uint8Array(N),group=[]
+  function visit(k){if(!seen[k]&&alpha(k)>9){seen[k]=1;group.push(k)}}
+  for(let i=0;i<N;i++){
+   if(seen[i]||alpha(i)<=9)continue
+   group.length=0;visit(i);let max=0,ink=0
+   for(let j=0;j<group.length;j++){
+    const k=group[j],x=k%w,y=Math.floor(k/w),aa=alpha(k)
+    max=Math.max(max,aa);ink+=aa
+    for(let v=Math.max(0,y-1);v<=Math.min(h-1,y+1);v++)
+     for(let u=Math.max(0,x-1);u<=Math.min(w-1,x+1);u++)visit(v*w+u)
+   }
+   if(group.length<=Math.max(4,Math.min(15,Math.round(N/5800)))&&max<160&&ink<570)
+    for(const k of group)a[k*4+3]=0
+  }
+ }
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const k=y*w+x,i=k*4,A=a[i+3]
+  if(!A||A>=216)continue
+  let lo=255,R=0,G=0,B=0,total=0
+  for(let v=Math.max(0,y-2);v<=Math.min(h-1,y+2);v++)for(let u=Math.max(0,x-2);u<=Math.min(w-1,x+2);u++){
+   const d=(u-x)**2+(v-y)**2;if(!d)continue
+   const j=(v*w+u)*4,aa=raw[j+3]
+   if(d<=2)lo=Math.min(lo,aa)
+   if(aa<Math.max(60,A+24))continue
+   const z=(aa/255)**2/d
+   R+=raw[j]*z;G+=raw[j+1]*z;B+=raw[j+2]*z;total+=z
+  }
+  if(lo>=A-19)continue
+  if(!total){if(A<11&&mode==='edge')a[i+3]=0;continue}
+  R/=total;G/=total;B/=total
+  const lumin=(r,g,b)=>.26*r+.61*g+.13*b
+  const dY=lumin(a[i],a[i+1],a[i+2])-lumin(R,G,B)
+  const blue=(a[i+2]-Math.max(a[i],a[i+1]))-(B-Math.max(R,G))
+  const chroma=(r,g,b)=>Math.max(r,g,b)-Math.min(r,g,b)
+  const desat=chroma(R,G,B)-chroma(a[i],a[i+1],a[i+2])
+  // Recolor differing matte RGBs instead of darkening all antialias pixels.
+  const error=Math.max(Math.abs(dY)-23,blue-10,desat-14,0)
+  if(error<=0)continue
+  const p=Math.min(.93,error/41)*clamp01((218-A)/120)
+  a[i]+=(R-a[i])*p;a[i+1]+=(G-a[i+1])*p;a[i+2]+=(B-a[i+2])*p
+ }
+ q.putImageData(image,0,0);treeMatteClean.add(q.canvas)
+}
 const treeCrops=new WeakMap()
 let treeMixer
 // Tree-only reflected moonlight. Raise the darkest bark and foliage while
@@ -16322,14 +16394,8 @@ function treeLight(frame){
  day.width=night.width=w;day.height=night.height=h
  const q=day.getContext('2d',{willReadFrequently:true})
  q.drawImage(im,x,y,w,h,0,0,w,h)
+ cleanTreeMatte(q,treeMatteClean.has(im)&&x===0&&y===0&&w===im.width&&h===im.height,im===leafCycleImage?'color':'edge')
  const image=q.getImageData(0,0,w,h),a=image.data
- for(let i=0;i<a.length;i+=4){
-  const edge=1-a[i+3]/255
-  a[i+3]*=1-.55*edge
-  const factor=1-.38*edge
-  a[i]*=factor;a[i+1]*=factor;a[i+2]*=factor
- }
- q.putImageData(image,0,0)
  for(let i=0;i<a.length;i+=4){
   const Y=.26*a[i]+.61*a[i+1]+.13*a[i+2]
   if(earth){if(a[i+3])gradeTreeMoonPixel(a,i);continue}
@@ -18288,7 +18354,7 @@ function paintSourceSolarFoot(i,im,x,y,side,light){
   ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
  }
  ctx.globalAlpha=a
- if(i!==0)paintDawnShadowJoin(ctx,m.contactEdge,g,null,.16+.52*light.contact)
+ if(i!==0)paintDawnShadowJoin(ctx,m.contactEdge,g,null,.16+.52*light.contact+.23*shadowSnowStrength())
  ctx.restore()
 }
 // ISKRA_DAWN_FOOT_SHADOWS_V1. Keep ridge occlusion and project each seated sprite separately.
@@ -18311,15 +18377,22 @@ function ridgeTransmission(body,radius){
  const value=clamp01(open/(radius*17*Math.PI/2))
  studyLightCache.set(radius,{path,aspect,x:body.x,y:body.y,value});return value
 }
+// ISKRA_SNOW_CONTACT_SHADOWS_V1. A snow deck reflects more sky light;
+ // use a soft readable local gradient even in snowfall or mountain shade.
+function shadowSnowStrength(){
+ return clamp01(Math.max(winterBlend(),climate()===3?.90:0))
+}
 function valleyKeyLights(){
  const at=clockNow(),{sun,moon,phase}=skyObjectPose(at),weights=weatherMixAt()
- const soft=shadowCloudDiffusion(weights),direct=.22+.78*weights.reduce((v,k,i)=>v+k*(i===1?.90:solarDirectByWeather[i]??.22),0)
+ const snow=shadowSnowStrength(),soft=shadowCloudDiffusion(weights),direct=(.22+.78*weights.reduce((v,k,i)=>v+k*(i===1?.90:solarDirectByWeather[i]??.22),0))
  function ray(b,r,power,lunar=false){
   const high=clamp01((66-b.y)/52)
   const amp=power*direct*b.alpha*(.70+.30*high)
   const open=amp>.001?ridgeTransmission(b,r):0
+  const skyFill=lunar?0:.24*snow*soft*b.alpha
+  const directional=lunar?amp*open:Math.max(amp*open,skyFill)
   return {x:b.x,y:b.y,reach:lunar?.32+.27*(1-high)**1.19:sunGroundReach(at),lunar,soft,
-   alpha:amp*open}
+   alpha:directional}
  }
  return [ray(sun,4,.63),ray(moon,5.25,.47*darkness*(.5-.5*Math.cos(phase*Math.PI*2))**1.65,true)]
 }
@@ -18396,7 +18469,7 @@ function paintDawnShadowJoin(q,rim,g,ray,strength){
    const f0=y0+(y1-y0)*f
    const xfade=clamp01((Math.min(u-rim[0][0],rim.at(-1)[0]-u)+.013)/.023)
    if(xfade===0)continue
-   const reach=.064+(.034*clamp01(1-f0))
+   const reach=.077+(.044*clamp01(1-f0))
    for(let y=0;y<h;y++){
     const d=(y+.5)/h*(1+bottom)-f0
     const inside=clamp01((d+.049)/.032)
@@ -18496,7 +18569,7 @@ function paintDawnSourceShadow(i,im,x,y,side,lights){
   hasCast=true
  }
  ctx.globalAlpha=opacity
- paintDawnShadowJoin(ctx,m.contactEdge,g,null,(hasCast?.16:(i===0?.34:.46))*(1-.35*darkness))
+ paintDawnShadowJoin(ctx,m.contactEdge,g,null,((hasCast?.16:(i===0?.34:.46))+.29*shadowSnowStrength())*(1-.30*darkness))
  ctx.restore()
 }
 // ISKRA_DECOR_CONTACT_SHADOWS_V1. Found terrain pixels are not sprites:
@@ -18546,7 +18619,7 @@ function decorTreeShadeMask(im,rootX,rootY,soft=0){
 }
 function paintValleyDecorShadows(){
  if(s.c.world!==0)return
- const v=earthVisual(),lights=valleyKeyLights().filter(a=>a.alpha>.008)
+ const v=earthVisual(),lights=valleyKeyLights().filter(a=>a.alpha>.008),snow=shadowSnowStrength()
  const opacity=ctx.globalAlpha
  const tree=(im,dst,root,flip=false,weight=1)=>{
   if(!im||weight<=.01)return
@@ -18565,8 +18638,8 @@ function paintValleyDecorShadows(){
    ctx.drawImage(m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy)
    ctx.restore()
   }
-  ctx.globalAlpha=opacity*weight*.20*(1-.28*darkness)
-  const rootWidth=Math.max(.31,Math.min(w*.046,2.4))
+  ctx.globalAlpha=opacity*weight*(.20+.28*snow)*(1-.28*darkness)
+  const rootWidth=Math.max(.36,Math.min(w*(.046+.041*snow),2.8))
   ctx.drawImage(valleyRootStamp(),-rootWidth,-rootWidth*.50,rootWidth*2,rootWidth)
   ctx.restore()
  }
@@ -18594,7 +18667,7 @@ function paintValleyDecorShadows(){
    cast=true
   }
   ctx.globalAlpha=opacity
-  paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,(cast?.14:.39)*(1-.35*darkness))
+  paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,((cast?.14:.39)+.28*snow)*(1-.30*darkness))
   ctx.restore()
  }
  const atlasHut=(id,x,y,h)=>{
