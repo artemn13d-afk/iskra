@@ -4312,64 +4312,94 @@ function floodCutY(flood,baseY,baseX=W*.5,maxDepth=31){
  const perspective=.68+.48*clamp01(baseY/H)
  return baseY-Math.min((baseY-shore)*.69,maxDepth*flood.level*perspective)
 }
-// ISKRA_FLOOD_CROWN_V1: use an opaque roof point, not the footprint
-// or a transparent corner of the sprite. Cache the measurement per art.
-const floodRoofPixels=new WeakMap()
-function floodRoofPoint(im){
- if(!im?.width||!im?.height)return null
- if(floodRoofPixels.has(im))return floodRoofPixels.get(im)
- const {width:w,height:h}=im
- const q=im.getContext?.('2d')
- if(!q)return null
- const a=q.getImageData(0,0,w,h).data
- let point=null
- const minRun=Math.max(2,Math.round(w*.015))
- for(let y=0;y<h&&!point;y++){
-  let start=0,longest=0,center=w*.5,run=0
+/* ISKRA_FLOOD_WATERLINE_V2. The roof tells us whether an object still
+   protrudes. Ripples originate where its visible silhouette enters water. */
+const floodProfiles=new WeakMap(),floodAtlasProfiles=new WeakMap()
+function floodAlphaProfile(image,frame=null){
+ if(!image?.width||!image?.height)return null
+ let bucket
+ if(frame){
+  bucket=floodAtlasProfiles.get(image)
+  if(!bucket){bucket=new Map();floodAtlasProfiles.set(image,bucket)}
+  const key=frame.join('/')
+  if(bucket.has(key))return bucket.get(key)
+ }else if(floodProfiles.has(image))return floodProfiles.get(image)
+ const sw=frame?.[2]??image.width,sh=frame?.[3]??image.height
+ const w=Math.min(sw,128),h=Math.min(sh,128)
+ const c=document.createElement('canvas');c.width=w;c.height=h
+ const q=c.getContext('2d',{willReadFrequently:true})
+ q.drawImage(image,...(frame??[0,0,sw,sh]),0,0,w,h)
+ const rgba=q.getImageData(0,0,w,h).data,rows=[];let crown=-1
+ for(let y=0;y<h;y++){
+  let first=w,last=-1,run=0,n=0
   for(let x=0;x<w;x++){
-   if(a[(y*w+x)*4+3]<160){run=0;continue}
-   if(!run)start=x
-   if(++run>longest){longest=run;center=(start+x+1)*.5}
+   if(rgba[(y*w+x)*4+3]<151){run=0;continue}
+   if(!run)first=Math.min(first,x)
+   run++;n++;last=x
   }
-  if(longest>=minRun)point=[center,y+.5]
+  if(n<Math.max(2,w*.012)){rows.push(null);continue}
+  if(crown<0)crown=y
+  rows.push([(first+last+1)*.5/w,(last-first+1)*.5/w])
  }
- floodRoofPixels.set(im,point);return point
+ const profile=crown<0?null:{rows,crown:crown/h,h}
+ if(frame)bucket.set(frame.join('/'),profile)
+ else floodProfiles.set(image,profile)
+ return profile
 }
-function floodSourceRoof(i,art,x,y,side,lift=1){
+function floodSourceContact(i,art,x,y,side,lift=1){
  const im=i===4&&dawnFX.active()?dawnFX.wood()||art:i===1?art?.fieldBody||art:art
- const p=floodRoofPoint(im)
- if(!p)return [x,y-side*.56*Math.min(1,1/aspect)*lift]
+ const p=floodAlphaProfile(im)
+ if(!p)return null
  const g=seatGeometry(im,0,0,side)
- return [x+(g.x+p[0]*g.z)*Math.min(1,aspect)*lift,
-         y+(g.y+p[1]*g.z)*Math.min(1,1/aspect)*lift]
+ const sx=Math.min(1,aspect)*lift,sy=Math.min(1,1/aspect)*lift
+ return {p,left:x+g.x*sx,top:y+g.y*sy,w:g.w*sx,h:g.h*sy}
 }
-// ISKRA_BUILDING_FLOOD_RIPPLES_V1: the ripple follows the sprite's cut,
- // not its ground anchor. Paint it before the depth-sorted sprite.
-function floodBuildingRipples(flood,t,x,y,width,key,shoreX=x,roof=null){
- const cut=floodCutY(flood,y,shoreX)
- if(cut===null)return
- const shore=floodShoreY(flood,x),baseWidth=Math.max(2.7,Math.min(31,width*.34))
+function floodAtlasContact(image,frame,[left,top,w,h]){
+ const p=floodAlphaProfile(image,frame);return p?{p,left,top,w,h}:null
+}
+function floodRippleOrigin(flood,x,y,width,shoreX,body){
+ const cut=floodCutY(flood,y,shoreX);if(cut===null)return null
+ const shore=floodShoreY(flood,x)
  const wet=clamp01((y-cut-.4)/5)*clamp01((cut-shore-1)/5)
- if(wet<.012)return
- const ox=roof?.[0]??x,waterEdge=floodShoreY(flood,ox)
- const oy=roof?Math.max(waterEdge+.75,roof[1]):cut
+ if(wet<.012)return null
+ let ox=x,contactHalf=width*.25
+ if(body){
+  const {p,left,top,w,h}=body
+  const v=(cut-top)/h
+  // If the visible roof is already submerged, do not draw an orphan ring.
+  if(v<=p.crown+.002)return null
+  const row=Math.min(p.rows.length-1,Math.floor(v*p.h-.34))
+  let weight=0,sum=0,half=0
+  // Average a short strip just above the exact same clip plane as the sprite.
+  for(let j=0;j<5;j++){
+   const r=p.rows[row-j];if(!r)continue
+   const a=5-j;sum+=a*r[0];half+=a*r[1];weight+=a
+  }
+  if(!weight)return null
+  ox=left+w*sum/weight;contactHalf=w*half/weight
+ }
+ const waterEdge=floodShoreY(flood,ox)
+ if(cut<=waterEdge+.20)return null
+ return {x:ox,y:cut+.20,contactHalf,baseWidth:Math.max(2.4,Math.min(28,width*.33)),wet,shore:waterEdge}
+}
+function floodBuildingRipples(flood,t,x,y,width,key,shoreX=x,body=null){
+ const origin=floodRippleOrigin(flood,x,y,width,shoreX,body)
+ if(!origin)return
+ const {x:ox,y:oy,baseWidth,contactHalf,wet,shore}=origin
  const still=calamityReduced(),night=clamp01(darkness),alpha=ctx.globalAlpha
  const limit=still?1:2
  ctx.save();ctx.strokeStyle=night>.5?'#b9dbe9':'#e0efe7';ctx.lineCap='round'
  for(let i=0;i<limit;i++){
   const age=still?.31:(t*.53+((key*23)%37)/37+i*.5)%1
-  const spread=age*(.81+.19*age),rx=baseWidth*(roof ? .16+1.90*spread : .82+1.24*spread)
-  const ry=Math.min(rx*.19*Math.max(.52,Math.min(1.38,1/aspect)),(cut-shore)*.42+1)
-  const xx=roof?ox:x+age*1.1,yy=roof?oy:cut+1.2+spread*1.7,f=Math.sin(Math.PI*age)**1.35
+  const spread=age*(.81+.19*age),rx=Math.max(1.05,contactHalf*.78)+baseWidth*(.12+1.24*spread)
+  const ry=Math.min(rx*.19*Math.max(.52,Math.min(1.38,1/aspect)),(oy-shore)*.42+1)
+  const f=Math.sin(Math.PI*age)**1.35
   ctx.globalAlpha=alpha*wet*f*(.54-.09*night);ctx.lineWidth=(.82-.36*age)*Math.min(1.15,Math.max(.66,baseWidth/7.8))
-  ctx.beginPath()
-  // Keep the near arc open at both sides. A short lateral crest catches
-  // light without drawing an artificial opaque outline around the building.
-  ctx.ellipse(xx,yy,rx,ry,0,.15,Math.PI-.15)
-  ctx.stroke()
+  ctx.beginPath();ctx.ellipse(ox,oy,rx,ry,0,.15,Math.PI-.15);ctx.stroke()
  }
  ctx.restore()
 }
+
 function clipFloodBuilding(flood,baseY,baseX=W*.5,maxDepth=31){
  const cut=floodCutY(flood,baseY,baseX,maxDepth)
  if(cut===null)return
@@ -14593,10 +14623,10 @@ const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4]
 function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null){
  const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
- if(flood)floodBuildingRipples(flood,last/1000,x,y,w,id+31,W*.5)
+ const dst=[x-w/2,y-h,w,h]
+ if(flood)floodBuildingRipples(flood,last/1000,x,y,w,id+31,W*.5,floodAtlasContact(v.a.village,frame,dst))
  ctx.save();clipFloodBuilding(flood,y)
  oval(x,y-1,w*.36,h*.105,'#352e1f37')
- const dst=[x-w/2,y-h,w,h]
  const band=sceneNightBand()
  if(band){
   const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*.63,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
@@ -15761,7 +15791,7 @@ function urbanBuilding(i,x,y,baked,t,flood=null,ms=performance.now()){
   const art=buildingArt(i),side=cityReadableSide(i,y,art)
   paintSourceUpgradeRing(i,x,y,side,ms,flood)
   targets[i]=[x,y,side*Math.min(1,aspect),side*Math.min(1,1/aspect)]
-  if(flood)floodBuildingRipples(flood,t,x,y,targets[i][2],i,x,floodSourceRoof(i,art,x,y,side,sourceUpgradeLift(i,ms)))
+  if(flood)floodBuildingRipples(flood,t,x,y,targets[i][2],i,x,floodSourceContact(i,art,x,y,side,sourceUpgradeLift(i,ms)))
   ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
   const lift=sourceUpgradeLift(i,ms);if(lift!==1)ctx.scale(lift,lift)
   placeHouse(i,0,0,side,t);sourceMechanism(i,stage(i),art,0,0,side,side,t);ctx.restore();return
@@ -15775,7 +15805,7 @@ function urbanBuilding(i,x,y,baked,t,flood=null,ms=performance.now()){
  }
  paintSourceUpgradeRing(i,x,y,side,ms,flood)
  const active=story().active[i]>clockNow(),quiet=!!mini&&!active&&darkness>.52
- if(flood)floodBuildingRipples(flood,t,x,y,side*Math.min(1,aspect),i,x,floodSourceRoof(i,art,x,y,side,sourceUpgradeLift(i,ms)))
+ if(flood)floodBuildingRipples(flood,t,x,y,side*Math.min(1,aspect),i,x,floodSourceContact(i,art,x,y,side,sourceUpgradeLift(i,ms)))
  ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  const lightBand=sceneNightBand()
  if(!mini)foundation(i,0,0,w,t)
@@ -19099,7 +19129,7 @@ function paintGroundSource(i,t,ms,flood,historic){
   let h=w
   let sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
   targets[i]=[x,y,Math.max(18,w*sx),Math.max(18,w*sy)]
-  if(flood&&i)floodBuildingRipples(flood,t,x,y,w*sx,i,x,floodSourceRoof(i,buildingArt(i),x,y,w,sourceUpgradeLift(i,ms)))
+  if(flood&&i)floodBuildingRipples(flood,t,x,y,w*sx,i,x,floodSourceContact(i,buildingArt(i),x,y,w,sourceUpgradeLift(i,ms)))
   paintFirstWorkTorch(i,t,flood)
   ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(sx,sy);ctx.translate(-x,-y)
   h=w;foundation(i,x,y,w,t)
@@ -24126,7 +24156,7 @@ function paintDistantRainbow(){
 /* ISKRA_SEAMLESS_CLOUD_FIELD: periodic optical density and shared lighting.
    No sprite quads intersect: individual cloud volumes merge before shading. */
 const movingCloudQuiet=matchMedia('(prefers-reduced-motion: reduce)')
-const movingCloudState={scroll:.10,t:null,north:0,velocity:0}
+const movingCloudState={scroll:.10,nearScroll:.61,t:null,north:0,velocity:0}
 const cloudFieldTiles=new Map()
 const cloudWrap=(x,m)=>((x%m)+m)%m
 const movingCloudProfiles=[
@@ -24158,15 +24188,34 @@ function cloudBandTexture(style,night){
  const im=cloudFieldTiles.get(key)
  return im.naturalWidth?im:null
 }
+/* ISKRA_TWO_CLOUD_PLANES: both bands travel strictly eastward. Their heights
+   and scale are fixed so weather changes opacity, not the flight direction. */
 function stepMovingClouds(t,speed,quiet,air=smokeWindState.drift){
  const s=movingCloudState,dt=s.t===null?0:Math.min(.10,Math.max(0,t-s.t))
- const velocity=(.019+.013*Math.min(2.5,Math.abs(air)))*speed
+ const velocity=(.019+.013*Math.min(2.5,Math.abs(air)))*Math.max(.15,speed)
  s.velocity=s.t===null?velocity:s.velocity+(velocity-s.velocity)*(1-Math.exp(-dt*1.25))
- if(!quiet)s.scroll=cloudWrap(s.scroll+s.velocity*dt,1)
+ if(!quiet){
+  s.scroll=cloudWrap(s.scroll+s.velocity*dt,1)
+  s.nearScroll=cloudWrap(s.nearScroll+s.velocity*dt*1.72,1)
+ }
  s.t=t;return s
 }
+const cloudFrontPlane=new Path2D('M0 26H400V90H0Z')
+function paintCloudPlane(q,clip,scroll,styles,lit,opacity,run,top,height,phase=0){
+ if(!clip||!opacity)return
+ const start=cloudWrap(1-scroll+phase,1)*768
+ q.save();q.clip(clip)
+ for(let style=0;style<4;style++){
+  const strength=opacity*styles[style]
+  if(strength<.006)continue
+  const n=strength*lit
+  if(lit<.998){const texture=cloudBandTexture(style,false);if(texture){q.globalAlpha=strength*(1-lit)/(1-n);q.drawImage(texture,start,0,768*W/run,112,0,top,W,height)}}
+  if(lit>.002){const texture=cloudBandTexture(style,true);if(texture){q.globalAlpha=n;q.drawImage(texture,start,0,768*W/run,112,0,top,W,height)}}
+ }
+ q.restore()
+}
 function paintMovingClouds(t,weights,night,q=ctx){
- const sky=s.c.world===0?earthSkyPath():starfallSkyPath()
+ const onEarth=s.c.world===0,sky=onEarth?earthSkyPath():starfallSkyPath()
  if(!sky)return
  const quiet=movingCloudQuiet.matches,current=movingCloudState,target=lastEvent===NORDOST?1:0
  const dt=current.t===null?10:Math.min(.10,Math.max(0,t-current.t))
@@ -24174,17 +24223,11 @@ function paintMovingClouds(t,weights,night,q=ctx){
  const blend=cloudWeatherBlend(weights,current.north),flow=stepMovingClouds(t,blend.speed,quiet)
  if(blend.styles.every(a=>a<=.006))return
  const lit=seasonEase(clamp01((night-.21)/.62)),opacity=q.globalAlpha
- const run=612, height=28+1.18*blend.height, top=1-(height-55)*.14
- const start=cloudWrap(1-flow.scroll,1)*768
- q.save();q.clip(sky)
- for(let style=0;style<4;style++){
-  const strength=opacity*blend.styles[style]
-  if(strength<.006)continue
-  const n=strength*lit
-  if(lit<.998){const texture=cloudBandTexture(style,false);if(texture){q.globalAlpha=strength*(1-lit)/(1-n);q.drawImage(texture,start,0,768*W/run,112,0,top,W,height)}}
-  if(lit>.002){const texture=cloudBandTexture(style,true);if(texture){q.globalAlpha=n;q.drawImage(texture,start,0,768*W/run,112,0,top,W,height)}}
+ paintCloudPlane(q,sky,flow.scroll,blend.styles,lit,opacity,612,0,63)
+ if(onEarth){
+  const frontLevel=.18+.30*clamp01((blend.density-.64)/.36)
+  paintCloudPlane(q,cloudFrontPlane,flow.nearScroll,blend.styles,lit,opacity*frontLevel,712,25,61,.19)
  }
- q.restore()
 }
 
 // ISKRA_BLIZZARD_WHITEOUT_V1. Drifting powder masks build one continuous field;
