@@ -2155,7 +2155,7 @@ const classic=[
 ['Варп-двигатель',1e11,'Космос ×5 · последние 4 источника']]
 // Source ability and output tiers are unchanged. Only the art and display name follow the active era.
 const sourceLevelStage=i=>Math.min(4,Math.floor(s.l[i]/25))
-const appearanceStartEras=Object.freeze([0,0,0,1,1,2,4,4,4,4,6,6,7,8,9,0,0,0,3,2,3,2,3,4,7,7,8,8,8,9])
+const appearanceStartEras=Object.freeze([0,0,0,1,1,2,4,4,4,4,6,6,7,8,9,0,0,0,3,2,5,2,3,4,7,7,8,8,8,9])
 const appearanceDelays=Object.freeze([0,2,4,7,10])
 let sourceAppearanceEpoch=0
 function stage(i,era=sourceAppearanceEpoch){
@@ -2196,7 +2196,7 @@ const links=names.map((_,i)=>{
  let group=groups[sector[i]],k=group.indexOf(i)
  return [group[(k+5)%6],group[(k+1)%6]]
 })
-function boost(i,era=epoch){return 1+links[i].reduce((sum,p)=>sum+(aqueductEraOpen(p,era)?s.l[p]:0),0)/100}
+function boost(i,era=epoch){return 1+links[i].reduce((sum,p)=>sum+(sourceEraOpen(p,era)?s.l[p]:0),0)/100}
 const unlockAt=[0,1,1,3,5,8,12,16,23,30,40,52,68,85,110,1,1,1,1,1,6,6,6,6,6,55,55,55,55,55]
 // ISKRA_SOURCE_GRAPH_V1 — first acquisition only; legacy colonies keep their original availability.
 const earthSourceGraph=Object.freeze([
@@ -2208,15 +2208,19 @@ const earthSourceGraph=Object.freeze([
  [[3,12],[5,7]],[[8,12],[22,8]],[[11,10],[10,10]],[[20,16],[10,8]],
  [[21,18],[10,12]],[[7,15],[10,15]],[[23,22],[11,16]],[[24,14],[12,12]],
 ])
-// ISKRA_ROMAN_AQUEDUCT_V1: old levels remain in the save while out of era.
-const aqueductSource=21,aqueductEra=2
-const aqueductEraOpen=(i,era=epoch)=>Number(i)!==aqueductSource||era>=aqueductEra
-const sourceOnField=(i,era=epoch,levels=s.l)=>!!levels[i]&&aqueductEraOpen(i,era)
-function earthSourceCanBuy(i,levels=s.l,currentEra=epoch){
- if(!aqueductEraOpen(i,currentEra))return false
- return !!levels[i]||Boolean(earthSourceGraph[i]?.every(([id,n])=>aqueductEraOpen(id,currentEra)&&levels[id]>=n)&&currentEra>=(sourceEraGates[i]??0))
+// Historically gated construction stays dormant until its era. Keep all
+// existing levels in the save so the lot returns with the same investment.
+const aqueductSource=21,aqueductEra=2,greenhouseSource=20,greenhouseEra=5
+function sourceEraOpen(i,era=epoch){
+ i=Number(i)
+ return i===aqueductSource?era>=aqueductEra:i===greenhouseSource?era>=greenhouseEra:true
 }
-const required=i=>!aqueductEraOpen(i)?1:s.c.world===0?Number(!earthSourceCanBuy(i)):s.l[i]?0:Math.max(0,unlockAt[i]-score)||Number(!!sourceWait(i))
+const sourceOnField=(i,era=epoch,levels=s.l)=>!!levels[i]&&sourceEraOpen(i,era)
+function earthSourceCanBuy(i,levels=s.l,currentEra=epoch){
+ if(!sourceEraOpen(i,currentEra))return false
+ return !!levels[i]||Boolean(earthSourceGraph[i]?.every(([id,n])=>sourceEraOpen(id,currentEra)&&levels[id]>=n)&&currentEra>=(sourceEraGates[i]??0))
+}
+const required=i=>!sourceEraOpen(i)?1:s.c.world===0?Number(!earthSourceCanBuy(i)):s.l[i]?0:Math.max(0,unlockAt[i]-score)||Number(!!sourceWait(i))
 let focusGroup=-1,branchScores=[0,0,0,0,0],leader=-1,oldLeader=-1
 const viewOrder=names.map((_,i)=>i).sort((a,b)=>base(a)-base(b))
 function chooseGroup(g){
@@ -2573,7 +2577,7 @@ const highSourceReceipt=(d,paidPrice)=>{
 
 discoveries.push(...highSourceDiscoveries)
 const has=n=>typeof n==='string'&&n.startsWith('hi-')?highSourceBoost().owned.has(n):s.tech.includes(n)
-const unlocked=(d,levels)=>aqueductEraOpen(d.i)&&(d.high?highSourceAvailable(d,levels):s.l[d.i]>=d.level)
+const unlocked=(d,levels)=>sourceEraOpen(d.i)&&(d.high?highSourceAvailable(d,levels):s.l[d.i]>=d.level)
 const bySource=names.map((_,i)=>discoveries.filter(d=>d.i===i))
 // The catalogue price is fixed by the project's tier, not by the player's era.
 function researchCostScale(d){
@@ -3226,7 +3230,7 @@ function learnEpic(i){
 let cards=[]
 function remembered(d){return has(d.id)||archive().known.includes(discoveries.indexOf(d))}
 function nearby(i){
- if(!aqueductEraOpen(i))return false
+ if(!sourceEraOpen(i))return false
  if(s.l[i]||archive().levels[i])return true
  if(s.c.world===0){
   const floor=sourceEraGates[i]??0
@@ -3235,7 +3239,7 @@ function nearby(i){
  if(unlockAt[i]>score+Math.max(3,score*.15))return false
  return (sourceEraGates[i]??0)<=epoch+1
 }
-function glimpse(d){return d.high?remembered(d)||unlocked(d):remembered(d)||s.l[d.i]>0&&(unlocked(d)||d.level===marks.find(n=>n>s.l[d.i])&&d.level-s.l[d.i]<=25)}
+function glimpse(d){return sourceEraOpen(d.i)&&(d.high?remembered(d)||unlocked(d):remembered(d)||s.l[d.i]>0&&(unlocked(d)||d.level===marks.find(n=>n>s.l[d.i])&&d.level-s.l[d.i]<=25))}
 function techShadow(d){
  let c=document.createElement('canvas');drawTech(c,d)
  return '<span class="mystery"><img width="42" height="42" style="filter:brightness(.12) grayscale(1)" alt="" src="'+c.toDataURL()+'"><b>?</b></span>'
@@ -5664,7 +5668,7 @@ function hearthBreakdown(){
  return '<p><b>Костёр: +'+clickLabel(d.hearth)+' ϟ</b>'+(d.linked>0?' · вклад источников: +'+clickLabel(d.linked)+' ϟ':'')+'<br>Итого за клик с действующими бонусами: <b>+'+clickLabel(d.total)+' ϟ</b>.</p>'+prestigeSummary()
 }
 // ISKRA_FOUNDING_WEATHER_V1: calendar-based payouts, never a cycle-speed change.
-const firstEraWeatherSources=Object.freeze([0,1,2,3,4,15,16,17,20])
+const firstEraWeatherSources=Object.freeze([0,1,2,3,4,15,16,17])
 const firstEraNeutralWeather=Object.freeze({factor:1,notes:Object.freeze([])})
 const firstEraWeatherMemo={save:null,key:'',value:null}
 function firstEraWeatherContext(at){
@@ -5752,17 +5756,14 @@ function firstEraWeatherImpact(i,at=clockNow(),era=epoch,details=true){
   case 17:
    add(-.10*clamp01(c.carry+c.wet*.65),'сырая глина дольше сохнет')
    break
-  case 20:
-   add(.10*clamp01(w[0]+w[11]*.72)*seasonEase(clamp01((26-c.temp)/9)),'прохладно и солнечно')
-   one(-1,[.10*seasonEase(clamp01((c.temp-25)/10)),'оранжерея перегревается'],[.06*c.winter*c.blizzard,'снег на остеклении снижает освещённость'])
-   break
+
  }
  if(details&&damaged&&protection&&notes.length)notes.push('открытие смягчает штраф')
  const factor=Math.max(.70,Math.min(1.30,1+delta))
  return details?{factor,notes}:factor===1?firstEraNeutralWeather:{factor,notes}
 }
 function power(i,at=clockNow(),permanent=false,f=factors,era=epoch,weatherAt=at){
- if(!aqueductEraOpen(i,era))return 0
+ if(!sourceEraOpen(i,era))return 0
  const winterGain=!permanent&&i>0&&sector[i]===1&&s.c.world===0&&archive()?.firstIce?.cold&&Math.floor(seasonTime(at))%4===3?1.20:1
  const ceiling=earlyEarthYieldCap(era)
  if(ceiling===Infinity)return winterGain*heirYield(i)*(permanent?1:civicPower(i))*timeFactor(i,at,permanent,era)*(permanent?1:skillFactor(i,at))*f[i]*boost(i,era)*techFactor(i)*epicPowerFactor(i)*prestigeMultiplier(s.m,era)*s.l[i]*2.25**sourceLevelStage(i)*1.22**Math.max(0,tier(i)-4)*(i?base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2):1)
@@ -5876,8 +5877,7 @@ const firstEraWeatherRelief=.60,firstEraWeatherStudies=Object.freeze({
  4:[4,112,'Крытый дровник','Сохраняет запас сухих дров, когда холод и непогода мешают заготовке.'],
  15:[5,126,'Укрытие для грядок','Защищает посевы от заморозков, жары и сильных осадков.'],
  16:[4,82,'Утеплённый оголовок','Закрывает колодец от непогоды и помогает не дать воде и вороту замёрзнуть.'],
- 17:[4,139,'Сухая камера','Не даёт заготовкам отсыреть перед обжигом в холод и непогоду.'],
- 20:[3,192,'Двойное остекление','Удерживает тепло и защищает растения, когда снаружи холодно или штормит.']
+ 17:[4,139,'Сухая камера','Не даёт заготовкам отсыреть перед обжигом в холод и непогоду.']
 })
 const firstWeatherReference=Object.freeze({
  0:'Ливень, метель и ледяной дождь ослабляют огонь.',
@@ -5891,7 +5891,7 @@ const firstWeatherReference=Object.freeze({
  20:'Прохладный солнечный день полезен растениям. Жара и снег на крыше снижают выработку.'
 })
 function firstEraWeatherProtection(i){
- return Object.hasOwn(firstEraWeatherStudies,i)&&s.b?.spark?.weatherProtection?.[i]===true?firstEraWeatherRelief:0
+ return Object.hasOwn(firstEraWeatherStudies,i)&&sourceEraOpen(i)&&s.b?.spark?.weatherProtection?.[i]===true?firstEraWeatherRelief:0
 }
 function firstEraWeatherOffers(){
  if(!firstSparkEconomy())return []
@@ -5974,7 +5974,7 @@ function syncFirstWeatherInfo(){
 const firstSparkBasePeriod=i=>sparkPeriods[i]??5
 function normalizeSparkFlow(raw){
  const speed={},work={},weatherProtection={}
- for(const k of Object.keys(firstEraWeatherStudies))if(raw?.weatherProtection?.[k]===true)weatherProtection[k]=true
+ for(const k of [...Object.keys(firstEraWeatherStudies),greenhouseSource])if(raw?.weatherProtection?.[k]===true)weatherProtection[k]=true
  for(const k of Object.keys(sparkPeriods)){
   const i=+k,n=Math.max(0,Math.min(firstSparkBasePeriod(i)-1,Math.floor(Number(raw?.speed?.[i])||0)))
   if(i&&n)speed[i]=n
@@ -5995,7 +5995,7 @@ function sparkCycleLabel(i){return '+'+fmt(sparkCycleEnergy(i))+' ϟ / '+fmt(fir
 function settleSparkFlow(at,seconds,bonus){
  const f=sparkFlow(),scale=bonus*(offlineTick?1:ridgeBonusFactor(at)),passive=(boosted(2,at)?2:1)*(eventAt(at)?.[2]??1),credit=canCreditIceProduction()&&!!activeFirstIce()
  for(let i=0;i<s.l.length;i++){
-  if(!s.l[i]||(!i&&(!f.auto||s.l[0]<10)))continue
+  if(!sourceOnField(i)||(!i&&(!f.auto||s.l[0]<10)))continue
   const weatherAt=seconds>=4?at+seconds*500:at
   const period=firstSparkPeriod(i),rate=i?power(i,at,false,factors,epoch,weatherAt)*passive:clickBreakdown(at,weatherAt).total/period
   const [before,pending,priorCredit=0]=f.work[i]??[0,0]
@@ -6025,7 +6025,7 @@ function sparkStudyOffer(i){
  return {i,need:sparkLevels[stage],price:Math.ceil(sparkPrice[stage]*(1+Math.log10(base(i)/12))),stage,period,ready:period>1&&level>=sparkLevels[stage],done:period===1}
 }
 function learnSparkFlow(i){
- if(!firstSparkEconomy()||!Object.hasOwn(sparkPeriods,i))return
+ if(!firstSparkEconomy()||!sourceEraOpen(i)||!Object.hasOwn(sparkPeriods,i))return
  tick();const offer=sparkStudyOffer(i)
  if(!offer.ready||s.e<offer.price)return
  applySparkOffer(offer,true);finishSparkStudy()
@@ -6041,7 +6041,7 @@ function applySparkOffer(offer,showWatch=false){
 }
 function finishSparkStudy(){signature='';soundFX('science_unlock',5);save();render()}
 const sparkResearch=(learned)=>!firstSparkEconomy()?[]:Object.keys(sparkPeriods).map(Number)
- .filter(i=>!i||s.l[i]>0).map(sparkStudyOffer).filter(o=>learned?(o.i?o.stage>0:o.done):!o.done)
+ .filter(i=>!i||sourceOnField(i)).map(sparkStudyOffer).filter(o=>learned?(o.i?o.stage>0:o.done):!o.done)
 function sparkResearchNode(o,learned){
  const r=entry(-1,true)
  r.className='row research-card spark-research'+(learned?' done':'')
@@ -6586,7 +6586,7 @@ function updateBoard(clickNow){
  Array.from(lots.children).forEach(b=>b.setAttribute('aria-pressed',b.dataset.qty===String(qty)))
  const data=names.map((_,i)=>{
   let [n,c,discount]=deal(i),l=s.l[i],lock=required(i),p=power(i),r=gridCards[i],ready=!!n&&!lock&&s.e>=c
-  r.hidden=!aqueductEraOpen(i)||s.c.world!==0&&!nearby(i);const label=nameOf(i),limit=l>=getCap()&&l<ISKRA_MAX_SOURCE_LEVEL
+  r.hidden=!sourceEraOpen(i)||s.c.world!==0&&!nearby(i);const label=nameOf(i),limit=l>=getCap()&&l<ISKRA_MAX_SOURCE_LEVEL
   const target=qty===nextUpgradeLot&&n&&l?l+n:null
   const costText=!n?(limit?(l>=500?'Предел мастерства':'Нужны находки'):'Максимум'):target!==null?bulkPrice(n,c,target):(n>1?'×'+n+' · ':'')+'ϟ '+fmt(c)
   const wait=lock?(sourceWait(i)||'Ещё '+lock+' ур.'):''
@@ -13792,7 +13792,7 @@ function paintPhenologyTree(a,flood,city=false){
 }
 // Grow the empty parcel normally; clear only trees crowding the occupied greenhouse.
 function greenhouseClearsTree(tree){
- if(s.c.world!==0||!s.l[20]||!tree?.foot||!tree.source)return false
+ if(s.c.world!==0||!sourceOnField(greenhouseSource)||!tree?.foot||!tree.source)return false
  const [x,y]=earthSourceAnchors[20],[tx,ty]=tree.foot,[l,top,w,h]=tree.source
  return Math.abs(tx-x)<88&&ty>y-93&&ty<y+62&&
   l+w>x-46&&l<x+46&&top+h>y-72&&top<y+17
@@ -19765,9 +19765,10 @@ paths.forEach(path=>path.push(...expansion.map(v=>path[10]+' · '+v)))
 const views=['ancient','modern','orbit','paths','history'].map(file=>{let im=new Image();im.src=file+'.webp';return im})
 let epoch=-1,previous=-1,changedAt=0,score=0
 function advance(){
- score=s.l.reduce((a,b)=>a+b,0)
+ const n=s.b.outputEra??levelAgeForMigration(s.l.reduce((a,b)=>a+b,0))
+ score=s.l.reduce((a,b,i)=>a+(sourceEraOpen(i,n)?b:0),0)
  const t=timeline();t.buildRecord=Math.max(t.buildRecord||0,score)
- const n=s.b.outputEra??levelAgeForMigration(score),production=outputProduction(n)
+ const production=outputProduction(n)
  s.b.outputEra=n;sourceAppearanceEpoch=n;civilOutput=production.rate;branchScores=production.branches
  let top=Math.max(...branchScores),g=branchScores[s.specialty]===top?s.specialty:branchScores.indexOf(top)
  if(n!==epoch||leader!==g){
@@ -21202,7 +21203,7 @@ function migrate(c,b,raw,local){
  if(l.rail===1)x.rail=1
  h.watts=capNumber(a.watts,1e38);h.stage=capNumber(a.stage,3);h.ring=capNumber(a.ring,12);h.stars=capNumber(a.stars,100)
 }
-const boostedBy=(i,at=clockNow())=>aqueductEraOpen(i)&&story().active[i]>at
+const boostedBy=(i,at=clockNow())=>sourceEraOpen(i)&&story().active[i]>at
 function skillFactor(i,at){
  let g=sector[i],f=1
  if(i===0)return boostedBy(4,at)?10:1
@@ -24405,7 +24406,7 @@ function automation(){
   let n=sumOf(colony.l),era=colony.b.outputEra??levelAgeForMigration(n),cap=getCap()
   colony.b.outputEra=era // Parked settlements never accept an era on behalf of the player.
   const available=i=>era>=(sourceEraGates[i]??0)
-  let i=viewOrder.find(i=>i&&(Number(world)===0?earthSourceCanBuy(i,colony.l,era):aqueductEraOpen(i,era)&&unlockAt[i]<=n&&(colony.l[i]||available(i)))&&colony.l[i]<cap&&Math.ceil(sourceBuildUnitCost(i,colony.l[i],n,era)*buildFactor[i])<=colony.e*p.budget/100)
+  let i=viewOrder.find(i=>i&&(Number(world)===0?earthSourceCanBuy(i,colony.l,era):sourceEraOpen(i,era)&&unlockAt[i]<=n&&(colony.l[i]||available(i)))&&colony.l[i]<cap&&Math.ceil(sourceBuildUnitCost(i,colony.l[i],n,era)*buildFactor[i])<=colony.e*p.budget/100)
   if(i!=null){
    colony.e-=Math.ceil(sourceBuildUnitCost(i,colony.l[i],n,era)*buildFactor[i])
    colony.l[i]++;timeline().buildRecord=Math.max(timeline().buildRecord,n+1);colony.flow+=base(i)*colony.m/50
@@ -25149,7 +25150,7 @@ const night=()=>dusk()>.5
 const costTech=d=>Math.ceil(d.price*researchCostScale(d)*prestigePriceScale(d.level)*(advisor(1)?.6:1)*(1-.06*s.c.tree[2])*(s.b.answers[1]===2?.9:1))
 let popCount=1,joy=0,factors=[],cityFactor=1,cycleBonus=1,network=[],nextHero=0
 function economicModel(permanent=false,era=epoch){
- let c=s.c,b=s.b,a=b.answers,l=!aqueductEraOpen(aqueductSource,era)&&s.l[aqueductSource]?s.l.map((n,i)=>i===aqueductSource?0:n):s.l,need=chapter(era)
+ let c=s.c,b=s.b,a=b.answers,l=s.l.map((n,i)=>sourceEraOpen(i,era)?n:0),need=chapter(era)
  const activeWonders=completedEraWonders(c),active=id=>activeWonders.includes(id)
  const wonderSector=[0,0,0,0,0];let wonderProduction=0,wonderTap=0
  for(const i of activeWonders){
@@ -25175,7 +25176,7 @@ function economicModel(permanent=false,era=epoch){
    let local=localChains[c.world]
    if(local.includes(i)&&local.every(k=>l[k]>=5))f*=3
   }
-  if(!permanent){
+  if(!permanent&&(era!==0||c.world!==0)){
    if(i&&g===economicSeason)f*=1.1
    if([[2,16],[15,9],[1,4],[6,27]][economicSeason].includes(i))f*=1.2
    if(i===1&&economicAir===6||i===2&&[3,4,5].includes(economicAir))f*=1.25
@@ -27688,16 +27689,16 @@ function railPanel(){
 const HOUR=3600000, DAY=24*HOUR
 const lateAges=['Эпоха автономных колоний','Пояс астероидов','Солнечный союз','Эпоха живых планет','Квантовое содружество','Эпоха двойных звёзд','Архив цивилизаций','Перекрёсток времени','Эпоха созвездий','Хранители галактики']
 const lateFinds=[1,2,2,3,3,4,4,5,6,7]
-// Ten frontier sources share the founding era and its local prerequisite
-// chains. Later epochs each add one source to those already available.
+// Founding sources share the local prerequisite chains. Later inventions
+// open in their assigned era, including the Roman and Renaissance gates.
 const eraSignatureSources=Object.freeze([0,5,22,6,18,8,7,19,23,9,10,11,24,12,26,25,13,27,28,29,14])
-const foundingEraSources=Object.freeze([1,2,3,4,15,16,17,20])
+const foundingEraSources=Object.freeze([1,2,3,4,15,16,17])
 const sourceEraGates=Object.freeze(Object.fromEntries([
- ...foundingEraSources.map(source=>[source,0]),...eraSignatureSources.map((source,era)=>[source,era]),[aqueductSource,aqueductEra]
+ ...foundingEraSources.map(source=>[source,0]),...eraSignatureSources.map((source,era)=>[source,era]),[aqueductSource,aqueductEra],[greenhouseSource,greenhouseEra]
 ]))
 const eraSignatureName=(e)=>names[eraSignatureSources[e]][stage(eraSignatureSources[e],e)]
 function sourceWait(i){
- if(s.l[i]&&aqueductEraOpen(i))return ''
+ if(s.l[i]&&sourceEraOpen(i))return ''
  const era=sourceEraGates[i]??0
  const parts=epoch<era?['Эпоха '+(era+1)+' · '+epochs[era]]:[]
  if(s.c.world===0)parts.push(...earthSourceGraph[i].filter(([id,n])=>s.l[id]<n).map(([id,n])=>nameOf(id)+' '+s.l[id]+'/'+n+' ур.'))
@@ -28588,7 +28589,7 @@ function firstScene(){
  if(sourceOnField(21))add('Облики акведука',preloadAqueduct())
  if(s.l[16])add('Облики водонапорной башни',preloadWaterTower())
  if(s.l[2])add('Облики водяной мельницы',preloadWaterMill())
- if(s.l[20])add('Облики оранжереи',preloadGreenhouse())
+ if(sourceOnField(greenhouseSource))add('Облики оранжереи',preloadGreenhouse())
  if(s.l[17])add('Облики плавильных печей',preloadKiln())
  if(s.l[8])add('Облики динамо',preloadDynamo())
  if(s.l[1]&&stage(1,artEpoch)===0)add('Лопасти мельницы',preloadWindmillRotor(),true)
