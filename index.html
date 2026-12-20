@@ -19567,7 +19567,7 @@ function paintChargeControls(){
   !adPassActive(now)&&now<m.adAt?'Следующий ролик через '+waitTime(m.adAt-now)+'.':''
  if(chargeStatusEl.textContent!==label)chargeStatusEl.textContent=label
 }
-/* Daily distinct browser profiles on GitHub Pages; no gameplay or identity data. */
+/* ISKRA_THREE_OPEN_COUNTERS: this browser / today distinct / all opens. */
 function startGitHubDailyPlayers(){
  if(location.origin!=='https://artemn13d-afk.github.io'||!/^\/iskra\/(?:index\.html)?$/.test(location.pathname))return
  const tag=document.getElementById('iskraDailyPlayers'),qs=new URLSearchParams(location.search)
@@ -19575,58 +19575,79 @@ function startGitHubDailyPlayers(){
  const skip=navigator.webdriver||navigator.globalPrivacyControl===true||/headless|playwright|puppeteer|selenium|bot\b/i.test(navigator.userAgent)||
   ['bot','qa','test','tester','playtest','nocount','no-count'].some(k=>qs.has(k))||qs.get('analytics')==='off'
  const api='https://p1101214.ihc.xyz/iskra/daily-players.php'
- let joined='',pending=false,timer,deadline=0,busy=false
+ const key='iskraBuildOpensV1',nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
+ let opened=false,launch='',joined='',pending=false,timer,deadline=0,busy=false,local=0
+ const main=document.querySelector('main')
+ const ready=()=>!!document.querySelector('main:not([inert]) #map')
+ const good=n=>Number.isSafeInteger(n)&&n>=0
  function browserId(){
   try{
    let id=localStorage.getItem('iskraDailyBrowserV1')
-   if(!/^[a-f0-9]{32}$/.test(id||'')){
-    id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
-    localStorage.setItem('iskraDailyBrowserV1',id)
-   }
+   if(!/^[a-f0-9]{32}$/.test(id||'')){id=nonce();localStorage.setItem('iskraDailyBrowserV1',id)}
    return id
   }catch{return ''}
  }
+ function personal(){
+  try{const n=Number(localStorage.getItem(key));return good(n)?n:0}catch{return local}
+ }
+ function countPersonal(){
+  local=personal()
+  if(local<Number.MAX_SAFE_INTEGER)local++
+  try{localStorage.setItem(key,String(local))}catch{}
+ }
  function plan(ms){
   clearTimeout(timer)
-  timer=setTimeout(()=>{if(!document.hidden)refresh()},Math.max(1500,ms))
+  timer=setTimeout(()=>{if(!document.hidden)refresh()},Math.max(800,ms))
  }
  async function refresh(){
   if(document.hidden||busy)return
-  const post=pending&&!skip&&(!joined||Date.now()>=deadline)
-  const id=post?browserId():''
+  if(!skip&&!opened&&ready()){
+   opened=true
+   try{launch=nonce()}catch{}
+   if(navigator.locks?.request)await navigator.locks.request(key,()=>countPersonal()).catch(()=>countPersonal())
+   else countPersonal()
+  }
+  if(busy)return
+  const playing=pending&&!skip&&(!joined||Date.now()>=deadline)
+  const id=playing?browserId():''
+  if(playing&&!id)pending=false
+  const sent=launch?{launch}:id?{id}:null
   try{
    busy=true
-   const controller=new AbortController()
-   const stop=setTimeout(()=>controller.abort(),8000)
+   const controller=new AbortController(),stop=setTimeout(()=>controller.abort(),8000)
    let r
    try{
     r=await fetch(api,{cache:'no-store',credentials:'omit',signal:controller.signal,
-     ...(id?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}:{})})
+     ...(sent?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sent)}:{})})
    }finally{clearTimeout(stop)}
    if(!r.ok)throw Error('daily counter unavailable')
    const d=await r.json()
-   if(!/^\d{4}-\d{2}-\d{2}$/.test(d.day)||!Number.isSafeInteger(d.count)||d.count<0||(!Number.isSafeInteger(d.resetAt)||!Number.isSafeInteger(d.asOf)||d.resetAt<=d.asOf))throw Error('invalid daily count')
-   if(id){joined=d.day;pending=false}
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(d.day)||!good(d.count)||!good(d.total)||!good(d.resetAt)||!good(d.asOf)||d.resetAt<=d.asOf)throw Error('invalid counters')
+   if(sent?.launch===launch)launch=''
+   if(sent?.id){joined=d.day;pending=false}
    if(joined&&joined!==d.day)joined=''
    deadline=Date.now()+d.resetAt-d.asOf+450
-   tag.textContent='v.27'+d.count+'1'
-   tag.title='Запустили игру сегодня (МСК): '+d.count+' · уникальные профили браузера'
+   tag.textContent='v.27.'+(skip?0:personal())+'.'+d.count+'.'+d.total
    tag.hidden=false
-   plan(Math.min(180000,deadline?deadline-Date.now():180000))
+   plan(pending||(!skip&&!opened&&ready())?1500:Math.min(180000,deadline-Date.now()))
   }catch{
-   tag.hidden=true
-   plan(60000)
+   plan(launch?7000:60000)
   }finally{busy=false}
-  if(pending&&!post&&!joined)plan(1800)
  }
  function onPlay(e){
-  if(skip||pending||joined&&Date.now()<deadline||!e.isTrusted||document.hidden||!document.querySelector('main:not([inert]) #map'))return
+  if(skip||pending||joined&&Date.now()<deadline||!e.isTrusted||document.hidden||!ready())return
   if(e.type==='keydown'&&(e.repeat||['Tab','Escape','Shift','Alt','Control','Meta'].includes(e.key)))return
   if(!(e.target instanceof Element)||!e.target.closest('#map,button:not([disabled]),[role="button"]'))return
   pending=true
   if(!busy)refresh()
  }
- if(!skip){document.addEventListener('click',onPlay,true);document.addEventListener('keydown',onPlay,true)}
+ if(!skip){
+  document.addEventListener('click',onPlay,true);document.addEventListener('keydown',onPlay,true)
+  if(main&&!ready()){
+   const observer=new MutationObserver(()=>{if(ready()){observer.disconnect();if(!busy)refresh();else plan(1500)}})
+   observer.observe(main,{attributes:true,attributeFilter:['inert']})
+  }
+ }
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
  refresh()
 }

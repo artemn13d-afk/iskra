@@ -27,16 +27,21 @@ if ($method === 'OPTIONS') {
 if ($method !== 'GET' && $method !== 'POST') finish(405);
 if ($origin !== '' && $origin !== GAME_ORIGIN) finish(403);
 $id = null;
+$launch = null;
 $cap = 200000;
 if ($method === 'POST') {
     if ($origin !== GAME_ORIGIN) finish(403);
     $ua = $_SERVER['HTTP_USER_AGENT'] ?? '';
     if ($ua === '' || preg_match('/bot\b|spider|crawler|headless|playwright|puppeteer|selenium|curl\/|python|GPTBot|ChatGPT|OAI-SearchBot/i', $ua)) finish(403);
     if (!preg_match('/^application\/json(?:\s*;|$)/i', $_SERVER['CONTENT_TYPE'] ?? '')) finish(415);
-    $raw = file_get_contents('php://input', false, null, 0, 100);
+    $raw = file_get_contents('php://input', false, null, 0, 200);
     $data = is_string($raw) ? json_decode($raw, true) : null;
-    if (!is_array($data) || count($data) !== 1 || !is_string($data['id'] ?? null) || !preg_match('/\A[a-f0-9]{32}\z/', $data['id'])) finish(400);
-    $id = $data['id'];
+    if (!is_array($data) || count($data) !== 1) finish(400);
+    if (isset($data['id']) && is_string($data['id']) && preg_match('/\A[a-f0-9]{32}\z/', $data['id'])) {
+        $id = $data['id']; // legacy + current confirmed interaction
+    } elseif (isset($data['launch']) && is_string($data['launch']) && preg_match('/\A[a-f0-9]{32}\z/', $data['launch'])) {
+        $launch = $data['launch']; // one opaque nonce per opened page, not a person
+    } else finish(400);
 }
 // Prefer an account-private directory; virtual hosting can restrict PHP to this site.
 $docRoot = realpath($_SERVER['DOCUMENT_ROOT'] ?? '');
@@ -54,25 +59,45 @@ $prefix = "<?php http_response_code(404); exit; __halt_compiler(); ?>\n";
 $now = new DateTimeImmutable('now', new DateTimeZone('Europe/Moscow'));
 $day = $now->format('Y-m-d');
 $file = $dir . '/daily-state.php';
-$state = ['day' => $day, 'players' => []];
+$yesterday = $now->modify('yesterday')->format('Y-m-d');
+$state = ['day' => $day, 'players' => [], 'total' => 0, 'opens' => []];
+$changed = false;
 if (is_file($file)) {
     $stored = @file_get_contents($file);
     $old = is_string($stored) && strncmp($stored, $prefix, strlen($prefix)) === 0
         ? json_decode(substr($stored, strlen($prefix)), true) : null;
     if (!is_array($old) || !is_array($old['players'] ?? null)) finish(503);
-    if (($old['day'] ?? '') === $day) $state = $old;
-    else if (!@unlink($file)) finish(503); // discard yesterday's identifiers
+    if (isset($old['total']) && (!is_int($old['total']) || $old['total'] < 0)) finish(503);
+    $state['total'] = $old['total'] ?? 0;
+    $buckets = $old['opens'] ?? [];
+    if (!is_array($buckets)) finish(503);
+    // Keep at most two dates for idempotent retry across Moscow midnight.
+    $state['opens'] = array_intersect_key($buckets, [$day => true, $yesterday => true]);
+    if (($old['day'] ?? '') === $day) $state['players'] = $old['players'];
+    else $changed = true;
 }
 if ($id !== null) {
     $key = hash('sha256', $day . ':' . $id);
     if (!isset($state['players'][$key])) {
         if (count($state['players']) >= $cap) finish(503);
         $state['players'][$key] = true;
-        $tmp = $dir . '/daily-next.php';
-        if (@file_put_contents($tmp, $prefix . json_encode($state)) === false || !@chmod($tmp, 0600) || !@rename($tmp, $file)) finish(503);
+        $changed = true;
     }
+}
+if ($launch !== null) {
+    $key = hash('sha256', 'open:' . $launch);
+    if (!isset($state['opens'][$day][$key]) && !isset($state['opens'][$yesterday][$key])) {
+        if (count($state['opens'][$day] ?? []) >= $cap || $state['total'] >= 9007199254740991) finish(503);
+        $state['opens'][$day][$key] = true;
+        $state['total']++;
+        $changed = true;
+    }
+}
+if ($changed) {
+    $tmp = $dir . '/daily-next.php';
+    if (@file_put_contents($tmp, $prefix . json_encode($state)) === false || !@chmod($tmp, 0600) || !@rename($tmp, $file)) finish(503);
 }
 $count = count($state['players']);
 flock($lock, LOCK_UN);
 fclose($lock);
-finish(200, ['day' => $day, 'count' => $count, 'asOf' => $now->getTimestamp() * 1000, 'resetAt' => $now->modify('tomorrow')->setTime(0, 0)->getTimestamp() * 1000]);
+finish(200, ['day' => $day, 'count' => $count, 'total' => $state['total'], 'asOf' => $now->getTimestamp() * 1000, 'resetAt' => $now->modify('tomorrow')->setTime(0, 0)->getTimestamp() * 1000]);
