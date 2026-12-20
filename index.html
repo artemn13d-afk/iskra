@@ -14928,7 +14928,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null){
  const dst=[x-w/2,y-h,w,h]
  if(flood)floodBuildingRipples(flood,last/1000,x,y,w,id+31,W*.5,floodAtlasContact(v.a.village,frame,dst))
  ctx.save();clipFloodBuilding(flood,y)
- oval(x,y-1,w*.36,h*.105,'#352e1f37')
+ if(flood||!historicalEarth())oval(x,y-1,w*.36,h*.105,'#352e1f37')
  const band=sceneNightBand()
  if(band){
   const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*.63,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
@@ -18185,10 +18185,19 @@ function centralLeaningGarden(p){
  return historicalEarth()&&(p.kind==='park'||p.kind==='green')&&p.variant>=.25&&p.variant<.50&&
   p.x/W>=.449&&p.x/W<.516&&p.y/H>=.635&&p.y/H<.730
 }
-function queueGardenTrees(p,add,flood){
+function queueGardenTrees(p,add,flood,shadow=null){
  const h=p.r*roadDepth(p.y),straight=centralLeaningGarden(p)
  const tree=(dx,dy,z,variant,suffix)=>{
   const x=p.x+dx*aspect,y=p.y+dy
+  if(shadow){
+   const eye=straight&&suffix===0,k=Math.min(3,Math.floor(variant*4)),i=eye?0:k,season=workAlpineSeason()
+   const p=workAlpineTile(season==='winter'?'autumn':season,i,96,112,48,107)??(eye?(workTreePine(0,0)||atelierTile(2,0)):atelierTile(2,k))
+   const q=workAlpineTile('winter',i,96,112,48,107)??atelierTile(2,eye?4:k+4)
+   const w=z*[.8,.87,.48,.76][k]*aspect,h=z
+   const f=clamp01(winterBlend()),dest=[x-w/2,y-h,w,h]
+   shadow(p,dest,[x,y-h*.04],false,1-f);shadow(q,dest,[x,y-h*.04],false,f)
+   return
+  }
   add(y,'garden-'+p.x+'-'+p.y+'-'+suffix,()=>{
    ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(aspect,1)
    gardenTree(0,0,z,variant,straight&&suffix===0);ctx.restore()
@@ -18481,6 +18490,146 @@ function paintDawnSourceShadow(i,im,x,y,side,lights){
  }
  ctx.restore()
 }
+// ISKRA_DECOR_CONTACT_SHADOWS_V1. Found terrain pixels are not sprites:
+ // only actual detached/placed trees and hut footprints are used by this pass.
+const decorShadowCrops=new WeakMap(),treeShadowMasks=new WeakMap()
+let decorRootStamp
+function valleyRootStamp(){
+ if(decorRootStamp)return decorRootStamp
+ const c=document.createElement('canvas');c.width=c.height=32
+ const q=c.getContext('2d'),g=q.createRadialGradient(16,16,0,16,16,16)
+ g.addColorStop(0,'#252830');g.addColorStop(1,'#25283000')
+ q.fillStyle=g;q.fillRect(0,0,32,32)
+ return decorRootStamp=c
+}
+function shadowableDecorCrop(image,frame){
+ if(!image?.naturalWidth)return null
+ let bank=decorShadowCrops.get(image)
+ if(!bank){bank=new Map();decorShadowCrops.set(image,bank)}
+ const key=frame.join(',')
+ if(bank.has(key))return bank.get(key)
+ const c=document.createElement('canvas'),[x,y,w,h]=frame
+ c.width=w;c.height=h;c.getContext('2d').drawImage(image,x,y,w,h,0,0,w,h)
+ bank.set(key,c);return c
+}
+function decorTreeShadeMask(im,rootX,rootY){
+ if(!im?.width||!im?.height)return null
+ let bank=treeShadowMasks.get(im)
+ if(!bank){bank=new Map();treeShadowMasks.set(im,bank)}
+ const key=Math.round(rootX*64)+':'+Math.round(rootY*64)
+ if(bank.has(key))return bank.get(key)
+ const z=Math.min(1,72/Math.max(im.width,im.height)),w=Math.ceil(im.width*z),h=Math.ceil(im.height*z),pad=3
+ const c=document.createElement('canvas');c.width=w+2*pad;c.height=h+2*pad
+ const q=c.getContext('2d')
+ q.filter='blur(.8px)';q.drawImage(im,pad,pad,w,h);q.filter='none'
+ // Root the stem at its surveyed point. Especially important for winter
+ // cutouts and crowns whose lower alpha pixels were trimmed.
+ q.beginPath();q.lineCap='round';q.lineWidth=Math.max(2,w*.027)
+ q.moveTo(pad+rootX*w,pad+rootY*h+1);q.lineTo(pad+rootX*w,pad+(rootY-.095)*h);q.stroke()
+ q.globalCompositeOperation='source-in';q.fillStyle='#252830';q.fillRect(0,0,c.width,c.height)
+ q.globalCompositeOperation='destination-in'
+ const g=q.createLinearGradient(0,pad,0,pad+rootY*h)
+ g.addColorStop(0,'#0008');g.addColorStop(.60,'#000b');g.addColorStop(.88,'#000e');g.addColorStop(1,'#000')
+ q.fillStyle=g;q.fillRect(0,0,c.width,c.height)
+ const m={c,pad,w,h}
+ if(bank.size>=12)bank.delete(bank.keys().next().value)
+ bank.set(key,m);return m
+}
+function paintValleyDecorShadows(){
+ if(s.c.world!==0)return
+ const v=earthVisual(),lights=valleyKeyLights().filter(a=>a.alpha>.008)
+ const opacity=ctx.globalAlpha
+ const tree=(im,dst,root,flip=false,weight=1)=>{
+  if(!im||weight<=.01)return
+  const [u,j,w,h]=dst,[x,y]=root
+  if(x < -w || x > W+w || y<0 || y>H+h)return
+  const ux=(x-u)/w,uy=(y-j)/h,m=lights.length?decorTreeShadeMask(im,ux,uy):null
+  const wx=m?w/m.w:0,hy=m?h/m.h:0,cover=lights.length?solarCloudCoverAt(x,y):0
+  ctx.save();ctx.translate(x,y)
+  for(const light of lights){
+   const a=light.alpha*(1-Math.min(.86,1.3*cover))*weight*.78
+   if(!m||a<.009)continue
+   const ray=dawnShadowDirection(light,x,y,1,1)
+   ctx.save();ctx.globalAlpha=opacity*a
+   ctx.transform(flip?-1:1,0,-ray.x*.82,-ray.y*.78,0,.13)
+   ctx.drawImage(m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy)
+   ctx.restore()
+  }
+  ctx.globalAlpha=opacity*weight*.20*(1-.28*darkness)
+  const rootWidth=Math.max(.31,Math.min(w*.046,2.4))
+  ctx.drawImage(valleyRootStamp(),-rootWidth,-rootWidth*.50,rootWidth*2,rootWidth)
+  ctx.restore()
+ }
+ const nativeRect=a=>[a[0]*W/1536,a[1]*H/1024,a[2]*W/1536,a[3]*H/1024]
+ const grove=a=>{
+  if(a.firstForestBatch){for(const p of a.firstForestBatch)grove(p);return}
+  const tile=a.grove?earlyGroveTile(a,false):leafCycleTile(a,leafCycleProfile(seasonTime(),a.index))
+  const im=a.grove?(earlyGroveRigAlbedo.get(tile)??tile):tile
+  if(im&&a.source)tree(im,nativeRect(a.source),uxy(a.foot),a.flip)
+ }
+ const shadeHut=(im,dst)=>{
+  if(!im?.width||!im?.height)return
+  const [u,j,w,h]=dst,m=dawnSeatedShadowMask(im),foot=buildingContact(im),
+   x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h
+  const cover=solarCloudCoverAt(x,y)
+  ctx.save();ctx.translate(x,y)
+  let cast=false
+  for(const light of lights){
+   const a=light.alpha*(1-Math.min(.84,1.32*cover))*.83
+   if(a<.010)continue
+   const ray=dawnShadowDirection(light,x,y,1,1)
+   const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar)
+   ctx.globalAlpha=opacity*a
+   ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy)
+   cast=true
+  }
+  ctx.globalAlpha=opacity
+  if(!cast)paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,.39*(1-.35*darkness))
+  ctx.restore()
+ }
+ const atlasHut=(id,x,y,h)=>{
+  const frame=valleyAtlas[id];if(!frame)return
+  const w=h*frame[2]/frame[3]*Math.min(1,aspect)
+  shadeHut(shadowableDecorCrop(v.a.village,frame),[x-w/2,y-h,w,h])
+ }
+ for(const p of sceneryQueue){
+  if(p.leaf)grove(p.leaf)
+  else if(p.valley)atlasHut(p.id,p.x,p.y,p.h)
+  else queueGardenTrees(p,null,null,tree)
+ }
+ for(const {id,x,y,w,h} of dawnHutDecorPlan()){
+  const phase=dawnDecorHutPhase(id)
+  if(phase===4)atlasHut(id,x,y,h)
+  else if(phase>0)shadeHut(dawnHutConstruction(id,v.a.key,phase),[x-w*.61,y-h*.89,w*1.22,h*.98])
+ }
+ for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
+  const im=craftTile(id);if(!im)continue
+  const g=seatGeometry(im,0,0,side),rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
+  shadeHut(im,[x+g.x*rx,y+g.y*ry,g.w*rx,g.h*ry])
+ }
+ if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++){
+  const [,x,y,w,h,fx,fy]=historicTreeSlots[i]
+  tree(historicTreeTile(v.a.key,i),nativeRect([x,y,w,h]),uxy([fx,fy]))
+ }
+ if(s.l[3]&&forgeConifers.naturalWidth)for(let i=0;i<forgePineFeet.length;i++){
+  tree(forgePineTile(v.a.key,i),nativeRect([1045,646,128,134]),uxy(forgePineFeet[i]))
+ }
+ for(const i of detachedForegroundSlots){
+  const [x,y,w,h,fx,fy]=i===5?foregroundWindCrowns[5]:detachedForegroundSurvey.slots[i]
+  const tile=detachedLayers(v.a,i)
+  if(tile){
+   let c=detachedShadowAlbedo.get(tile)
+   if(!c){
+    c=document.createElement('canvas');c.width=w;c.height=h
+    const q=c.getContext('2d');q.drawImage(tile.stem,0,0)
+    if(tile.leafArt)q.drawImage(tile.leaves,0,0)
+    detachedShadowAlbedo.set(tile,c)
+   }
+   tree(c,nativeRect([x,y,w,h]),uxy([fx,fy]))
+  }
+ }
+}
+const detachedShadowAlbedo=new WeakMap()
 function sourceSolarGround(flood,historic,cityQueue=null,t=0){
  if(s.c.world!==0||flood)return
  const study=historic&&epoch===0&&!cityQueue?valleyKeyLights():null
@@ -19323,6 +19472,7 @@ function draw(ms,animate=true){
  paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  mountainDeparture()
  paintCloudGroundShadows(t,flood)
+ if(historic&&!flood)paintValleyDecorShadows()
  sourceSolarGround(flood,historic,null,t)
  if(sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
