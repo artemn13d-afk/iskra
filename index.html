@@ -24657,7 +24657,12 @@ function lightWellStream(){
  ctx.restore()
 }
 // Interior light is emissive, unlike the exterior lit by the night sky.
-const valleyIndoorArt=new Map()
+const valleyIndoorArt=new Map(),valleyIndoorSources=[1,2,3,15]
+const valleyNightStars=Array.from({length:93},(_,j)=>{
+ const k=sceneryRandom(237,j),r=.21+.27*k,p=new Path2D()
+ p.ellipse(k*W,sceneryRandom(31,j)*62,r,r,0,0,Math.PI*2)
+ return p
+})
 function valleyIndoorTexture(art){
  const mask=firstValleyWindowMask(art)
  if(!mask)return null
@@ -24667,19 +24672,30 @@ function valleyIndoorTexture(art){
  const q=c.getContext('2d',{willReadFrequently:true})
  q.drawImage(art,0,0)
  const frame=q.getImageData(0,0,w,h),p=frame.data
+ let l=w,t=h,rgt=-1,btm=-1
  for(let k=0;k<p.length;k+=4){
   const r=p[k],g=p[k+1],b=p[k+2],a=p[k+3]
   const ink=mask[k+3]/255*clamp01((g-105)/75)*clamp01((r-b-68)/93)
   p[k]=238;p[k+1]=171;p[k+2]=73
   p[k+3]=a*ink*.94
+  if(p[k+3]){
+   const n=k/4,x=n%w,y=Math.floor(n/w)
+   l=Math.min(l,x);rgt=Math.max(rgt,x);t=Math.min(t,y);btm=Math.max(btm,y)
+  }
  }
- q.putImageData(frame,0,0);valleyIndoorArt.set(id,c);return c
+ if(rgt<0){valleyIndoorArt.set(id,null);return null}
+ // Leave transparent guard texels for the canvas resampling kernel.
+ l=Math.max(0,l-12);t=Math.max(0,t-12)
+ rgt=Math.min(w-1,rgt+12);btm=Math.min(h-1,btm+12)
+ q.putImageData(frame,0,0)
+ const out={c,l,t,w:rgt-l+1,h:btm-t+1}
+ valleyIndoorArt.set(id,out);return out
 }
 function paintValleyIndoorLight(flood,ms){
  const strength=seasonEase(clamp01((darkness-.16)/.64))
  if(strength<.005)return
  ctx.save();ctx.globalCompositeOperation='color-dodge';ctx.globalAlpha=strength
- for(const i of [1,2,3,15]){
+ for(const i of valleyIndoorSources){
   if(!sourceOnField(i)||!targets[i])continue
   let art=buildingArt(i);if(!art)continue
   if(i===1)art=art.fieldBody||art
@@ -24688,7 +24704,8 @@ function paintValleyIndoorLight(flood,ms){
   ctx.save();clipFloodBuilding(flood,y,x,30)
   ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
   const lift=sourceUpgradeLift(i,ms);ctx.scale(lift,lift)
-  ctx.drawImage(lamp,rect.x-x,rect.y-y,rect.w,rect.h)
+  const u=rect.w/lamp.c.width,v=rect.h/lamp.c.height
+  ctx.drawImage(lamp.c,lamp.l,lamp.t,lamp.w,lamp.h,rect.x-x+lamp.l*u,rect.y-y+lamp.t*v,lamp.w*u,lamp.h*v)
   ctx.restore()
  }
  ctx.restore()
@@ -24707,7 +24724,9 @@ function lighting(t,flood=null){
   const blue=ctx.createLinearGradient(0,0,0,H)
   blue.addColorStop(0,'#020510');blue.addColorStop(.25,'#0b172a')
   blue.addColorStop(.54,'#000');blue.addColorStop(1,'#000')
-  ctx.fillStyle=blue;ctx.fillRect(0,0,W,H)
+  // Screen over opaque ground with black is a no-op below the last
+  // non-black stop. Do not send that half of the canvas to the compositor.
+  ctx.fillStyle=blue;ctx.fillRect(0,0,W,Math.ceil(H*.54)+2)
   const {moon,phase}=skyObjectPose(clockNow()),veil=skyWeatherVisibility()
   ctx.save()
   const sky=rainbowSkyPath()
@@ -24715,9 +24734,9 @@ function lighting(t,flood=null){
   ctx.globalAlpha=1
   paintPhaseMoonHalo(moon,phase,veil)
   ctx.globalAlpha=darkness*veil
-  for(let j=0;j<93;j++){
-   const k=sceneryRandom(237,j)
-   oval(k*W,sceneryRandom(31,j)*62,.21+.27*k,.21+.27*k,j%5?'#b0d5f688':'#fff3dcdd')
+  for(let j=0;j<valleyNightStars.length;j++){
+   if(j%5<2)ctx.fillStyle=j%5?'#b0d5f688':'#fff3dcdd'
+   ctx.fill(valleyNightStars[j])
   }
   if(moon.alpha>.005){
    ctx.globalAlpha*=moon.alpha
