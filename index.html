@@ -1794,7 +1794,24 @@ const questWorldTales=[
 const questWorldResidents=[1,3,4,6,9,14,15,11,1,16]
 const questWorldReduced=matchMedia('(prefers-reduced-motion: reduce)')
 const questWorldButtons=new Map(),questWorldSites=new Map()
-let questWorldLayoutKey='',questWorldDrawn=[]
+// Frame-owned records: retain a bounded free list. Overflow still draws
+// normally; the pool never limits scene content or owns gameplay objects.
+class FrameRecordPool{
+ constructor(factory,release,max){this.factory=factory;this.release=release;this.max=max;this.slots=[];this.used=0}
+ take(){
+  const i=this.used
+  if(i>=this.max)return this.factory()
+  this.used=i+1
+  return this.slots[i]??(this.slots[i]=this.factory())
+ }
+ reset(){
+  for(let i=0;i<this.used;i++)this.release(this.slots[i])
+  this.used=0
+ }
+}
+let questWorldLayoutKey=''
+const questWorldDrawn=[]
+const questDrawRecords=new FrameRecordPool(()=>({row:null,x:0,y:0}),p=>{p.row=null},96)
 function questPlaceHint(place){
  return place==='mill'&&s.l[1]?'у мельницы, со стороны костра':questWorldPlaces[place][2]
 }
@@ -1920,7 +1937,8 @@ function questWorldBrightness(color,grade){
  return toned
 }
 function questWorldFoot(rows,t,add=null){
- questWorldDrawn=[]
+ questWorldDrawn.length=0;questDrawRecords.reset()
+ if(!rows.length){if(questWorldLayoutKey){questWorldLayoutKey='';questWorldSites.clear()}for(const b of questWorldButtons.values())b.remove();questWorldButtons.clear();return}
  if(!booted||document.hidden||overlayPause||vkHidden)rows=[]
  if(streetSheltering())rows=rows.filter(row=>row.resident==null&&!row.live)
  questWorldLayout(rows)
@@ -1929,7 +1947,7 @@ function questWorldFoot(rows,t,add=null){
   const pt=row.live?[row.live.x,row.live.y]:questWorldSites.get(row.key);if(!pt)continue
   const [x,y]=pt
   if(floodCutY(flood,y)!=null)continue
-  questWorldDrawn.push({row,x,y})
+  const found=questDrawRecords.take();found.row=row;found.x=x;found.y=y;questWorldDrawn.push(found)
  }
  questWorldDrawn.sort((a,b)=>a.y-b.y)
  const keys=new Set()
@@ -5900,7 +5918,7 @@ const sparkPrice=[20,65,175,460,1200,3200]
 const sparkStageNames=['Ровный ход','Ременная передача','Крепкая ось','Точная подгонка','Слаженная работа','Секундный такт']
 const sparkVfx=new Map(),sparkLevelVfx=new Map(),sparkFirstPayout=new Set()
 // Manual taps keep independent labels, using at most three visible slots.
-const sparkTapLabels=[null,null,null]
+const sparkTapLabels=Array.from({length:3},()=>({at:-Infinity,amount:0,critical:false}))
 let sparkTapSlot=0
 const firstSparkEconomy=()=>s.c.world===0&&epoch===0
 // Weather research belongs to the current run, like the other early source
@@ -9952,13 +9970,31 @@ function firstStrip(role,octant){
 // silhouette using the same light and weather model as the seated sources.
 let meadowActorLighting=null
 const meadowActorMasks=new WeakMap()
+const freeShadowCanvases=[]
+let freeShadowPixels=0
+function releaseShadowCanvas(c){
+ const size=c.width*c.height
+ if(freeShadowCanvases.length>=32||freeShadowPixels+size>600000)return
+ freeShadowCanvases.push(c);freeShadowPixels+=size
+}
+function takeShadowCanvas(w,h){
+ let index=freeShadowCanvases.findIndex(c=>c.width===w&&c.height===h)
+ if(index<0)index=freeShadowCanvases.length-1
+ const c=index<0?document.createElement('canvas'):freeShadowCanvases.splice(index,1)[0]
+ if(index>=0)freeShadowPixels-=c.width*c.height
+ if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+ else{const q=c.getContext('2d');if(q.reset)q.reset();else c.width=w}
+ return c
+}
+function evictShadow(bank){const key=bank.keys().next().value;releaseShadowCanvas(bank.get(key).c);bank.delete(key)}
 function meadowActorShadowMask(im,sx,sy,sw,sh,soft){
  let bank=meadowActorMasks.get(im)
  if(!bank){bank=new Map();meadowActorMasks.set(im,bank)}
  const softness=Math.round(soft*4),key=[sx,sy,sw,sh,softness].join(':')
  if(bank.has(key))return bank.get(key)
  const z=Math.min(1,38/Math.max(sw,sh)),w=Math.ceil(sw*z),h=Math.ceil(sh*z),pad=3+softness
- const c=document.createElement('canvas');c.width=w+2*pad;c.height=h+2*pad
+ if(bank.size>=20)evictShadow(bank)
+ const c=takeShadowCanvas(w+2*pad,h+2*pad)
  const q=c.getContext('2d')
  q.filter='blur('+(.38+softness*.50)+'px)'
  q.drawImage(im,sx,sy,sw,sh,pad,pad,w,h);q.filter='none'
@@ -9968,7 +10004,6 @@ function meadowActorShadowMask(im,sx,sy,sw,sh,soft){
  fade.addColorStop(0,'#0007');fade.addColorStop(.59,'#000c');fade.addColorStop(1,'#000')
  q.fillStyle=fade;q.fillRect(0,0,c.width,c.height)
  const out={c,pad,w,h}
- if(bank.size>=20)bank.delete(bank.keys().next().value)
  bank.set(key,out);return out
 }
 function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=false){
@@ -10174,7 +10209,11 @@ function firstTrailDetail(q,ribbons,snow){
  q.restore()
 }
 
-const nightWorkshopFire=[]
+const nightWorkshopFire=[],nightFlameRecords=new FrameRecordPool(()=>({flame:null,g:null,x:0,y:0,m:null}),r=>{r.flame=r.g=r.m=null},8)
+function recordWorkshopFlame(flame,g,x,y){
+ const r=nightFlameRecords.take()
+ r.flame=flame;r.g=g;r.x=x;r.y=y;r.m=ctx.getTransform();nightWorkshopFire.push(r)
+}
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
@@ -10206,7 +10245,7 @@ function placeHouse(i,x,y,side,t){
  if(i===17&&im.atelier===141)paintTripleKilnFire(ctx,g,t,darkness)
  if(dawn&&darkness>.16){
   const flame=i===3&&im.atelier===315?paintForgeFirebox:i===17?(im.atelier===140?paintFirstKilnFire:im.atelier===141?paintTripleKilnFire:null):null
-  if(flame)nightWorkshopFire.push({flame,g,x,y,m:ctx.getTransform()})
+  if(flame)recordWorkshopFlame(flame,g,x,y)
  }
  if(im.workshopChimney)drawWorkshopChimney(ctx,g,im,t)
  if(i===6)drawLocalSteam(ctx,g,im,t)
@@ -10475,7 +10514,19 @@ for(let j=0;j<4;j++)neighborhoods[j].forEach((i,k)=>{
 })
 order.sort((a,b)=>pts[a][1]-pts[b][1])
 const targets=[]
-let routes=[],streets=[],junctions=[],plotKey='',walkers=[],roadActors=[],activeCount=0
+let routes=[],streets=[],junctions=[],plotKey='',activeCount=0
+const walkers=[],roadActors=[]
+const walkerRecords=new FrameRecordPool(()=>[0,0,0,0,null,1],p=>{p[4]=null},96)
+const roadActorRecords=new FrameRecordPool(()=>({p:null,id:0}),r=>{r.p=null},192)
+function resetWalkers(){walkers.length=0;walkerRecords.reset()}
+function recordWalker(x,y,j,face,p,alpha=1){
+ const r=walkerRecords.take()
+ r[0]=x;r[1]=y;r[2]=j;r[3]=face;r[4]=p;r[5]=alpha;walkers.push(r)
+}
+function resetRoadActors(){roadActors.length=0;roadActorRecords.reset()}
+function recordRoadActor(p,id=-1){
+ const r=roadActorRecords.take();r.p=p;r.id=id;roadActors.push(r)
+}
 let pavement,roadKey='',aspect=1
 const CAMP_X=200,ROAD_SLOPE=.58
 /* Iskra urban transport motion. Canvas coordinates: +x right, +y down. */
@@ -12530,10 +12581,10 @@ function addPromenade(path,j,t,alpha=1){
  if(L<3||!ordinaryResidentVisible(alpha))return
  const d=t*(3.25+j%4*.41)+L*((j*.618)%1),u=d%(2*L),rev=u>=L
  const p=UrbanMotion.sample(path,rev?2*L-u:u,rev)
- walkers.push([p.x,p.y,j,0,{j,yaw64:unisAngle(p.xDir,p.yDir),walk:d*1.56,moving:true,alpha:1}])
+ recordWalker(p.x,p.y,j,0,{j,yaw64:unisAngle(p.xDir,p.yDir),walk:d*1.56,moving:true,alpha:1})
 }
 function cityPedestrians(active){
- if(streetSheltering()){walkers=[];return}
+ if(streetSheltering()){resetWalkers();return}
  const prior=new Map(locals.map(o=>[o.j,o]))
  const shown=[],density=civilianStreetDensity()
  const strollers=cityAmbientWalkers(active.signals.time).map((p,i)=>({...p,alpha:streetOpacity(density,[.32,.56][i])}))
@@ -12549,7 +12600,7 @@ function cityPedestrians(active){
  }
  locals=shown
  if(offer&&!shown.includes(offer.who)){offer=null;offerDelay=10}
- walkers=shown.filter(o=>o!==offer?.who).map(p=>[p.x,p.y,p.j,p.dir8,p])
+ resetWalkers();for(const p of shown)if(p!==offer?.who)recordWalker(p.x,p.y,p.j,p.dir8,p)
  unisCityPaths??=unisPromenades.map(points=>UrbanMotion.path(ulist(points),{smooth:false}))
  const available=epoch===5?[0,1,2,3,7,9]:epoch===6?[0,1,2,3,4,5,7,8,9]:unisCityPaths.map((_,i)=>i)
  for(const i of available)addPromenade(unisCityPaths[i],9+i,active.signals.time,streetOpacity(density,promenadeCrowdThreshold[i]))
@@ -13136,19 +13187,27 @@ function railSortDepth(x,foot,left,right){
 }
 const cityTrainImage=new Image();cityTrainImage.src='rail-yaw.webp'
 const railAtlasReady=()=>cityTrainImage.naturalWidth===4096&&cityTrainImage.naturalHeight===3584
-const railSmokeStreams=new Map()
+const railSmokeStreams=new Map(),railFreePuffs=[]
+function releaseRailPuff(p){if(railFreePuffs.length<128)railFreePuffs.push(p)}
 function paintRailSteam(t,id,x,y,size,running){
  if(!Number.isFinite(t)||ismReducedMotion())return
  let q=railSmokeStreams.get(id)
  if(!q||t<q.t||t-q.t>2.9){
-  q={t,next:t,serial:0,puffs:[]};railSmokeStreams.set(id,q)
+  if(q){for(const p of q.puffs)releaseRailPuff(p);q.puffs.length=0;q.t=q.next=t;q.serial=0}
+  else {q={t,next:t,serial:0,puffs:[]};railSmokeStreams.set(id,q)}
  }
  q.t=t
  const life=2.7
- q.puffs=q.puffs.filter(p=>t-p.at<life)
+ let count=0
+ for(let i=0;i<q.puffs.length;i++){
+  const p=q.puffs[i];if(t-p.at<life)q.puffs[count++]=p;else releaseRailPuff(p)
+ }
+ q.puffs.length=count
  if(t>=q.next){
   const k=++q.serial
-  q.puffs.push({x,y,at:t,size,seam:Math.sin(k*17.178),round:Math.sin(k*42.179),force:running?1:.70})
+  const puff=railFreePuffs.pop()??{x:0,y:0,at:0,size:0,seam:0,round:0,force:0}
+  puff.x=x;puff.y=y;puff.at=t;puff.size=size;puff.seam=Math.sin(k*17.178);puff.round=Math.sin(k*42.179);puff.force=running?1:.70
+  q.puffs.push(puff)
   q.next=t+(running?.23:.53)
  }
  const night=Math.min(1,darkness),winter=activeEarthSet()?.key==='winter'
@@ -14411,7 +14470,7 @@ function queueValleyLeaves(flood){
   // otherwise we erase the whole tree and expose the smoothed ground tile.
   if(order.some(i=>s.l[i]&&!(i===2&&a.id==='bridge-south-red-canopy')&&hits(...(i?earlyVisualFoot(i):hearthPlace()),i?earlyVisualSide(i):activeCount>1?sizes[i]*1.12:68)))continue
   if(valleyHistory.some(([first,id,x,y,d])=>first<=epoch&&hits(x,y,d*1.25)))continue
-  sceneryQueue.push({leaf:a,y:ty,flood})
+  recordSceneryLeaf(a,ty,flood)
  }
  sceneryQueue.sort((a,b)=>a.y-b.y)
 }
@@ -14669,7 +14728,7 @@ function paintFirstForestBatch(a){
 function queueEarlyGroves(flood){
  if(!leafCycleVisible())return
  const sites=earlyGroveSites(false)
- for(const a of sites)sceneryQueue.push({leaf:a,y:a.foot[1]*H/1024,flood})
+ for(const a of sites)recordSceneryLeaf(a,a.foot[1]*H/1024,flood)
  // The existing phenology queue sorts all natural props directly afterward.
 }
 const earthSeasonSets=new Map()
@@ -16134,7 +16193,7 @@ function paint_drawValleyApproaches(q){
 function queueValleySettlement(flood){
  for(const [first,id,x,y,h] of valleyHistory){
   if(epoch<first||first<=1&&epoch>=3)continue
-  sceneryQueue.push({valley:true,id,x,y,h,flood})
+  recordSceneryBuilding(id,x,y,h,flood)
  }
  sceneryQueue.sort((a,b)=>a.y-b.y)
 }
@@ -17184,7 +17243,7 @@ function liveUrbanTraffic(t,flood=null){
  cityPedestrians(active)
  for(const p of active.vehicles)if(p.visible&&p.y>118){
   const distant=cityHorizonCar(p)
-  if(distant)roadActors.push({p:{...distant,cityRoad:true,spriteType:p.sprite},id:-1})
+  if(distant)recordRoadActor({...distant,cityRoad:true,spriteType:p.sprite})
  }
  cityCurrentTrains=cityTrainsAt(trainTime)
  let airborne=null,flight=null
@@ -17196,7 +17255,7 @@ function liveUrbanTraffic(t,flood=null){
     airTarget('Самолёт долины',stage,f.x,f.y-2,9*f.scale,5*f.scale)
    }
    if(f.altitude>0)airborne=f
-   else roadActors.push({p:{...f,spriteType:'aircraft'},id:-1})
+   else recordRoadActor({...f,spriteType:'aircraft'})
   }
  }
  soundFrame={game:story(),vehicles:active.vehicles,train:cityCurrentTrains.find(p=>p.speed>0)??cityCurrentTrains[0]??null,flight}
@@ -18145,11 +18204,25 @@ function staticFenceDepths(era){
  if(cityFenceDepths.size>=4)cityFenceDepths.delete(cityFenceDepths.keys().next().value)
  cityFenceDepths.set(era,rows);return rows
 }
+const cityDepthRecords=new FrameRecordPool(()=>({kind:'',y:0,id:null,data:null,rank:0}),o=>{o.data=o.id=null},384)
+const cityDepthFrame=[],cityMergedDepth=[],cityParcelIds=Object.keys(reservedPlots)
+let occupiedParcelMask=-1
+function refreshOccupiedParcels(){
+ let mask=0
+ for(const i of cityParcelIds)if(sourceOnField(i))mask|=1<<i
+ if(mask===occupiedParcelMask)return
+ occupiedParcelMask=mask;occupiedParcels.length=0
+ for(const i of cityParcelIds)if(mask&(1<<i))occupiedParcels.push(i)
+}
 function cityLayerQueue(aircraft=null,flood=null,t=0){
- occupiedParcels=Object.keys(reservedPlots).filter(i=>sourceOnField(i))
+ refreshOccupiedParcels()
  cityCanopyHouses=cityPlan().houses
- const q=[],add=(kind,y,id,data)=>q.push({kind,y,id,data,rank:cityLayerRank[kind]})
- const detail=(y,id,draw,rank=6)=>q.push({kind:'ground-detail',y,id,data:draw,rank})
+ const q=cityDepthFrame;q.length=0;cityMergedDepth.length=0;cityDepthRecords.reset()
+ const record=(kind,y,id,data,rank)=>{
+  const o=cityDepthRecords.take();o.kind=kind;o.y=y;o.id=id;o.data=data;o.rank=rank;q.push(o)
+ }
+ const add=(kind,y,id,data)=>record(kind,y,id,data,cityLayerRank[kind])
+ const detail=(y,id,draw,rank=6)=>record('ground-detail',y,id,draw,rank)
  const visual=earthVisual()
  questWorldFoot(questWorldCatalogue(),t,detail)
  animateGuest(t,detail)
@@ -18233,7 +18306,7 @@ function cityLayerQueue(aircraft=null,flood=null,t=0){
  if(!fences.length)return q
  // Stable merge: at equal depth/rank the fence preceded actors in the
  // original queue. Streets, crossings and all occlusion order stay unchanged.
- const merged=new Array(q.length+fences.length)
+ const merged=cityMergedDepth;merged.length=q.length+fences.length
  for(let i=0,j=0,k=0;k<merged.length;k++){
   if(j===q.length||i<fences.length&&depthOrder(fences[i],q[j])<=0)merged[k]=fences[i++]
   else merged[k]=q[j++]
@@ -18652,7 +18725,7 @@ function mountainDeparture(){
   const alpha=smooth(age/.55)*(clear+(mist-clear)*fog)*(run.firstTrail?smooth((1-age/duration)/.125):1)
   if(alpha<.002)continue
   const step=d*.084+age*.24+n*.37
-  walkers.push([x,y,900+n,0,{expeditionPose:{n,t,yaw,h,alpha,step}}])
+  recordWalker(x,y,900+n,0,{expeditionPose:{n,t,yaw,h,alpha,step}})
  }
  walkers.sort((a,b)=>a[1]-b[1])
 }
@@ -18705,7 +18778,7 @@ function drawUrban(t,ms){
  paintCelestialSky();paintSummit();paintGameMeteorCrater();monuments(t,true);paintRiverCurrent(t,v.a,v,true);drawPlotEntrances();paintTroddenCity(ctx);wetCityAsphalt(t,composition.a);paintFloodPuddles(t,true);drawZebraRoads(ctx,W,H,composition.a);cityLightPools(darkness)
  if(lastEvent===4)weatherArt(t,false,composition)
  const flood=activeFlood()
- roadActors=[];sceneryQueue=[]
+ resetRoadActors();resetSceneryQueue()
  const aircraft=liveUrbanTraffic(t,flood)
  mountainDeparture()
  for(const train of cityCurrentTrains)paintCityTrain(train,t,flood,true)
@@ -19096,12 +19169,18 @@ function drawTroddenCityTiles(q,night,snow,wet){
  q.restore()
 }
 
+let arrangementMask=-1,arrangementAxis=-1,arrangementWorld=-1,arrangementEraPart=''
 function arrange(){
- const urban=urbanEnabled()
- const key=[urban?'city':epoch===0?'camp':epoch===1?'stand':'town',s.c.world,Math.round(aspect*30),s.l.map((_,i)=>sourceOnField(i)).join('')].join('/')
+ const urban=urbanEnabled(),eraPart=urban?'city':epoch===0?'camp':epoch===1?'stand':'town'
+ const axis=Math.round(aspect*30),world=s.c.world
+ let mask=0,count=0
+ for(let i=0;i<s.l.length;i++)if(sourceOnField(i)){mask|=1<<i;count++}
+ if(mask===arrangementMask&&axis===arrangementAxis&&world===arrangementWorld&&eraPart===arrangementEraPart&&plotKey)return
+ arrangementMask=mask;arrangementAxis=axis;arrangementWorld=world;arrangementEraPart=eraPart
+ const key=[eraPart,world,axis,s.l.map((_,i)=>sourceOnField(i)).join('')].join('/')
  if(key===plotKey)return
- plotKey=key;routes=[];streets=[];junctions=[];walkers=[]
- activeCount=s.l.filter((_,i)=>sourceOnField(i)).length
+ plotKey=key;routes=[];streets=[];junctions=[];resetWalkers()
+ activeCount=count
  if(urban){arrangeUrban();return}
  const polar=s.c.world===1
  neighborhoods.forEach((row,j)=>row.forEach((i,k)=>{
@@ -19691,7 +19770,16 @@ function drawSeated(q,im,x,y,w,h=w,kind='normal',seed=1,tone='none'){
  if(!im)return
  const g=seatGeometry(im,x,y,w,h);drawTonedSprite(q,im,g.x,g.y,g.w,g.h,tone);if(q===ctx)festiveSeated(im,g,kind,seed)
 }
-let sceneryPlan=[],sceneryKey='',sceneryQueue=[]
+let sceneryPlan=[],sceneryKey='',lastQueuedSceneryPlan=null,sortedSceneryTrees=[]
+const sceneryQueue=[]
+const sceneryRecords=new FrameRecordPool(()=>({leaf:null,y:0,flood:null,valley:false,id:0,x:0,h:0}),r=>{r.leaf=r.flood=null},160)
+function resetSceneryQueue(){sceneryQueue.length=0;sceneryRecords.reset()}
+function recordSceneryLeaf(leaf,y,flood){
+ const r=sceneryRecords.take();r.leaf=leaf;r.y=y;r.flood=flood;r.valley=false;sceneryQueue.push(r)
+}
+function recordSceneryBuilding(id,x,y,h,flood){
+ const r=sceneryRecords.take();r.leaf=null;r.valley=true;r.id=id;r.x=x;r.y=y;r.h=h;r.flood=flood;sceneryQueue.push(r)
+}
 function sceneryRandom(seed,k){
  let v=Math.imul(seed+k*17389+148219,1664525)>>>0
  v=Math.imul(v^(v>>>15),2246822519)>>>0
@@ -19769,7 +19857,13 @@ function sceneryShape(color,...points){
 }
 // Keep the textured trees, not the procedurally painted furniture or ground pads.
 function queueSceneryTrees(){
- sceneryQueue=planScenery().filter(p=>p.kind==='park'||p.kind==='green'||p.kind==='rest').sort((a,b)=>a.y-b.y)
+ resetSceneryQueue()
+ const plan=planScenery()
+ if(plan!==lastQueuedSceneryPlan){
+  lastQueuedSceneryPlan=plan
+  sortedSceneryTrees=plan.filter(p=>p.kind==='park'||p.kind==='green'||p.kind==='rest').sort((a,b)=>a.y-b.y)
+ }
+ for(const p of sortedSceneryTrees)sceneryQueue.push(p)
 }
 function gardenTree(x,y,h,variant,straight=false,worldX=x,worldY=y,flood=null,worldMode=false){
  const k=Math.min(3,Math.floor(variant*4)),i=straight?0:k,season=workAlpineSeason()
@@ -20040,7 +20134,8 @@ function dawnUnifiedCast(i,im,m,ray0,lunar,soft=0){
  const foot=buildingContact(im),g={x:-foot.x*w/im.width,y:-foot.y*h/im.height,w,h}
  const left=-Math.ceil(w+Math.max(0,-px)*h+9),top=-Math.ceil(h*.40+9)
  const width=Math.ceil(2*w+Math.abs(px)*h+18),height=Math.ceil(h*(.55+py)+22)
- const seed=document.createElement('canvas');seed.width=width;seed.height=height
+ if(cache.size>=4)evictShadow(cache)
+ const seed=takeShadowCanvas(width,height)
  const q=seed.getContext('2d');q.translate(-left,-top)
  q.fillStyle='#252830'
  const rim=m.contactEdge
@@ -20080,11 +20175,11 @@ function dawnUnifiedCast(i,im,m,ray0,lunar,soft=0){
  }
  q.restore()
  // Let the land texture show through uniformly; soften only the outer edge.
- const c=document.createElement('canvas');c.width=width;c.height=height
+ const c=takeShadowCanvas(width,height)
  const b=c.getContext('2d');b.filter='blur('+(1.35+blur*.77)+'px)';b.drawImage(seed,0,0);b.filter='none'
  b.globalCompositeOperation='source-in';b.fillStyle='#252830';b.fillRect(0,0,width,height)
  const out={c,left,top}
- if(cache.size>=4)cache.delete(cache.keys().next().value)
+ releaseShadowCanvas(seed)
  cache.set(key,out);return out
 }
 function paintDawnSourceShadow(i,im,x,y,side,lights){
@@ -20137,7 +20232,8 @@ function decorTreeShadeMask(im,rootX,rootY,soft=0){
  const blur=Math.round(soft*4),key=[Math.round(rootX*64),Math.round(rootY*64),blur].join(':')
  if(bank.has(key))return bank.get(key)
  const z=Math.min(1,72/Math.max(im.width,im.height)),w=Math.ceil(im.width*z),h=Math.ceil(im.height*z),pad=3+blur*2
- const c=document.createElement('canvas');c.width=w+2*pad;c.height=h+2*pad
+ if(bank.size>=12)evictShadow(bank)
+ const c=takeShadowCanvas(w+2*pad,h+2*pad)
  const q=c.getContext('2d')
  q.filter='blur('+(.8+blur*.82)+'px)';q.drawImage(im,pad,pad,w,h);q.filter='none'
  // Root the stem at its surveyed point. Especially important for winter
@@ -20150,7 +20246,6 @@ function decorTreeShadeMask(im,rootX,rootY,soft=0){
  g.addColorStop(0,'#0008');g.addColorStop(.60,'#000b');g.addColorStop(.88,'#000e');g.addColorStop(1,'#000')
  q.fillStyle=g;q.fillRect(0,0,c.width,c.height)
  const m={c,pad,w,h}
- if(bank.size>=12)bank.delete(bank.keys().next().value)
  bank.set(key,m);return m
 }
 function paintValleyDecorShadows(){
@@ -21074,7 +21169,7 @@ function draw(ms,animate=true){
  if(map.width!==width||map.height!==height){map.width=width;map.height=height}
  ctx.setTransform(width/W,0,0,height/H,0,0);ctx.clearRect(0,0,W,H)
  aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high"
- nightWorkshopFire.length=0
+ nightWorkshopFire.length=0;nightFlameRecords.reset()
  ctx.save()
  quakeView=[0,0,1]
  if(lastEvent===2&&!calamityReduced()){
@@ -21101,7 +21196,7 @@ function draw(ms,animate=true){
  paintSkyAirFlyby(t);mountScene();if(!historic&&s.c.world!==1)stream(t)
  if(lastEvent!==2)weatherArt(t,false);drawLegacy(t)
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
- paintSkyElysium(t);monuments(t);roadActors=[];road(t);paintFloodPuddles(t,false);queueSceneryTrees();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
+ paintSkyElysium(t);monuments(t);resetRoadActors();road(t);paintFloodPuddles(t,false);queueSceneryTrees();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood()
  if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood);paintDawnHutPaths()}
  paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
@@ -21450,10 +21545,17 @@ function paint_paintDawnHutPaths(q){
   q.restore()
  }
 }
+const meadowDepthQueue=[]
+const meadowDepthRecords=new FrameRecordPool(()=>({y:0,id:null,rank:0,sequence:0,draw:null}),o=>{o.draw=o.id=null},384)
+function pushMeadowDepth(y,id,draw,rank=6){
+ if(!Number.isFinite(y))return
+ const o=meadowDepthRecords.take()
+ o.y=y;o.id=id;o.rank=rank;o.sequence=meadowDepthQueue.length;o.draw=draw;meadowDepthQueue.push(o)
+}
 function paintGroundDepth(t,ms,flood,historic){
  dawnTick=Math.floor(ms/50);dawnSun=historic&&!epoch?firstSun():null
- const queue=[]
- const add=(y,id,draw,rank=6)=>{if(Number.isFinite(y))queue.push({y,id,rank,sequence:queue.length,draw})}
+ const queue=meadowDepthQueue;queue.length=0;meadowDepthRecords.reset()
+ const add=pushMeadowDepth
  const scene=historic?earthVisual():null
  for(const a of sceneryQueue){
   if(a.leaf)add(a.y,a.leaf.id,()=>paintPhenologyTree(a.leaf,a.flood))
@@ -21742,9 +21844,14 @@ function paintSparkIncomeLabel(paid,ms,x,base,quiet,lifetime,lift){
  ctx.globalAlpha=Math.min(1,(1-f)*2.1);ctx.lineWidth=crit?2.45:1.95;ctx.lineJoin='round';ctx.strokeStyle=crit?'#261015':'#141b18'
  ctx.fillStyle=crit?'#ff6861':'#fff8da';ctx.strokeText(label,x,y);ctx.fillText(label,x,y);ctx.globalAlpha=1
 }
+const freeIncomeNodes=[],incomeNodeTimers=new WeakMap()
+function releaseIncomeNode(n){
+ clearTimeout(incomeNodeTimers.get(n));incomeNodeTimers.delete(n)
+ n.remove();if(freeIncomeNodes.length<24)freeIncomeNodes.push(n)
+}
 function pop(str,x,y,critical=false){let area=document.getElementById('float')
  if(mobileMeadow.matches){
-  while(area.children.length>=8)area.firstElementChild.remove()
+  while(area.children.length>=8)releaseIncomeNode(area.firstElementChild)
   const ar=area.getBoundingClientRect(),vp=document.getElementById('sceneViewport').getBoundingClientRect()
   if(ar.width>0){
    const start=Math.max(ar.left,vp.width?vp.left:ar.left),end=Math.min(ar.right,vp.width?vp.right:ar.right)
@@ -21754,7 +21861,14 @@ function pop(str,x,y,critical=false){let area=document.getElementById('float')
   for(const el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<11&&Math.abs(parseFloat(el.style.left)*W/100-x)<35)y+=12
   y=Math.max(12,Math.min(H-10,y))
  }else if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
- let n=document.createElement('i');n.textContent=str;if(critical){n.style.color='#ff5252';n.style.fontWeight='800'}n.style.left=x/W*100+'%';n.style.top=y/H*100+'%';area.append(n);setTimeout(()=>n.remove(),1000)}
+ const n=freeIncomeNodes.pop()??document.createElement('i')
+ n.textContent=str;n.style.color=critical?'#ff5252':'';n.style.fontWeight=critical?'800':''
+ n.style.left=x/W*100+'%';n.style.top=y/H*100+'%';area.append(n)
+ // Reusing a just-detached node can preserve a CSS animation in the same
+ // render task. Restart existing animations without forcing a global reflow.
+ for(const anim of n.getAnimations?.()??[]){anim.currentTime=0;anim.play()}
+ incomeNodeTimers.set(n,setTimeout(()=>releaseIncomeNode(n),1000))
+}
 function hit(x,y){
  const firstGuideTap=shouldShowFirstHearthArrow();tick()
  if(specialDay())story().greeting=(story().greeting||0)+1
@@ -21764,7 +21878,7 @@ function hit(x,y){
  if(firstSparkEconomy()||extra){
   if(firstSparkEconomy()){sparkFlow().tapped=true;if(firstGuideTap)pointToFirstEnergy()}
   if(targets[0]){
-   sparkTapLabels[sparkTapSlot]={at:performance.now(),amount:v,critical:!!extra}
+   const label=sparkTapLabels[sparkTapSlot];label.at=performance.now();label.amount=v;label.critical=!!extra
    sparkTapSlot=(sparkTapSlot+1)%sparkTapLabels.length
   }else pop('+'+clickLabel(v)+(extra?'!':''),x,y,!!extra)
  }else pop('+'+clickLabel(v),x,y)
@@ -23714,7 +23828,7 @@ function citizens(t){
  const vehicle=shared?valleyVehicleFrame(t):null
  const count=n?Math.min(10,n,Math.max(1,Math.ceil(Math.sqrt(popCount)*.36))):1
  const density=shared?civilianStreetDensity():.67,oldExtras=historicStreetExtras
- historicStreetExtras=[];locals=[];walkers=[]
+ historicStreetExtras=[];locals=[];resetWalkers()
  const streetCount=shared?Math.max(count,Math.min(n,Math.min(10,count+3))):count
  for(let j=0;j<streetCount;j++){
   const ambient=j>=count
@@ -23750,7 +23864,7 @@ function citizens(t){
   }else if(!path)Object.assign(p,{x:hx-19,y:hy+15,moving:false,dir:1,say:'У костра'})
   else p.moving=false
   p.onCrosswalk=false;p.alpha=1;(ambient?historicStreetExtras:locals).push(p)
-  if(path&&p!==offer?.who&&ordinaryResidentVisible(historicStreetOpacity(density,j)))walkers.push([p.x,p.y,j,p.dir,p,1])
+  if(path&&p!==offer?.who&&ordinaryResidentVisible(historicStreetOpacity(density,j)))recordWalker(p.x,p.y,j,p.dir,p)
  }
  if(offer&&!locals.includes(offer.who)){offer=null;offerDelay=10}
  if(!valleyFootTraffic())for(let i=count;i<n&&i<8;i++)addPromenade(footways[i],10+i,t,historicStreetOpacity(density,i))
@@ -26932,7 +27046,7 @@ function tracks(t){
  let r=pathTable(path)
  const raw=UrbanMotion.path(path,{samples:8})
  for(const p of UrbanMotion.trainPass(raw,t,{speed:8,carOffsets:[0],pause:10,scaleAt:y=>roadDepth(y)*.73}))
-  if(p.visible&&p.y>184&&p.y<path.at(-1)[1]-2)roadActors.push({p:{...p,spriteType:p.index?'coach':epoch<6?'steam':'train'},id:-1})
+  if(p.visible&&p.y>184&&p.y<path.at(-1)[1]-2)recordRoadActor({...p,spriteType:p.index?'coach':epoch<6?'steam':'train'})
  let [x,y]=r.path[Math.floor(r.path.length*.72)]
  line(x,y,x+(Math.hypot(x-trainState.x,y-trainState.y)<12?4:1),y-3,'#da6947',.65)
 }
@@ -26976,7 +27090,7 @@ function valleyTownVehicle(t){
 function traffic(t){
  if(historicalEarth()){
   const p=valleyVehicleFrame(t).car
-  if(p)roadActors.push({p,id:-1})
+  if(p)recordRoadActor(p)
   return
  }
  if(epoch<2||!routes.length)return
@@ -26984,8 +27098,8 @@ function traffic(t){
  if(r.len>2){
   const p=shuttle(r,t,14,truckState),type=epoch<=3||unitHistory()===2||epoch===4&&festiveMovingActive()?'handcart':epoch<=4?'vintage':epoch===5?'truck':epoch<8?'sedan':'hover'
   if(epoch>=5)preloadUrbanRoadArt()
-  if(type==='handcart'||type==='vintage'||urbanVehiclesImage.naturalWidth||((type==='truck'||type==='sedan')?cityFleetImage.naturalWidth:cityRoadSpecialImage.naturalWidth))roadActors.push({p:{...p,spriteType:type},id:-1})
-  else if(epoch>=5)roadActors.push({p,id:epoch===5?2:epoch<8?3:5})
+  if(type==='handcart'||type==='vintage'||urbanVehiclesImage.naturalWidth||((type==='truck'||type==='sedan')?cityFleetImage.naturalWidth:cityRoadSpecialImage.naturalWidth))recordRoadActor({...p,spriteType:type})
+  else if(epoch>=5)recordRoadActor(p,epoch===5?2:epoch<8?3:5)
  }
 }
 
