@@ -13071,7 +13071,46 @@ function mainTrailLeafReadability(im,a){
  }
  q.putImageData(frame,0,0);mainTrailSpringCrown.set(im,c);return c
 }
+// ISKRA_WORK_ALPINE_FOREST_V2. The supplied 4×9 seasonal atlas, placed only
+// in the existing scene footprints; day/night and wind rigs stay separate.
+const workAlpineForest=new Image(),workAlpineTiles=new Map()
+workAlpineForest.decoding='async'
+workAlpineForest.src='leaf-art/alpine-forest.webp'
+const workAlpineSeasonKeys=['spring','summer','autumn','winter']
+const workAlpineReady=()=>workAlpineForest.naturalWidth===768&&workAlpineForest.naturalHeight===3072
+const workAlpineSpecies=(i)=>[3,5,7,6,8,2,4,4,7,5,4,3,6,8,7][i]??3
+const workAlpineSeason=()=>workAlpineSeasonKeys[Math.floor(seasonTime())%4]
+function workAlpineTile(season,i,w,h,footX=w/2,footY=h,span=w){
+ if(!workAlpineReady())return null
+ const row=Math.max(0,workAlpineSeasonKeys.indexOf(season)),k=[row,i,w,h,footX,footY,span].join('/')
+ if(workAlpineTiles.has(k))return workAlpineTiles.get(k)
+ const c=document.createElement('canvas');c.width=w;c.height=h
+ const q=c.getContext('2d');q.imageSmoothingQuality='high'
+ // The alpha strip ends at y252; registration uses the first transparent
+ // row, so no rectangular padding leaks into the contact point.
+ const z=Math.min(span/256,2*footX/256,2*(w-footX)/256,footY/249)
+ if(z<=0)return null
+ const width=256*z
+ q.drawImage(workAlpineForest,256*(i%3),768*row+256*Math.floor(i/3)+3,
+  256,249,footX-width*.5,footY-249*z,width,249*z)
+ if(workAlpineTiles.size>=420)workAlpineTiles.delete(workAlpineTiles.keys().next().value)
+ workAlpineTiles.set(k,c);return c
+}
+function workAlpineLeaf(a,p){
+ if(!workAlpineReady())return null
+ let season,mix
+ if(p.snow>.54){season='winter';mix=leafRamp(p.snow,.54,.97)}
+ else if(p.green>.59&&p.snow<.35){
+  season=p.s===2&&p.gold>=.50?'autumn':p.s===0?'spring':'summer'
+  mix=leafRamp(p.green,.59,.98)*(1-leafRamp(p.snow,.13,.35))
+ }else return null
+ const [x,y,w,h]=a.source
+ const im=workAlpineTile(season,workAlpineSpecies(a.index),w,h,a.foot[0]-x,a.foot[1]-y)
+ return im&&{im:season==='spring'&&a.id==='main-junction-orange-canopy'?mainTrailLeafReadability(im,a):im,name:'alpine-'+season,mix}
+}
+
 function workTreeLeaves(a,p){
+ const updated=workAlpineLeaf(a,p);if(updated)return updated
  if(p.s===3||p.snow>.005||p.green<.60)return null
  const name=p.s===0?'spring':p.s===2&&p.gold>=.50?'autumn':'summer'
  const image=workTreePhoto(name)
@@ -13319,11 +13358,13 @@ function earlyGroveLit(raw,night){
 }
 const earlyGrovePineCache=new Map()
 function earlyGrovePine(i,level){
- const photo=workTreePine(i,level)
+ const season=workAlpineSeason(),alpine=workAlpineReady()
+ const photo=!alpine&&workTreePine(i,level)
  if(photo)return photo
- const key=i+':'+level
+ const key=i+':'+level+(alpine?'|alpine|'+season:'')
  if(earlyGrovePineCache.has(key))return earlyGrovePineCache.get(key)
- const dry=atelierTile(2,i),snow=atelierTile(2,i+4)
+ const dry=workAlpineTile(season==='winter'?'autumn':season,i,90,91,45,87)??atelierTile(2,i)
+ const snow=workAlpineTile('winter',i,90,91,45,87)??atelierTile(2,i+4)
  if(!dry||!snow)return null
  const tile=document.createElement('canvas');tile.width=90;tile.height=91
  const q=tile.getContext('2d');q.imageSmoothingQuality='high'
@@ -15211,8 +15252,16 @@ function detachedReady(art){
 function detachedLayers(art,k){
  const d=detachedArt(art.key).get(k)
  if(!d?.mask.naturalWidth||!d.repair.naturalWidth||!art.terrain.naturalWidth)return null
+ const [x,y,w,h,fx,fy]=k===5?foregroundWindCrowns[5]:detachedForegroundSurvey.slots[k]
+ if(workAlpineReady()){
+  if(d.alpine)return d.alpine
+  const p=workAlpineTile(art.key,({0:3,1:4,5:8,6:1,7:0})[k]??1,w,h,fx-x,fy-y)
+  if(p){
+   const {wood,canopy}=treeRigLayers(p,p,(fx-x)/w,(fy-y)/h,false)
+   return d.alpine={stem:wood,leaves:canopy,leafArt:!!canopy,tone:new Map()}
+  }
+ }
  if(d.layers)return d.layers
- const [x,y,w,h]=k===5?foregroundWindCrowns[5]:detachedForegroundSurvey.slots[k]
  const tmp=detachedTreeCanvas(w,h),p=tmp.getContext('2d',{willReadFrequently:true})
  const pixels=(im,from=false)=>{
   p.clearRect(0,0,w,h)
@@ -15451,6 +15500,9 @@ const historicTreeSlots=[[0,322,926,183,98,409,1024],[183,540,914,155,110,624,10
 const historicTreeSeasons={autumn:0,spring:1,summer:2,winter:3}
 const historicTreeCache=new Map()
 function historicTreeTile(key,i){
+ const [,left,top,width,height,fx,fy]=historicTreeSlots[i]
+ const newTree=workAlpineTile(key,[6,8,7][i],width,height,fx-left,fy-top)
+ if(newTree)return newTree
  const row=historicTreeSeasons[key]??0,id=row*3+i
  if(historicTreeCache.has(id))return historicTreeCache.get(id)
  const [sx,,,w,h]=historicTreeSlots[i],out=document.createElement('canvas')
@@ -15463,6 +15515,8 @@ function historicTreeTile(key,i){
 const forgeConifers=new Image();forgeConifers.src='forge-front-conifers.webp'
 const forgePineFeet=[[1090,761],[1131,765]],forgePineTiles=new Map()
 function forgePineTile(key,i){
+ const newTree=workAlpineTile(key,i,128,134,i?86:45,i?119:115,67)
+ if(newTree)return newTree
  const id=key+'/'+i
  if(forgePineTiles.has(id))return forgePineTiles.get(id)
  const c=document.createElement('canvas');c.width=128;c.height=134
@@ -18073,7 +18127,9 @@ function queueSceneryTrees(){
  sceneryQueue=planScenery().filter(p=>p.kind==='park'||p.kind==='green'||p.kind==='rest').sort((a,b)=>a.y-b.y)
 }
 function gardenTree(x,y,h,variant,straight=false){
- const k=Math.min(3,Math.floor(variant*4)),p=straight?(workTreePine(0,0)||atelierTile(2,0)):atelierTile(2,k),q=atelierTile(2,straight?4:k+4)
+ const k=Math.min(3,Math.floor(variant*4)),i=straight?0:k,season=workAlpineSeason()
+ const p=workAlpineTile(season==='winter'?'autumn':season,i,96,112,48,107)??(straight?(workTreePine(0,0)||atelierTile(2,0)):atelierTile(2,k))
+ const q=workAlpineTile('winter',i,96,112,48,107)??atelierTile(2,straight?4:k+4)
  if(!p||!q)return
  const f=clamp01(winterBlend()),w=h*[.8,.87,.48,.76][k]
  ctx.save();ctx.translate(x,y)
