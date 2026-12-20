@@ -7394,6 +7394,9 @@ const leftWindmillParts=()=>{
  const A=.77,B=.17,C=.388,D=-.761,E=183,F=171,det=A*D-B*C
  art.transform(D/det,-B/det,-C/det,A/det,(C*F-D*E)/det,(B*E-A*F)/det)
  art.drawImage(img,0,0,288,288,0,0,288,288)
+ // The blades are visual only: the seated timber building supplies the ground shadow.
+ const m=windmillFrames[0]
+ Object.assign(body,{atelier:150,cityGeneratorFoot:{x:154,y:242,half:m.half},bottom:46})
  leftWindmillArt={body,sail,frames:new Map()}
  return leftWindmillArt
 }
@@ -7410,7 +7413,7 @@ const leftWindmillPose=(entry,key)=>{
  grain.addColorStop(0,'#e1ba7b');grain.addColorStop(.43,'#a87544');grain.addColorStop(1,'#674127')
  q.fillStyle=grain;q.beginPath();q.ellipse(-.75,-.4,7.6,7.7,0,0,Math.PI*2);q.fill()
  q.fillStyle='#604126';q.beginPath();q.arc(-.9,-.6,3.2,0,Math.PI*2);q.fill();q.restore()
- const m=windmillFrames[0];Object.assign(v,{isBuildingVariant:true,atelier:150,windmillFlow:m.flow,cityGeneratorFoot:{x:154,y:242,half:m.half},bottom:46})
+ Object.assign(v,{isBuildingVariant:true,atelier:entry.body.atelier,windmillFlow:windmillFrames[0].flow,cityGeneratorFoot:entry.body.cityGeneratorFoot,bottom:entry.body.bottom,groundShadowBody:entry.body})
  entry.frames.set(key,v);return v
 }
 function windmillSprite(a){
@@ -17231,6 +17234,7 @@ function drawUrban(t,ms){
  paintGroundHail(t,darkness)
  paintHyperloop(t,flood)
  futureDistrict(flood)
+ captureSnowBankMeadow(ms,flood)
  paintCityDepth(t,flood,composition,aircraft,ms)
  weatherArt(t,true);drawMystic(t);overlay(t)
 }
@@ -18759,7 +18763,7 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
   for(const a of cityQueue)if(a.kind==='building'){
    const i=a.id,mini=cityMiniLots[i],art=mini?cityMiniArt(i):buildingArt(i)
    const side=mini?cityMiniWidth(i,urbanBuildingWidth(a.y)):cityReadableSide(i,a.y,art)
-   paintSourceSolarFoot(i,i===1&&art?.fieldBody&&!mini?art.fieldBody:art,a.data[0],a.y,side,light)
+   paintSourceSolarFoot(i,i===1&&!mini?(art?.groundShadowBody||art?.fieldBody||art):art,a.data[0],a.y,side,light)
   }
   return
  }
@@ -18771,7 +18775,7 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
    if(activeCount===1)continue // keep the introductory campfire's existing contact
    const camp=buildingArt(0,0)||tile(0)
    art=camp&&hearthWoodTile(camp) // the material casts a shadow; flames and sparks do not
-  }else if(i===1&&art)art=art.fieldBody||(study&&art.atelier!=null?windmillPose(art,a,t):art)
+  }else if(i===1&&art)art=art.groundShadowBody||art.fieldBody||(study&&art.atelier!=null?windmillPose(art,a,t):art)
   else if(i===4&&dawnFX.active())art=dawnFX.wood()||art
   const side=groundSourceSide(i,a,historic)
   if(study)paintDawnSourceShadow(i,art,x,y,side,study)
@@ -19595,6 +19599,7 @@ function draw(ms,animate=true){
  paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  mountainDeparture()
  paintCloudGroundShadows(t,flood)
+ captureSnowBankMeadow(ms,flood)
  if(historic&&!flood)paintValleyDecorShadows()
  sourceSolarGround(flood,historic,null,t)
  if(sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
@@ -22260,11 +22265,65 @@ function tickBlizzardStreets(ms){
 const snowBankArt=new WeakMap()
 const snowBankRootRim=[[.20,.57],[.28,.63],[.42,.70],[.53,.84],[.65,.78],[.79,.72],[.87,.63]]
 const objectSnowDepth=()=>s.c.world===0?blizzardStreet.banks:0
-function snowBankTexture(owner,rim,level,night,low){
+// Match the actual ground RGB before drawing buildings and their shadows.
+ // Refresh only while old drift remains, in one small ground-color read.
+const snowBankPalette={q:null,p:null,ms:-Infinity,w:0,h:0,colors:new Map()}
+function captureSnowBankMeadow(ms,flood){
+ if(flood||objectSnowDepth()<.024)return
+ const b=snowBankPalette,w=map.width,h=map.height
+ if(b.w===w&&b.h===h&&ms>=b.ms&&ms-b.ms<280)return
+ if(!b.q){
+  const c=document.createElement('canvas');c.width=192;c.height=128
+  b.q=c.getContext('2d',{willReadFrequently:true})
+ }
+ b.w=w;b.h=h;b.ms=ms;b.colors.clear()
+ try{
+  b.q.clearRect(0,0,192,128);b.q.drawImage(map,0,0,192,128)
+  b.p=b.q.getImageData(0,0,192,128).data
+ }catch{b.p=null}
+}
+function groundRGBForBank(x,y,w,h){
+ const {p,w:sw,h:sh}=snowBankPalette
+ if(!p||sw!==map.width||sh!==map.height)return null
+ const pose=ctx.getTransform(), rows=[]
+ const X0=(pose.a*x+pose.c*y+pose.e)*192/sw,Y0=(pose.b*x+pose.d*y+pose.f)*128/sh
+ const Ux=pose.a*w*192/sw,Uy=pose.b*w*128/sh,Vx=pose.c*h*192/sw,Vy=pose.d*h*128/sh
+ const key=[X0,Y0,Ux,Uy,Vx,Vy].map(v=>Math.round(v*8)).join(':')
+ if(snowBankPalette.colors.has(key))return snowBankPalette.colors.get(key)
+ for(const [u,v] of [[.5,.04],[.22,.04],[.78,.04],[.12,.13],[.88,.13],[.40,.17],[.60,.17]]){
+  const i=Math.floor(X0+Ux*u+Vx*v),j=Math.floor(Y0+Uy*u+Vy*v)
+  if(i<0||i>=192||j<0||j>=128)continue
+  const a=4*(i+192*j),r=p[a],g=p[a+1],b=p[a+2]
+  if(p[a+3]>245)rows.push([r+2*g+b,r,g,b])
+ }
+ if(!rows.length)return null
+ // Prefer the local snow median, without letting one dark track, rock,
+ // lamp, or bright sparkle dictate the color of an entire bank.
+ rows.sort((a,b)=>a[0]-b[0])
+ const lo=Math.floor(rows.length*.40),hi=Math.max(lo,Math.floor(rows.length*.75)),rgb=[0,0,0]
+ for(let j=lo;j<=hi;j++)for(let i=0;i<3;i++)rgb[i]+=rows[j][i+1]
+ const color=rgb.map(a=>Math.min(255,4*Math.round(a/(4*(hi-lo+1)))))
+ snowBankPalette.colors.set(key,color);return color
+}
+const snowBankNativeGrain=new WeakMap()
+function nativeSnowGrain(terrain){
+ if(snowBankNativeGrain.has(terrain))return snowBankNativeGrain.get(terrain)
+ const tile=document.createElement('canvas');tile.width=104;tile.height=41
+ const q=tile.getContext('2d',{willReadFrequently:true}),w=terrain.naturalWidth,h=terrain.naturalHeight
+ q.drawImage(terrain,393*w/1536,758*h/1024,104*w/1536,41*h/1024,0,0,104,41)
+ const p=q.getImageData(0,0,104,41).data
+ const rows=new Float32Array(104*41)
+ let mean=0
+ for(let k=0;k<rows.length;k++){const a=k*4;mean+=rows[k]=(p[a]+2*p[a+1]+p[a+2])*.25}
+ mean/=rows.length
+ for(let k=0;k<rows.length;k++)rows[k]=Math.max(-15,Math.min(15,rows[k]-mean))
+ snowBankNativeGrain.set(terrain,rows);return rows
+}
+function snowBankTexture(owner,rim,level,night,low,local){
  let cache=snowBankArt.get(owner)
  if(!cache){cache=new Map();snowBankArt.set(owner,cache)}
  const terrain=preloadEarthSet('winter').terrain,native=terrain?.complete&&terrain.naturalWidth>100
- const key=level+16*night+(low?128:0)+(native?256:0)
+ const key=[level,local?.join("/")??night,low,native].join(":")
  if(cache.has(key))return cache.get(key)
  const c=document.createElement('canvas'),q=c.getContext('2d')
  c.width=152;c.height=76
@@ -22278,7 +22337,9 @@ function snowBankTexture(owner,rim,level,night,low){
  })
  const yy=[band[0],...band,band.at(-1)].map(y=>25+(y-y0)*py)
  const top=[],foot=[],toe=[],npts=xs.length
- function snowColor(r,g,b,a=1){return 'rgba('+Math.round(r-90*n)+','+Math.round(g-76*n)+','+Math.round(b-63*n)+','+a+')'}
+ const rgb=local||[227-87*n,235-78*n,242-62*n]
+ const range=.34+.66*(Math.max(...rgb)/255)
+ function snowColor(light,a=1){return 'rgba('+rgb.map(v=>Math.max(0,Math.min(255,Math.round(v+light*range)))).join(',')+','+a+')'}
  for(let j=0;j<npts;j++){
   const u=j/(npts-1),curve=Math.sin(Math.PI*u)**.64,wind=.55+.65*u
   const dr=(.96+.12*Math.sin(u*10.4)+.053*Math.sin(u*26))*wind
@@ -22297,39 +22358,26 @@ function snowBankTexture(owner,rim,level,night,low){
  }
  q.beginPath();contour(top);contour(toe.slice().reverse(),false);q.closePath()
  const g=q.createLinearGradient(0,Math.min(...top.map(v=>v[1])),0,Math.max(...foot.map(v=>v[1]))+1)
- g.addColorStop(0,snowColor(244,251,255,.87))
- g.addColorStop(.28,snowColor(236,245,251,.98))
- g.addColorStop(.58,snowColor(198,216,231,.96))
- g.addColorStop(.82,snowColor(180,200,219,.82))
- g.addColorStop(1,snowColor(192,213,229,0))
+ g.addColorStop(0,snowColor(14,.87))
+ g.addColorStop(.28,snowColor(9,.98))
+ g.addColorStop(.58,snowColor(-4,.96))
+ g.addColorStop(.82,snowColor(-10,.82))
+ g.addColorStop(1,snowColor(0,0))
  q.fillStyle=g;q.filter='blur(1.05px)';q.fill();q.filter='none'
  if(native){
-  // Sample an open strip of real snow from the same winter meadow,
-  // then carry that small-scale texture across the sculpted contour.
-  const variant=Math.abs(Math.round(rim[0][0]*41+rim.at(-1)[1]*17))%7
-  const w0=terrain.naturalWidth,h0=terrain.naturalHeight
-  q.save();q.globalCompositeOperation='source-atop';q.globalAlpha=.79
-  q.filter='brightness('+(1.025-.35*n)+')'
-  const snowSamples=[[393,758,104,41],[305,607,112,30],[1393,423,97,35]]
-  const [u,v,w,h]=snowSamples[variant%snowSamples.length]
-  q.drawImage(terrain,u*w0/1536,v*h0/1024,w*w0/1536,h*h0/1024,0,0,c.width,c.height)
-  q.restore()
-  // Keep the rise readable without a white cut-out edge. Its apron
-  // is transparent enough for the native meadow detail to stay aligned.
-  const tint=q.createLinearGradient(0,Math.min(...top.map(v=>v[1])),0,Math.max(...foot.map(v=>v[1]))+1)
-  tint.addColorStop(0,'#e1edfc29');tint.addColorStop(.58,'#aec4df00');tint.addColorStop(1,'#6d87ab20')
-  q.save();q.globalCompositeOperation='source-atop';q.fillStyle=tint;q.fillRect(0,0,c.width,c.height);q.restore()
- }else{
- q.save();q.clip();q.beginPath()
- for(let j=0;j<npts-1;j++){
-  const x1=top[j][0],x2=top[j+1][0],h=foot[j][1]-top[j][1]
-  for(let r=1;r<4;r++){
-   const f=(r*.235+.071*j)%1,x=x1+(x2-x1)*f,y=top[j][1]+h*(.26+.57*((j+r*7)%11)/10)
-   q.rect(x,y,1.3+(r%2)*1.1,.62)
-  }
- }
- q.fillStyle=snowColor(246,250,255,.38);q.fill()
- q.beginPath();contour(top);q.strokeStyle=snowColor(247,251,255,.36);q.lineCap='round';q.lineWidth=.85;q.stroke();q.restore()
+  // Keep the native snow's small grain without copying the hue or
+  // brightness of snow from a different part of the meadow.
+  try{
+   const grain=nativeSnowGrain(terrain),im=q.getImageData(0,0,c.width,c.height),p=im.data
+   const shift=Math.abs(Math.round(rim[0][0]*41+rim.at(-1)[1]*17))%104
+   for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
+    const i=4*(y*c.width+x)
+    if(p[i+3]<8)continue
+    const light=grain[Math.floor(y*41/c.height)*104+((Math.floor(x*104/c.width)+shift)%104)]*.66*range
+    for(let k=0;k<3;k++)p[i+k]+=light
+   }
+   q.putImageData(im,0,0)
+  }catch{}
  }
  // Measure opacity relative to each column's toe, so the transparent
  // feather follows the ground instead of ending in a straight line.
@@ -22348,6 +22396,7 @@ function snowBankTexture(owner,rim,level,night,low){
  }
  mask.putImageData(data,0,0)
  q.save();q.globalCompositeOperation='destination-in';q.drawImage(m,0,0);q.restore()
+ if(cache.size>=(owner===snowBankRootRim?180:20))cache.delete(cache.keys().next().value)
  const result={c,y0};cache.set(key,result);return result
 }
 function paintObjectSnowBank(im,g,flood=null,low=false,root=false){
@@ -22356,7 +22405,9 @@ function paintObjectSnowBank(im,g,flood=null,low=false,root=false){
  const owner=root?snowBankRootRim:im,rim=root?snowBankRootRim:dawnSeatedShadowMask(im).contactEdge
  if(rim.length<2)return
  const step=Math.max(1,Math.min(12,Math.round(depth*12))),night=Math.round(clamp01(darkness)*3)
- const {c,y0}=snowBankTexture(owner,rim,step,night,low)
+ const foot=Math.max(...rim.map(a=>a[1]))
+ const local=groundRGBForBank(g.x,g.y+g.h*foot,g.w,g.h)
+ const {c,y0}=snowBankTexture(owner,rim,step,night,low,local)
  const gx=g.w/115,gy=g.h/90
  ctx.save();ctx.globalAlpha*=Math.min(1,depth*8)*.96
  ctx.drawImage(c,g.x-18*gx,g.y+y0*g.h-25*gy,152*gx,76*gy)
@@ -22528,6 +22579,21 @@ function drawMoonDisk(q,x,y,r,phase,soft=true){
 // ISKRA_HALF_FOG_V1: visuals only; preserve weather weights and transitions.
 const fogVisualDensity=.5
 const celestialSkyCoverage=[1,.72,1-(1-.44)*fogVisualDensity,.53,.27,.15,.78,1,.59,.22,.33,.79,.34,.72,.38]
+// Cache a warm photosphere and its luminous, smoothly feathered halo.
+let goldenSunArt
+function goldenSunSprite(){
+ if(goldenSunArt)return goldenSunArt
+ const c=document.createElement('canvas'),n=c.width=c.height=160,mid=n/2
+ const q=c.getContext('2d')
+ const paint=(radius,stops)=>{
+  const g=q.createRadialGradient(mid,mid,0,mid,mid,radius)
+  for(const [at,color] of stops)g.addColorStop(at,color)
+  q.fillStyle=g;q.fillRect(0,0,n,n)
+ }
+ paint(79,[[0,'#fff2a4bb'],[.15,'#ffec9eb0'],[.30,'#ffe19a60'],[.55,'#ffbf6132'],[.79,'#ffaf480e'],[1,'#ffaf4800']])
+ paint(16,[[0,'#fffdeb'],[.42,'#fff8c4'],[.70,'#ffe795'],[.9,'#ffd476'],[.97,'#ffd87bd0'],[1,'#ffd87b00']])
+ return goldenSunArt=c
+}
 function paintCelestialSky(){
  const sky=s.c.world===0?rainbowSkyPath():starfallSkyPath()
  if(!sky)return
@@ -22549,9 +22615,10 @@ function paintCelestialSky(){
   ctx.restore()
  }
  if(s.c.world!==5&&sun.alpha>.005){
-  const u=sun.y>35?1:.7
+  const radius=27+4*seasonEase(clamp01((sun.y-20)/45))
   ctx.save();ctx.globalAlpha=sun.alpha*veil*(1-.38*darkness);ctx.translate(sun.x,sun.y);ctx.scale(aspect,1)
-  glow(0,0,16+u*5,16+u*5,'#ffb55086');glow(0,0,8,8,'#ffdb98aa');oval(0,0,4.0,4.0,'#fff7d5');ctx.restore()
+  ctx.drawImage(goldenSunSprite(),-radius,-radius,2*radius,2*radius)
+  ctx.restore()
  }
  if(moon.alpha>.005){
   const power=(1-Math.cos(phase*Math.PI*2))*.5
@@ -25809,7 +25876,47 @@ function paintCloudGroundShadows(t,flood,q=ctx){
  // sample the same cloud alpha that was rendered, not a second cloud system.
 const sunshaftSprites=[]
 const sunshaftAngles=[-.91,-.76,-.60,-.45,-.30,-.15,0,.15,.30,.45,.60,.76,.91]
-const sunshaftStrength=new Float32Array(sunshaftAngles.length)
+// Each visible shaft owns its direction until it fades. A stronger, remote
+// opening starts a different shaft instead of pivoting a lit one across the sky.
+const sunshaftTracks=Array.from({length:4},()=>({i:0,angle:0,gate:15,light:0}))
+const sunshaftVisible=.012
+function trackCloudSunshafts(desired,intensity,dt,reduced,tracks=sunshaftTracks){
+ const available=new Set(desired)
+ const assigned=new Map()
+ const approach=(x,y,rate,cap)=>x+Math.max(-cap*dt,Math.min(cap*dt,(y-x)*rate))
+ // Match nearby openings globally, closest first. This also handles a
+ // drifting cloud gap whose score crosses into an adjacent angle bin.
+ while(available.size){
+  let nearest=.235,match=null,opening=null
+  for(const shaft of tracks){
+   if(shaft.light<sunshaftVisible||assigned.has(shaft))continue
+   for(const aim of available){
+    const distance=Math.abs(shaft.angle-aim.angle)
+    if(distance<nearest){nearest=distance;match=shaft;opening=aim}
+   }
+  }
+  if(!match)break
+  assigned.set(match,opening);available.delete(opening)
+ }
+ for(const shaft of tracks){
+  const aim=assigned.get(shaft)
+  if(aim){
+   if(!reduced){
+    shaft.angle=approach(shaft.angle,aim.angle,1-Math.exp(-dt*3.1),.23)
+    shaft.gate=approach(shaft.gate,aim.gate,1-Math.exp(-dt*3.8),22)
+   }
+  }else if(shaft.light<sunshaftVisible&&available.size){
+   const born=available.values().next().value
+   available.delete(born);assigned.set(shaft,born)
+   shaft.i=born.i;shaft.angle=born.angle;shaft.gate=born.gate;shaft.light=0
+  }
+  const target=(assigned.get(shaft)?.score??0)*intensity
+  const rate=target>shaft.light?3.5:5.7
+  // Keep the reduced-motion mode static while lit; replacements fade too.
+  shaft.light+=(target-shaft.light)*(1-Math.exp(-dt*rate))
+ }
+ return tracks
+}
 let sunshaftTime=null
 const sunshaftUnit=(x)=>seasonEase(clamp01(x))
 function sunshaftSprite(id){
@@ -25828,6 +25935,39 @@ function sunshaftSprite(id){
   p[j+3]=Math.round(255*edge**.84*length*veil)
  }
  q.putImageData(im,0,0);return sunshaftSprites[id]=c
+}
+// Sun and moon use the same feathered gradient geometry; cache both colors.
+const ambientCelestialShafts=[]
+function ambientSunshaftSprite(lunar=false){
+ const key=Number(lunar)
+ if(ambientCelestialShafts[key])return ambientCelestialShafts[key]
+ const c=document.createElement('canvas'),w=c.width=96,h=c.height=160
+ const q=c.getContext('2d'),im=q.createImageData(w,h),p=im.data
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const t=(y+.5)/h,u=Math.abs((2*x+1)/w-1)
+  const spread=.10+.86*t**.82,d=clamp01(1-u/spread)
+  const length=sunshaftUnit(t/.05)*(1-sunshaftUnit((t-.05)/.95))
+  const i=4*(y*w+x)
+  p[i]=lunar?194:255;p[i+1]=lunar?221:243;p[i+2]=lunar?255:216
+  p[i+3]=Math.round(255*sunshaftUnit(d)*length)
+ }
+ q.putImageData(im,0,0);return ambientCelestialShafts[key]=c
+}
+function paintAmbientSunshaft(body,night,q,phase=null){
+ const lunar=phase!==null
+ if(body.alpha<.01||(lunar?night<=.28:night>=.72))return false
+ const phaseLight=lunar?(.5-.5*Math.cos(phase*Math.PI*2)):1
+ const intensity=lunar?.028*phaseLight*sunshaftUnit((night-.28)/.66):.085*(1-sunshaftUnit(night/.72))
+ if(intensity*body.alpha<.001)return false
+ const visible=sunshaftUnit(ridgeTransmission(body,lunar?3.5:4)/.75)
+ const light=intensity*visible*body.alpha
+ if(light<.001)return false
+ // Lock both cones to the same point on the valley instead of screen vertical.
+ const dx=(W*.5-body.x)/aspect,dy=H*.72-body.y
+ q.save();q.globalCompositeOperation='screen';q.globalAlpha*=light
+ q.translate(body.x,body.y);q.scale(aspect,1);q.rotate(-Math.atan2(dx,dy))
+ q.drawImage(ambientSunshaftSprite(lunar),-83,0,166,Math.hypot(dx,dy)+12);q.restore()
+ return true
 }
 function skyAlphaForRay(x,y,raster=skyRaster){
  const a=raster?.frame.data,w=2*W,h=192
@@ -25861,32 +26001,36 @@ function cloudRayOpenings(sun,raster=skyRaster,scale=aspect){
  }
  return regions
 }
-function paintCloudSunshafts(t,weights,night,q=ctx){
+function paintCloudSunshafts(t,weights,night,q=ctx,sun=skyObjectPose(clockNow()).sun){
  const stamp=sunshaftTime,dt=stamp===null||t<stamp?.08:Math.min(.10,t-stamp)
  sunshaftTime=t
  const broken=(weights[1]??0)+.78*(weights[6]??0)+.77*(weights[11]??0)+.24*(weights[3]??0)+.30*(weights[8]??0)+.32*(weights[13]??0)
  const thick=(weights[2]??0)+(weights[4]??0)+(weights[5]??0)+(weights[9]??0)+(weights[10]??0)+(weights[12]??0)+(weights[14]??0)
- if(s.c.world!==0||night>.72||broken<.06||thick>.70||!skyRaster){sunshaftStrength.fill(0);return 0}
- const {sun}=skyObjectPose(clockNow()),path=earthSkyPath()
- if(sun.alpha<.06||!path||ridgeTransmission(sun,4)<.22){sunshaftStrength.fill(0);return 0}
- const candidates=cloudRayOpenings(sun)
+ if(s.c.world!==0||night>.72||!skyRaster){for(const shaft of sunshaftTracks)shaft.light=0;return 0}
+ const path=earthSkyPath()
+ if(sun.alpha<.06||!path||ridgeTransmission(sun,4)<.22){for(const shaft of sunshaftTracks)shaft.light=0;return 0}
+ const candidates=broken<.06||thick>.70?[]:cloudRayOpenings(sun)
  const strongest=candidates.filter(r=>r.score>.025).sort((a,b)=>b.score-a.score)
  const desired=[]
  for(const row of strongest){
   if(desired.length>=4)break
-  if(!desired.some(r=>Math.abs(r.i-row.i)<=1))desired.push(row)
+  if(desired.some(r=>Math.abs(r.i-row.i)<=1))continue
+  const left=candidates[row.i-1],right=candidates[row.i+1]
+  const weights=[left?.score??0,row.score*1.35,right?.score??0]
+  const rows=[left??row,row,right??row],mass=weights[0]+weights[1]+weights[2]
+  const angle=rows.reduce((v,r,k)=>v+weights[k]*sunshaftAngles[r.i],0)/mass
+  const gate=rows.reduce((v,r,k)=>v+weights[k]*r.gate,0)/mass
+  desired.push({...row,angle,gate})
  }
  const intensity=Math.min(1,broken*1.12)*(1-.67*thick)*sun.alpha*(1-sunshaftUnit(night/.78))
  const reduced=movingCloudQuiet.matches
  const alpha=q.globalAlpha
  q.save();q.globalCompositeOperation='screen';q.translate(sun.x,sun.y);q.scale(aspect,1)
  let visible=0
- for(let i=0;i<sunshaftAngles.length;i++){
-  const target=desired.find(r=>r.i===i),aim=(target?.score??0)*intensity
-  const light=sunshaftStrength[i]=reduced?aim:sunshaftStrength[i]+(aim-sunshaftStrength[i])*(1-Math.exp(-dt*5.25))
-  if(light<.012)continue
-  const width=28+(i*19%9)*3.7,len=98+i*17%49,d0=5+(candidates[i]?.gate??15)*.47
-  q.save();q.rotate(-sunshaftAngles[i]);q.globalAlpha=alpha*light*.36
+ for(const {i,angle,gate,light} of trackCloudSunshafts(desired,intensity,dt,reduced)){
+  if(light<sunshaftVisible)continue
+  const width=28+(i*19%9)*3.7,len=98+i*17%49,d0=5+gate*.47
+  q.save();q.rotate(-angle);q.globalAlpha=alpha*light*.36
   q.drawImage(sunshaftSprite(i%3),-width/2,d0,width,len);q.restore()
   visible++
  }
@@ -25909,7 +26053,10 @@ function paintMovingClouds(t,weights,night,q=ctx){
   if(!photos)paintCloudPlane(q,cloudFrontPlane,flow.nearScroll,blend.near,lit,opacity,true,tone)
   if(!noHighWisps)paintExoticCloud(q,exoticCloudAt(now,weights,flow.lastStorm),sky,lit,opacity,quiet)
   q.restore()
-  if(photos)paintCloudSunshafts(t,weights,night,q)
+  const {sun,moon,phase}=skyObjectPose(now)
+  paintAmbientSunshaft(sun,night,q)
+  paintAmbientSunshaft(moon,night,q,phase)
+  if(photos)paintCloudSunshafts(t,weights,night,q,sun)
  }
 }
 
