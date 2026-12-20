@@ -18229,11 +18229,7 @@ function paintSourceSolarFoot(i,im,x,y,side,light){
  if(light.moon)cast(light.moon)
  ctx.restore()
 }
-// ISKRA_WORK_SUN_STUDY_V1. Two registered pilot sources. Ground anchor in both 384 px masks is (192,288).
-const valleyShades=new Map(),shadeFrames=new Map()
-for(const name of ['mill-contact','mill-cast','well-contact','well-cast','sail-cast']){
- const im=new Image();im.src='sun-study/'+name+'.png';valleyShades.set(name,im)
-}
+// ISKRA_DAWN_FOOT_SHADOWS_V1. Keep ridge occlusion and project each seated sprite separately.
 const valleyPilotSampler=document.createElement('canvas').getContext('2d'),studyLightCache=new Map()
 function ridgeTransmission(body,radius){
  const path=earthSkyPath(),q=valleyPilotSampler,old=studyLightCache.get(radius)
@@ -18256,70 +18252,64 @@ function ridgeTransmission(body,radius){
 function valleyKeyLights(){
  const {sun,moon,phase}=skyObjectPose(clockNow()),weights=weatherMixAt()
  const direct=weights.reduce((v,k,i)=>v+k*(i===1?.93:solarDirectByWeather[i]??.22),0)
- function ray(b,r,power){
-  const high=clamp01((66-b.y)/52),east=clamp01((b.x-23)/354)*2-1
-  // A single directional key on the meadow plane, with compressed depth.
-  // Limit long grazing rays and let the penumbra soften at the ridge.
-  const low=1-high,reach=.24+1.18*low**1.25
+ function ray(b,r,power,lunar=false){
+  const high=clamp01((66-b.y)/52)
   const amp=power*direct*b.alpha*(.70+.30*high)
   const open=amp>.001?ridgeTransmission(b,r):0
-  return {x:-east*reach,y:(.26+.26*low)*reach,
+  return {x:b.x,y:b.y,reach:.37+.46*(1-high)**1.25,lunar,
    alpha:amp*open*(.62+.38*open)}
  }
- return [ray(sun,4,.49),ray(moon,5.25,.31*darkness*(.5-.5*Math.cos(phase*Math.PI*2)))]
+ return [ray(sun,4,.63),ray(moon,5.25,.31*darkness*(.5-.5*Math.cos(phase*Math.PI*2)),true)]
 }
-function studyMask(i,frame,snow,contact){
- const id=[i,contact?'foot':frame,+snow].join('/')
- if(shadeFrames.has(id))return shadeFrames.get(id)
- const c=document.createElement('canvas');c.width=c.height=192
- const q=c.getContext('2d'),src=document.createElement('canvas');src.width=src.height=192
- const g=src.getContext('2d');g.scale(.5,.5)
- g.drawImage(valleyShades.get((i===1?'mill':'well')+(contact?'-contact':'-cast')),0,0)
- if(i===1&&!contact){
-  g.translate(125,189);g.transform(.72,.37,0,.98,0,0);g.rotate(-.43+frame*Math.PI/40)
-  for(let n=0;n<4;n++){g.drawImage(valleyShades.get('sail-cast'),-192,-288);g.rotate(Math.PI/2)}
- }
- if(contact)q.drawImage(src,0,0)
- else{
-  // Feather the distal edge more than the skirt and retain blade gaps.
-  for(let k=0;k<2;k++){
-   const a=document.createElement('canvas');a.width=a.height=192
-   const p=a.getContext('2d');p.filter=k?'blur(2.4px)':'blur(7px)';p.drawImage(src,0,0)
-   p.filter='none';p.globalCompositeOperation='destination-in'
-   const fade=p.createLinearGradient(0,30,0,145)
-   fade.addColorStop(0,k?'#0001':'#0006');fade.addColorStop(1,k?'#000e':'#0002')
-   p.fillStyle=fade;p.fillRect(0,0,192,192)
-   q.globalCompositeOperation='lighter';q.drawImage(a,0,0)
-  }
- }
- q.globalCompositeOperation='source-in';q.fillStyle=snow?'#526985':'#25352e';q.fillRect(0,0,192,192)
- shadeFrames.set(id,c);return c
+const dawnSeatedShadowMasks=new WeakMap()
+function dawnSeatedShadowMask(im){
+ if(dawnSeatedShadowMasks.has(im))return dawnSeatedShadowMasks.get(im)
+ const z=Math.min(1,112/Math.max(im.width,im.height)),w=Math.ceil(im.width*z),h=Math.ceil(im.height*z),pad=6
+ const c=document.createElement('canvas');c.width=w+2*pad;c.height=h+2*pad
+ const q=c.getContext('2d'),foot=buildingContact(im),low=pad+h*foot.y/im.height
+ q.filter='blur(1.7px)';q.drawImage(im,pad,pad,w,h);q.filter='none'
+ q.globalCompositeOperation='source-in';q.fillStyle='#26352d';q.fillRect(0,0,c.width,c.height)
+ q.globalCompositeOperation='destination-in'
+ const g=q.createLinearGradient(0,pad,0,Math.max(pad+1,low))
+ g.addColorStop(0,'#0001');g.addColorStop(.24,'#0005');g.addColorStop(.62,'#000b');g.addColorStop(1,'#000')
+ // At the footprint keep full alpha; only the tip of the cast gets feathered.
+ q.fillStyle=g;q.fillRect(0,0,c.width,c.height)
+ const m={c,pad,w,h};dawnSeatedShadowMasks.set(im,m);return m
 }
-function castStudy(i,art,x,y,side,t,lights){
- if(!art||!(i===1&&art.atelier===150||i===16&&art.atelier===110))return false
- for(const image of valleyShades.values())if(!image.naturalWidth)return false
- const z=seatGeometry(art,0,0,side).z,snow=winterBlend()>.5
- const frame=i===16||cityGeneratorMotionPreference.matches?0:(Math.floor(t*24)%20+20)%20
+function dawnShadowDirection(body,x,y,rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)){
+ // Project from the visible sky point through this object instead of using a
+ // common horizontal tilt. Compensate for the compressed depth of the meadow.
+ const depth=Math.max(16,y-body.y),slope=2.35*(x-body.x)/depth
+ return {x:Math.max(-1.32,Math.min(1.32,slope*body.reach*ry/rx)),y:body.reach}
+}
+function paintDawnSourceShadow(i,im,x,y,side,lights){
+ if(!im?.width||!im?.height)return
+ const g=seatGeometry(im,0,0,side),m=dawnSeatedShadowMask(im),dx=g.w/m.w,dy=g.h/m.h
+ const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
  const cover=typeof solarCloudCoverAt==='function'?solarCloudCoverAt(x,y):0
- ctx.save();ctx.translate(x,y);ctx.scale(z*Math.min(1,aspect),z*Math.min(1,1/aspect))
+ const draw=()=>ctx.drawImage(m.c,g.x-m.pad*dx,g.y-m.pad*dy,m.c.width*dx,m.c.height*dy)
  const opacity=ctx.globalAlpha
+ ctx.save();ctx.translate(x,y);ctx.scale(rx,ry)
  for(const light of lights){
-  if(light.alpha<.001)continue
-  ctx.save();ctx.globalAlpha=opacity*light.alpha*(1-Math.min(.90,1.56*cover))
-  ctx.transform(.97,0,-light.x,-light.y,0,0)
-  ctx.drawImage(studyMask(i,frame,snow,false),-192,-288,384,384);ctx.restore()
+  const a=light.alpha*(1-Math.min(.90,1.56*cover))
+  if(a<.006)continue
+  const p=dawnShadowDirection(light,x,y,rx,ry)
+  ctx.save();ctx.globalAlpha=opacity*a
+  // Local (0,0) remains precisely at the sprite foot at every sun angle.
+  ctx.transform(1,0,-p.x,-p.y,0,0)
+  draw();ctx.restore()
  }
- ctx.globalAlpha=opacity*(.48-.13*darkness)
- ctx.drawImage(studyMask(i,0,snow,true),-192,-288,384,384)
- ctx.restore();return true
+ // The low silhouette gives a continuous overlap with the footprint even when
+ // the cast is very short or the sun is behind the ridge. No generic disc.
+ ctx.save();ctx.globalAlpha=opacity*(i===0?.34:.53)*(1-.30*darkness)
+ ctx.transform(1,0,0,-.094,0,-.79)
+ draw();ctx.restore()
+ ctx.restore()
 }
 function sourceSolarGround(flood,historic,cityQueue=null,t=0){
  if(s.c.world!==0||flood)return
- const baseLight=sourceSolarLight(),study=historic&&epoch===0&&!cityQueue?valleyKeyLights():null
- // Only the two pilot sources have custom silhouettes. All Dawn sources
- // share the same direction and ridge visibility, so no mixed light cues.
- const light=study?{...baseLight,x:study[0].x,y:study[0].y,cast:study[0].alpha*.82,
-  moon:study[1].alpha>.012?{...study[1],cast:study[1].alpha}:null}:baseLight
+ const study=historic&&epoch===0&&!cityQueue?valleyKeyLights():null
+ const light=study?null:sourceSolarLight()
  if(cityQueue){
   for(const a of cityQueue)if(a.kind==='building'){
    const i=a.id,mini=cityMiniLots[i],art=mini?cityMiniArt(i):buildingArt(i)
@@ -18336,10 +18326,11 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
    if(activeCount===1)continue // keep the introductory campfire's existing contact
    const camp=buildingArt(0,0)||tile(0)
    art=camp&&hearthWoodTile(camp) // the material casts a shadow; flames and sparks do not
-  }else if(i===1)art=art?.fieldBody||art
+  }else if(i===1&&art)art=art.fieldBody||(study&&art.atelier!=null?windmillPose(art,a,t):art)
   else if(i===4&&dawnFX.active())art=dawnFX.wood()||art
   const side=groundSourceSide(i,a,historic)
-  if(!study||!castStudy(i,art,x,y,side,t,study))paintSourceSolarFoot(i,art,x,y,side,light)
+  if(study)paintDawnSourceShadow(i,art,x,y,side,study)
+  else paintSourceSolarFoot(i,art,x,y,side,light)
  }
 }
 
