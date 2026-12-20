@@ -20586,7 +20586,7 @@ function clipSkyFlybyRidge(){ctx.clip(earthSkyPath())}
 const flockDayMs=240000
 const flockMotionPreference=matchMedia('(prefers-reduced-motion: reduce)')
 const flockRandom=(i,k=0)=>{const a=Math.sin(i*12.9898+k*78.233)*43758.5453;return a-Math.floor(a)}
-const flockSeeds=Array.from({length:68},(_,i)=>[
+const flockSeeds=Array.from({length:224},(_,i)=>[
  flockRandom(i+1,1)*Math.PI*2,
  Math.sqrt(flockRandom(i+1,2)),
  flockRandom(i+1,3)*Math.PI*2,
@@ -20606,64 +20606,110 @@ function seasonalFlocksAt(at=clockNow(),season=climate(),weather=visibleAir(),wo
   list.push({kind:'murmuration',dir:1,p:dance,seed:day})
  return list
 }
-function flockParticles(f){
+/* ISKRA_FLOCK_DEPTH_V2: compact migrating formations keep their two original
+   groups, while a larger murmuration moves in front of the mountains. */
+const flockRidgeBands=new WeakMap()
+const nearForestCrown=[
+ [0,87],[31,91],[65,90],[99,96],[125,96],[159,99],[194,96],[224,91],
+ [254,86],[283,87],[312,91],[346,89],[375,91],[400,88]
+]
+function flockForestTop(x){
+ const u=Math.max(0,Math.min(W,x))
+ let j=1;while(j<nearForestCrown.length-1&&nearForestCrown[j][0]<u)j++
+ const [a,b]=nearForestCrown[j-1],[c,d]=nearForestCrown[j]
+ return b+(d-b)*(u-a)/(c-a)
+}
+function flockRidgeBand(sky){
+ if(!sky)return null
+ if(flockRidgeBands.has(sky))return flockRidgeBands.get(sky)
+ const points=81,data=new Float32Array(points),q=ridgeSampleContext()
+ q.setTransform(1,0,0,1,0,0)
+ const air=new Path2D()
+ for(let j=0;j<points;j++){
+  const x=j*W/(points-1),u=Math.max(.35,Math.min(W-.35,x))
+  let a=0,b=113
+  for(let k=0;k<8;k++){const m=(a+b)*.5;if(q.isPointInPath(sky,u,m))a=m;else b=m}
+  data[j]=a
+  const y=Math.min(flockForestTop(x)-11,Math.max(51,a+4))
+  if(j===0)air.moveTo(x,y);else air.lineTo(x,y)
+ }
+ for(let j=points-1;j>=0;j--){const x=j*W/(points-1);air.lineTo(x,flockForestTop(x)-2)}
+ air.closePath()
+ const ridge=x=>{
+  const u=Math.min(points-1-.0001,clamp01(x/W)*(points-1)),j=Math.floor(u)
+  return data[j]+(data[j+1]-data[j])*(u-j)
+ }
+ const v={air,ridge};flockRidgeBands.set(sky,v);return v
+}
+function flockParticles(f,band=flockRidgeBand(rainbowSkyPath())){
  const p=f.p,t=p*12,dir=f.dir,a=clamp01(Math.min(p*10,(1-p)*9))
  const j=flockRandom(f.seed,11)*3
  if(f.kind==='migration'){
-  const cx=dir>0?-36+472*p:436-472*p, cy=31+4*Math.sin(p*6+j)
+  const cx=dir>0?-36+472*p:436-472*p, cy=13.8+2.5*Math.sin(p*6+j)
   return flockSeeds.slice(0,29).map(([v,r,z,l,k],i)=>{
    const group=i>=16?1:0,n=i>=16?i-16:i,side=n%2?-1:1,step=Math.floor((n+1)/2)
-   const gap=group?4.1:5.1,spread=group?1.55:1.9
-   return [cx-dir*(step*gap+group*62)+1.8*Math.sin(v+t*.95),cy+step*side*spread+group*4.5+1.25*Math.sin(z+t*.92),.55+l*.38,z,a*(.51+.33*k)]
+   const gap=(group?4.1:5.1)*.58,spread=(group?1.55:1.9)*.54
+   const x=cx-dir*(step*gap+group*62)+1.08*Math.sin(v+t*.95)
+   const cap=band?Math.min(band.ridge(x-2),band.ridge(x),band.ridge(x+2))-2.3:24
+   const y=Math.max(3,Math.min(cap,cy+step*side*spread+group*2.9+.68*Math.sin(z+t*.92)))
+   return [x,y,.42+l*.29,z,a*(.51+.33*k),0,group]
   })
  }
- // Advect fixed cohorts in an airy volume. An S-shaped bank travels from
- // front to tail: the flock bends as a body rather than orbiting its center.
- const sec=p*27
- const roll=sec*.70+j,course=sec*.52+j*.75
- const cx=76+p*249+12*Math.sin(course),cy=31+4.8*Math.sin(course+.8)+2.4*Math.sin(sec*.31+j)
- const pulse=.5+.5*Math.sin(roll),long=28+19*pulse
- const thick=9.0-3.1*pulse
- const tilt=.21*Math.cos(course+.8)+.20*Math.sin(roll-.5)
+ // A traveling bank changes the whole silhouette, without coupling wings
+ // or tethering each individual to a circular orbit.
+ const sec=p*27,roll=sec*.70+j,course=sec*.52+j*.75
+ const cx=71+p*258+11*Math.sin(course),pulse=.5+.5*Math.sin(roll),long=61+23*pulse
+ const thick=11.4-3.1*pulse,tilt=.15*Math.cos(course+.8)+.16*Math.sin(roll-.5)
  return flockSeeds.map(([v,r,z,l,k])=>{
   const fore=r*Math.cos(v),side=r*Math.sin(v)
-  const wave=Math.sin(roll-fore*2.35-side*.48)
-  const bank=tilt+.23*wave
+  const wave=Math.sin(roll-fore*2.35-side*.48), bank=tilt+.21*wave
   const depth=side*(.83+.33*Math.sin(roll-fore*1.72+1.6))+(l-.5)*.24
-  const longOffset=fore*long+(l-.5)*5.5+1.1*Math.sin(sec*1.43+z)
-  const tall=depth*thick+.12*longOffset*wave+.8*Math.sin(sec*1.83+z)
-  const x=cx+longOffset-tall*bank*.82,y=cy+tall+longOffset*bank*.64
-  // Project wing attitude as the turning wave reaches the individual. Size
-  // and imperfect phase differ by depth, so there is no unified wing flash.
-  const projected=.91+.17*depth,phase=z+sec*(10.3+3.1*k)
-  const pitch=bank*.7+.21*Math.sin(z+sec*1.17)
-  return [x,y,(.4+l*.49)*projected,phase,a*(.44+.42*k)*(.89+.11*wave),pitch]
+  const longOffset=fore*long+(l-.5)*7.5+1.35*Math.sin(sec*1.43+z)
+  const tall=depth*thick+.08*longOffset*wave+.8*Math.sin(sec*1.83+z)
+  const x=cx+longOffset-tall*bank*.82,lowest=flockForestTop(x)-5.8
+  const highest=Math.min(lowest-8,Math.max(55,(band?.ridge(x)??43)+6.4))
+  const altitude=clamp01(.60+.075*Math.sin(course+.8)+.034*Math.sin(sec*.31+j)+(tall+longOffset*bank*.53)/38)
+  const y=highest+altitude*(lowest-highest)
+  const projected=.91+.17*depth,phase=z+sec*(10.3+3.1*k),pitch=bank*.7+.21*Math.sin(z+sec*1.17)
+  return [x,y,(.27+l*.33)*projected,phase,a*(.55+.41*k)*(.89+.11*wave),pitch]
  })
 }
 function paintSeasonalFlocks(){
  if(flockMotionPreference.matches||document.hidden||vkHidden||overlayPause)return
  const active=seasonalFlocksAt()
  if(!active.length)return
- ctx.save();ctx.clip(rainbowSkyPath());ctx.lineCap='round';ctx.lineJoin='round'
- const shade=clamp01(darkness),ink=shade>.4?'#253647':'#303a3e'
- ctx.strokeStyle=ink
+ const sky=rainbowSkyPath(),band=flockRidgeBand(sky),shade=clamp01(darkness)
+ if(!band)return
  for(const f of active){
-  const flock=flockParticles(f),visible=flock.filter(([x,y,,,a])=>a>.22&&x>0&&x<W)
+  const fresh=f.kind==='murmuration',clip=fresh?band.air:sky,flock=flockParticles(f,band)
+  const visible=flock.filter(([x,y,,,a])=>a>.22&&x>0&&x<W)
   if(visible.length){
-   const [x,y]=visible[Math.floor(visible.length/2)]
-   airTarget(f.kind==='murmuration'?'Мурмурация':'Перелётная стая',f.kind==='murmuration'?'Стая меняет форму прямо в полёте.':'Люди следят за сезонным перелётом птиц.',x,y,14,7,rainbowSkyPath())
+   // Track one clickable center per existing group, not separate hitboxes per bird.
+   const groups=fresh?[visible]:[visible.filter(p=>p[6]===0),visible.filter(p=>p[6]===1)]
+   for(const g of groups)if(g.length){
+    const x=g.reduce((n,p)=>n+p[0],0)/g.length,y=g.reduce((n,p)=>n+p[1],0)/g.length
+    airTarget(fresh?'Мурмурация':'Перелётная стая',fresh?'Большой рой меняет форму прямо над лесом.':'Люди следят за сезонным перелётом птиц.',x,y,fresh?23:12,fresh?9:5,clip)
+   }
   }
+  ctx.save();ctx.clip(clip);ctx.lineCap='round';ctx.lineJoin='round'
+  ctx.strokeStyle=shade>.4?'#263646':fresh?'#242a2e':'#303a3e'
+  // Alpha buckets keep the enlarged swarm to four strokes per frame.
+  const paths=[new Path2D(),new Path2D(),new Path2D(),new Path2D()],has=[false,false,false,false]
   for(const [x,y,z,wing,alpha,pitch] of flock){
-  if(x<-4||x>W+4)continue
-  const fresh=f.kind==='murmuration',spread=z*(.72+.28*Math.sin(fresh?wing:f.p*108+wing)),bend=z*(.28+.49*Math.sin(fresh?wing+.55:f.p*115+wing))
-  const bank=fresh?z*pitch:0
-  ctx.globalAlpha=alpha*(1-shade*.45);ctx.lineWidth=.28+z*.48
-  ctx.beginPath();ctx.moveTo(x-spread*aspect,y-bend-bank);ctx.quadraticCurveTo(x-.23*aspect,y-.05-bank*.3,x,y+.10)
-  ctx.quadraticCurveTo(x+.23*aspect,y-.05+bank*.3,x+spread*aspect,y-bend+bank);ctx.stroke()
+   if(x<-4||x>W+4||alpha<.045)continue
+   const spread=z*(.72+.28*Math.sin(fresh?wing:f.p*108+wing)),bend=z*(.23+.46*Math.sin(fresh?wing+.55:f.p*115+wing))
+   const bank=fresh?z*pitch:0,i=Math.min(3,Math.floor(alpha*4)),p=paths[i]
+   has[i]=true
+   p.moveTo(x-spread*aspect,y-bend-bank);p.quadraticCurveTo(x-z*.27*aspect,y-.05-bank*.3,x,y+.07)
+   p.quadraticCurveTo(x+z*.27*aspect,y-.05+bank*.3,x+spread*aspect,y-bend+bank)
   }
+  for(let i=0;i<paths.length;i++)if(has[i]){
+   ctx.globalAlpha=(.125+i*.25)*(1-shade*.45);ctx.lineWidth=(fresh?.37:.43)+i*.033;ctx.stroke(paths[i])
+  }
+  ctx.restore()
  }
- ctx.restore()
 }
+
 
 function paintRocketArt(w,t,u,quiet){
  // A purely visual sky sprite: a rim-lit hull, shaded markings and soft plume.
