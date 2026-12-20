@@ -9426,9 +9426,9 @@ function paintTimberSawmill(q,g,t,night){
 // ISKRA_WORKSHOP_CHIMNEY_SMOKE_V1: remove the photographed wisps only.
 // The openings and masks are registered to the 320px seated sprites.
 const workshopChimneys={
- 315:{x:195,y:49,drift:52,rise:57,period:3.85,power:.91,
+ 315:{x:195,y:49,drift:52,rise:71,period:3.85,power:.99,mouth:19,
    cut:new Path2D('M163 0H266V51L226 53L216 48L204 49L190 53L174 47L165 45Z')},
- 320:{x:166,y:47,drift:62,rise:53,period:4.7,power:.70,
+ 320:{x:166,y:47,drift:62,rise:62,period:3.85,power:.92,mouth:15,
    cut:new Path2D('M141 0H280V59L247 61L222 67L214 72L202 73L195 68L192 68L183 62L179 51L169 49L153 47L143 45Z')}
 }
 function prepareWorkshopChimney(q,c,key){
@@ -9440,24 +9440,53 @@ function prepareWorkshopChimney(q,c,key){
  q.beginPath();q.ellipse(m.x,m.y+.9,key===315?9.3:6.5,2.4,-.115,0,Math.PI*2);q.fill()
  q.restore();c.workshopChimney=m
 }
+// Paint soft, overlapping volumes from the actual chimney orifice. The
+// textured billows are rasterized once, reused at every wind speed and time.
+const chimneyBillows=new Map()
+function chimneyBillow(night,shape){
+ const tone=Math.round(clamp01(night)*4),id=tone*3+shape
+ if(chimneyBillows.has(id))return chimneyBillows.get(id)
+ const c=document.createElement('canvas');c.width=c.height=64
+ const q=c.getContext('2d'),n=tone/4
+ const rgb=[Math.round(155+14*n),Math.round(151+17*n),Math.round(143+24*n)]
+ const variants=[[[32,31,29,.63],[21,35,18,.42],[41,24,20,.43],[43,39,16,.22]],
+  [[31,33,28,.65],[25,23,20,.44],[43,37,19,.35],[18,40,13,.30]],
+  [[32,32,28,.64],[20,27,17,.39],[35,21,17,.35],[43,39,18,.40]]]
+ for(const [x,y,r,a] of variants[shape]){
+  const g=q.createRadialGradient(x,y,0,x,y,r)
+  g.addColorStop(0,'rgba('+rgb+','+a+')')
+  g.addColorStop(.52,'rgba('+rgb+','+a*.71+')')
+  g.addColorStop(1,'rgba('+rgb+',0)')
+  q.fillStyle=g;q.fillRect(x-r,y-r,2*r,2*r)
+ }
+ chimneyBillows.set(id,c);return c
+}
+function paintChimneyColumn(q,g,native,m,t,night,count=6,seed=0){
+ const opacity=q.globalAlpha,quiet=cityGeneratorMotionPreference.matches
+ const sx=g.w/native,sy=g.h/native,period=m.period,phase=quiet?.29:t/period
+ const a=chimneyBillow(night,0),b=chimneyBillow(night,1),c=chimneyBillow(night,2)
+ const billows=[a,b,c],layers=quiet?3:count
+ // Motion is synchronized with the shared wind. Stable variant per puff
+ // so neither moving smoke nor the reduced-motion version visibly cycles.
+ const wind=smokeWindTravel(t,1,m.drift)
+ for(let j=layers-1;j>=0;j--){
+  const f=quiet?.06+(layers-1-j)*.19:((phase+j/layers+seed*.087)%1+1)%1,e=f**.85
+  const side=Math.sin(t*1.12-f*8+seed)*4.5*e
+  const x=m.x+wind*f*(.36+.64*f)+(quiet?0:side)
+  const y=m.y-m.rise*e
+  const w=(m.mouth??13)+52*e,h=w*(.94+.14*e)
+  q.globalAlpha=opacity*m.power*(quiet?.94:1)*clamp01(f*36)*(1-f)**.89
+  const cycle=quiet?0:Math.floor(phase+j/layers+seed*.087),idx=((cycle+j+seed)%3+3)%3
+  q.drawImage(billows[idx],g.x+(x-w*.5)*sx,g.y+(y-h*.52)*sy,w*sx,h*sy)
+ }
+ const w=m.mouth??13
+ q.globalAlpha=opacity*m.power*.74
+ q.drawImage(a,g.x+(m.x-w*.5)*sx,g.y+(m.y-w*.81)*sy,w*sx,w*.84*sy)
+ q.globalAlpha=opacity
+}
 function drawWorkshopChimney(q,g,art,t){
  const m=art.workshopChimney;if(!m)return
- const quiet=cityGeneratorMotionPreference.matches,night=clamp01(darkness),puff=foundryPuff(night*.70)
- const sx=g.w/320,sy=g.h/320,opacity=q.globalAlpha
- const count=quiet?3:8
- q.save()
- for(let j=count-1;j>=0;j--){
-  const f=quiet?.07+j*.12:((t/m.period+j/count)%1+1)%1,e=f**.78
-  const breeze=quiet?0:Math.sin(t*1.65+f*8+m.x*.2)*f
-  const x=m.x+smokeWindTravel(t,f,m.drift)+3.6*breeze
-  const y=m.y-m.rise*e+3.4*breeze
-  const d=10+43*e
-  q.globalAlpha=opacity*m.power*(quiet?.48:1)*clamp01(f*36)*((1-f)**.80)
-  q.drawImage(puff,g.x+(x-d*.5)*sx,g.y+(y-d*.40)*sy,d*sx,d*.82*sy)
- }
- q.globalAlpha=opacity*m.power*.60
- q.drawImage(puff,g.x+(m.x-7)*sx,g.y+(m.y-11)*sy,14*sx,15*sy)
- q.restore()
+ paintChimneyColumn(q,g,320,m,t,darkness,7)
 }
 
 // ISKRA_FORGE_FIREBOX_V1: the fire sits behind the masonry opening,
@@ -9514,24 +9543,17 @@ function paintForgeFirebox(q,g,t,night){
  q.restore()
 }
 
-const tripleKilnFlues=[[87,93],[137,80],[184,70]]
+const tripleKilnFlues=[[87,93],[137,80],[184,70]].map(([x,y],j)=>({x,y,drift:34,rise:57,period:3.85,power:.88,mouth:13}))
+const firstKilnChimney={x:135,y:53,drift:40,rise:78,period:3.85,power:.99,mouth:18}
 const tripleKilnMouths=[
  [112,191,'M100 191 L100 184 Q106 177 116 177 L122 186 Z'],
  [158,177,'M146 177 L147 170 Q154 163 166 163 L170 173 Z'],
  [207,163,'M192 164 L195 156 Q203 149 214 149 L220 159 Z']
 ].map(([x,y,d])=>[x,y,new Path2D(d)])
 function paintTripleKilnFire(q,g,t,night,emissionOnly=false){
- const still=cityGeneratorMotionPreference.matches,phase=still?0:t,puff=foundryPuff(night),alpha=q.globalAlpha,n=workshopNightGlow(night)
+ const still=cityGeneratorMotionPreference.matches,phase=still?0:t,alpha=q.globalAlpha,n=workshopNightGlow(night)
+ if(!emissionOnly)for(let j=0;j<tripleKilnFlues.length;j++)paintChimneyColumn(q,g,288,tripleKilnFlues[j],t,night,5,j)
  q.save();q.translate(g.x,g.y);q.scale(g.w/288,g.h/288)
- if(!emissionOnly)for(const [j,[x,y]] of tripleKilnFlues.entries()){
-  for(let k=4;k>=0;k--){
-   const f=(phase/(3.5+j*.35)+k/5+j*.137+.036)%1,r=f**.76
-   const u=x+smokeWindTravel(phase,f,28),v=y-53*r,w=8+29*r,h=6+23*r
-   q.globalAlpha=.73*Math.min(1,f*19)*(1-f)**1.17*(1-.18*night)
-   q.drawImage(puff,u-w/2,v-h/2,w,h)
-  }
-  q.globalAlpha=.54;q.drawImage(puff,x-4,y-5,8,7)
- }
  for(const [j,[x,y,opening]] of tripleKilnMouths.entries()){
   q.save();q.clip(opening);q.globalCompositeOperation='screen'
   workshopFlameCore(q,x,y-5,17,13,alpha*n)
@@ -9548,20 +9570,9 @@ function paintTripleKilnFire(q,g,t,night,emissionOnly=false){
 }
 function paintFirstKilnFire(q,g,t,night,emissionOnly=false){
  const still=cityGeneratorMotionPreference.matches,phase=still?0:t
- const puff=foundryPuff(night),opacity=q.globalAlpha,n=workshopNightGlow(night)
+ const opacity=q.globalAlpha,n=workshopNightGlow(night)
+ if(!emissionOnly)paintChimneyColumn(q,g,288,firstKilnChimney,t,night,6)
  q.save();q.translate(g.x,g.y);q.scale(g.w/288,g.h/288)
- // Chimney mouth and arch manually registered against cell 0 at native size.
- if(!emissionOnly){
- for(let j=still?2:6;j>=0;j--){
-  const f=still?.20+j*.21:(phase/4.2+j/7)%1
-  const spread=f**.78,u=135+smokeWindTravel(phase,f,33),v=53-71*spread
-  const w=10+43*spread,h=7+32*spread
-  q.globalAlpha=opacity*Math.min(1,f*19)*(1-f)**1.05*(.74-.13*night)
-  q.drawImage(puff,u-w/2,v-h/2,w,h)
- }
- q.globalAlpha=opacity*.44;q.drawImage(puff,130,47,10,10)
- }
- q.globalAlpha=opacity
  q.beginPath();q.moveTo(140,173);q.bezierCurveTo(141,162,143,148,153,140)
  q.bezierCurveTo(163,132,180,131,186,139);q.bezierCurveTo(191,147,192,157,191,160)
  q.lineTo(140,173);q.closePath();q.clip()
@@ -17553,6 +17564,8 @@ function broadleafBranchPieces(layer,rootX,support,root){
   weight+=k;sum+=(layer.y+y)*k
  }
  const elbowY=weight?preferred*.42+.58*sum/weight:preferred
+ const featherByX=new Float64Array(w)
+ for(let x=0;x<w;x++)featherByX[x]=seasonEase(clamp01(.5+(x+.5-at)*layer.side/(2*feather)))
  const make=(tip)=>{
   const outbound=tip===(layer.side>0),lo=outbound?at-feather:0,hi=outbound?w:at+feather
   const tile=document.createElement('canvas'),sw=tile.width=hi-lo
@@ -17560,7 +17573,7 @@ function broadleafBranchPieces(layer,rootX,support,root){
   const q=tile.getContext('2d'),im=q.createImageData(sw,h),dst=im.data
   for(let y=0;y<h;y++)for(let x=lo;x<hi;x++){
    const k=4*(y*w+x),i=4*(y*sw+x-lo),A=raw[k+3]/255
-   const f=seasonEase(clamp01(.5+(x+.5-at)*layer.side/(2*feather)))
+   const f=featherByX[x]
    const coverage=tip?A*f:A*(1-f)/Math.max(.0001,1-A*f)
    dst[i]=raw[k];dst[i+1]=raw[k+1];dst[i+2]=raw[k+2];dst[i+3]=255*coverage
   }
