@@ -22248,6 +22248,7 @@ function tickBlizzardStreets(ms){
 // ISKRA_BLIZZARD_OBJECT_BANKS_V1. Every pile is an unlit-size
 // decorative layer anchored to the object's actual lower silhouette.
 // ISKRA_NATIVE_SNOW_BANK_TEXTURE_V1
+// ISKRA_SEAMLESS_SNOW_APRON_V1
 const snowBankArt=new WeakMap()
 const snowBankRootRim=[[.20,.57],[.28,.63],[.42,.70],[.53,.84],[.65,.78],[.79,.72],[.87,.63]]
 const objectSnowDepth=()=>s.c.world===0?blizzardStreet.banks:0
@@ -22268,13 +22269,16 @@ function snowBankTexture(owner,rim,level,night,low){
   return .14*a[1]+.86*sum/wt
  })
  const yy=[band[0],...band,band.at(-1)].map(y=>25+(y-y0)*py)
- const top=[],foot=[],npts=xs.length
+ const top=[],foot=[],toe=[],npts=xs.length
  function snowColor(r,g,b,a=1){return 'rgba('+Math.round(r-90*n)+','+Math.round(g-76*n)+','+Math.round(b-63*n)+','+a+')'}
  for(let j=0;j<npts;j++){
   const u=j/(npts-1),curve=Math.sin(Math.PI*u)**.64,wind=.55+.65*u
   const dr=(.96+.12*Math.sin(u*10.4)+.053*Math.sin(u*26))*wind
   top.push([xs[j],yy[j]-curve*k*(low?6:11)*dr-.40*curve])
-  foot.push([xs[j]+curve*k*(1+3*u),yy[j]+curve*k*(1.9+3.8*wind)+.7*curve])
+  const xx=xs[j]+curve*k*(1+3*u),y=yy[j]+curve*k*(1.9+3.8*wind)+.7*curve
+  foot.push([xx,y])
+  toe.push([xx,y+curve*(3+k*(4.4+3.3*wind))*(.86+.14*Math.sin(u*19.7))])
+
  }
  function contour(points,move=true){
   if(move)q.moveTo(...points[0]);else q.lineTo(...points[0])
@@ -22283,7 +22287,7 @@ function snowBankTexture(owner,rim,level,night,low){
   }
   q.lineTo(...points.at(-1))
  }
- q.beginPath();contour(top);contour(foot.slice().reverse(),false);q.closePath()
+ q.beginPath();contour(top);contour(toe.slice().reverse(),false);q.closePath()
  const g=q.createLinearGradient(0,Math.min(...top.map(v=>v[1])),0,Math.max(...foot.map(v=>v[1]))+1)
  g.addColorStop(0,snowColor(244,251,255,.87))
  g.addColorStop(.28,snowColor(236,245,251,.98))
@@ -22319,6 +22323,23 @@ function snowBankTexture(owner,rim,level,night,low){
  q.fillStyle=snowColor(246,250,255,.38);q.fill()
  q.beginPath();contour(top);q.strokeStyle=snowColor(247,251,255,.36);q.lineCap='round';q.lineWidth=.85;q.stroke();q.restore()
  }
+ // Measure opacity relative to each column's toe, so the transparent
+ // feather follows the ground instead of ending in a straight line.
+ const m=document.createElement('canvas');m.width=c.width;m.height=c.height
+ const mask=m.getContext('2d'),data=mask.createImageData(m.width,m.height),p=data.data
+ let i=0
+ for(let x=0;x<m.width;x++){
+  while(i<toe.length-2&&toe[i+1][0]<x+.5)i++
+  const j=i+1,f=clamp01((x+.5-toe[i][0])/Math.max(.15,toe[j][0]-toe[i][0]))
+  const y=foot[i][1]+(foot[j][1]-foot[i][1])*f,end=toe[i][1]+(toe[j][1]-toe[i][1])*f
+  const edge=seasonEase(clamp01(Math.min(x+.5-toe[0][0],toe.at(-1)[0]-x-.5)/7))
+  for(let r=0;r<m.height;r++){
+   const k=seasonEase(clamp01((end-r-.5)/Math.max(1,end-y+4)))
+   p[(r*m.width+x)*4+3]=Math.round(255*edge*k)
+  }
+ }
+ mask.putImageData(data,0,0)
+ q.save();q.globalCompositeOperation='destination-in';q.drawImage(m,0,0);q.restore()
  const result={c,y0};cache.set(key,result);return result
 }
 function paintObjectSnowBank(im,g,flood=null,low=false,root=false){
@@ -25776,6 +25797,93 @@ function paintCloudGroundShadows(t,flood,q=ctx){
  q.restore()
 }
 
+// ISKRA_CLOUD_GAP_GOD_RAYS_V1. Cache three feathered transparent sprites;
+ // sample the same cloud alpha that was rendered, not a second cloud system.
+const sunshaftSprites=[]
+const sunshaftAngles=[-.91,-.76,-.60,-.45,-.30,-.15,0,.15,.30,.45,.60,.76,.91]
+const sunshaftStrength=new Float32Array(sunshaftAngles.length)
+let sunshaftTime=null
+const sunshaftUnit=(x)=>seasonEase(clamp01(x))
+function sunshaftSprite(id){
+ if(sunshaftSprites[id])return sunshaftSprites[id]
+ const c=document.createElement('canvas'),w=c.width=72,h=c.height=184
+ const q=c.getContext('2d'),im=q.createImageData(w,h),p=im.data
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const t=(y+.5)/h,u=(2*x+1)/w-1
+  const spread=.12+.80*t**.68,center=.026*Math.sin(t*7+id*1.7)
+  const d=(u-center)/spread
+  const edge=sunshaftUnit(1-Math.abs(d))
+  const length=sunshaftUnit(t/.15)*sunshaftUnit((1-t)/.55)*(1-.36*t)
+  const veil=.78+.12*Math.cos(8*d+.8*t+id)+.08*Math.sin(22*u+id*3)
+  const j=(y*w+x)*4
+  p[j]=255;p[j+1]=246-id*4;p[j+2]=220-id*6
+  p[j+3]=Math.round(255*edge**.84*length*veil)
+ }
+ q.putImageData(im,0,0);return sunshaftSprites[id]=c
+}
+function skyAlphaForRay(x,y,raster=skyRaster){
+ const a=raster?.frame.data,w=2*W,h=192
+ if(!a||x<0||x>=W-1||y<0||y>=earthCloudFloor.left-1)return 0
+ const X=x*2,Y=y*2,i=Math.floor(X),j=Math.floor(Y),u=X-i,v=Y-j,k=(j*w+i)*4+3
+ return ((a[k]*(1-u)+a[k+4]*u)*(1-v)+(a[k+w*4]*(1-u)+a[k+w*4+4]*u)*v)/255
+}
+function cloudRayOpenings(sun,raster=skyRaster,scale=aspect){
+ const sample=(angle,d)=>skyAlphaForRay(sun.x+Math.sin(angle)*d*scale,sun.y+Math.cos(angle)*d,raster)
+ let near=0
+ for(const x of [-22,-13,-6,0,6,13,22])for(const dy of [-7,2,11,20,29]){
+  near=Math.max(near,skyAlphaForRay(sun.x+x*scale,sun.y+dy,raster))
+ }
+ if(near<.105)return []
+ const regions=[]
+ for(const [i,angle] of sunshaftAngles.entries()){
+  let inside=0,sides=0,gate=0,crest=0
+  for(const d of [5,10,16,23,31,42]){
+   const core=(sample(angle,d)+sample(angle+.046,d)+sample(angle-.046,d))/3
+   const blocked=Math.max(sample(angle+.29,d),sample(angle-.29,d))
+   const delta=blocked-core
+   inside=Math.max(inside,core)
+   if(delta>sides){sides=delta;gate=d}
+   crest=Math.max(crest,blocked)
+  }
+  const framing=sunshaftUnit((Math.max(crest,near*.89)-.085)/.26)
+  const contrast=sunshaftUnit((sides-.023)/.19)
+  const through=1-sunshaftUnit((inside-.16)/.43)
+  const score=framing*contrast*through
+  regions.push({i,score,gate})
+ }
+ return regions
+}
+function paintCloudSunshafts(t,weights,night,q=ctx){
+ const stamp=sunshaftTime,dt=stamp===null||t<stamp?.08:Math.min(.10,t-stamp)
+ sunshaftTime=t
+ const broken=(weights[1]??0)+.78*(weights[6]??0)+.77*(weights[11]??0)+.24*(weights[3]??0)+.30*(weights[8]??0)+.32*(weights[13]??0)
+ const thick=(weights[2]??0)+(weights[4]??0)+(weights[5]??0)+(weights[9]??0)+(weights[10]??0)+(weights[12]??0)+(weights[14]??0)
+ if(s.c.world!==0||night>.72||broken<.06||thick>.70||!skyRaster){sunshaftStrength.fill(0);return 0}
+ const {sun}=skyObjectPose(clockNow()),path=earthSkyPath()
+ if(sun.alpha<.06||!path||ridgeTransmission(sun,4)<.22){sunshaftStrength.fill(0);return 0}
+ const candidates=cloudRayOpenings(sun)
+ const strongest=candidates.filter(r=>r.score>.025).sort((a,b)=>b.score-a.score)
+ const desired=[]
+ for(const row of strongest){
+  if(desired.length>=4)break
+  if(!desired.some(r=>Math.abs(r.i-row.i)<=1))desired.push(row)
+ }
+ const intensity=Math.min(1,broken*1.12)*(1-.67*thick)*sun.alpha*(1-sunshaftUnit(night/.78))
+ const reduced=movingCloudQuiet.matches
+ const alpha=q.globalAlpha
+ q.save();q.globalCompositeOperation='screen';q.translate(sun.x,sun.y);q.scale(aspect,1)
+ let visible=0
+ for(let i=0;i<sunshaftAngles.length;i++){
+  const target=desired.find(r=>r.i===i),aim=(target?.score??0)*intensity
+  const light=sunshaftStrength[i]=reduced?aim:sunshaftStrength[i]+(aim-sunshaftStrength[i])*(1-Math.exp(-dt*5.25))
+  if(light<.012)continue
+  const width=28+(i*19%9)*3.7,len=98+i*17%49,d0=5+(candidates[i]?.gate??15)*.47
+  q.save();q.rotate(-sunshaftAngles[i]);q.globalAlpha=alpha*light*.36
+  q.drawImage(sunshaftSprite(i%3),-width/2,d0,width,len);q.restore()
+  visible++
+ }
+ q.restore();return visible
+}
 function paintMovingClouds(t,weights,night,q=ctx){
  const onEarth=s.c.world===0,sky=onEarth?earthSkyPath():starfallSkyPath()
  if(!sky)return
@@ -25793,6 +25901,7 @@ function paintMovingClouds(t,weights,night,q=ctx){
   if(!photos)paintCloudPlane(q,cloudFrontPlane,flow.nearScroll,blend.near,lit,opacity,true,tone)
   if(!noHighWisps)paintExoticCloud(q,exoticCloudAt(now,weights,flow.lastStorm),sky,lit,opacity,quiet)
   q.restore()
+  if(photos)paintCloudSunshafts(t,weights,night,q)
  }
 }
 
