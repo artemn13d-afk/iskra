@@ -14411,10 +14411,15 @@ function leafCycleTile(a,p){
   }else{
    seasonalSprite(v,cut(builtGold?'gold':'green'),null,0,dest)
    if(coverage<1){
-    const frame=v.getImageData(0,0,w,h),field=p.s===2?leafSheddingField(a,w,h):leafCycleField(a,w,h),mask=frame.data
+    // ISKRA_CLUSTERED_SPRING_CANOPY_V1. Large nearest-seed cells used during
+    // spring had a single straight border across the crown. Grow individual
+    // small, overlapping clusters instead, while retaining the real leaf matte.
+    const frame=v.getImageData(0,0,w,h),field=leafSheddingField(a,w,h),mask=frame.data
+    const base=p.s===0?.12*leafRamp(coverage,0,.68):0
     for(let i=3;i<mask.length;i+=4){
      const f=field[(i-3)/4]
-     mask[i]*=p.s===2?leafRamp(coverage,.96*f-.06,.96*f+.11):leafRamp(coverage,.80*f-.06,.82*f+.18)
+     mask[i]*=p.s===2?leafRamp(coverage,.96*f-.06,.96*f+.11):
+      base+(1-base)*leafRamp(coverage,.76*f-.075,.78*f+.26)
     }
     v.putImageData(frame,0,0)
    }
@@ -14512,7 +14517,7 @@ function introTreeOutside(a){
 }
 function queueValleyLeaves(flood){
  if(!leafCycleVisible())return
- for(const a of Object.values(leafCycleLookup))if(a.kind!=='rail'&&!introTreeOutside(a)&&!greenhouseClearsTree(a)){
+ for(const a of Object.values(leafCycleLookup))if(a.kind!=='rail'&&!greenhouseClearsTree(a)){
   const tx=a.foot[0]*W/1536,ty=a.foot[1]*H/1024
   if(sagaHomesteadPlots.some(([k,id,x])=>archive().sagaEnds?.includes(k)&&Math.abs(tx-x)<18&&Math.abs(ty-155)<26))continue
   // A canopy may overlap a nearby roof. Suppress only trunks rooted on
@@ -14781,7 +14786,7 @@ function paintFirstForestBatch(a){
 function queueEarlyGroves(flood){
  if(!leafCycleVisible())return
  const sites=earlyGroveSites(false)
- for(const a of sites)if(!introTreeOutside(a))recordSceneryLeaf(a,a.foot[1]*H/1024,flood)
+ for(const a of sites)recordSceneryLeaf(a,a.foot[1]*H/1024,flood)
  // The existing phenology queue sorts all natural props directly afterward.
 }
 const earthSeasonSets=new Map()
@@ -16939,7 +16944,7 @@ function ridgeCelestialArt(im,sky){
  if(!im?.width)return null
  const old=ridgeCelestialTiles.get(im)
  if(old?.sky===sky)return old
- const w=640,h=236,fullH=427,make=()=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+ const w=480,h=177,fullH=320,make=()=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}
  const neutral=make(),q=neutral.getContext('2d',{willReadFrequently:true})
  q.save();q.scale(w/W,fullH/H);q.fillRect(0,0,W,H);q.globalCompositeOperation='destination-out';q.fill(sky);q.restore()
  q.globalCompositeOperation='source-in';q.drawImage(im,0,0,w,fullH);q.globalCompositeOperation='source-over'
@@ -16950,11 +16955,60 @@ function ridgeCelestialArt(im,sky){
  const low=sq.getImageData(0,0,128,48).data
  const tone=(x,y)=>{const j=(Math.max(0,Math.min(47,y))*128+Math.max(0,Math.min(127,x)))*4
   return low[j+3]<180?null:.22*low[j]+.67*low[j+1]+.11*low[j+2]}
- const masks=Array.from({length:3},make),pens=masks.map(c=>c.getContext('2d')),pixels=pens.map(c=>c.createImageData(w,h))
+ // ISKRA_RIDGE_TOPOGRAPHIC_CAST_V2. A coarse elevation proxy follows the
+ // photographed summit outline and low-frequency facets, not the baked shade.
+ // Each point sees only the horizon along the selected direction of the light.
+ const LW=128,LH=48,crest=new Float32Array(LW),elevation=new Float32Array(LW*LH)
+ for(let x=0;x<LW;x++){
+  let y=0
+  while(y<LH-1&&low[(y*LW+x)*4+3]<165)y++
+  crest[x]=y
+ }
+ for(let y=0;y<LH;y++)for(let x=0;x<LW;x++){
+  const peak=Math.max(0,23-crest[x])
+  const distance=Math.max(0,y-crest[x])
+  const foot=1-seasonEase(clamp01(distance/(28+peak*.37)))
+  const patch=tone(x,y)??100
+  const west=tone(x-2,y)??patch,east=tone(x+2,y)??patch
+  const relief=Math.max(-2.2,Math.min(2.2,(patch-(west+east)/2)/17))
+  elevation[y*LW+x]=(5+peak*1.03)*foot+relief*(.35+.65*foot)
+ }
+ function height(x,y){
+  const u=Math.floor(x),v=Math.floor(y),f=x-u,g=y-v
+  const a=elevation[v*LW+u],b=elevation[v*LW+u+1]
+  const c=elevation[(v+1)*LW+u],d=elevation[(v+1)*LW+u+1]
+  return a+(b-a)*f+(c-a)*g+(d-c-b+a)*f*g
+ }
+ const directions=[[-.93,-.37],[0,-1],[.93,-.37]],fields=[]
+ for(const grade of [.21,.89])for(const [vx,vy] of directions){
+  const shade=new Float32Array(LW*LH)
+  for(let y=1;y<LH-1;y++)for(let x=1;x<LW-1;x++){
+   if(y<crest[x])continue
+   const z=elevation[y*LW+x]
+   const nx=(height(x+.83,y)-height(x-.83,y))*.38
+   const ny=(height(x,y+.83)-height(x,y-.83))*.26
+   let occlusion=0
+   for(let n=1;n<=30;n++){
+    const u=x+vx*n,v=y+vy*n
+    if(u<0||u>=LW-1||v<0||v>=LH-1)break
+    if(v<crest[Math.round(u)]-.55)continue
+    occlusion=Math.max(occlusion,height(u,v)-z-n*grade)
+   }
+   const cast=seasonEase(clamp01((occlusion-.12)/2.75))
+   const facet=seasonEase(clamp01((-.08+nx*vx+ny*vy)*.79+.41))
+   shade[y*LW+x]=clamp01(.07+.30*facet+.69*cast)
+  }
+  fields.push(shade)
+ }
+ const masks=fields.map(make),pens=masks.map(c=>c.getContext('2d')),pixels=pens.map(c=>c.createImageData(w,h))
+ function sample(f,x,y){
+  const u=Math.min(LW-2,Math.floor(x)),v=Math.min(LH-2,Math.floor(y)),dx=x-u,dy=y-v,k=v*LW+u
+  return f[k]*(1-dx)*(1-dy)+f[k+1]*dx*(1-dy)+f[k+LW]*(1-dx)*dy+f[k+LW+1]*dx*dy
+ }
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
   const j=(y*w+x)*4,a=v[j+3]/255
   if(a<.005)continue
-  const u=Math.floor(x/5),z=Math.min(47,Math.floor(y/5)), lum=.22*v[j]+.67*v[j+1]+.11*v[j+2]
+  const fx=x/w*(LW-1),fy=y/h*(LH-1),u=Math.floor(fx),z=Math.floor(fy), lum=.22*v[j]+.67*v[j+1]+.11*v[j+2]
   const front=1-seasonEase(clamp01((y/fullH-.292)/.188))
   const center=tone(u,z)??lum
   const left=tone(u-2,z)??center,right=tone(u+2,z)??center
@@ -16963,11 +17017,11 @@ function ridgeCelestialArt(im,sky){
   const gain=front*broad*.16
   v[j]=173;v[j+1]=189;v[j+2]=204
   v[j+3]=255*a*gain
-  const slope=Math.max(-1,Math.min(1,(right-left)/43))
-  for(let k=0;k<3;k++){
+  for(let k=0;k<fields.length;k++){
    const p=pixels[k].data
-   const d=k===0?.37+.53*slope:k===1?.37-.53*slope:.29+.16*Math.abs(slope)
-   p[j]=42;p[j+1]=55;p[j+2]=73
+   const lithic=(k%3===0?1:k%3===2?-1:0)*Math.max(-1,Math.min(1,(right-left)/46))
+   const d=sample(fields[k],fx,fy)+.10*lithic
+   p[j]=36;p[j+1]=46;p[j+2]=63
    p[j+3]=255*a*front*clamp01(d)
   }
  }
@@ -16980,24 +17034,28 @@ function ridgeCelestialKey(at){
  const from=(b,power)=>{
   const side=Math.max(-1,Math.min(1,(b.x-W*.5)/(W*.36)))
   const low=seasonEase(clamp01(b.y/72))
-  return {side,alpha:power*b.alpha*(.66+.34*low)}
+  return {side,altitude:1-low,alpha:power*b.alpha*(.72+.28*low)}
  }
- return [from(sun,(1-night)*veil*.31),from(moon,night*veil*.15*((1-Math.cos(phase*Math.PI*2))*.5)**1.65)]
+ return [from(sun,(1-night)*veil*.72),from(moon,night*veil*.24*((1-Math.cos(phase*Math.PI*2))*.5)**1.65)]
 }
 function prepareRidgeCelestial(im,opacity,keys,sky){
  if(opacity<.003)return
  const art=ridgeCelestialArt(im,sky);if(!art)return
- if(!art.last||keys.some((v,i)=>Math.abs(v.side-art.last[i].side)>.018||Math.abs(v.alpha-art.last[i].alpha)>.006)){
+ if(!art.last||keys.some((v,i)=>Math.abs(v.side-art.last[i].side)>.015||Math.abs(v.altitude-art.last[i].altitude)>.018||Math.abs(v.alpha-art.last[i].alpha)>.006)){
   const q=art.canvas.getContext('2d')
   q.clearRect(0,0,art.canvas.width,art.canvas.height)
   q.drawImage(art.neutral,0,0)
-  for(const {side,alpha} of keys){
+  for(const {side,alpha,altitude} of keys){
    if(alpha<.005)continue
-   const lateral=Math.abs(side)
-   q.globalAlpha=alpha*lateral
-   q.drawImage(art.masks[side<0?0:1],0,0)
-   q.globalAlpha=alpha*(1-lateral)*.73
-   q.drawImage(art.masks[2],0,0)
+   const lateral=Math.abs(side),wing=side<0?0:2
+   for(let band=0;band<2;band++){
+    const amp=alpha*(band?altitude:1-altitude)
+    if(amp<.004)continue
+    q.globalAlpha=amp*lateral
+    q.drawImage(art.masks[band*3+wing],0,0)
+    q.globalAlpha=amp*(1-lateral)
+    q.drawImage(art.masks[band*3+1],0,0)
+   }
   }
   q.globalAlpha=1
   art.last=keys;art.version=(art.version??0)+1
@@ -20477,7 +20535,8 @@ function paintValleyDecorShadows(){
   shadeHut(shadowableDecorCrop(v.a.village,frame),[x-w/2,y-h,w,h])
  }
  for(const p of sceneryQueue){
-  if(p.leaf)grove(p.leaf)
+  // ISKRA_INTRO_TREE_RENDER_ONLY: simulation/layout still sees EVERY rooted tree.
+  if(p.leaf){if(!introTreeOutside(p.leaf))grove(p.leaf)}
   else if(p.valley)atlasHut(p.id,p.x,p.y,p.h)
   else queueGardenTrees(p,null,null,tree)
  }
@@ -21731,7 +21790,7 @@ function paintGroundDepth(t,ms,flood,historic){
  const add=pushMeadowDepth
  const scene=historic?earthVisual():null
  for(const a of sceneryQueue){
-  if(a.leaf)add(a.y,a.leaf.id,()=>paintPhenologyTree(a.leaf,a.flood))
+  if(a.leaf){if(!introTreeOutside(a.leaf))add(a.y,a.leaf.id,()=>paintPhenologyTree(a.leaf,a.flood))}
   else if(a.valley)add(a.y,'village-'+a.id,()=>valleyBuilding(a.id,a.x,a.y,a.h,a.flood),3)
   else queueGardenTrees(a,add,flood)
  }
