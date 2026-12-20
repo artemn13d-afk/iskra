@@ -17291,6 +17291,7 @@ function paintCityDepth(t,flood,composition,aircraft,ms){
  const depthQueue=cityLayerQueue(aircraft,flood,t)
  paintCloudGroundShadows(t,flood)
  sourceSolarGround(flood,false,depthQueue)
+ paintGroundAbilityRings(ms,flood,false,depthQueue)
  for(const a of depthQueue){
   const {kind,y,id,data}=a
   if(kind==='house'||kind==='hangar-back'||kind==='hangar-front'){
@@ -20055,6 +20056,7 @@ function draw(ms,animate=true){
  if(historic&&!flood)paintValleyDecorShadows()
  sourceSolarGround(flood,historic,null,t)
  if(sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
+ paintGroundAbilityRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
  renderOccasion(t);weatherArt(t,true);lighting(t,flood);dawnFX.relight();lamps();drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);drawFirstJourneyDelight(t);if(firstSparkEconomy()){paintSparkSources(ms);paintFirstHearthArrow(ms)}else{paintLateSourceHud();paintLaterDoubleTaps(ms)}paintDoubleIncomeLabels(ms);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
 }
@@ -20447,6 +20449,40 @@ function paintGroundUpgradeRings(ms,flood,historic){
  for(const i of sparkLevelVfx.keys()){
   const a=stage(i),[x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
   paintSourceUpgradeRing(i,x,y,groundSourceSide(i,a,historic),ms,flood)
+ }
+}
+// Ability waves share the actual seat of the source and lie behind scene
+// sprites. The overlay still draws cooldown UI and ability-specific sparks.
+function paintSourceAbilityRing(i,art,x,y,side,age,ms,flood){
+ if(!art||floodCutY(flood,y,x,12)!==null)return
+ const g=seatGeometry(art,x,y,side),lift=sourceUpgradeLift(i,ms)
+ const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect),progress=age/1200
+ const spread=calamityReduced()?1.08:.29+1.15*progress**.78
+ const r=Math.max(2.4,g.half)*lift*spread
+ ctx.save();ctx.globalAlpha*=.85*(1-progress)
+ oval(x,y,r*sx,Math.max(.7,r*sy*.25),tones[sector[i]],false,0,1.05)
+ ctx.restore()
+}
+function paintGroundAbilityRings(ms,flood,historic,cityQueue=null){
+ if(!flashes.length)return
+ const now=clockNow(),age=i=>flashes[i]?now-flashes[i]:Infinity
+ if(cityQueue){
+  for(const a of cityQueue)if(a.kind==='building'&&a.id>0){
+   const i=a.id,t=age(i)
+   if(t<0||t>=1200)continue
+   const mini=cityMiniLots[i],art=mini?cityMiniArt(i):buildingArt(i)
+   const side=mini?cityMiniWidth(i,urbanBuildingWidth(a.y)):cityReadableSide(i,a.y,art)
+   paintSourceAbilityRing(i,art?.groundShadowBody??art?.fieldBody??art,a.data[0],a.y,side,t,ms,flood)
+  }
+  return
+ }
+ for(let i=1;i<flashes.length;i++){
+  const t=age(i)
+  if(t<0||t>=1200||!sourceOnField(i))continue
+  let art=buildingArt(i)
+  if(i===4&&dawnFX.active())art=dawnFX.wood()||art
+  const side=groundSourceSide(i,stage(i),historic)
+  paintSourceAbilityRing(i,art?.groundShadowBody??art?.fieldBody??art,...worldSourceFoot(i),side,t,ms,flood)
  }
 }
 // Only these two first-era work lots own a standing torch. Its foot is
@@ -23624,7 +23660,6 @@ function overlay(t){
    let p=elapsed/1200
    ctx.save();ctx.globalAlpha=1-p
    let col=tones[sector[i]]
-   oval(x,y-1,w*p,h*p*.24,col,false,0,.8)
    for(let n=0;n<9;n++){let a=n*2.4+i;glow(x+w*Math.sin(a)*p*.66,y-h*p*(.8+.4*Math.cos(a)),1.6,2,col)}
    if(i===18)for(let n=0;n<8;n++)line(x+Math.sin(n*8)*3,y-n*9,x+Math.sin((n+1)*8)*3,y-(n+1)*9,'#d7faff',1)
    if(i===24){picture(ctx,85,x,y-p*90,15,15);airTarget('Старт с космодрома','Запуск отмечен в журнале космодрома.',x,y-p*90-5,8,9)}
