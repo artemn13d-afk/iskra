@@ -9881,6 +9881,63 @@ function firstStrip(role,octant){
  if(firstViews.size>30)firstViews.delete(firstViews.keys().next().value)
  return im.naturalWidth?im:null
 }
+// ISKRA_MEADOW_ACTOR_SHADOW_V1. Keep feet fixed, and project the current
+// silhouette using the same light and weather model as the seated sources.
+let meadowActorLighting=null
+const meadowActorMasks=new WeakMap()
+function meadowActorShadowMask(im,sx,sy,sw,sh,soft){
+ let bank=meadowActorMasks.get(im)
+ if(!bank){bank=new Map();meadowActorMasks.set(im,bank)}
+ const softness=Math.round(soft*4),key=[sx,sy,sw,sh,softness].join(':')
+ if(bank.has(key))return bank.get(key)
+ const z=Math.min(1,38/Math.max(sw,sh)),w=Math.ceil(sw*z),h=Math.ceil(sh*z),pad=3+softness
+ const c=document.createElement('canvas');c.width=w+2*pad;c.height=h+2*pad
+ const q=c.getContext('2d')
+ q.filter='blur('+(.38+softness*.50)+'px)'
+ q.drawImage(im,sx,sy,sw,sh,pad,pad,w,h);q.filter='none'
+ q.globalCompositeOperation='source-in';q.fillStyle='#252830';q.fillRect(0,0,c.width,c.height)
+ q.globalCompositeOperation='destination-in'
+ const fade=q.createLinearGradient(0,pad,0,pad+h)
+ fade.addColorStop(0,'#0007');fade.addColorStop(.59,'#000c');fade.addColorStop(1,'#000')
+ q.fillStyle=fade;q.fillRect(0,0,c.width,c.height)
+ const out={c,pad,w,h}
+ if(bank.size>=20)bank.delete(bank.keys().next().value)
+ bank.set(key,out);return out
+}
+function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=false){
+ if(!meadowActorLighting||!im||sw<=0||sh<=0||w<=0||h<=0)return false
+ if(meadowActorLighting===true)meadowActorLighting={
+  lights:valleyKeyLights().filter(a=>a.alpha>.008),snow:shadowSnowStrength()
+ }
+ const {lights,snow}=meadowActorLighting,opacity=ctx.globalAlpha
+ const cover=lights.length?solarCloudCoverAt(x,y):0
+ const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
+ const fallen=kind==='fallen',large=kind==='mammoth'||fallen
+ const footW=h*(fallen?.60:large?.42:.28)*aspect,footH=h*(fallen?.14:large?.10:.08)
+ const root=valleyRootStamp()
+ ctx.save();ctx.translate(x,y);ctx.filter='none'
+ let cast=false
+ for(const light of lights){
+  const soft=lightShadowCover(light.soft,cover),a=light.alpha*shadeLightVisibility(soft,cover)*.82
+  if(a<.009)continue
+  const p=dawnShadowDirection(light,x,y,rx,ry),m=meadowActorShadowMask(im,sx,sy,sw,sh,soft)
+  const kw=w/m.w,kh=h/m.h
+  ctx.save();ctx.globalAlpha=opacity*Math.min(.65,a)
+  // Sprite geometry already contains the screen aspect factor. Keep the
+  // projected origin fixed at (0,0), even when a gait or bearing changes.
+  ctx.transform(flip?-1:1,0,-p.x*rx,-p.y*ry,0,0)
+  ctx.drawImage(m.c,dx-m.pad*kw,dy-m.pad*kh,m.c.width*kw,m.c.height*kh)
+  // Extend the sole gradient slightly into the cast: it bridges the soft
+  // alpha edge without introducing a detached oval at the origin.
+  ctx.globalAlpha*=.68;ctx.drawImage(root,-footW*.56,-h*.16,footW*1.12,h*.21)
+  ctx.restore();cast=true
+ }
+ // The silhouette reaches the ground through this tight foot contact
+ // gradient, with a wider contact for a body lying across the ground.
+ ctx.globalAlpha=opacity*((cast?.33:.44)+.12*snow)*(1-.32*darkness)
+ ctx.drawImage(root,-footW*.5,-footH*.47,footW,footH)
+ ctx.restore();return true
+}
 function firstPose(role,yaw,x,y,h,frame=dawnTick,rx=aspect,shadow=true){
  yaw=(Math.round(yaw)%64+64)%64
  let sheet=firstStrip(role,yaw>>3)
@@ -9895,10 +9952,12 @@ function firstPose(role,yaw,x,y,h,frame=dawnTick,rx=aspect,shadow=true){
  }
  const [l,top,w,height]=firstRects[role+(yaw>>3)],frames=sheet.naturalWidth/w,z=h/48
  const col=calamityReduced()?(role==='fall'||role==='fallen'?frames-1:0):((Math.floor(frame)%frames)+frames)%frames
+ const sw=sheet.cellW||w,sh=sheet.cellH||height,dx=l/3-40,dy=top/3-62
+ const focal=Math.min(frames-1,Math.floor(col/4)*4+1)
+ const actorShadow=shadow&&paintMeadowActorShadow(sheet,focal*sw,(yaw&7)*sh,sw,sh,x,y,dx*z*rx,dy*z,w/3*z*rx,height/3*z,shadow===true?'human':shadow)
  ctx.save();ctx.translate(x,y);ctx.scale(z*rx,z)
- if(shadow)oval(0,0,11,2.4,'#221b1560')
- const sw=sheet.cellW||w,sh=sheet.cellH||height
- ctx.drawImage(sheet,col*sw,(yaw&7)*sh,sw,sh,l/3-40,top/3-62,w/3,height/3)
+ if(shadow===true&&!actorShadow)oval(0,0,11,2.4,'#221b1560')
+ ctx.drawImage(sheet,col*sw,(yaw&7)*sh,sw,sh,dx,dy,w/3,height/3)
  ctx.restore();return true
 }
 function firstCitizen(p,x,y,h,bearing){
@@ -9932,7 +9991,7 @@ function firstHerd(kind,a,pose,p,size,x,y,sy){
  dawnTracks.set(key,{time:now,x,y,yaw})
  const frames=human?20:24
  const frame=a==="fall"?Math.min(frames-1,Math.floor(p*frames)):Math.floor(now*20)+key*5
- return firstPose(role,yaw,x,y,sy*(human?.54:baby?.44:.55),frame,aspect,false)
+ return firstPose(role,yaw,x,y,sy*(human?.54:baby?.44:.55),frame,aspect,a==='fall'&&p>.48?'fallen':human?'hunter':'mammoth')
 }
 function firstTradeFrame(ms,flood,add){
  if(epoch!==0||s.c.world||flood||streetSheltering()||calamityReduced()||nightRestFactor()!==1)return
@@ -11159,8 +11218,10 @@ function drawCargoWalkerAtlas(p,x,y,h){
  const yaw=p.xDir||p.yDir?unisAngle(p.xDir,p.yDir):((p.dir8??4)*8)
  const row=farmAtlasHeading(p,yaw),col=p.moving&&!calamityReduced()?(Math.floor((p.walk||0)*2.65)%16+16)%16:16
  const z=h/56,crouch=1-(p.farmBend??0)
- ctx.save();ctx.globalAlpha*=p.alpha??1;ctx.translate(x,y);ctx.scale(aspect,1)
- oval(0,0,h*.23,h*.048,'#1c1c1277')
+ ctx.save();ctx.globalAlpha*=p.alpha??1
+ const cast=paintMeadowActorShadow(im,col*96,row*144,96,144,x,y,-24*z*aspect,-62*z*crouch,48*z*aspect,72*z*crouch)
+ ctx.translate(x,y);ctx.scale(aspect,1)
+ if(!cast)oval(0,0,h*.23,h*.048,'#1c1c1277')
  ctx.drawImage(im,col*96,row*144,96,144,-24*z,-62*z*crouch,48*z,72*z*crouch)
  ctx.restore();return true
 }
@@ -11191,13 +11252,15 @@ function drawUnis(p,x,y,h){
  const yaw=p.yaw64??(p.dir8??({back:0,right:2,front:4,left:6}[p.face]??4))*8
  const pose=p.moving?(p.trailGait??Math.floor(p.walk*2.7)%16):16
  const tile=folk||unisTile(p.j,epoch,climate(),yaw,pose,unitHistory())
- ctx.save();ctx.globalAlpha*=p.alpha??1;ctx.translate(x,y);ctx.scale(aspect,1)
+ ctx.save();ctx.globalAlpha*=p.alpha??1
  const grade=p.questBrightness??1,tone=c=>grade===1?c:questWorldBrightness(c,grade)
- oval(0,0,h*.23,h*.048,tone('#1c1c1277'))
  const z=h/56,dark=urbanEnabled()&&darkness>.16?sceneNightBand():0
  const source=dark?sceneTone(tile,'moon:'+dark*.72)||tile:tile
  const sprite=grade===1?source:sceneTone(source,sceneBrightness(grade))||source
  const crouch=p.farmBend??0
+ const cast=paintMeadowActorShadow(tile,0,0,tile.width,tile.height,x,y,-24*z*aspect,-62*z*(1-crouch),48*z*aspect,72*z*(1-crouch))
+ ctx.translate(x,y);ctx.scale(aspect,1)
+ if(!cast)oval(0,0,h*.23,h*.048,tone('#1c1c1277'))
  ctx.drawImage(sprite,-24*z,-62*z*(1-crouch),48*z,72*z*(1-crouch))
  ctx.scale(h,h)
  if(p.farmCargo&&(!folk||p.farmCargo==="bread"||p.farmCargo==="wood"))drawFarmCarry(ctx,p)
@@ -18477,8 +18540,9 @@ function drawExpeditionMember(x,y,{n,t,yaw,h,alpha,step}){
   const band=sceneNightBand(),source=band?sceneTone(tile,'moon:'+band)||tile:tile
   ctx.save()
   ctx.globalAlpha*=alpha
+  const cast=paintMeadowActorShadow(tile,0,0,tile.width,tile.height,x,y,-24/56*aspect*h,-62/56*h,48/56*aspect*h,72/56*h)
   ctx.translate(x,y);ctx.scale(aspect*h,h)
-  ctx.fillStyle='#1920216b';ctx.beginPath();ctx.ellipse(0,0,.26,.055,0,0,Math.PI*2);ctx.fill()
+  if(!cast){ctx.fillStyle='#1920216b';ctx.beginPath();ctx.ellipse(0,0,.26,.055,0,0,Math.PI*2);ctx.fill()}
   ctx.drawImage(source,-24/56,-62/56,48/56,72/56)
   const wave=Math.sin(step*Math.PI*2),side=Math.sin(yaw*Math.PI/32)
   ctx.translate(-.185*side,-.60-.024*wave*wave)
@@ -21293,7 +21357,9 @@ function paintGroundDepth(t,ms,flood,historic){
   if(dawnFX.active())add(H,'dawn-native-foreground-rock',()=>paintDawnForegroundRock(scene,flood),8)
  }
  queue.sort(groundOcclusionOrder)
+ meadowActorLighting=historic&&!flood?true:null
  for(const a of queue){a.draw();if(flood)flushFloodWaterline()}
+ meadowActorLighting=null
 }
 function groundSourceSide(i,a,historic){
  if(s.c.world===1)return [18,23,26,28][depth[i]]*Math.min(1.07,Math.max(1,aspect))
@@ -30373,6 +30439,7 @@ function alpineLifeFrame(kind,action,d,p,size,x,y,sy){
  // New cells almost fill their full height, unlike the padded old atlases.
  // Match the old physical silhouette height, not its transparent cell size.
  const h=sy*(human?.54:baby?.36:.45),w=h*256/160*aspect
+ paintMeadowActorShadow(im,index%4*256,Math.floor(index/4)*160,256,160,x,y,-w*.5,-h*rootY/160,w,h,action==='fall'&&p>.48?'fallen':human?'hunter':'mammoth',mirror)
  ctx.save();ctx.translate(x,y);if(mirror)ctx.scale(-1,1)
  ctx.drawImage(im,index%4*256,Math.floor(index/4)*160,256,160,-w*.5,-h*rootY/160,w,h)
  ctx.restore();return true
@@ -30388,10 +30455,13 @@ function mammothRenderActor(image,kind,pose,scale,rows,cell,foot,size){
  if(kind==='mammoth')scale*=.62+.10*clamp01((pose.y-129)/25)
  const sy=scale*size,sx=sy*aspect,x=pose.x,y=pose.y
  ctx.save();ctx.globalAlpha*=pose.alpha??1
- // Narrow contact shadow below weighted feet, never a UI ring.
- oval(x,y+.10,(kind==='hunter'?1.15:2.9)*scale*aspect,(kind==='hunter'?.37:.69)*scale,kind==='hunter'?'#27211844':'#211c1762')
+ // Keep the original contact only outside the meadow shadow pass.
+ if(!meadowActorLighting)oval(x,y+.10,(kind==='hunter'?1.15:2.9)*scale*aspect,(kind==='hunter'?.37:.69)*scale,kind==='hunter'?'#27211844':'#211c1762')
  if(darkness>.32)ctx.filter='brightness('+(1-.42*clamp01((darkness-.32)/.68))+') saturate(.91)'
- if(!firstHerd(kind,a,pose,p,size,x,y,sy)&&!alpineLifeFrame(kind,a,col,p,size,x,y,sy))ctx.drawImage(image,col*cell,row*cell,cell,cell,x-sx*.5,y-sy*foot/cell,sx,sy)
+ if(!firstHerd(kind,a,pose,p,size,x,y,sy)&&!alpineLifeFrame(kind,a,col,p,size,x,y,sy)){
+  paintMeadowActorShadow(image,col*cell,row*cell,cell,cell,x,y,-sx*.5,-sy*foot/cell,sx,sy,a==='fall'&&p>.48?'fallen':kind)
+  ctx.drawImage(image,col*cell,row*cell,cell,cell,x-sx*.5,y-sy*foot/cell,sx,sy)
+ }
  ctx.restore()
 }
 function queueMammothLife(add,flood,ms){
