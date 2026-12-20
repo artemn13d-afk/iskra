@@ -18399,38 +18399,86 @@ function dawnShadowDirection(body,x,y,rx=Math.min(1,aspect),ry=Math.min(1,1/aspe
  const depth=Math.max(16,y-body.y),slope=2.10*(x-body.x)/depth
  return {x:Math.max(-1.32,Math.min(1.32,slope*body.reach*ry/rx)),y:body.reach}
 }
+// ISKRA_CONTACT_AND_CAST_V3: a single penumbra, from the actual ground
+// contour to its projection. Rasterizing the join and cast together prevents
+// the lawn showing between a dark cast and a separately faded contact strip.
+function dawnUnifiedCast(i,im,m,ray0,lunar){
+ const xq=Math.round(ray0.x*48),yq=Math.max(2,Math.round(ray0.y*48))
+ const authored=i===15&&im.atelier===375&&dawnFarmCastReference.naturalWidth===279&&!lunar
+ const key=xq+','+yq+','+Number(authored),cache=m.casts??=new Map()
+ if(cache.has(key))return cache.get(key)
+ const px=xq/48,py=yq/48,{pad,w,h}=m
+ const foot=buildingContact(im),g={x:-foot.x*w/im.width,y:-foot.y*h/im.height,w,h}
+ const left=-Math.ceil(w+Math.max(0,-px)*h+9),top=-Math.ceil(h*.40+9)
+ const width=Math.ceil(2*w+Math.abs(px)*h+18),height=Math.ceil(h*(.55+py)+22)
+ const seed=document.createElement('canvas');seed.width=width;seed.height=height
+ const q=seed.getContext('2d');q.translate(-left,-top)
+ q.fillStyle='#252830'
+ const rim=m.contactEdge
+ if(rim.length>=2){
+  // Sweep from a pixel inside the sprite to just inside the shadow in the
+  // same direction as the light projection. No disconnected rectangular strip.
+  q.beginPath()
+  for(let n=0;n<rim.length;n++){
+   const [u,v]=rim[n],sx=g.x+u*w,sy=g.y+v*h-h*.026
+   if(n===0)q.moveTo(sx,sy);else q.lineTo(sx,sy)
+  }
+  for(let n=rim.length-1;n>=0;n--){
+   const [u,v]=rim[n],sx=g.x+u*w,sy=g.y+v*h
+   const edge=Math.min(1,Math.min(n,rim.length-1-n)/5)
+   const depth=Math.max(h*.009,-sy+h*(authored?.036:.021))
+   const spread=authored?(px+.110)/.50:px
+   const taper=(1-edge)*Math.sign(.5-u)*w*.024
+   q.lineTo(sx+depth*spread+taper,Math.max(h*.009,-sy*py)+h*(.012+.022*edge))
+  }
+  q.closePath();q.fill()
+  q.strokeStyle=q.fillStyle;q.lineCap='round';q.lineJoin='round'
+  q.lineWidth=Math.max(2.6,h*.044);q.beginPath()
+  for(let n=0;n<rim.length;n++){
+   const [u,v]=rim[n],sx=g.x+u*w,sy=g.y+v*h+.35
+   if(n===0)q.moveTo(sx,sy);else q.lineTo(sx,sy)
+  }
+  q.stroke()
+ }
+ q.save()
+ if(authored){
+  const z=w/320
+  q.transform(1,0,(px+.110)/.50,py/.50,0,0)
+  q.drawImage(dawnFarmCastReference,-126*z,-55*z,279*z,181*z)
+ }else{
+  q.transform(1,0,-px,-py,0,-h*.014)
+  q.drawImage(m.c,g.x-pad,g.y-pad)
+ }
+ q.restore()
+ // Let the land texture show through uniformly; soften only the outer edge.
+ const c=document.createElement('canvas');c.width=width;c.height=height
+ const b=c.getContext('2d');b.filter='blur(1.55px)';b.drawImage(seed,0,0);b.filter='none'
+ b.globalCompositeOperation='source-in';b.fillStyle='#252830';b.fillRect(0,0,width,height)
+ const out={c,left,top}
+ if(cache.size>=4)cache.delete(cache.keys().next().value)
+ cache.set(key,out);return out
+}
 function paintDawnSourceShadow(i,im,x,y,side,lights){
  if(!im?.width||!im?.height)return
  const g=seatGeometry(im,0,0,side),m=dawnSeatedShadowMask(im),dx=g.w/m.w,dy=g.h/m.h
  const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
  const cover=typeof solarCloudCoverAt==='function'?solarCloudCoverAt(x,y):0
- const draw=()=>ctx.drawImage(m.c,g.x-m.pad*dx,g.y-m.pad*dy,m.c.width*dx,m.c.height*dy)
  const opacity=ctx.globalAlpha
  ctx.save();ctx.translate(x,y);ctx.scale(rx,ry)
- let directedContact=false
+ // A tight contact under diffuse sky; much shorter than a directional cast.
+ let hasCast=false
  for(const light of lights){
   const a=light.alpha*(1-Math.min(.84,1.34*cover))
-  if(a<.006)continue
-  const p=dawnShadowDirection(light,x,y,rx,ry)
-  paintDawnShadowJoin(ctx,m.contactEdge,g,p,Math.min(.64,a*.96))
-  directedContact=true
-  if(i===15&&im.atelier===375&&dawnFarmCastReference.naturalWidth===279&&!light.lunar){
-   const z=g.w/320
-   ctx.save();ctx.globalAlpha=opacity*Math.min(1,a/.53)
-   // X shear rotates the authored silhouette away from the live sun;
-   // scaling along Y changes its length without shifting the contact.
-   ctx.transform(1,0,(p.x+.110)/.50,p.y/.50,0,0)
-   ctx.drawImage(dawnFarmCastReference,-126*z,-55*z,279*z,181*z)
-   ctx.restore();continue
-  }
-  ctx.save();ctx.globalAlpha=opacity*a
-  // Start underneath the base rather than at its lone foremost pixel.
-  // The fenced yard has a deeper visible footprint than compact sources.
-  ctx.transform(1,0,-p.x,-p.y,0,-g.h*.014)
-  draw();ctx.restore()
+  if(a<.014)continue
+  const p=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,im,m,p,light.lunar)
+  ctx.globalAlpha=opacity*Math.min(.68,a)
+  ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+  hasCast=true
  }
- // Without a direct light, retain only the tight contact on the actual foot.
- if(!directedContact)paintDawnShadowJoin(ctx,m.contactEdge,g,null,(i===0?.38:.52)*(1-.25*darkness))
+ ctx.globalAlpha=opacity
+ if(!hasCast){
+  paintDawnShadowJoin(ctx,m.contactEdge,g,null,(i===0?.34:.46)*(1-.25*darkness))
+ }
  ctx.restore()
 }
 function sourceSolarGround(flood,historic,cityQueue=null,t=0){
