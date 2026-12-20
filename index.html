@@ -165,6 +165,14 @@ main{background:linear-gradient(180deg,#07122bcc 0%,#07142a44 21%,transparent 36
 .styles .chosen{background:#3d3540;border-color:#ffc670;color:#ffdc91}
 .styles i{display:block;position:static;animation:none;width:84px;height:84px;margin:0 auto 4px;background:url(models.webp) no-repeat;background-size:400% 500%}
 #modal{width:min(490px,94%)}#info{font-size:14px}
+#info .weather-report{margin:8px 0 0;padding:9px 10px;background:#172b40;border-radius:8px}
+#info .weather-report + .weather-report{margin-top:8px}
+#info .weather-report h3{margin:0 0 5px;font-size:12px;color:#b9d1e8}
+#info .weather-report p{margin:0 0 7px;line-height:1.35}
+#info .weather-report dl{display:grid;grid-template-columns:minmax(0,104px) minmax(0,1fr);margin:0;gap:4px 8px;line-height:1.25}
+#info .weather-report dt{color:#aac0d7}
+#info .weather-report dd{margin:0;overflow-wrap:anywhere;color:#f0f7ff}
+@media(max-width:470px){#info .weather-report{padding:7px 8px}#info .weather-report dl{grid-template-columns:minmax(0,85px) minmax(0,1fr);font-size:12px}}
 @media(max-width:760px){#settlement{top:12%;bottom:auto;left:2%;max-width:25%;padding:4px;font-size:10px}#settlement span{font-size:9px}#hud{top:12%}#total{font-size:26px}#rate{font-size:11px}#hint{top:66%;left:50%}}
 .row b{white-space:normal;max-width:38%;overflow-wrap:anywhere;line-height:1.25}
 #total span{font-size:.52em}#rate{max-width:94%;line-height:1.35}
@@ -24701,9 +24709,12 @@ function windLean(x){
 // ISKRA_SHARED_SMOKE_WIND_V1. One field is sampled on the render clock,
 // regardless of a chimney's individual emission clock or the train's clock.
 const smokeWindState={t:null,strength:.34,drift:.34}
+function weatherWindStrength(air,disaster=lastEvent){
+ return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===heavySnowCode?.51:.34
+}
 function updateSmokeWind(t){
  const air=visibleAir(),s=smokeWindState
- const target=lastEvent===NORDOST?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===heavySnowCode?.51:.34
+ const target=weatherWindStrength(air)
  if(s.t===null||t<s.t||t-s.t>6)s.strength=target
  else s.strength+=(target-s.strength)*(1-Math.exp(-Math.min(.4,t-s.t)*1.25))
  s.t=t
@@ -26040,6 +26051,37 @@ function describeMapWeather(current=dominantWeatherVisual(),goal=weatherVisual.t
  const notice=next===null?'':weatherText[next]??weatherCompactNames[next]
  return {compact:weatherCompactNames[current]??'Погода',desktop,full,notice}
 }
+// ISKRA_WEATHER_REPORT_V1: this is the simulated climate, not a local forecast.
+const weatherBriefTypes=[
+ [0,'Нет',0],[49,'Нет',-1],[31,'Нет, местами туман',-2],
+ [75,'Морось',-3],[97,'Сильный дождь',-6],[100,'Ливень с грозой',-5],
+ [56,'Нет',-1],[8,'Нет',9],[77,'Снег',-3],[96,'Сильный снег и позёмка',-5],
+ [94,'Град',-5],[31,'Дождь закончился',0],[68,'Нет',-7],
+ [63,'Мелкий снег',-3],[98,'Сильный снег',-5]
+]
+function weatherCloudCover(n){
+ const name=n<=10?'Ясно':n<=33?'Небольшая':n<=68?'Переменная':n<=89?'Облачно':'Пасмурно'
+ return name+' · '+n+'%'
+}
+function weatherBriefAt(at=clockNow(),code=dominantWeatherVisual(),predict=false){
+ if(s.c.world!==0)return null
+ const [cover,precip,offset]=weatherBriefTypes[code]??weatherBriefTypes[0]
+ const ice=activeFirstIce(),value=seasonTime(at),year=Math.floor(value),blend=seasonEase(clamp01((value-year-.73)/.27))
+ const temperatures=[11,24,10,-7],season=year%4,base=temperatures[season]*(1-blend)+temperatures[(season+1)%4]*blend
+ const hour=skyModulo(at,celestialDayMS)/celestialDayMS,diurnal=Math.cos((hour-.54)*Math.PI*2)*(8-cover*.052)
+ let deg=Math.round(base+offset+diurnal)
+ if(code===3||code===4||code===5||code===10)deg=Math.max(1,deg)
+ if([8,9,13,14].includes(code))deg=Math.min(0,deg)
+ if(ice)deg=Math.min(deg,Math.round(-2-31*firstIceShare(ice)))
+ const northeasterly=code===12||(!predict&&lastEvent===NORDOST)
+ const target=weatherWindStrength(code,northeasterly?NORDOST:-1)
+ const actual=!predict&&smokeWindState.t!==null?smokeWindState.strength:target
+ const wind=Math.max(1,Math.round(2+11*Math.max(0,Math.abs(actual)-.20)))
+ const dir=northeasterly||actual<-.22?'СВ':'З',gust=wind>=8?' · порывы до '+(wind+4)+' м/с':''
+ const speed=(wind<=2?'Слабый':wind<=6?'Умеренный':'Сильный')+' · '+dir+', '+wind+' м/с'+gust
+ return {temp:(deg<0?'−':deg>0?'+':'')+Math.abs(deg)+'°',precip:ice?'Снег, обледенение':precip,
+  cloud:code===2?'Небо скрыто туманом':weatherCloudCover(ice?Math.max(cover,95):cover),wind:speed}
+}
 function forecast(){
  const p=climate(),v=weatherNextSlot()
  return seasonWords[p]+(v===null?' · '+describeMapWeather().full+'.':' · далее: '+(weatherText[v]||clouds[v])+([4,5,9].includes(v)?'. Солнечные панели временно ослабеют.':[3,11].includes(v)?'. Осадки могут поддержать водяную мельницу.':v===6?'. Мельница получит попутный ветер.':'.'))
@@ -26836,8 +26878,12 @@ function syncHolidayNotice(){
 const fixedHudParts=['hudSeason','hudDayPart','hudWeather'].map(id=>document.getElementById(id))
 const weatherHudCell=fixedHudParts[2]
 function openMapWeatherDetail(){
- const d=describeMapWeather()
- show('Погода','<p>'+d.full+'.</p>'+(d.notice?'<p><b>Далее по прогнозу:</b> '+d.notice+'.</p>':''))
+ const now=clockNow(),d=describeMapWeather(undefined,undefined,now),current=weatherBriefAt(now)
+ const next=weatherNextSlot(now)
+ const section=(title,desc,w)=>'<section class="weather-report"><h3>'+title+'</h3><p>'+desc+'.</p>'+
+  (w?'<dl><dt>Температура</dt><dd>'+w.temp+'C</dd><dt>Осадки</dt><dd>'+w.precip+'</dd><dt>Облачность</dt><dd>'+w.cloud+'</dd><dt>Ветер</dt><dd>'+w.wind+'</dd></dl>':'')+'</section>'
+ const nextAt=seasonClockAnchor(now)+(skyCycle(now)+1.5)*weatherSlotMS
+ show('Погода',section('Сейчас',d.full,current)+(d.notice&&next!==null?section('Далее по прогнозу',d.notice,weatherBriefAt(nextAt,next,true)):''))
 }
 weatherHudCell.addEventListener('click',e=>{e.stopPropagation();openMapWeatherDetail()})
 weatherHudCell.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();e.stopPropagation();openMapWeatherDetail()}})
@@ -26965,8 +27011,9 @@ function paintFixedMapStatus(){
  syncHolidayNotice();paintMoonStatus()
  const season=climate(),shown=dominantWeatherVisual(),goal=weatherVisual.target
  const d=describeMapWeather(shown,goal)
- const parts=[seasonWords[season],dayPartNames[mapDayCycle().part],d.desktop]
- const weatherTitle=d.full+(d.notice?'. Далее по прогнозу: '+d.notice:'')+'.'
+ const brief=weatherBriefAt(undefined,shown)
+ const parts=[seasonWords[season],dayPartNames[mapDayCycle().part],brief?brief.temp+' · '+d.desktop:d.desktop]
+ const weatherTitle=(brief?brief.temp+'C, ':'')+d.full+(d.notice?'. Далее по прогнозу: '+d.notice:'')+'.'
  if(weatherHudCell.title!==weatherTitle){
   weatherHudCell.title=weatherTitle;weatherHudCell.setAttribute('aria-label',weatherTitle+' Подробнее.')
  }
