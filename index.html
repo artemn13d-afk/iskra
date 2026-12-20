@@ -22755,12 +22755,19 @@ for(const points of [
 // Only the front thatched roof belongs in front of the left pine. Its
 // footing is nearer than that pine; the rest of the hamlet stays masked.
 const primitiveRivalFrontRoof=new Path2D('M21 160 L32 148 L46 136 L55 128 L65 124 L69 121 L75 126 L83 135 L92 148 L105 158 L102 162 L83 161 L67 161 L50 161 L34 163 Z')
-function drawPrimitiveRivalFrontRoof(x,y,w){
+// ISKRA_RIVAL_HAMLET_LIGHT_V1. The east hamlet uses the same architectural
+// tone as other valley houses, including the separately occluded front roof.
+function primitiveRivalTone(weights=weatherMixAt(),night=sceneNightBand()){
+ const veil=.16*(weights[9]??0)+.10*(weights[14]??0)+.11*(weights[5]??0)+.07*(weights[2]??0)
+ const band=Math.round(clamp01(night*.63+veil)*20)/20
+ return band?'archMoon:'+band:'none'
+}
+function drawPrimitiveRivalFrontRoof(x,y,w,tone='none'){
  const im=cleanRivalSprite(tile(180),180);if(!im)return
  ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
  const g=seatGeometry(im,0,0,w)
  ctx.translate(g.x,g.y);ctx.scale(g.w/240,g.h/221)
- ctx.clip(primitiveRivalFrontRoof);ctx.drawImage(im,0,0,240,221)
+ ctx.clip(primitiveRivalFrontRoof);drawTonedSprite(ctx,im,0,0,240,221,tone)
  ctx.restore()
 }
 function drawLegacy(t){
@@ -22773,7 +22780,7 @@ function drawLegacy(t){
   for(let j=0;j<8;j++){let x=15+5*j,y=186+(j%3)*3;line(x,y,x,y-3,'#493122',1.8);oval(x,y-3,1.3,.52,'#d7aa69')}
   ctx.restore()
  }
- function grounded(id,x,y,w){
+ function grounded(id,x,y,w,tone='none'){
   ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
   const im=cleanRivalSprite(tile(id),id)
   if(im){
@@ -22783,7 +22790,7 @@ function drawLegacy(t){
     const fp=seatGeometry(im,0,0,w)
     if(darkness<.95)oval(0,-.24,fp.half*.83,w*.029,'#27281857')
    }else shade(im,0,0,w,w)
-   drawSeated(ctx,im,0,0,w)
+   drawSeated(ctx,im,0,0,w,w,'normal',1,tone)
    if(im.rivalChimney){
     const g=seatGeometry(im,0,0,w),[u,v,r]=im.rivalChimney,quiet=calamityReduced(),puff=foundryPuff(darkness)
     const alpha=ctx.globalAlpha,count=quiet?3:6
@@ -22820,9 +22827,12 @@ function drawLegacy(t){
   const rivalId=180+Math.min([65,225,575].filter(x=>p.rival>=x).length,Math.floor(epoch/2))
   // The keep sits uphill behind both pines; the other settlement silhouettes keep their old footprint.
   if(rivalId===181&&historicalEarth())grounded(rivalId,352,184,66)
-  else grounded(rivalId,351,187,49)
+  else if(rivalId!==180||!historicalEarth())grounded(rivalId,351,187,49)
+  const primitive=rivalId===180&&historicalEarth()
+  const tone=primitive?primitiveRivalTone():'none'
+  if(primitive)grounded(rivalId,351,187,49,tone)
   ctx.restore()
-  if(rivalId===180&&historicalEarth())drawPrimitiveRivalFrontRoof(351,187,49)
+  if(primitive)drawPrimitiveRivalFrontRoof(351,187,49,tone)
  }
 
  if(p.strain>=0)grounded(184+p.strain,290,187,34)
