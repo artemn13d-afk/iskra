@@ -15957,7 +15957,7 @@ function paintDetachedTree(v,k,city,flood){
  if(!a&&!b)return
  const [x,y,w,h,fx,fy]=k===5?foregroundWindCrowns[5]:detachedForegroundSurvey.slots[k]
  const [u,j]=uxy([x,y]),[f,base]=uxy([fx,fy]),air=visibleAir()
- const bend=coniferLean(f)*1.13
+ const conifer=k===6||k===7,bend=(conifer?coniferLean(f):treeWindLean(f))*1.13
  const mix=isEarthBlend(v)?v.t:0
  if(flood)floodDecorRipples(flood,f,base,[u,j,w*W/1536,h*H/1024],combinedDetachedTree((mix>.5?b||a:a||b)))
  ctx.save();clipFloodBuilding(flood,base,f)
@@ -15968,7 +15968,7 @@ function paintDetachedTree(v,k,city,flood){
   if(darkness>0)tile=detachedNight(tile,darkness*(city?1:.64))
   ctx.save();ctx.globalAlpha=alpha*weight;detachedRockOcclusion(ctx,k,key,w,h)
   const im=combinedDetachedTree(tile)
-  paintAtlasTreeLayers(ctx,im,im,[0,0,w,h],...atlasTreeFoot([fx,fy],[x,y,w,h],bend,key==='winter',false,true))
+  paintAtlasTreeLayers(ctx,im,im,[0,0,w,h],...atlasTreeFoot([fx,fy],[x,y,w,h],bend,key==='winter',false,conifer))
   ctx.restore()
  }
  tree(a,v.a.key,1-mix)
@@ -16178,7 +16178,7 @@ function paintHistoricForegroundTrees(v,flood,slot=-1){
  const alpha=ctx.globalAlpha
  for(let i=0;i<historicTreeSlots.length;i++){
   if(slot>=0&&i!==slot)continue
-  const [,x,y,w,h,f,fy]=historicTreeSlots[i],lean=gust?coniferLean(f*W/1536)*.92:0
+  const [,x,y,w,h,f,fy]=historicTreeSlots[i],lean=gust?treeWindLean(f*W/1536)*.92:0
   const dst=[x,y,w,h],rootX=(f-x)/w,rootY=(fy-y)/h
   const a=historicTreeTile(v.a.key,i),bb=isEarthBlend(v)?historicTreeTile(v.b.key,i):null
   if(flood)floodDecorRipples(flood,f*W/1536,fy*H/1024,[x*W/1536,y*H/1024,w*W/1536,h*H/1024],bb&&v.t>.5?bb:a,null,45)
@@ -16188,7 +16188,7 @@ function paintHistoricForegroundTrees(v,flood,slot=-1){
   const render=(im,art,opacity)=>{
    ctx.globalAlpha=alpha*opacity
    const lit=moonlitTreeOriginal(im,darkness*.64)
-   if(typeof paintAtlasTreeLayers==='function')paintAtlasTreeLayers(ctx,im,lit,dst,...atlasTreeFoot([f,fy],dst,lean,art.key==='winter',false,true))
+   if(typeof paintAtlasTreeLayers==='function')paintAtlasTreeLayers(ctx,im,lit,dst,...atlasTreeFoot([f,fy],dst,lean,art.key==='winter'))
    else{ctx.save();if(lean)ctx.transform(1,0,lean,1,-fy*lean,0);ctx.drawImage(lit,...dst);ctx.restore()}
   }
   render(a,v.a,bb?1-v.t:1);if(bb)render(bb,v.b,v.t)
@@ -16919,11 +16919,68 @@ function treeBranchMotion(lean,point=null){
  }
  return ticks.some(Boolean)?ticks:null
 }
+// ISKRA_RIGID_BROADLEAF_FLEX_V1. Two rest-space pieces hinge at a
+// common elbow. Cache the original texels and their premultiplied overlap.
+function broadleafBranchPieces(layer,rootX,support,root){
+ if(layer.flexPieces!==undefined)return layer.flexPieces
+ const w=layer.tile.width,h=layer.tile.height,edge=layer.side>0?layer.x+w-.5:layer.x+.5
+ const joint=rootX+(edge-rootX)*.46,at=Math.round(joint-layer.x)
+ const feather=Math.max(2,Math.min(7,Math.round(w*.095)))
+ if(at<feather+1||at>=w-feather-1)return layer.flexPieces=null
+ const raw=layer.tile.getContext('2d').getImageData(0,0,w,h).data
+ let sum=0,weight=0
+ const preferred=support-root*(.075+.018*layer.level)
+ for(let y=0;y<h;y++){
+  const p=(y*w+at)*4,A=raw[p+3]/255
+  if(!A)continue
+  const gap=(layer.y+y-preferred)/Math.max(4,root*.19)
+  const k=A/(1+gap*gap*gap*gap)
+  weight+=k;sum+=(layer.y+y)*k
+ }
+ const elbowY=weight?preferred*.42+.58*sum/weight:preferred
+ const make=(tip)=>{
+  const outbound=tip===(layer.side>0),lo=outbound?at-feather:0,hi=outbound?w:at+feather
+  const tile=document.createElement('canvas'),sw=tile.width=hi-lo
+  tile.height=h
+  const q=tile.getContext('2d'),im=q.createImageData(sw,h),dst=im.data
+  for(let y=0;y<h;y++)for(let x=lo;x<hi;x++){
+   const k=4*(y*w+x),i=4*(y*sw+x-lo),A=raw[k+3]/255
+   const f=seasonEase(clamp01(.5+(x+.5-at)*layer.side/(2*feather)))
+   const coverage=tip?A*f:A*(1-f)/Math.max(.0001,1-A*f)
+   dst[i]=raw[k];dst[i+1]=raw[k+1];dst[i+2]=raw[k+2];dst[i+3]=255*coverage
+  }
+  q.putImageData(im,0,0)
+  return [tile,layer.x+lo,layer.y]
+ }
+ return layer.flexPieces={joint,elbowY,near:make(false),far:make(true)}
+}
+function drawBroadleafFlex(q,parts,ticks,grid,pad,padY,rootX,root){
+ const woody=ticks[0]/grid
+ for(const layer of parts){
+  q.setTransform(1,0,0,1,pad,padY)
+  // Rotate the rigid trunk about its actual surveyed foot; its roots stay put.
+  q.translate(rootX,root);q.rotate(-woody*.91);q.translate(-rootX,-root)
+  if(!layer.side){q.drawImage(layer.tile,layer.x,layer.y);continue}
+  const ordinal=layer.level*2+Number(layer.side>0),move=ticks[ordinal+2]/grid
+  const support=root*(.31+layer.level*.24)
+  const segments=broadleafBranchPieces(layer,rootX,support,root)
+  q.translate(rootX,support);q.rotate(-move*(segments ? .69 : 1));q.translate(-rootX,-support)
+  if(!segments){q.drawImage(layer.tile,layer.x,layer.y);continue}
+  q.drawImage(...segments.near)
+  // The distal segment inherits shoulder rotation, then flexes at its own
+  // elbow. Composing rotations keeps bark and foliage lengths invariant.
+  const {joint,elbowY}=segments
+  q.translate(joint,elbowY);q.rotate(-move*.48);q.translate(-joint,-elbowY)
+  q.drawImage(...segments.far)
+ }
+}
 function atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless=false,point=null){
  const ticks=treeBranchMotion(lean,point)
  if(!ticks)return {im:image,pad:0}
  const x=Math.round(clamp01(rootXRatio)*64)/64,y=Math.round(clamp01(rootYRatio)*64)/64
- const grid=point?.conifer?240:120,anchor=x+'/'+y+'/'+grid,key=[anchor,...ticks].join('/')
+ const broadleaf=!!point&&!point.conifer&&point.h>=20&&point.w>=10
+ const grid=point?.conifer?240:120,anchor=x+'/'+y+'/'+grid+'/'+Number(broadleaf),key=[anchor,...ticks].join('/')
+ const recentAnchor=broadleaf?[anchor,point.x,point.y,+!!point.flip].join('/'):anchor
  let recent=treeRigRecent.get(image)
  if(!recent){recent=new Map();treeRigRecent.set(image,recent)}
  let poses=treeRigPoses.get(image)
@@ -16931,10 +16988,10 @@ function atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless=false,poin
  const cached=poses.get(key)
  if(cached){
   treeRigLRU.delete(cached);treeRigLRU.set(cached,poses)
-  recent.set(anchor,{pose:cached,t:treeWindFrame.t});return cached
+  recent.set(recentAnchor,{pose:cached,t:treeWindFrame.t});return cached
  }
  if(treeRigFrame!==treeWindFrame.t){treeRigFrame=treeWindFrame.t;treeRigBuilt=0}
- const prior=recent.get(anchor)
+ const prior=recent.get(recentAnchor)
  const interacting=treeQuakeImpulse.energy>.016||point&&treeBranchPointerImpulse(point.x,point.y-point.h*.50,treeWindFrame.t,point.w*.55,point.h*.39).energy>.012
  // Stagger expensive new wind poses across consecutive frames. Art
  // is never resampled or downgraded; contacts and tremors stay immediate.
@@ -16942,10 +16999,12 @@ function atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless=false,poin
  treeRigBuilt++
  const parts=treeBranchLayers(image,x,y)
  const w=image.width,h=image.height,pad=Math.ceil(h*.23)+2,im=document.createElement('canvas')
- im.width=w+2*pad;im.height=h
+ const padY=broadleaf?Math.ceil(w*.16)+2:0
+ im.width=w+2*pad;im.height=h+2*padY
  const q=im.getContext('2d'),root=h*y,rootX=w*x,woody=ticks[0]/grid
  q.imageSmoothingQuality='high'
- for(const layer of parts){
+ if(broadleaf)drawBroadleafFlex(q,parts,ticks,grid,pad,padY,rootX,root)
+ else for(const layer of parts){
   q.setTransform(1,0,woody,1,pad-woody*root,0)
   if(layer.side){
    const ordinal=layer.level*2+Number(layer.side>0),move=ticks[ordinal+2]/grid
@@ -16955,20 +17014,86 @@ function atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless=false,poin
   }
   q.drawImage(layer.tile,layer.x,layer.y)
  }
- const pixels=im.width*h,result={im,pad,key,pixels}
+ const pixels=im.width*im.height,result={im,pad,padY,key,pixels}
  if(pixels<=3000000){
   while(treeRigBytes+pixels>8800000&&treeRigLRU.size){
    const [old,owner]=treeRigLRU.entries().next().value
    owner.delete(old.key);treeRigLRU.delete(old);treeRigBytes-=old.pixels
   }
-  poses.set(key,result);recent.set(anchor,{pose:result,t:treeWindFrame.t});treeRigLRU.set(result,poses);treeRigBytes+=pixels
+  poses.set(key,result);recent.set(recentAnchor,{pose:result,t:treeWindFrame.t});treeRigLRU.set(result,poses);treeRigBytes+=pixels
  }
  return result
 }
+// Fir geometry is updated analytically at draw time. Never reuse a
+// previous pose of a different fir that shares this atlas cell and pivot.
+const coniferLayerAtlases=new WeakMap()
+function coniferLayers(image,rx,ry){
+ const x=Math.round(clamp01(rx)*64)/64,y=Math.round(clamp01(ry)*64)/64,key=x+'/'+y
+ let byPivot=coniferLayerAtlases.get(image)
+ if(!byPivot){byPivot=new Map();coniferLayerAtlases.set(image,byPivot)}
+ if(byPivot.has(key))return byPivot.get(key)
+ const w=image.width,h=image.height,root=Math.max(1,h*y)
+ const raw=document.createElement('canvas');raw.width=w;raw.height=h
+ const q=raw.getContext('2d',{willReadFrequently:true});q.drawImage(image,0,0)
+ const source=q.getImageData(0,0,w,h).data
+ const layers=Array.from({length:3},()=>({pixels:q.createImageData(w,h),lo:h,hi:0}))
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+  const at=(j*w+i)*4,A=source[at+3]/255
+  if(!A)continue
+  const relY=j/root,axis=Math.abs((i+.5)/w-x)
+  const span=1-seasonEase(clamp01((relY-.69)/.23))
+  const outer=Math.max(seasonEase(clamp01((axis-.017)/.145)),.87*(1-seasonEase(clamp01((relY-.32)/.28))))*span
+  const top=1-seasonEase(clamp01((relY-.29)/.37)),a2=A*outer*top,a1=A*outer*(1-top)
+  for(const [k,a] of [[0,(A-a2-a1)/Math.max(.00001,1-a2-a1)],[1,a1/Math.max(.00001,1-a2)],[2,a2]]){
+   const op=Math.round(255*a);if(!op)continue
+   const layer=layers[k],v=layer.pixels.data
+   v[at]=source[at];v[at+1]=source[at+1];v[at+2]=source[at+2];v[at+3]=op
+   layer.lo=Math.min(layer.lo,j);layer.hi=j+1
+  }
+ }
+ const result=layers.map(({pixels,lo,hi})=>{
+  if(lo>=hi)return null
+  const tile=document.createElement('canvas');tile.width=w;tile.height=hi-lo
+  tile.getContext('2d').putImageData(pixels,0,-lo)
+  return {tile,lo:lo/h,height:(hi-lo)/h}
+ })
+ byPivot.set(key,result);return result
+}
+function coniferPaintMotion(lean,point){
+ if(treeWindFrame.quiet)return [0,0,0]
+ const {t}=treeWindFrame,f=coniferWindFrame,flip=point.flip?-1:1
+ const progress=t/coniferSwayRate*2.7+point.x*.097+point.y*.031
+ const contact=treeBranchPointerImpulse(point.x,point.y-point.h*.50,t,point.w*.55,point.h*.39)
+ const poke=contact.x*contact.energy*flip||0,kick=treeQuakeImpulse.x*flip,vertical=treeQuakeImpulse.y
+ const foot=lean*.64*seasonEase(clamp01((f.power-.28)/.57))+kick*.034
+ const tip=(.011+f.power*.023)*Math.abs(f.direction)*flip
+ // The upper sprays lag the lower ones. A gust can flex the trunk, but
+ // its foot still has exactly zero horizontal displacement.
+ const lower=lean*.52+tip*Math.sin(progress)+poke*.064+kick*.035-vertical*.026
+ const top=lean*.68+tip*Math.sin(progress-.57)+poke*.096+kick*.053+vertical*.042
+ return [foot,lower,top]
+}
+function paintConiferSprite(q,image,[x,y,w,h],rx,ry,lean,point){
+ const [foot,lower,top]=coniferPaintMotion(lean,point)
+ if(foot===0&&lower===0&&top===0){q.drawImage(image,x,y,w,h);return}
+ const a=clamp01(rx),b=clamp01(ry),rootY=y+b*h
+ const layers=coniferLayers(image,a,b),ratio=w/h
+ q.save()
+ for(let i=0;i<layers.length;i++){
+  const part=layers[i];if(!part)continue
+  const speed=i===1?lower:i===2?top:0
+  const yHinge=y+b*h*(i===1?.71:.48)
+  const bend=foot+speed
+  q.save();q.transform(1,0,bend*ratio,1,-(foot*rootY+speed*yHinge)*ratio,0)
+  q.drawImage(part.tile,x,y+part.lo*h,w,part.height*h);q.restore()
+ }
+ q.restore()
+}
 function paintAtlasTreeLayers(q,day,image,dest,rootXRatio,rootYRatio,lean,leafless=false,point=null){
- const {im,pad}=atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless,point)
- const [x,y,w,h]=dest,s=pad*w/image.width
- q.drawImage(im,x-s,y,w+2*s,h)
+ if(point?.conifer)return paintConiferSprite(q,image,dest,rootXRatio,rootYRatio,lean,point)
+ const {im,pad,padY=0}=atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless,point)
+ const [x,y,w,h]=dest,s=pad*w/image.width,v=padY*h/image.height
+ q.drawImage(im,x-s,y-v,w+2*s,h+2*v)
 }
 function atlasTreeFoot(foot,source,lean,leafless=false,flip=false,conifer=false){
  const [x,y,w,h]=source,[fx,fy]=uxy(foot)
@@ -17126,15 +17251,42 @@ function treeLight(frame){
  night.getContext('2d').putImageData(image,0,0)
  const pair=[day,night];cache.set(key,pair);return pair
 }
+const coniferLightCache=new Map(),coniferLightIds=new WeakMap()
+let coniferLightSerial=0
+function coniferMixedLight(day,night,altDay,altNight,mix,level){
+ const light=Math.round(clamp01(level)*24)/24,f=altDay?Math.round(clamp01(mix)*24)/24:0
+ if(!f&&!light)return day
+ if(!f&&light===1)return night
+ const id=im=>{
+  if(!im)return 0
+  if(!coniferLightIds.has(im))coniferLightIds.set(im,++coniferLightSerial)
+  return coniferLightIds.get(im)
+ }
+ const key=[id(day),f&&id(altDay),light,f].join('/')
+ if(coniferLightCache.has(key))return coniferLightCache.get(key)
+ const out=document.createElement('canvas'),w=out.width=day.width,h=out.height=day.height
+ const q=out.getContext('2d');q.globalCompositeOperation='lighter'
+ for(const [im,opacity] of [[day,(1-f)*(1-light)],[night,(1-f)*light],[altDay,f*(1-light)],[altNight,f*light]]){
+  if(opacity>0){q.globalAlpha=opacity;q.drawImage(im,0,0,w,h)}
+ }
+ if(coniferLightCache.size>=24)coniferLightCache.delete(coniferLightCache.keys().next().value)
+ coniferLightCache.set(key,out);return out
+}
 function drawTreeLight(frame,alt,mix,dest,level=darkness,rig=null){
+ if(rig?.[4]?.conifer){
+  const [rx,ry,lean,,point]=rig
+  const [day,night]=treeLight(frame),[day2,night2]=alt&&mix>0?treeLight(alt):[null,null]
+  const image=coniferMixedLight(day,night,day2,night2,mix,level)
+  return paintConiferSprite(ctx,image,dest,rx,ry,lean,point)
+ }
  let [a,b]=treeLight(frame)
- const width=a.width
+ const width=a.width,height=a.height
  const pose=(day,night)=>rig?atlasTreePosed(day,night,...rig):{im:night,pad:0}
  let pad=0
  if(rig){
   const daylight=pose(a,a),moonlight=level>0?pose(a,b):daylight
   a=daylight.im;b=moonlight.im;pad=daylight.pad
-  if(pad){const [x,y,w,h]=dest,k=pad*w/width;dest=[x-k,y,w+2*k,h]}
+  if(pad){const [x,y,w,h]=dest,k=pad*w/width,v=(daylight.padY||0)*h/height;dest=[x-k,y-v,w+2*k,h+2*v]}
  }
  const w=a.width,h=a.height
  if(!alt||mix<=.00001){
@@ -18980,7 +19132,7 @@ function gardenTree(x,y,h,variant,straight=false,worldX=x,worldY=y,flood=null,wo
  ctx.save()
  if(worldMode){clipFloodBuilding(flood,worldY,worldX);ctx.translate(worldX,worldY);ctx.scale(aspect,1)}
  else ctx.translate(x,y)
- drawTreeLight(wholeSeasonSprite(p),wholeSeasonSprite(q),f,[-w/2,-h,w,h],darkness*.53,[.5,.96,coniferLean(worldX),false,{x:worldX,y:worldY,w:w*aspect,h,conifer:true}]);ctx.restore()
+ drawTreeLight(wholeSeasonSprite(p),wholeSeasonSprite(q),f,[-w/2,-h,w,h],darkness*.53,[.5,.96,i<3?coniferLean(worldX):treeWindLean(worldX),false,{x:worldX,y:worldY,w:w*aspect,h,conifer:i<3}]);ctx.restore()
 
 }
 function centralLeaningGarden(p){
