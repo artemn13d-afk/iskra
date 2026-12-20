@@ -24854,11 +24854,14 @@ function cloudBandTexture(style,night){
 }
 function stepMovingClouds(t,speed,quiet,air=smokeWindState.drift){
  const s=movingCloudState,dt=s.t===null?0:Math.min(.10,Math.max(0,t-s.t))
- const velocity=(.019+.013*Math.min(2.5,Math.abs(air)))*Math.max(.15,speed)
+ // Drift follows the same weather wind as smoke, but cloud scale is far larger.
+ // Keep the established eastward passage; strength modulates speed, not bearing.
+ const wind=Math.min(1.65,Math.abs(air))
+ const velocity=(.0055+.012*wind)*Math.max(.15,speed)
  s.velocity=s.t===null?velocity:s.velocity+(velocity-s.velocity)*(1-Math.exp(-dt*1.25))
  if(!quiet){
   s.scroll=cloudWrap(s.scroll+s.velocity*dt,1)
-  s.nearScroll=cloudWrap(s.nearScroll+s.velocity*dt*1.72,1)
+  s.nearScroll=cloudWrap(s.nearScroll+s.velocity*dt*1.58,1)
  }
  s.t=t;return s
 }
@@ -24915,11 +24918,11 @@ function exoticCloudAt(at,weights,lastStorm=-Infinity){
  const day=Math.floor(at/exoticCloudDayMs),phase=at-day*exoticCloudDayMs,roll=rareCloudRng(day,19)
  if(roll<.006){
   if((weights[1]+weights[6]+weights[7])<.63)return null
-  const begin=38000+rareCloudRng(day,6)*104000,p=(phase-begin)/36000
+  const begin=38000+rareCloudRng(day,6)*104000,p=(phase-begin)/72000
   if(p>0&&p<1)return {kind:6,p,alpha:seasonEase(clamp01(p/.22))*seasonEase(clamp01((1-p)/.23))}
  }else if(roll<.009){
   if(weights[5]>.34||weights[0]>.87||!Number.isFinite(lastStorm))return null
-  const p=(at-lastStorm-1700)/41000
+  const p=(at-lastStorm-1700)/82000
   if(p>0&&p<1)return {kind:7,p,alpha:seasonEase(clamp01(p/.24))*seasonEase(clamp01((1-p)/.26))}
  }
  return null
@@ -24934,10 +24937,23 @@ function paintExoticCloud(q,rare,sky,lit,opacity,quiet){
 }
 // ISKRA_CLOUD_GROUND_SHADOWS. Convert the actual moving cloud alpha to
 // soft daylight penumbrae, once per cloud texture. Never darken the sky.
-// Merge optical density before tinting. A second overlapping patch never
-// brightens the first one. Each strip wraps in world space, including its shadow.
+// Blend mask transmittance before tinting. Every cloud uses the same air-light
+// model, so overlapping sheets don't introduce a differently colored border.
 const skyPhoto=new Image(),skyBands=[],skyLayers=[]
 skyPhoto.onload=()=>{
+ const photos=Array.from({length:8},(_,id)=>{
+  const tile=document.createElement('canvas');tile.width=896;tile.height=448
+  const p=tile.getContext('2d',{willReadFrequently:true})
+  p.drawImage(skyPhoto,id%2*896,Math.floor(id/2)*448,896,448,0,0,896,448)
+  p.globalCompositeOperation='destination-in'
+  const fade=(vertical)=>{
+   const max=vertical?448:896,gr=p.createLinearGradient(0,0,vertical?0:max,vertical?max:0)
+   gr.addColorStop(0,'#0000');gr.addColorStop(.045,'#0005');gr.addColorStop(.105,'#000')
+   gr.addColorStop(.895,'#000');gr.addColorStop(.955,'#0005');gr.addColorStop(1,'#0000')
+   p.fillStyle=gr;p.fillRect(0,0,896,448)
+  }
+  fade(false);fade(true);return tile
+ })
  const layout=[
   [[0,2,0,410,111],[1,385,6,352,96]],
   [[2,-61,1,464,111],[2,309,14,435,96]],
@@ -24949,13 +24965,14 @@ skyPhoto.onload=()=>{
  for(const [id,parts] of layout.entries()){
   const strip=document.createElement('canvas');strip.width=1536;strip.height=112
   const p=strip.getContext('2d',{willReadFrequently:true})
-  p.fillStyle='black';p.fillRect(0,0,1536,112);p.globalCompositeOperation='lighten'
+  p.fillStyle='black';p.fillRect(0,0,1536,112);p.globalCompositeOperation='screen'
   for(const [k,x,y,w,h] of parts)for(const d of [-768,0,768,1536])
-   p.drawImage(skyPhoto,k%2*896,Math.floor(k/2)*448,896,448,x+d,y,w,h)
+   p.drawImage(photos[k],x+d,y,w,h)
   const frame=p.getImageData(0,0,1536,112),a=frame.data
   for(let j=0;j<a.length;j+=4){
    const v=Math.max(0,(a[j]-5)/250),y=Math.floor(j/6144)
-   a[j+3]=255*Math.min(1,y/6,(111-y)/6)*Math.min(1,v*(id===0?1.65:1.26))
+   const soft=seasonEase(clamp01(Math.min(y,111-y)/13))
+   a[j+3]=255*soft*Math.min(1,v*(id===0?1.47:1.18))
    a[j]=a[j+1]=a[j+2]=255
   }
   p.putImageData(frame,0,0);skyBands.push(strip)
@@ -24973,7 +24990,7 @@ skyPhoto.onload=()=>{
 skyPhoto.src='dawn/skyforms.webp?v=work-cloud-photo-1'
 // The reference line crosses the bottom of the snow belt and slopes up
 // slightly eastwards (map units, independent of resolution and camera zoom).
-const earthCloudFloor=Object.freeze({left:64,right:55,feather:5})
+const earthCloudFloor=Object.freeze({left:64,right:55,feather:9})
 const earthCloudBand=new Path2D()
 earthCloudBand.moveTo(0,0);earthCloudBand.lineTo(W,0)
 earthCloudBand.lineTo(W,earthCloudFloor.right);earthCloudBand.lineTo(0,earthCloudFloor.left);earthCloudBand.closePath()
@@ -25004,7 +25021,7 @@ function paintSkyDensity(q,sky,blend,flow,lit,tone){
   const pos=cloudWrap(1-(near?flow.nearScroll:flow.scroll)+cloudGeometries[id][2],1)*width
   const start=Math.floor(pos),f=pos-start
   for(let y=Math.max(0,top);y<Math.min(2*earthCloudFloor.left,top+height);y++){
-   const row=(y-top)*width,k=strength*(near?clamp01((y-46)/15):1)
+   const row=(y-top)*width,k=strength*(near?seasonEase(clamp01((y-40)/24)):1)
    for(let x=0,j=y*w*4+3,u=start;x<w;x++,j+=4){
     const l=data[row+u]
     if(++u===width)u=0
@@ -25012,21 +25029,19 @@ function paintSkyDensity(q,sky,blend,flow,lit,tone){
     // Distant cloud is clipped by the actual mountain silhouette; a near
     // cloud can cover the snowy crest, but both feather above the same floor.
     const visible=k*earthCloudFootAlpha[j>>2]*(near?1:ridge[j]/255)
-    const density=v*(1.85-.85*v/255)*visible
-    if(density>a[j])a[j]=density
-    const light=v*v/255*visible
-    if(light>a[j-3])a[j-3]=light
+    const d=v/255,density=clamp01(d*d*(2.2-1.2*d)*visible)
+    // T = product(1 - density): order-independent, without a strongest-layer seam.
+    a[j]+=density*(255-a[j])
    }
   }
  }
  if(!visible)return
  for(let j=0;j<a.length;j+=4)if(a[j+3]){
-  let l=Math.min(1,Math.max(0,1.85*a[j]/(a[j+3]+.85*a[j])))
-  const edge=clamp01(a[j+3]/81)
-  l+=.23*(1-edge)*(1-l)
-  const b=(104+151*l+tone*17)*(1-(.81-.065*(1-edge))*lit)
-  a[j]=b-12*(1-l);a[j+1]=b+5;a[j+2]=b+19+lit*12
-  a[j+3]*=edge*(2-edge)
+  const d=a[j+3]/255,edge=seasonEase(clamp01(d/.29)),volume=Math.sqrt(d)
+  const day=132+85*volume+tone*11,night=53+31*volume+tone*4
+  a[j]=day+(night-day)*lit-4*(1-volume)
+  a[j+1]=a[j]+6+lit*4;a[j+2]=a[j]+21+lit*13
+  a[j+3]*=(.68+.32*edge)*(1-.16*lit)
  }
  c.putImageData(frame,0,0);q.drawImage(cv,0,0,W,96)
 }
