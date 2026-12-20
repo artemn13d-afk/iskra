@@ -18357,7 +18357,7 @@ const dawnFX=(()=>{
   if(plates.has(old))return plates.get(old)
   const c=sheet(1536,1024),q=c.getContext('2d'),matte=sheet(1536,1024)
   q.drawImage(im,0,0,1536,1024)
-  fillEarthClearSky(q,art.key,true,im)
+  // Remove photographed sky after the river layers have been assembled.
   // Resample the finer middle-distance turf into the foreground once per
   // seasonal plate. Feather the borders and preserve the original river mask.
   if(art.key!=='winter'){
@@ -18397,6 +18397,7 @@ const dawnFX=(()=>{
   }
   q.globalCompositeOperation='destination-out';q.drawImage(matte,0,0)
   q.globalCompositeOperation='destination-over';q.drawImage(old,0,0,1536,1024)
+  q.globalCompositeOperation='source-over';separateMountainSky(q,art.key,true,im)
   if(plates.size>=2)plates.delete(plates.keys().next().value)
   plates.set(old,c);return c
  }
@@ -21364,10 +21365,17 @@ function originalSkyTones(source,path,fallback){
  }
  restoredSkyTones.set(source,tones);return tones
 }
-function fillEarthClearSky(q,key,dawn=false,source=null){
+// ISKRA_RIDGE_ALPHA_V1. Take the photographed sky out of the land
+// first. Draw the clean sky behind the resulting antialiased edge.
+function separateMountainSky(q,key,dawn=false,source=null,skyUnder=true){
  const path=dawn?dawnClearSkyPath():earthSkyPath(key)
  const colors=originalSkyTones(source,path,earthClearSkyPalette[key]??earthClearSkyPalette.autumn)
- q.save();q.scale(1536/W,1024/H);q.clip(path);q.scale(W/1536,H/1024)
+ q.save();q.globalCompositeOperation='destination-out'
+ q.scale(1536/W,1024/H)
+ q.fill(path)
+ q.restore()
+ if(!skyUnder)return
+ q.save();q.globalCompositeOperation='destination-over'
  const g=q.createLinearGradient(0,0,0,196)
  colors.forEach((color,i)=>g.addColorStop([0,.47,1][i],color))
  q.fillStyle=g;q.fillRect(0,0,1536,256)
@@ -21661,7 +21669,7 @@ function paintCleanCelestialTerrain(q,source,season){
  alignValleyEdgeCrowns(q,source)
  lowerRidgeGrove(q,source,season)
  cutSummit(q,source)
- fillEarthClearSky(q,season,false,source)
+ separateMountainSky(q,season,false,source)
 }
 let moonHudLast=-1
 function paintMoonStatus(at=clockNow()){
@@ -24080,31 +24088,12 @@ const earthSkyMasks={"autumn":"M19.5 0 1535 -0.5 1535.5 56 1531 58.5 1529.5 58 1
 let earthSkySceneKey='autumn'
 const earthSkyPaths=new Map()
 function setEarthSkyScene(v){earthSkySceneKey=(v.t>=.5?v.b:v.a).key}
-// Dawn's foreground silhouettes do not include planted side conifers.
-// Preserve the original central ridge survey in native projection, with
-// a conservative margin above snowy edges, and continue it to both sides.
-const dawnRidgeEdges=[
- [[0,193],[24,184],[43,185],[66,176],[90,172],[113,167],[131,164],[144,166],[163,171],[181,169],[198,170],[214,170],[225,169]],
- [[1296,142],[1311,138],[1327,135],[1345,132],[1363,128],[1376,131],[1394,136],[1411,136],[1425,140],[1440,138],[1460,133],[1474,140],[1490,144],[1504,148],[1521,149],[1536,144]]
-]
-function dawnEarthSkyPath(key){
- const trace=(earthSkyMasks[key]??earthSkyMasks.autumn).split('Z',1)[0].slice(1).trim().split(/\s+/).map(Number)
- const shape=new Path2D(),[left,right]=dawnRidgeEdges
- shape.moveTo(0,0);shape.lineTo(1536,0)
- for(let i=right.length-1;i>=0;i--)shape.lineTo(right[i][0],right[i][1]-3)
- for(let i=0;i<trace.length;i+=2){
-  const x=trace[i],y=trace[i+1]
-  if(x>225&&x<1296&&y>48)shape.lineTo(x,y-5)
- }
- for(let i=left.length-1;i>=0;i--)shape.lineTo(left[i][0],left[i][1]-3)
- shape.closePath()
- const mapped=new Path2D();mapped.addPath(shape,new DOMMatrix().scale(W/1536,H/1024));return mapped
-}
+// Celestial bodies, clouds and flying silhouettes must use the exact
+// same cutline as the transparent mountain layer, not a second survey.
+function dawnEarthSkyPath(){return dawnClearSkyPath()}
 function earthSkyPath(key=earthSkySceneKey){
  if(!arguments.length&&dawnFX.active()&&dawnFX.image(key)){
-  const id='dawn:'+key
-  if(!earthSkyPaths.has(id))earthSkyPaths.set(id,dawnEarthSkyPath(key))
-  return earthSkyPaths.get(id)
+  return dawnEarthSkyPath()
  }
  if(!earthSkyPaths.has(key)){
   const shape=new Path2D()
