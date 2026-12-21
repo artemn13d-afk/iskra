@@ -19091,6 +19091,46 @@ function needPocketGround(art,priority){
  }
  return cached
 }
+// The first two epochs can show the shared terrain before its clean seasonal plate finishes
+// decoding. Its meadow contains conifers painted into the ground, not sprites.
+// Repair only those registered footprints with nearby texture from the same
+// season. The river, distant forest and authored daylight remain unchanged.
+const meadowFallbackFootprints=[
+ // cx,cy,rx,ry, donor cx,cy (surveyed on the 800x533 view of the shared plate)
+ [170,195,26,24,269,200],[219,214,18,16,249,199],
+ [532,214,21,24,399,195],[574,212,21,24,372,222],[652,195,13,12,384,195],
+ [611,267,19,29,587,248],[685,261,13,24,482,252],[723,272,18,31,387,268],
+ [110,336,13,29,174,329],
+ [590,359,38,38,631,319],[668,349,17,26,691,397],
+ [355,426,23,33,452,429],[738,410,15,23,696,403],
+ [153,487,28,42,206,474],[514,477,22,32,477,474],[354,515,22,22,380,491]
+]
+const meadowFallbackCache=new WeakMap()
+function meadowFallbackWithoutBakedSpruce(source){
+ if(!source?.width||!source?.height)return source
+ if(meadowFallbackCache.has(source))return meadowFallbackCache.get(source)
+ const c=document.createElement('canvas'),s=1536/800
+ c.width=1536;c.height=1024
+ const q=c.getContext('2d');q.drawImage(source,0,0,c.width,c.height)
+ q.imageSmoothingQuality='high'
+ const tile=document.createElement('canvas')
+ for(const [x,y,rx,ry,u,v] of meadowFallbackFootprints){
+  const w=Math.ceil(rx*s*2),h=Math.ceil(ry*s*2)
+  tile.width=w;tile.height=h
+  const p=tile.getContext('2d')
+  const sy=Math.min(1024-h,Math.max(0,Math.round(v*s-h/2)))
+  const sx=Math.min(1536-w,Math.max(0,Math.round(u*s-w/2)))
+  p.drawImage(source,sx,sy,w,h,0,0,w,h)
+  p.globalCompositeOperation='destination-in'
+  p.setTransform(w/2,0,0,h/2,w/2,h/2)
+  const m=p.createRadialGradient(0,0,.62,0,0,1)
+  m.addColorStop(0,'#000');m.addColorStop(.28,'#000');m.addColorStop(1,'#0000')
+  p.fillStyle=m;p.fillRect(-1,-1,2,2)
+  q.drawImage(tile,Math.round(x*s-w/2),Math.round(y*s-h/2))
+ }
+ meadowFallbackCache.set(source,c)
+ return c
+}
 function drawValleyTerrain(t){
  const requested=earthVisual(),async=mobileGroundAsync()
  const a=async?needPocketGround(requested.a,0):null
@@ -19105,7 +19145,10 @@ function drawValleyTerrain(t){
  // the first era. Existing tree sprites continue through the shared light pass.
  const cleanTrees=!s.c.world&&epoch===1
  const plate=async?a?.plate??old?.plate??base:dawnFX.landscape(v.a,base,false,cleanTrees),next=async?b?.plate??null:alt&&dawnFX.landscape(v.b,alt,false,cleanTrees)
- paintValleyPlate(plate,next,v.t)
+ const clearFallbackTrees=!s.c.world&&epoch<=1
+ const primary=clearFallbackTrees&&plate===base?meadowFallbackWithoutBakedSpruce(plate):plate
+ const secondary=clearFallbackTrees&&next&&next===alt?meadowFallbackWithoutBakedSpruce(next):next
+ paintValleyPlate(primary,secondary,v.t)
  paintHanLongji(v)
  if(!dawnFX.active()&&(!cleanTrees||plate===base))paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();paintHanGreatWall(v,t);paintCelestialSky();paintSummit();paintGameMeteorCrater()
