@@ -8949,7 +8949,32 @@ function windmillSprite(a){
  c.cityGeneratorFoot={x:154,y:242,half:m.half};c.bottom=46
  windmillTiles.set(a,c);return c
 }
+// Freeze the visible rotor on its last rendered pose, not the whole scene.
+// One clock sample per world frame keeps sprite, frost mask and shadow aligned.
+const millRotorClock={owner:null,world:-1,era:-1,frame:NaN,visual:0,offset:0,iced:false,fallbackSpeed:.74}
+function settleIcedMill(t,iced,owner,world,era,speed){
+ const m=millRotorClock
+ if(owner!==m.owner||world!==m.world||era!==m.era||t<m.frame||!Number.isFinite(m.frame)){
+  Object.assign(m,{owner,world,era,frame:t,visual:t,offset:0,iced,fallbackSpeed:speed});return m.visual
+ }
+ if(m.frame===t)return m.visual
+ m.frame=t
+ if(iced){
+  m.iced=true
+  return m.visual
+ }
+ if(m.iced)m.offset=t-m.visual
+ m.iced=false;m.visual=t-m.offset;m.fallbackSpeed=speed
+ return m.visual
+}
+function millBladeTime(t){return millRotorClock.frame===t?millRotorClock.visual:t}
+function updateIcedMill(t){
+ if(s.c.world!==0||!s.l[1])return
+ const front=activeFirstIce(),icy=front?firstIceShare(front)>=1/60:visibleAir()===freezingRainCode
+ settleIcedMill(t,icy,s.c,s.c.world,epoch,boostedBy(1)?2.7:.74)
+}
 function windmillPose(base,a,t){
+ t=millBladeTime(t)
  if(a===0){
   const art=leftWindmillParts()
   return art?leftWindmillPose(art,cityGeneratorMotionPreference.matches?0:(Math.floor(t*24)%20+20)%20):base
@@ -11629,7 +11654,7 @@ function placeHouse(i,x,y,side,t){
  if(!dawn&&i===20&&im.atelier===130&&firstSparkEconomy())paintFirstGreenhouseGrowth(ctx,g)
  if(im.fieldTower){
   ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/288,g.h/288)
-  fieldRotor(ctx,cityGeneratorMotionPreference.matches?.32:t*1.65,darkness,winterBlend())
+  fieldRotor(ctx,cityGeneratorMotionPreference.matches?.32:millBladeTime(t)*1.65,darkness,winterBlend())
   ctx.restore()
  }
  if(i===6&&!stage(i)&&!cityGeneratorMotionPreference.matches){
@@ -11825,6 +11850,95 @@ return {image,create}
 const hanEra2=(()=>{
  const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',15:'farm',16:'well'})
  let loading=false,renderer=null,miller=null,river=null,farming=null,asset=null,forgeIndex=-1,forgeOut=null
+ const workMillBodies=Object.create(null)
+ function loadWorkMillImage(file){
+  const im=new Image();im.src=file;return im.decode().then(()=>im)
+ }
+ function makeWorkHanMill(base,atlas,foot,canvas){
+  // Exact native samples of the Work archive, without resampling the actor
+  // separately from the wall. Only the 30x33 moving rectangle is interpolated.
+  const w=30,h=33,l=25,t=26,ends=[40,78,122,163,201,240,286,331,381,431,492,546,595,644,690,741,810,891,976,1044,1094,1154,1206,1266,1320,1364,1410,1450,1491,1529,1569,1621,1667,1706,1762,1818,1865,1932,2004,2087,2134,2175,2216,2270,2328,2381,2441,2500]
+  if(base.width!==75||base.height!==67||atlas.width!==8*w||atlas.height!==6*h)throw Error('Invalid Han mill art')
+  const small=canvas(75,67),q=small.getContext('2d',{willReadFrequently:true})
+  const result=canvas(320,352),g=result.getContext('2d'),solid=canvas(320,352)
+  const scale=3.84,dx=foot.x-37.5*scale,dy=foot.y-66*scale
+  const destination=[dx,dy,75*scale,67*scale]
+  g.imageSmoothingQuality='high';solid.getContext('2d').drawImage(base,...destination)
+  q.drawImage(base,0,0)
+  const tiles=ends.map((_,i)=>{
+   q.clearRect(l,t,w,h);q.drawImage(base,l,t,w,h,l,t,w,h)
+   q.drawImage(atlas,i%8*w,Math.floor(i/8)*h,w,h,l,t,w,h)
+   return q.getImageData(l,t,w,h).data
+  })
+  const patch=q.createImageData(w,h),pixels=patch.data,changed=[]
+  for(let k=0;k<pixels.length;k++){pixels[k]=tiles[0][k];if(tiles.some(tile=>tile[k]!==pixels[k]))changed.push(k)}
+  let last=-1
+  const draw=(time,opt={})=>{
+   const ms=opt.millMs??time*1000,pos=(ms%2500+2500)%2500,i=ends.findIndex(x=>pos<x)
+   if(pos!==last){
+    const from=ends[i-1]??0,u=(pos-from)/(ends[i]-from),n=tiles.length
+    const a=tiles[(i+n-1)%n],b=tiles[i],c=tiles[(i+1)%n],d=tiles[(i+2)%n]
+    const wa=(1-u)**3/6,wd=u**3/6,wc=(1+3*u+3*u*u-3*u**3)/6,wb=1-wa-wc-wd
+    for(const k of changed)pixels[k]=wa*a[k]+wb*b[k]+wc*c[k]+wd*d[k]
+    q.putImageData(patch,l,t);last=pos
+   }
+   g.clearRect(0,0,320,352);g.drawImage(small,...destination)
+   return result
+  }
+  return {draw,solid}
+ }
+ function makeWorkHanRiver(images,atlas,cell,canvas){
+  const size=cell
+  if(atlas.width!==size*16||atlas.height!==size*10||Object.values(images).some(im=>im.width!==281||im.height!==250))throw Error('Invalid Han river art')
+  const out=canvas(320,352),q=out.getContext('2d')
+  const tile=canvas(size,size),g=tile.getContext('2d')
+  const solid=canvas(320,352);solid.getContext('2d').drawImage(images.summer,22,31)
+  g.imageSmoothingEnabled=false;q.imageSmoothingQuality='low'
+  const glow=q.createRadialGradient(233,148,1,233,148,27)
+  glow.addColorStop(0,'rgba(255,157,62,.28)');glow.addColorStop(1,'rgba(255,150,60,0)')
+  let prev=-1
+  function draw(time,opt={}){
+   const index=(Math.floor(time*20+1e-6)%160+160)%160
+   q.clearRect(0,0,320,352);q.drawImage(images[opt.season]??images.summer,22,31)
+   if(index!==prev){
+    g.clearRect(0,0,size,size)
+    g.drawImage(atlas,index%16*size,Math.floor(index/16)*size,size,size,0,0,size,size)
+    prev=index
+   }
+   q.drawImage(tile,59,113,171,172.5)
+   const night=opt.night||0
+   if(night>.004){
+    q.save();q.globalCompositeOperation='screen';q.globalAlpha=night;q.fillStyle=glow;q.fillRect(213,126,42,45);q.restore()
+   }
+   return out
+  }
+  return {draw,solid}
+ }
+ function queueWorkHanMills(){
+  const m='han-mill75-v1-',r='han-river-cascade-v1-'
+  const width=Math.max(map.width||0,map.clientWidth*Math.min(devicePixelRatio,2))
+  const quality=width<=384?384:width<=768?768:1536,cell=quality===384?25:quality===768?49:98
+  const seasons=['spring','summer','autumn','winter']
+  const mill=Promise.all(['base','motion'].map(x=>loadWorkMillImage(m+x+'.png'))).catch(()=>null)
+  const water=Promise.all([...seasons.map(x=>loadWorkMillImage(r+x+'.png')),loadWorkMillImage(r+'wheel-'+quality+'.webp')]).catch(()=>null)
+  return {mill,water,seasons,cell}
+ }
+ function installWorkHanMill(id,compiled){
+  const c=Object.assign(document.createElement('canvas'),{width:320,height:352})
+  c.getContext('2d').drawImage(compiled.draw(0,{season:'summer',night:0}),0,0)
+  // The Work art uses the original plot anchor/size; don't drag the new wheel
+  // uphill or let translucent cascade particles cast a shadow.
+  c.cityGeneratorFoot=buildingContact(art[id]);c.workHanMill=true
+  workMillBodies[id]=compiled.solid;delete shadowBodies[id]
+  if(frames[id])frames[id].tick=-Infinity
+  art[id]=c
+  if(id==='mill'){miller=compiled.draw;miller.workHanMill=true}
+  else river=compiled
+  if(epoch===1&&s.c.world===0)for(const view of document.querySelectorAll('canvas[data-building-art]')){
+   const [i,a,b]=view.dataset.buildingArt.split(':').map(Number)
+   if(ids[i]===id)buildingThumb(view,i,a,!!b)
+  }
+ }
  const art=Object.create(null),frames=Object.create(null),shadowBodies=Object.create(null)
  // One reusable scene slot per source. Keep expensive Canvas geometry and
  // frame metadata alive across body, snow and night-emission passes.
@@ -12142,6 +12256,7 @@ const hanEra2=(()=>{
  function start(){
   if(loading)return
   loading=true
+  const workMills=queueWorkHanMills()
   const tag=document.createElement('script')
   tag.src='han-era2.v4.js?rev=mine-door-loop'
   const farmTag=document.createElement('script')
@@ -12193,6 +12308,10 @@ const hanEra2=(()=>{
      }
      art[id]=c
     }
+    workMills.mill.then(data=>{if(data)installWorkHanMill('mill',makeWorkHanMill(...data,buildingContact(art.mill),canvas))}).catch(e=>console.warn('Han mill Work art unavailable',e))
+    workMills.water.then(data=>{
+     if(data)installWorkHanMill('river',makeWorkHanRiver(Object.fromEntries(workMills.seasons.map((k,i)=>[k,data[i]])),data[4],workMills.cell,canvas))
+    }).catch(e=>console.warn('Han river Work art unavailable',e))
     asset.image('forge-base.webp');asset.image('forge-0.webp')
     if(asset.has('forge-snow.webp'))asset.image('forge-snow.webp')
     if(epoch===1&&s.c.world===0)for(const c of document.querySelectorAll('canvas[data-building-art]')){
@@ -12265,7 +12384,7 @@ const hanEra2=(()=>{
   const q=body.getContext('2d'),rim=groundRims[id],top=id==='forge'?89:id==='camp'?216:0
   q.beginPath();q.moveTo(0,top);q.lineTo(320,top)
   for(let n=rim.length-1;n>=0;n--)q.lineTo(...rim[n])
-  q.closePath();q.clip();q.drawImage(original,0,0)
+  q.closePath();q.clip();q.drawImage(workMillBodies[id]??original,0,0)
   body.cityGeneratorFoot=buildingContact(original)
   body.hanSolidCaster=true
   return shadowBodies[id]=body
@@ -12282,14 +12401,15 @@ const hanEra2=(()=>{
   if(part==='ground'&&(!snow||id==='river'))return false
   const rec=sourceSlot(id,d,x,y,side),g=rec.geometry
   if(id==='camp'&&(part==='full'||(snow?part==='ground':part==='body')))paintHanCampContact(g)
-  if(rec.tick!==tick||rec.season!==season||Math.abs(rec.night-night)>.05){
+  const frameTick=id==='mill'&&miller.workHanMill&&!calamityReduced()?ms:tick
+  if(rec.tick!==frameTick||rec.season!==season||Math.abs(rec.night-night)>.05){
    const sample=tick+i*19,options=rec.options
    if(hanSunFrame!==ms){hanSunFrame=ms;hanSunX=clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75}
    options.season=season;options.night=night;options.snow=snow;options.green=season!=='winter';options.wellMs=((sample%100)+100)%100*50;options.sunX=hanSunX
-   if(id==='mill')options.millerHeight=hanMillerHeight(y,g.h)
+   if(id==='mill'){options.millerHeight=hanMillerHeight(y,g.h);options.millMs=frameTick===ms?ms+i*950:sample*50}
    rec.frame=id==='river'?river.draw(sample/20,options):id==='forge'?forge(sample,d,night,snow):id==='mill'?
     miller(sample/20,options):(id==='farm'&&farming?farming:renderer)(id,sample/20,options)
-   rec.tick=tick;rec.season=season;rec.night=night
+   rec.tick=frameTick;rec.season=season;rec.night=night
   }
   const frame=part==='ground'?rec.frame:hanRelightBody(rec.frame,shadowBody(i),x,y)
   if(id==='river'||part==='full'||!snow){ctx.drawImage(frame,g.x,g.y,g.w,g.h);return true}
@@ -23355,6 +23475,7 @@ const sourceMotionNames=Object.freeze([
 ])
 function sourceMechanism(i,a,art,x,y,w,h,t){
  if(!art||cityGeneratorMotionPreference.matches)return
+ if(i===1&&a<3)t=millBladeTime(t)
  const g=seatGeometry(art,x,y,w,h)
  if(g.w<3||g.h<3)return
  const q=ctx,p=t*(1+.095*(i%5))+i*1.418,tau=Math.PI*2,n=darkness
@@ -23532,7 +23653,7 @@ function machine(i,id,x,y,w,h,t,quiet=false,tone='none'){
  drawFinishedSource(ctx,im,0,0,310,310,tone);ctx.restore()
  ctx.fillStyle='#774728';ctx.beginPath();ctx.moveTo(79,208);ctx.lineTo(102,131);ctx.lineTo(168,130);ctx.lineTo(192,208);ctx.fill()
  for(let k=0;k<8;k++)line(104-k*3,135+k*10,170+k*3,135+k*10,'#4e311e',2)
- ctx.translate(150,106);ctx.rotate(t*(boostedBy(1)?2.7:.74))
+ ctx.translate(150,106);ctx.rotate(millBladeTime(t)*(millRotorClock.frame===t?millRotorClock.fallbackSpeed:(boostedBy(1)?2.7:.74)))
  for(let n=0;n<4;n++){ctx.rotate(Math.PI/2);ctx.fillStyle='#643c22';ctx.fillRect(-6,-146,12,150);ctx.fillStyle=life().rare[i]>=4?'#ffcb45':'#e2c29a';ctx.fillRect(0,-144,31,110)
  for(let j=0;j<9;j++)line(0,-144+j*13,31,-144+j*13,'#815431',2)
  line(31,-144,31,-34,'#59301d',4)}
@@ -24023,12 +24144,12 @@ const dawnFX=(()=>{
   }
   ctx.restore();return true
  }
- function ice(i,x,y,w){
+ function ice(i,x,y,w,t){
   if(!active())return
   const event=activeFirstIce(),p=event?firstIceShare(event):0
   if(!p){if(snow.size)snow.clear();return}
   const src=buildingArt(i)||(!i&&tile(0))
-  const im=i===4?wood()||src:i===0&&src?hearthWoodTile(src):src
+  const im=i===4?wood()||src:i===0&&src?hearthWoodTile(src):i===1&&src?(src.fieldBody||windmillPose(src,stage(i),t)):src
   if(!im?.width)return
   const level=Math.floor(60*p);if(!level)return
   let item=snow.get(i)
@@ -24350,7 +24471,7 @@ function drawWorldFrame(ms,animate){
  if(animate&&stepFirstIce(ms))return
  last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2)
- updateSmokeWind(t);updateTreeWindFrame(t)
+ updateIcedMill(t);updateSmokeWind(t);updateTreeWindFrame(t)
  const cssW=map.clientWidth,cssH=map.clientHeight
  if(document.body.classList.contains('iskra-map-zoom')||innerHeight>=innerWidth||mobileRailLayout.matches)dpr=Math.max(1,Math.min(dpr,1536/Math.max(1,cssW)))
  const targetW=Math.round(cssW*dpr),targetH=Math.round(cssH*dpr)
@@ -25153,7 +25274,7 @@ function paintGroundSource(i,t,ms,flood,historic){
    if(iskraFestiveArtActive())festiveStaticPaint(ctx,'hearth',x-w*.45,y-h,w*.90,h,festiveStaticMode(),darkness>.32,7)
   }else {const art=buildingArt(i);machine(i,id,x,y,w,h,t);if(i&&art?.atelier==null)frost(art,x,y,w,h);sourceMechanism(i,a,art,x,y,w,h,t)}
   if(!historic&&!flood&&objectSnowDepth()>.024)paintSourceContactSnow(i,id,x,y,w,h)
-  dawnFX.ice(i,x,y,w)
+  dawnFX.ice(i,x,y,w,t)
   raiseDust(i,x,y,w)
   ctx.restore()
 }
