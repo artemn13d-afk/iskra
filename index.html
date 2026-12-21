@@ -10611,10 +10611,10 @@ return {image,create}
 
 const hanEra2=(()=>{
  const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',15:'farm',16:'well'})
- let loading=false,renderer=null,miller=null,river=null,asset=null,forgeIndex=-1,forgeOut=null
+ let loading=false,renderer=null,miller=null,river=null,farming=null,asset=null,forgeIndex=-1,forgeOut=null
  const art=Object.create(null),frames=Object.create(null),shadowBodies=Object.create(null)
  const active=i=>epoch===1&&s.c.world===0&&Object.hasOwn(ids,i)
- let forgeEdgeErase=null
+ let forgeEdgeErase=null,hanFlameArt=null
  function cleanOutdoorEdge(im,snow=false,erase=false){
   const w=im.width,h=im.height,c=Object.assign(document.createElement('canvas'),{width:w,height:h})
   const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,0,0)
@@ -10907,22 +10907,41 @@ const hanEra2=(()=>{
   loading=true
   const tag=document.createElement('script')
   tag.src='han-era2.v4.js?rev=mine-door-loop'
+  const farmTag=document.createElement('script')
+  const workFarm=new Promise(resolve=>{
+   let settled=false
+   const complete=farm=>{if(!settled){settled=true;clearTimeout(timer);resolve(farm)}}
+   const timer=setTimeout(()=>complete(null),3500)
+   farmTag.onload=async()=>{
+    try{
+     const farm=globalThis.HanFarmWork
+     await Promise.all(farm.names.map(name=>farm.image(name).decode()))
+     complete(farm)
+    }catch{complete(null)}
+   }
+   farmTag.onerror=()=>complete(null)
+  })
+  farmTag.src='han-farm-v1.js?rev=work-farm-edge'
+  document.head.append(farmTag)
   tag.onload=async()=>{
    try{
     asset=globalThis.HanEra2Assets
     if(!asset||!globalThis.Han)throw Error('Missing Han artist pack')
     const names=globalThis.Han.files
-    const images=Object.fromEntries(names.map(name=>[name,name.startsWith('mill')?hanMillPack.image(name):asset.image(name)]))
+    const farm=await workFarm
+    const images=Object.fromEntries(names.map(name=>[name,farm?.names.includes(name)?farm.image(name):name.startsWith('mill')?hanMillPack.image(name):asset.image(name)]))
     const poster=asset.image('forge-poster.webp')
     await Promise.all([...Object.values(images),poster].map(im=>im.decode()))
     for(const id of globalThis.Han.ids)for(const suffix of ['','-green','-snow']){
      const name=id+suffix+'.png'
      if(images[name]&&id!=='mill')images[name]=cleanOutdoorEdge(images[name],suffix==='-snow')
     }
+    hanFlameArt=images['fire.webp']
     cleanHanCampLayers(images)
     const cleanForge=cleanOutdoorEdge(poster,false,true)
     const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h})
     renderer=globalThis.Han.create(images,canvas)
+    if(farm)farming=farm.create(images,canvas)
     miller=hanMillPack.create(images,canvas)
     river=makeHanRiver(images,canvas)
     for(const id of Object.values(ids)){
@@ -11031,7 +11050,7 @@ const hanEra2=(()=>{
    const options={season,night,sceneOwnsNight:true,snow,green:season!=='winter',wellMs:((sample%100)+100)%100*50,
     sunX:clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75}
    const frame=id==='river'?river.draw(sample/20,options):id==='forge'?forge(sample,d,night,snow):id==='mill'?
-    miller(sample/20,{...options,millerHeight:hanMillerHeight(y,g.h)}):renderer(id,sample/20,options)
+    miller(sample/20,{...options,millerHeight:hanMillerHeight(y,g.h)}):(id==='farm'&&farming?farming:renderer)(id,sample/20,options)
    frames[id]=rec={tick,season,night,frame}
   }
   if(id==='river'||part==='full'||!snow){ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h);return true}
@@ -11044,7 +11063,41 @@ const hanEra2=(()=>{
   ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h);ctx.restore()
   return true
  }
- return {active,start,poster,paint,shadowBody,winterNow:()=>displaySeason()==='winter'}
+ // Registered emitters are separate from the moonlit walls, foliage and snow.
+ const emitters={
+  camp:[[160,194,88,49,.46],[160,171,29,39,.32]],
+  mill:[[121,160,20,20,.62]],
+  river:[[233,148,19,19,.61]],
+  forge:[[176,245,21,17,.83]],
+  saw:[[165,165,36,23,.39]],
+  mine:[[171,201,23,26,.61]],
+  farm:[[115,157,15,16,.68],[199,157,15,16,.68],[156,169,14,17,.40]]
+ }
+ function paintNight(i,t,flood,ms){
+  const id=ids[i],d=poster(i),lights=emitters[id]
+  if(!d||!lights||!targets[i])return
+  const [x,y]=targets[i],g=seatGeometry(d,x,y,groundSourceSide(i,stage(i),true))
+  const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect),lift=sourceUpgradeLift(i,ms)
+  const n=seasonEase(clamp01((darkness-.17)/.67)),quiet=calamityReduced()
+  if(n<.005)return
+  ctx.save();clipFloodBuilding(flood,y,x,30);ctx.translate(x,y);ctx.scale(sx*lift,sy*lift);ctx.translate(-x,-y)
+  ctx.globalCompositeOperation='screen'
+  const f=quiet?.95:.93+.07*Math.sin(t*4.3+i*1.7)
+  const a=g.w/320,b=g.h/352
+  for(const [u,v,w,h,gain] of lights){
+   ctx.globalAlpha=n*gain*f
+   const fx=g.x+u*a,fy=g.y+v*b
+   drawWarmLight(fx,fy,w*a,h*b)
+  }
+  if(id==='camp'&&hanFlameArt){
+   const cell=hanFlameArt.width/4,frame=quiet?3:Math.floor(t*19.2)%16
+   ctx.globalAlpha=n*.77
+   ctx.drawImage(hanFlameArt,frame%4*cell,Math.floor(frame/4)*cell,cell,cell,g.x+107*a,g.y+102*b,104*a,108*b)
+  }
+  ctx.restore()
+ }
+
+ return {active,start,poster,paint,paintNight,shadowBody,winterNow:()=>displaySeason()==='winter'}
 })()
 
 function buildingArt(i,a=stage(i),ground=true){
@@ -17883,14 +17936,28 @@ function paintValleyPlate(plate,next,t,left,right){
   q.globalCompositeOperation='destination-in';q.drawImage(a.mask,0,0);q.globalCompositeOperation='source-over'
   return a.tiles[index]=c
  }
+ // The weather veil stays above both the terrace and its surroundings.
+ // Compensate a little at design time for its loss of relief during a flood;
+ // cache the alternative tile rather than running a per-frame canvas filter.
+ const hanLongjiFloodTiles=new WeakMap()
+ function hanLongjiFloodTile(tile,bin){
+  if(!bin)return tile
+  let variants=hanLongjiFloodTiles.get(tile)
+  if(!variants)hanLongjiFloodTiles.set(tile,variants=[])
+  if(variants[bin])return variants[bin]
+  const lit=document.createElement('canvas');lit.width=tile.width;lit.height=tile.height
+  const q=lit.getContext('2d'),f=bin/4
+  q.filter='saturate('+(1+.05*f)+') contrast('+(1+.16*f)+') brightness('+(1+.24*f)+')';q.drawImage(tile,0,0)
+  return variants[bin]=lit
+ }
  function paintHanLongji(v){
   if(epoch!==1||s.c.world!==0)return false
   const {im,world}=hanLongji
   if(!im.getAttribute('src'))im.src='han-longji-edge.webp?v=1'
   if(!im.naturalWidth||im.naturalHeight%4)return false
-  const first=wholeSeasonSprite(hanLongjiTile(v.a.key))
-  const second=isEarthBlend(v)?wholeSeasonSprite(hanLongjiTile(v.b.key)):null
-  seasonalSprite(ctx,first,second,v.t,world)
+  const left=hanLongjiTile(v.a.key),right=isEarthBlend(v)?hanLongjiTile(v.b.key):null
+  const wet=activeFlood(),bin=wet?Math.round(4*wet.level):0
+  seasonalSprite(ctx,wholeSeasonSprite(hanLongjiFloodTile(left,bin)),right?wholeSeasonSprite(hanLongjiFloodTile(right,bin)):null,v.t,world)
   return true
  }
 
@@ -22569,7 +22636,7 @@ function draw(ms,animate=true){
  if(sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
  paintGroundAbilityRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
- renderOccasion(t);weatherArt(t,true);lighting(t,flood);dawnFX.relight();lamps();drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
+ renderOccasion(t);weatherArt(t,true);lighting(t,flood);dawnFX.relight();lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers
@@ -22709,7 +22776,7 @@ function hanHutWindowGlow(id,key,day){
  for(let j=0;j<v.length;j+=4){
   const [r,g,b,a]=v.subarray(j,j+4),y=Math.floor(j/(w*4))
   const f=y<101?clamp01((r-125)/71)*clamp01((r-g-13)/29)*clamp01((g-b-16)/55):0
-  v[j+3]=Math.min(outline[j+3],a)*f
+  v[j+3]=Math.min(outline[j+3],a)*clamp01(f*1.65)
   hasGlow||=v[j+3]>7
  }
  q.putImageData(im,0,0)
@@ -22725,7 +22792,7 @@ function drawHanHut(v,flood,id,x,y,h,phase){
  ctx.save();clipFloodBuilding(flood,y,x,17)
  ctx.drawImage(day,...dest)
  const glow=nightMix>.005?hanHutWindowGlow(id,key,day):null
- if(glow){ctx.globalCompositeOperation='screen';ctx.globalAlpha*=nightMix;ctx.drawImage(glow,...dest)}
+ if(glow){ctx.globalCompositeOperation='lighter';ctx.globalAlpha*=nightMix;ctx.drawImage(glow,...dest)}
  ctx.restore()
 }
 let dawnDecorPlanKey='',dawnDecorPlan=[]
@@ -26474,7 +26541,7 @@ function lighting(t,flood=null){
   }
   ctx.restore()
   for(const i of order)if(sourceOnField(i)&&targets[i]){
-   if(hanEra2.poster(i))continue // the new art owns lamps, windows and hearth light
+   if(hanEra2.poster(i)){hanEra2.paintNight(i,t,flood,t*1000);continue}
    const [x,y,w,h]=targets[i]
    if(floodCutY(flood,y,x)!==null)continue
    // Windows and furnace arches already have authored light in the sprite.
@@ -26482,8 +26549,8 @@ function lighting(t,flood=null){
    if(i!==0&&i!==3&&i!==17)continue
    const f=calamityReduced()?1:.95+.05*Math.sin(t*5+i)
    ctx.globalAlpha=darkness*f
-   if(i===0)glow(x,y-h*.12,w*1.26,h*.27,'#ff82233b')
-   else glow(x+w*.07,y-h*.05,w*.35,h*.11,'#eb91421e')
+   if(i===0){drawWarmLight(x,y-h*.12,w*1.15,h*.37);drawWarmLight(x,y-h*.20,w*.46,h*.36)}
+   else{ctx.globalAlpha*=.48;drawWarmLight(x+w*.07,y-h*.05,w*.42,h*.17)}
   }
   if(epoch===0)paintValleyIndoorLight(flood,t*1000)
   for(const {flame,g,x,y,m} of nightWorkshopFire){
@@ -30219,7 +30286,50 @@ function historicTrailLamps(){
  }
  return historicLampSpots
 }
-function lamps(){
+// Bake the radial falloff once; all existing lanterns share this light texture.
+let warmLightTexture=null
+function drawWarmLight(x,y,rx,ry){
+ if(!warmLightTexture){
+  const c=warmLightTexture=Object.assign(document.createElement('canvas'),{width:64,height:64})
+  const q=c.getContext('2d'),g=q.createRadialGradient(32,32,0,32,32,32)
+  g.addColorStop(0,'#ffb95a');g.addColorStop(.28,'#ff9b37a6')
+  g.addColorStop(.62,'#ee782c37');g.addColorStop(1,'#ee782c00')
+  q.fillStyle=g;q.fillRect(0,0,64,64)
+ }
+ ctx.drawImage(warmLightTexture,x-rx,y-ry,rx*2,ry*2)
+}
+function paintHistoricTrailTorch(x,y,h,t,id,flood){
+ const cut=floodCutY(flood,y,x,12)
+ if(cut!==null&&y-cut>.25)return false
+ const n=seasonEase(clamp01((darkness-.14)/.65)),time=calamityReduced()?0:t
+ const seed=id*2.489,wind=(smokeWindState.drift||0)*.13
+ const lean=wind+.06*Math.sin(time*8.6+seed)+.024*Math.sin(time*14.1+seed)
+ const span=.94+.12*Math.sin(time*10.3+seed)+.043*Math.sin(time*16.8+seed)
+ ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1.3,aspect),1)
+ // The post is stable: only the flame, its spill and one ember move.
+ ctx.lineCap='round'
+ line(0,0,-h*.055,-h*.83,'#2d2119',h*.115)
+ line(-h*.03,-h*.045,-h*.082,-h*.79,'#745740',h*.047)
+ line(-h*.16,-h*.80,h*.09,-h*.83,'#a1784e',h*.067)
+ line(-h*.15,-h*.74,h*.07,-h*.78,'#5e4930',h*.059)
+ if(n>.006){
+  ctx.globalCompositeOperation='screen';ctx.globalAlpha=n*(.81+.14*Math.sin(time*5.7+seed))
+  drawWarmLight(0,-h*.98,h*.91,h*.98);ctx.globalAlpha=n*.46
+  drawWarmLight(0,0,h*1.45,h*.27)
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=n
+  ctx.translate(-h*.045,-h*.835);ctx.scale(h,h)
+  ctx.fillStyle='#ff8a28';ctx.beginPath()
+  ctx.moveTo(-.106,.02);ctx.bezierCurveTo(-.215,-.10,-.087,-.23,lean,-.44*span)
+  ctx.bezierCurveTo(.065+lean*.5,-.31,.211,-.108,.104,.02);ctx.closePath();ctx.fill()
+  ctx.fillStyle='#fff1b1';ctx.beginPath()
+  ctx.moveTo(-.055,.019);ctx.quadraticCurveTo(-.104,-.091,.011+lean*.29,-.269*span)
+  ctx.quadraticCurveTo(.117,-.092,.057,.019);ctx.closePath();ctx.fill()
+  if(time){const a=(time*1.54+seed*.38)%1;ctx.globalAlpha=n*(1-a)*.86;oval(lean*a+.045*Math.sin(seed+time*3),-.29-a*.48,.039*(1-a)+.011,.052*(1-a)+.014,'#ffc471')}
+ }
+ ctx.restore();return true
+}
+
+function lamps(t,flood){
  lightWellStream()
  if(epoch<1)return
  const historical=historicalEarth()
@@ -30227,8 +30337,9 @@ function lamps(){
   const k=Math.floor(r.length*.57),{lane,curb,walk}=roadSpec[r.kind]
   return roadShift(r[k],roadNormal(r[k-1],r[k+1]),lane+curb+walk-.15)
  })
- for(const [x,y] of spots){
- const h=14.5*roadDepth(y),c=epoch<7?'#ffb251':'#83f5ff'
+ for(let k=0;k<spots.length;k++){
+ const [x,y]=spots[k],h=14.5*roadDepth(y),c=epoch<7?'#ffb251':'#83f5ff'
+ if(historical&&epoch<7&&darkness>.16){paintHistoricTrailTorch(x,y,h,t,k,flood);continue}
  if(!historical&&order.some(i=>{if(!s.l[i])return false;const [u,v]=worldSourceFoot(i);return Math.hypot(x-u,y-v)<sizes[i]*.42}))continue
  if(darkness){ctx.save();ctx.globalAlpha=darkness;ctx.globalCompositeOperation='screen';glow(x,y,10*aspect,3,c+'a0');glow(x,y-h*.78,8*aspect,9,c+'88');ctx.restore()}
  ctx.save();if(!darkness)ctx.filter="saturate(.35) brightness(.77)"
