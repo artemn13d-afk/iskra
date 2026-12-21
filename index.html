@@ -16621,7 +16621,7 @@ function hanMillerHeight(y,spriteSceneHeight){
  return Math.max(50,Math.min(104,walkerSceneH(y)*.99*352/(Math.max(1,spriteSceneHeight)*vertical)))
 }
 function earlyVisualSide(i){
- const hanSourceScale=epoch===1&&s.c.world===0?(i===1||i===3?.88:i===15?1.12:1):1
+ const hanSourceScale=epoch===1&&s.c.world===0?(i===1||i===3?.88:i===4?.87:i===15?1.12:1):1
  if(i===1||i===8||i===21)return cityReadableSide(i,earthSourceAnchors[i][1]*H/1024,buildingArt(i))*hanSourceScale
  if(i===0)return Math.min(sizes[i]*(epoch===0||activeCount<=5?1.12:1.03),[20,21,20,25][depth[i]]*Math.max(1,aspect))*(stage(i)===1?1.26:1)
  const art=buildingArt(i),fill=art?Math.max(.63,cityVisibleSpan(art)):.88
@@ -22313,15 +22313,39 @@ function hanHutRect(x,y,h){
  const H=h*1.31,W=H*(192/136)*Math.min(1,aspect)
  return [x-W*.5,y-H*127/136,W,H]
 }
+// The valley lighting pass already dims roofs and walls. Retain the
+// authored night windows, not the baked night grade across the whole sprite.
+const hanHutWindows=new WeakMap()
+function hanHutWindowGlow(id,key,day){
+ if(hanHutWindows.has(day))return hanHutWindows.get(day)
+ const night=hanHutFrame(id,key,4,true)
+ if(!night)return null
+ const w=night.width,h=night.height,c=detachedTreeCanvas(w,h)
+ const q=c.getContext('2d',{willReadFrequently:true})
+ q.drawImage(night,0,0)
+ const im=q.getImageData(0,0,w,h),v=im.data
+ const outline=day.getContext('2d').getImageData(0,0,w,h).data
+ let hasGlow=false
+ for(let j=0;j<v.length;j+=4){
+  const [r,g,b,a]=v.subarray(j,j+4),y=Math.floor(j/(w*4))
+  const f=y<101?clamp01((r-125)/71)*clamp01((r-g-13)/29)*clamp01((g-b-16)/55):0
+  v[j+3]=Math.min(outline[j+3],a)*f
+  hasGlow||=v[j+3]>7
+ }
+ q.putImageData(im,0,0)
+ hanHutWindows.set(day,hasGlow?c:null)
+ return hasGlow?c:null
+}
 function drawHanHut(v,flood,id,x,y,h,phase){
  const key=v.a.key,day=hanHutFrame(id,key,phase)
  if(!day)return
  const dest=hanHutRect(x,y,h)
- const nightMix=seasonEase(clamp01((darkness-.17)/.67))
- const night=nightMix>0?hanHutFrame(id,key,phase,true):null
+ const nightMix=phase===4?seasonEase(clamp01((darkness-.17)/.67)):0
  if(flood)floodDecorRipples(flood,x,y,dest,day,null,17)
  ctx.save();clipFloodBuilding(flood,y,x,17)
- seasonalSprite(ctx,wholeSeasonSprite(day),night?wholeSeasonSprite(night):null,nightMix,dest)
+ ctx.drawImage(day,...dest)
+ const glow=nightMix>.005?hanHutWindowGlow(id,key,day):null
+ if(glow){ctx.globalCompositeOperation='screen';ctx.globalAlpha*=nightMix;ctx.drawImage(glow,...dest)}
  ctx.restore()
 }
 let dawnDecorPlanKey='',dawnDecorPlan=[]
@@ -22361,7 +22385,8 @@ function dawnHutDecorPlan(){
   })
  }
  const chosen=[]
- for(const [id,h,sites] of dawnDecorHutLots){
+ for(const [id,baseHeight,sites] of dawnDecorHutLots){
+  const h=baseHeight*(epoch===1?1.26:1)
   const f=valleyAtlas[id],w=epoch===1?hanHutRect(0,0,h)[2]*.94:h*f[2]/f[3]
   const [ax,ay]=sites[0],choices=sites.slice()
   for(let u=-48;u<=48;u+=12)for(let v=-42;v<=42;v+=14)choices.push([ax+u,ay+v])
