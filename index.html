@@ -8950,14 +8950,71 @@ function litHouse(im,i,nightOverride=null){
  let result;do{result=step.next()}while(!result.done)
  return result.value
 }
+// Do not drain cold lighting rasters inside the mobile depth pass. Keep the
+// last complete material tile while the identical native-size raster is built
+// in small tasks. A stage/era/save change cannot publish an obsolete tile.
+const pocketLight={owner:null,era:null,world:null,rows:new Map(),timer:0}
+function resetPocketLight(){
+ const z=pocketLight
+ clearTimeout(z.timer);z.timer=0;z.rows.clear();z.owner=null
+}
+function schedulePocketLight(){
+ const z=pocketLight
+ if(!z.timer&&!document.hidden)z.timer=setTimeout(stepPocketLight,5)
+}
+function stepPocketLight(){
+ const z=pocketLight;z.timer=0
+ if(document.hidden)return
+ if(!booted||z.owner!==s.c||z.era!==epoch||z.world!==s.c.world||!mobileMeadow.matches){resetPocketLight();return}
+ const until=performance.now()+2.5
+ for(let steps=0;steps<5;steps++){
+  let pending=null
+  for(const [i,row] of z.rows){
+   if(!sourceOnField(i)){z.rows.delete(i);continue}
+   for(const job of row.jobs.values())if(!pending||job.priority<pending.priority)pending=job
+  }
+  if(!pending)return
+  const {spec,row}=pending
+  if(houseLightGet(lightingCache.get(spec.im),spec.key)){row.jobs.delete(spec.key);continue}
+  if(!pending.step)pending.step=buildHouseLight(spec,lightingCache.get(spec.im)||new Map())
+  const result=pending.step.next()
+  if(result.done){row.jobs.delete(spec.key);row.last=result.value}
+  if(performance.now()>=until)break
+ }
+ schedulePocketLight()
+}
+function pocketHouseLights(im,i,low,high){
+ const z=pocketLight
+ if(z.owner!==s.c||z.era!==epoch||z.world!==s.c.world){
+  resetPocketLight();z.owner=s.c;z.era=epoch;z.world=s.c.world
+ }
+ let row=z.rows.get(i)
+ if(row?.im!==im){row={im,jobs:new Map(),last:null};z.rows.set(i,row)}
+ const a=houseLightSpec(im,i,low),b=high==null?null:houseLightSpec(im,i,high)
+ for(const key of row.jobs.keys())if(key!==a.key&&key!==b?.key)row.jobs.delete(key)
+ const cache=lightingCache.get(im)
+ const request=(spec,priority)=>{
+  const hit=houseLightGet(cache,spec.key)
+  if(hit){row.jobs.delete(spec.key);return hit}
+  const job=row.jobs.get(spec.key)
+  if(job)job.priority=priority
+  else row.jobs.set(spec.key,{spec,row,priority,step:null})
+  schedulePocketLight();return null
+ }
+ const left=request(a,0),right=b?request(b,1):null
+ if(left||right)row.last=left||right
+ return [left||right||row.last||im,left&&right?right:null]
+}
 function* buildHouseLight(spec,cache){
  const {key,im,i,season,next,shift,snow,night,timberFarm,stoneMillNight,naturalValleyNight,underBlueWash,earthCityMoon,south,sun}=spec
  const c=document.createElement('canvas');c.width=im.width;c.height=im.height
  const q=c.getContext('2d',{willReadFrequently:true}),f=buildingContact(im),w=c.width,h=c.height
  const innerMask=naturalValleyNight&&night>.2?firstValleyWindowMask(im):null
  const innerPower=innerMask?.length?clamp01((night-.2)/.67):0
+ yield
  const paintSource=timberFarm?timberFarmWinterArt(im,snow):im
  const data=houseSourceFrame(q,paintSource,w,h),p=data.data
+ yield
  const materialRecess=sourceSurfaceRecess(paintSource,p,w,h)
  const mat=plotSurfaces[i],hot=mat==='fire',hearth=i===0&&im.atelier===300
  const [sat,soil,hold]=plotPalettes[mat]
@@ -10823,6 +10880,7 @@ function syncDawnExclusiveArtLifetime(){
  valleyIndoorArt.clear()
  // Stop the unused first-era warm job without evicting any shared tiles.
  houseLightWarm.rows.clear();houseLightWarm.job=null;houseLightWarm.owner=null
+ resetPocketLight()
  dawnFX.releaseExclusive()
 }
 
@@ -11047,7 +11105,8 @@ function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86){
 }
 function firstHouse(i,im,g,t){
  const n=clamp01(darkness)*8,k=Math.floor(n),f=n-k
- const lo=litHouse(im,i,k/8),hi=f>.002?litHouse(im,i,(k+1)/8):null
+ const high=f>.002?(k+1)/8:null
+ const [lo,hi]=mobileMeadow.matches?pocketHouseLights(im,i,k/8,high):[litHouse(im,i,k/8),high==null?null:litHouse(im,i,high)]
  firstBacklight(g,i,q=>{
   seasonalSprite(q,wholeSeasonSprite(lo),hi&&wholeSeasonSprite(hi),f,[0,0,320,320])
   const tile={x:0,y:0,w:320,h:320}
@@ -11106,17 +11165,17 @@ function placeHouse(i,x,y,side,t){
  const g=seatGeometry(im,x,y,side)
  ctx.save();ctx.filter='none'
  const dawn=epoch===0&&s.c.world===0
- if(dawn){firstHouse(i,im,g,t);if(stableLightBody)rememberHouseLight(i,stableLightBody)}
+ if(dawn){firstHouse(i,im,g,t);if(stableLightBody&&!mobileMeadow.matches)rememberHouseLight(i,stableLightBody)}
  else if(im.instruments&&!cityGeneratorMotionPreference.matches)drawObservatory(ctx,im,g,t)
  else if(mobileMeadow.matches&&darkness>0&&darkness<1){
   const amount=clamp01(darkness)*8,step=Math.floor(amount),f=amount-step
-  const low=litHouse(im,i,step/8),high=f>.002?litHouse(im,i,Math.min(1,(step+1)/8)):null
+  const [low,high]=pocketHouseLights(im,i,step/8,f>.002?Math.min(1,(step+1)/8):null)
   seasonalSprite(ctx,wholeSeasonSprite(low),high&&wholeSeasonSprite(high),f,[g.x,g.y,g.w,g.h])
   if(turningWaterMill)waterMillWheel(ctx,low,high,f,g,t)
   if(i===16&&im.atelier===111)paintStationPump(ctx,g,f>.5&&high?high:low,t)
   if(i===15&&im.atelier===376)paintWorkingFarm(ctx,g,f>.5&&high?high:low,t)
  }else{
-  const lit=litHouse(im,i)
+  const lit=mobileMeadow.matches?pocketHouseLights(im,i,null,null)[0]:litHouse(im,i)
   paintHouseAtRenderSize(lit,g)
   if(turningWaterMill)waterMillWheel(ctx,lit,null,0,g,t)
   if(i===16&&im.atelier===111)paintStationPump(ctx,g,lit,t)
@@ -34029,6 +34088,7 @@ if(typeof window.iskraTraceWrap==='function'){
  queueEarlyGroves=m('Лес',queueEarlyGroves);paintGroundDepth=m('Объекты',paintGroundDepth)
  leafCleanTerrain=m('Слой земли',leafCleanTerrain);riverSource=m('Река',riverSource)
  cleanTreeMatte=m('Маска дерева',cleanTreeMatte);leafCycleTile=m('Крона',leafCycleTile)
+ stepPocketLight=m('Подготовка света',stepPocketLight);paintGroundSource=m('Источники',paintGroundSource);paintPhenologyTree=m('Деревья',paintPhenologyTree)
  sceneTone=m('Цвет спрайта',sceneTone);litHouse=m('Свет зданий',litHouse)
  lighting=m('Ночной слой',lighting);weatherArt=m('Погода',weatherArt)
  render=m('Интерфейс',render);tick=m('Расчёт игры',tick);weatherTick=m('Расчёт погоды',weatherTick)
