@@ -21607,9 +21607,68 @@ function decorTreeShadeMask(im,rootX,rootY,soft=0){
  const m={c,pad,w,h}
  bank.set(key,m);return m
 }
+// ISKRA_HAN_MARKET_V1. A visual market at the surveyed west meadow site.
+// Keep it out of source production, click targets and construction routing.
+const hanMarket={x:104.4,y:253.4,w:47,h:29,image:null,tiles:new Map(),glow:null}
+function hanMarketTile(key){
+ if(epoch!==1||s.c.world!==0)return null
+ const a=hanMarket
+ if(!a.image){
+  const image=a.image=new Image()
+  image.decoding='async'
+  image.src='han-market.webp?rev=han-market-v1'
+ }
+ const im=a.image
+ if(!im.naturalWidth||im.naturalHeight%4)return null
+ if(a.tiles.has(key))return a.tiles.get(key)
+ const part=im.naturalHeight/4,k=Math.max(0,['spring','summer','autumn','winter'].indexOf(key))
+ const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=part
+ c.getContext('2d').drawImage(im,0,k*part,c.width,part,0,0,c.width,part)
+ a.tiles.set(key,c)
+ return c
+}
+function hanMarketRect(){
+ const {x,y,w,h}=hanMarket
+ return [x-w*.5,y-h,w,h]
+}
+function hanMarketGlow(base){
+ const a=hanMarket
+ if(a.glow)return a.glow
+ const c=document.createElement('canvas'),q=c.getContext('2d')
+ c.width=base.width;c.height=base.height
+ // Glow on the inner stall surfaces, not floating over the roof or landscape.
+ for(const [u,v] of [[.352,.34],[.768,.53]]){
+  const x=u*c.width,y=v*c.height,r=c.width*.063,g=q.createRadialGradient(x,y,0,x,y,r)
+  g.addColorStop(0,'#ffa94de0');g.addColorStop(.28,'#ffc07977');g.addColorStop(1,'#e5963900')
+  q.fillStyle=g;q.beginPath();q.ellipse(x,y,r,r*.79,0,0,2*Math.PI);q.fill()
+  q.fillStyle='#ffe2a8ff';q.beginPath();q.ellipse(x,y,c.width*.009,c.height*.021,0,0,2*Math.PI);q.fill()
+ }
+ q.globalCompositeOperation='destination-in';q.drawImage(base,0,0)
+ return a.glow=c
+}
+function drawHanMarket(v,flood,base,alt){
+ const dst=hanMarketRect(),{x,y}=hanMarket
+ if(flood)floodDecorRipples(flood,x,y,dst,base,null,17)
+ ctx.save();clipFloodBuilding(flood,y,x,17)
+ seasonalSprite(ctx,wholeSeasonSprite(base),alt?wholeSeasonSprite(alt):null,v.t,dst)
+ const n=seasonEase(clamp01((darkness-.17)/.67))
+ if(n>.01){
+  ctx.globalCompositeOperation='screen';ctx.globalAlpha*=n*.85
+  ctx.drawImage(hanMarketGlow(base),...dst)
+ }
+ ctx.restore()
+}
+function queueHanMarket(v,flood,add){
+ const base=hanMarketTile(v.a.key)
+ if(!base)return
+ const alt=isEarthBlend(v)?hanMarketTile(v.b.key):null
+ add(hanMarket.y,'han-market',()=>drawHanMarket(v,flood,base,alt),3)
+}
+
 function paintValleyDecorShadows(){
  if(s.c.world!==0)return
  const v=earthVisual(),lights=valleyKeyLights().filter(a=>a.alpha>.008),snow=shadowSnowStrength()
+ if(epoch===1)hanHutReuseRearLights(lights)
  const opacity=ctx.globalAlpha
  const tree=(im,dst,root,flip=false,weight=1)=>{
   if(!im||weight<=.01)return
@@ -21681,6 +21740,8 @@ function paintValleyDecorShadows(){
   if(phase===4)atlasHut(id,x,y,h)
   else shadeHut(dawnHutConstruction(id,v.a.key,phase),[x-w*.61,y-h*.89,w*1.22,h*.98])
  }
+ const market=hanMarketTile(v.a.key)
+ if(market)shadeHut(market,hanMarketRect())
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue
   const g=seatGeometry(im,0,0,side),rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
@@ -22828,12 +22889,55 @@ const dawnDecorHutLots=[
  [7,16.1,[[692,492],[676,493],[704,496],[695,480],[693,508],[717,486]]]
 ]
 const hanHutArt={im:null,frames:new Map(),ids:[0,1,4,7],seasons:['spring','summer','autumn','winter']}
+ // Native Han cottage lighting: the terrain shadow pass supplies the same
+ // sky/ridge direction for both the ground cast and the upper roof light.
+ const hanHutRearScene={at:-Infinity,lights:[],atlas:null}
+ function hanHutReuseRearLights(lights){
+  hanHutRearScene.at=clockNow();hanHutRearScene.lights=lights
+ }
+ function hanHutRearLights(){
+  const at=clockNow()
+  // Flooding skips the dry terrain shadow pass; use the same light model
+  // on a short cadence, once for all cottages rather than once per object.
+  if(at<hanHutRearScene.at||at-hanHutRearScene.at>160)hanHutReuseRearLights(valleyKeyLights())
+  return hanHutRearScene.lights
+ }
+ function hanHutRimLighting(light,cover){
+  const trans=1-.80*cover
+  const soft=lightShadowCover(light.soft,cover)
+  return Math.min(light.lunar?.67:1.04,light.alpha*(light.lunar?1.95:1.72)*trans*(1-.67*soft))
+ }
+ function drawHanHutRims(id,key,phase,x,y,dest){
+  const bank=hanHutRearScene
+  if(!bank.atlas){const im=bank.atlas=new Image();im.src='han-huts-rim-v1.webp'}
+  const im=bank.atlas
+  if(!im.naturalWidth)return
+  const lights=hanHutRearLights()
+  if(!lights.length)return
+  const row=hanHutArt.ids.indexOf(hanCottageSource(id)),si=hanHutArt.seasons.indexOf(key)
+  if(row<0||si<0)return
+  const cover=solarCloudCoverAt(x,y),alpha=ctx.globalAlpha
+  ctx.globalCompositeOperation='screen'
+  for(const light of lights){
+   const strength=hanHutRimLighting(light,cover)
+   if(strength<.012)continue
+   const u=1+Math.max(-1,Math.min(1,(light.x-x)/(W*.34)))
+   const base=Math.min(1,Math.floor(u)),blend=u-base
+   const top=((light.lunar?16:0)+si*4+row)*45,w=64,h=45
+   if(1-blend>.014){ctx.globalAlpha=alpha*strength*(1-blend);ctx.drawImage(im,(base*4+phase-1)*w,top,w,h,...dest)}
+   if(blend>.014){ctx.globalAlpha=alpha*strength*blend;ctx.drawImage(im,((base+1)*4+phase-1)*w,top,w,h,...dest)}
+  }
+  ctx.globalAlpha=alpha
+  ctx.globalCompositeOperation='source-over'
+ }
+
 function hanHutAtlasReady(){
  if(epoch!==1||s.c.world)return false
  if(!hanHutArt.im){
   const im=hanHutArt.im=new Image()
   im.onload=()=>{dawnDecorPlanKey='';troddenPathLayers.delete('paintDawnHutPaths')}
-  im.src='han-huts-v1.webp'
+  im.onerror=()=>{im.onerror=null;im.src='han-huts-v1.webp'}
+  im.src='han-huts-rear-v1.webp'
  }
  return !!hanHutArt.im.naturalWidth
 }
@@ -22886,6 +22990,7 @@ function drawHanHut(v,flood,id,x,y,h,phase){
  if(flood)floodDecorRipples(flood,x,y,dest,day,null,17)
  ctx.save();clipFloodBuilding(flood,y,x,17)
  ctx.drawImage(day,...dest)
+ drawHanHutRims(id,key,phase,x,y,dest)
  const glow=nightMix>.005?hanHutWindowGlow(id,key,day):null
  if(glow){ctx.globalCompositeOperation='lighter';ctx.globalAlpha*=nightMix;ctx.drawImage(glow,...dest)}
  ctx.restore()
@@ -23178,6 +23283,7 @@ function paintGroundDepth(t,ms,flood,historic){
  animateGuest(t,add)
  if(historic){
   queueDawnDecorHuts(scene,flood,add)
+  queueHanMarket(scene,flood,add)
   paintSagaHomesteads(flood,add)
   queueMammothLife(add,flood,ms)
   if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++)
