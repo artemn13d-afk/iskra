@@ -17741,6 +17741,45 @@ function paintValleyPlate(plate,next,t,left,right){
  }
  ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(c,0,0);ctx.restore()
 }
+ // Longji paddies replace only the surveyed distant strip in Ancient China.
+ // Seasonal art stays behind the tree sprites, clouds and the shared moonlight.
+ const hanLongji={im:new Image(),world:[0,77.90,168.62,22.91],keys:['spring','summer','autumn','winter'],tiles:[],mask:null}
+ hanLongji.im.decoding='async'
+ function hanLongjiTile(key){
+  const a=hanLongji,index=Math.max(0,a.keys.indexOf(key))
+  if(a.tiles[index])return a.tiles[index]
+  const sourceH=a.im.naturalHeight/4,sourceW=a.im.naturalWidth,W=1024,H=100
+  const c=document.createElement('canvas');c.width=W;c.height=H
+  const q=c.getContext('2d')
+  if(!a.mask){
+   const mask=document.createElement('canvas');mask.width=W;mask.height=H
+   const m=mask.getContext('2d')
+   const edges=[[-17,154],[7,152],[48,153],[123,162],[169,158],[238,148],[326,148],[389,156],[470,161],[506,165],
+    [508,178],[500,181],[460,176],[375,177],[318,195],[245,195],[199,177],[185,177],[160,195],[111,194],[90,184],[10,191],[-17,189]]
+   m.filter='blur(3px)';m.beginPath()
+   for(let i=0;i<edges.length;i++){
+    const [x,y]=edges[i],u=x*2,v=(y-147)*2
+    if(i)m.lineTo(u,v);else m.moveTo(u,v)
+   }
+   m.closePath();m.fill()
+   a.mask=mask
+  }
+  q.imageSmoothingQuality='high'
+  q.drawImage(a.im,0,index*sourceH,sourceW,sourceH,4.19,-13.66,1047.02,127.98)
+  q.globalCompositeOperation='destination-in';q.drawImage(a.mask,0,0);q.globalCompositeOperation='source-over'
+  return a.tiles[index]=c
+ }
+ function paintHanLongji(v){
+  if(epoch!==1||s.c.world!==0)return false
+  const {im,world}=hanLongji
+  if(!im.getAttribute('src'))im.src='han-longji.webp?v=1'
+  if(!im.naturalWidth||im.naturalHeight%4)return false
+  const first=wholeSeasonSprite(hanLongjiTile(v.a.key))
+  const second=isEarthBlend(v)?wholeSeasonSprite(hanLongjiTile(v.b.key)):null
+  seasonalSprite(ctx,first,second,v.t,world)
+  return true
+ }
+
 function drawValleyTerrain(t){
  const v=earthVisual(),base=leafCleanTerrain(v.a),alt=isEarthBlend(v)?leafCleanTerrain(v.b):null
  setEarthSkyScene(v)
@@ -17753,6 +17792,7 @@ function drawValleyTerrain(t){
  const left=prepareRidgeCelestial(plate,next?1-v.t:1,keys,ridge)
  const right=next&&prepareRidgeCelestial(next,v.t,keys,dawnFX.active()?ridge:earthSkyPath(v.b.key))
  paintValleyPlate(plate,next,v.t,left,right)
+ paintHanLongji(v)
  if(!dawnFX.active()&&(!cleanTrees||plate===base))paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();paintCelestialSky();paintSummit();paintGameMeteorCrater()
  const mix=previous<0?1:clamp01((performance.now()-changedAt)/1200)
