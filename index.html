@@ -19429,15 +19429,23 @@ function treeBranchLayers(image,rx,ry){
  })
  const tierWeights=new Float32Array(3),alloc=new Float32Array(7)
  const clamp=(a,b,c)=>Math.max(a,Math.min(b,c))
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+ // Same native artwork and branch coverage. Calculate the independent
+ // x/y terms once instead of repeating their smooth ramps per atlas pixel.
+ const farAxis=new Float64Array(w),sideAxis=new Float64Array(w)
+ for(let x=0;x<w;x++){
+  const delta=(x+.5)/w-rx
+  farAxis[x]=Math.abs(delta);sideAxis[x]=seasonEase(clamp01((delta+.075)/.15))
+ }
+ for(let y=0;y<h;y++){
+ const relY=y/root
+ const lower=1-seasonEase(clamp01((relY-.61)/.26))
+ const axis=.026+.052*seasonEase(clamp01((relY-.25)/.66))
+ const tips=(1-seasonEase(clamp01((relY-.12)/.12)))*.77
+ for(let x=0;x<w;x++){
   const i=(y*w+x)*4,A=raw[i+3]/255
   if(!A)continue
-  const relY=y/root,delta=(x+.5)/w-rx,far=Math.abs(delta)
-  const lower=1-seasonEase(clamp01((relY-.61)/.26))
-  const axis=.026+.052*seasonEase(clamp01((relY-.25)/.66))
-  const wings=seasonEase(clamp01((far-axis+.025)/.091))*lower
-  const tips=(1-seasonEase(clamp01((relY-.12)/.12)))*.77
-  const sideMix=seasonEase(clamp01((delta+.075)/.15)),outer=Math.max(wings,tips)
+  const far=farAxis[x],wings=seasonEase(clamp01((far-axis+.025)/.091))*lower
+  const sideMix=sideAxis[x],outer=Math.max(wings,tips)
   const band=clamp(0,2,(relY+.28*far-treeBranchTopRoot)*3.54)
   tierWeights[0]=band<1?1-band:0;tierWeights[1]=1-Math.abs(band-1);tierWeights[2]=band>1?band-1:0
   alloc[0]=(1-outer)*A
@@ -19456,6 +19464,7 @@ function treeBranchLayers(image,rx,ry){
    part.loX=Math.min(part.loX,x);part.hiX=Math.max(part.hiX,x+1)
    part.loY=Math.min(part.loY,y);part.hiY=Math.max(part.hiY,y+1)
   }
+ }
  }
  const result=[]
  for(const part of parts){
