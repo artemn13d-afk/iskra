@@ -5,7 +5,33 @@
  try{staged=Number(sessionStorage.getItem('iskraInputDiagnosticsUntil'))>Date.now();}catch{}
  if(new URLSearchParams(location.search).get('inputdiag')!=='1'&&location.hash!=='#inputdiag'&&!staged)return;
  let panel=null,last=null,ago=0,wasReady=false,n=0,printed='';
- const gaps=[];
+ const gaps=[],phases=[],tasks=[],frames=[];
+ const trace=(rows,label,time,stamp=performance.now())=>{
+  if(time<36||document.hidden)return;
+  rows.push({label,time:Math.round(time),stamp});
+  if(rows.length>60)rows.shift();
+ };
+ const watch=(kind,rows,label)=>{
+  try{
+   if(typeof PerformanceObserver!=='undefined'&&PerformanceObserver.supportedEntryTypes.includes(kind))
+    new PerformanceObserver(list=>{for(const entry of list.getEntries())trace(rows,label(entry),entry.duration,entry.startTime+entry.duration)}).observe({type:kind,buffered:false});
+  }catch{}
+ };
+ watch('longtask',tasks,e=>e.name==='self'?'задача страницы':e.name);
+ watch('long-animation-frame',frames,e=>{
+  const slow=e.scripts?.reduce((a,b)=>a&&a.duration>b.duration?a:b,null);
+  return slow?.sourceFunctionName||slow?.invoker||'кадр';
+ });
+ window.iskraTraceWrap=(label,fn)=>function(...args){
+  const at=performance.now();
+  try{return fn.apply(this,args)}finally{const stamp=performance.now();trace(phases,label,stamp-at,stamp)}
+ };
+ const latest=(rows,n,now)=>{
+  while(rows.length&&rows[0].stamp<now-10000)rows.shift();
+  const top=rows.slice().sort((a,b)=>b.time-a.time),seen=new Set(),out=[];
+  for(const p of top)if(!seen.has(p.label)){seen.add(p.label);out.push(p.label+' '+p.time);if(out.length>=n)break}
+  return out.join(' · ');
+ };
  const names={'map':'поляна','star':'бонус','gem':'бонус','collect':'собрать','pocketSettings':'настройки','pocketSources':'источники','hudWeather':'погода'};
  const delay=(t)=>Math.max(0,Math.round(performance.now()-(t>1e12?t-(performance.timeOrigin||Date.now()-performance.now()):t)));
  const redraw=()=>{
@@ -19,7 +45,9 @@
   const owner=dialogs[dialogs.length-1]||document.body;
   if(panel.parentElement!==owner)owner.append(panel);
   const v=last,largest=gaps.reduce((peak,gap)=>Math.max(peak,gap[1]),0);
-  const text=(v?'Тап '+v.n+' · '+v.target+'\nОчередь '+v.wait+' мс · показ '+(v.paint===null?'…':v.paint+' мс'):'Диагностика: ждём тап')+'\nПауза JS за 10 с '+largest+' мс';
+  const now=performance.now(),picks=latest(phases,3,now),task=latest(tasks,1,now),frame=latest(frames,1,now);
+ const text=(v?'Тап '+v.n+' · '+v.target+'\nОчередь '+v.wait+' мс · показ '+(v.paint===null?'…':v.paint+' мс'):'Диагностика: ждём тап')+'\nЗадержка таймера '+largest+' мс'+
+  (picks?'\n'+picks:'')+(task?'\nJS: '+task:'')+(frame?'\nКадр: '+frame.slice(0,43):'');
   if(text!==printed){panel.textContent=text;printed=text}
  };
  window.addEventListener('pointerup',e=>{
@@ -40,7 +68,7 @@
   while(gaps.length&&gaps[0][0]<now-10000)gaps.shift();
   ago=now;redraw();
  },250);
- document.addEventListener('visibilitychange',()=>{ago=0;gaps.length=0;});
+ document.addEventListener('visibilitychange',()=>{ago=0;gaps.length=phases.length=tasks.length=frames.length=0;});
 })();
 </script>
 
@@ -33994,6 +34022,17 @@ async function startIskra(){
  maybeMobileWelcome()
 }
 
+// These wrappers exist only when diagnostic mode is explicitly open.
+if(typeof window.iskraTraceWrap==='function'){
+ const m=window.iskraTraceWrap
+ drawWorldFrame=m('Поляна',drawWorldFrame);drawValleyTerrain=m('Рельеф',drawValleyTerrain)
+ queueEarlyGroves=m('Лес',queueEarlyGroves);paintGroundDepth=m('Объекты',paintGroundDepth)
+ leafCleanTerrain=m('Слой земли',leafCleanTerrain);riverSource=m('Река',riverSource)
+ cleanTreeMatte=m('Маска дерева',cleanTreeMatte);leafCycleTile=m('Крона',leafCycleTile)
+ sceneTone=m('Цвет спрайта',sceneTone);litHouse=m('Свет зданий',litHouse)
+ lighting=m('Ночной слой',lighting);weatherArt=m('Погода',weatherArt)
+ render=m('Интерфейс',render);tick=m('Расчёт игры',tick);weatherTick=m('Расчёт погоды',weatherTick)
+}
 startIskra().catch(e=>{
  booted=false;console.error(e)
  const message=location.protocol==='file:'&&e.name==='SecurityError'
