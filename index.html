@@ -10548,7 +10548,7 @@ const hanEra2=(()=>{
   if(loading)return
   loading=true
   const tag=document.createElement('script')
-  tag.src='han-era2.v3.js'
+  tag.src='han-era2.v4.js'
   tag.onload=async()=>{
    try{
     asset=globalThis.HanEra2Assets
@@ -10597,9 +10597,8 @@ const hanEra2=(()=>{
    if(snowArt.complete&&snowArt.naturalWidth){q.globalAlpha=snow;q.drawImage(snowArt,0,0);q.globalAlpha=1}
   }
   if(night>.004){
-   q.globalCompositeOperation='source-atop'
-   q.fillStyle='rgba(9,24,52,'+(night*.61)+')';q.fillRect(0,0,forgeOut.width,forgeOut.height)
-   q.globalCompositeOperation='source-over'
+   // The meadow applies the same moonlight grade as the first epoch.
+   // Keep the forge's local hearth light, not another full-sprite night wash.
    if(ready&&m.hearth){
     const [x,y,w,h]=m.hearth
     const g=q.createRadialGradient(x,y,0,x,y,Math.max(w,h))
@@ -10622,7 +10621,7 @@ const hanEra2=(()=>{
   if(!rec||rec.tick!==tick||rec.season!==season||Math.abs(rec.night-night)>.05){
    const sample=tick+i*19
    const frame=id==='forge'?forge(sample,d,night,snow):renderer(id,sample/20,{
-    season,night,snow,green:season!=='winter',wellMs:((sample%100)+100)%100*50,
+    season,night,sceneOwnsNight:true,snow,green:season!=='winter',wellMs:((sample%100)+100)%100*50,
     sunX:clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75,
     millerHeight:i===1?hanMillerHeight(y,g.h):undefined
    })
@@ -20536,7 +20535,7 @@ function valleyKeyLights(){
   const amp=power*direct*b.alpha*(.70+.30*high)
   const open=amp>.001?ridgeTransmission(b,r):0
   const skyFill=lunar?0:(.24*snow+.13*(1-snow)+.055*coldSnow)*soft*b.alpha
-  const directional=epoch===0&&s.c.world===0?amp*open:lunar?amp*open:Math.max(amp*open,skyFill)
+  const directional=epoch<=1&&s.c.world===0?amp*open:lunar?amp*open:Math.max(amp*open,skyFill)
   return {x:b.x,y:b.y,reach:lunar?.32+.27*(1-high)**1.19:sunGroundReach(at),lunar,soft,
    alpha:directional}
  }
@@ -20863,7 +20862,7 @@ function paintValleyDecorShadows(){
 const detachedShadowAlbedo=new WeakMap()
 function sourceSolarGround(flood,historic,cityQueue=null,t=0){
  if(s.c.world!==0||flood)return
- const study=historic&&epoch===0&&!cityQueue?valleyKeyLights():null
+ const study=historic&&epoch<=1&&!cityQueue?valleyKeyLights():null
  const light=study?null:sourceSolarLight()
  if(cityQueue){
   for(const a of cityQueue)if(a.kind==='building'){
@@ -25502,8 +25501,8 @@ function lighting(t,flood=null){
  if(darkness<.001)return
  ctx.save();ctx.globalAlpha=darkness
  const earth=historicalEarth(),grad=ctx.createLinearGradient(0,0,0,H)
- if(earth&&epoch===0){
-  // Preserve reflectance and detail on snowy slopes, grass and roofs.
+ if(earth&&epoch<=1){
+  // Preserve reflectance and detail on snowy slopes, grass and roofs in both early eras.
   ctx.globalCompositeOperation='multiply'
   grad.addColorStop(0,'#101e37');grad.addColorStop(.21,'#45618a')
   grad.addColorStop(.39,'#57595e');grad.addColorStop(.62,'#656565');grad.addColorStop(1,'#575757')
@@ -25536,6 +25535,7 @@ function lighting(t,flood=null){
   }
   ctx.restore()
   for(const i of order)if(sourceOnField(i)&&targets[i]){
+   if(hanEra2.poster(i))continue // the new art owns lamps, windows and hearth light
    const [x,y,w,h]=targets[i]
    if(floodCutY(flood,y,x)!==null)continue
    // Windows and furnace arches already have authored light in the sprite.
@@ -25546,7 +25546,7 @@ function lighting(t,flood=null){
    if(i===0)glow(x,y-h*.12,w*1.26,h*.27,'#ff82233b')
    else glow(x+w*.07,y-h*.05,w*.35,h*.11,'#eb91421e')
   }
-  paintValleyIndoorLight(flood,t*1000)
+  if(epoch===0)paintValleyIndoorLight(flood,t*1000)
   for(const {flame,g,x,y,m} of nightWorkshopFire){
    if(floodCutY(flood,y,x)!==null)continue
    ctx.save();ctx.setTransform(m);ctx.globalAlpha=workshopNightGlow(darkness)*.91
