@@ -10598,7 +10598,7 @@ return {image,create}
 
 const hanEra2=(()=>{
  const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',15:'farm',16:'well'})
- let loading=false,renderer=null,miller=null,asset=null,forgeIndex=-1,forgeOut=null
+ let loading=false,renderer=null,miller=null,river=null,asset=null,forgeIndex=-1,forgeOut=null
  const art=Object.create(null),frames=Object.create(null),shadowBodies=Object.create(null)
  const active=i=>epoch===1&&s.c.world===0&&Object.hasOwn(ids,i)
  let forgeEdgeErase=null
@@ -10642,6 +10642,156 @@ const hanEra2=(()=>{
   if(matte){const layer=Object.assign(document.createElement('canvas'),{width:w,height:h});layer.getContext('2d').putImageData(matte,0,0);forgeEdgeErase=layer}
   return c
  }
+ // Ancient China only. All wheel geometry rotates in its own plane, then
+ // projects into the camera. The two rims, spokes and paddles share one angle.
+ function makeHanRiver(images,canvas){
+  const W=320,H=352,N=14,TAU=Math.PI*2,step=TAU/N
+  const src=images['river.png'],greens=images['river-green.png'],snowArt=images['river-snow.png']
+  const result=canvas(W,H),q=result.getContext('2d'),seasonal=new Map()
+  const fp=(a,r=1,z=0)=>[111+51*r*Math.cos(a)+34*z,204+12*r*Math.cos(a)+70*r*Math.sin(a)-12*z]
+  const lerp=(a,b,f)=>[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]
+  const path=(g,p)=>{g.beginPath();for(let i=0;i<p.length;i++)i?g.lineTo(...p[i]):g.moveTo(...p[i]);g.closePath()}
+  function fill(g,p,color){path(g,p);g.fillStyle=color;g.fill()}
+  function trace(g,p,color,width){
+   g.beginPath();g.moveTo(...p[0]);for(let i=1;i<p.length;i++)g.lineTo(...p[i])
+   g.strokeStyle=color;g.lineWidth=width;g.lineCap='round';g.lineJoin='round';g.stroke()
+  }
+  function shell(g){
+   // Keep the mill and elevated flume, not the bank's foreground retaining
+   // wall, recorded waterfall, the old stationary wheel, or its snow decals.
+   path(g,[[0,0],[320,0],[320,262],[291,281],[259,275],[229,281],[209,268],[194,238],[198,209],
+    [185,183],[178,156],[166,137],[153,121],[145,114],[130,119],[105,116],[67,114],
+    [53,127],[53,194],[42,210],[35,206],[38,113],[0,105]])
+   g.clip()
+  }
+  function base(season){
+   if(seasonal.has(season))return seasonal.get(season)
+   const c=canvas(W,H),g=c.getContext('2d')
+   g.save();shell(g);g.drawImage(src,0,0)
+   if(season==='winter')g.drawImage(snowArt,0,0)
+   else{
+    if(season==='autumn')g.filter='sepia(0.7) saturate(1.7) hue-rotate(-14deg)'
+    if(season==='spring')g.filter='hue-rotate(16deg) brightness(1.07)'
+    g.drawImage(greens,0,0)
+   }
+   g.restore();seasonal.set(season,c);return c
+  }
+  const planks=[[116,85,54],[141,106,69],[124,90,54],[111,80,51],[133,97,62]]
+  const wood=(j,d=0)=>'rgb('+planks[(j+70)%5].map(x=>Math.max(0,x+d)).join(',')+')'
+  // Sample existing wooden detail from the mill art and map it into each
+  // rotating timber face rather than grading it as a moving flat disk.
+  function grain(poly,origin,along,across,alpha,j){
+   q.save();path(q,poly);q.clip()
+   const ux=along[0]-origin[0],uy=along[1]-origin[1]
+   const vx=across[0]-origin[0],vy=across[1]-origin[1]
+   q.transform(ux,uy,vx,vy,origin[0],origin[1])
+   q.globalAlpha=alpha
+   q.drawImage(src,234+(j%3)*3,121+(j%4)*4,32,14,-.12,-.05,1.24,1.12)
+   q.restore()
+  }
+  function rim(a,z,dim){
+   for(let j=0;j<N;j++){
+    const b=a+j*step, e=b+step
+    const outer=Array.from({length:5},(_,k)=>fp(b+(e-b)*k/4,1,z))
+    const inner=Array.from({length:5},(_,k)=>fp(e-(e-b)*k/4,.817,z))
+    const segment=outer.concat(inner)
+    fill(q,segment,wood(j,dim))
+    grain(segment,outer[0],outer[4],inner[4],dim?.19:.36,j)
+    trace(q,outer,wood(j,dim+27),1.2)
+    trace(q,inner,wood(j,dim-27),1.2)
+    trace(q,[fp(b,.831,z),fp(b,1,z)],wood(j,dim-24),1.05)
+    if(!dim)trace(q,[fp(b+.05,.925,z),fp(b+.23,.908,z),fp(e-.07,.936,z)],wood(j,18),.62)
+   }
+   for(let j=0;j<8;j++){
+    const b=a+j*TAU/8,spoke=[fp(b-.23,.16,z),fp(b-.048,.852,z),fp(b+.06,.84,z),fp(b+.23,.16,z)]
+    fill(q,spoke,wood(j,dim))
+    grain(spoke,spoke[0],spoke[1],spoke[3],dim?.19:.4,j)
+    trace(q,[spoke[0],spoke[1]],wood(j,dim+28),1)
+    trace(q,[spoke[3],spoke[2]],wood(j,dim-30),.9)
+   }
+  }
+  function blade(b,j){
+   const z=.98,p=[fp(b-.053,1,0),fp(b-.053,1,z),fp(b+.045,.78,z),fp(b+.045,.78,0)]
+   const facing=Math.cos(b)>.0
+   fill(q,p,wood(j,facing?5:-20))
+   grain(p,p[0],p[1],p[3],facing?.51:.32,j)
+   trace(q,[p[0],p[1]],wood(j,27),1.8)
+   trace(q,[p[3],p[2]],wood(j,-28),1.2)
+   for(let k=1;k<3;k++)trace(q,[lerp(p[0],p[3],k/3),lerp(p[1],p[2],k/3)],wood(j,k===1?10:-12),.65)
+  }
+  function axle(a){
+   const p=[93,210],r=fp(a,0,.98),m=fp(a,0,0)
+   trace(q,[p,r],'#392715',12);trace(q,[[p[0],p[1]-2],[r[0],r[1]-2]],'#a18057',5.5)
+   for(let z of [0,.16]){const v=fp(a,0,z); q.beginPath();q.ellipse(v[0],v[1],z?8:9,10,-.19,0,TAU);q.fillStyle=z?'#80623e':'#654d33';q.fill();q.strokeStyle='#b5956f';q.lineWidth=1.25;q.stroke()}
+   trace(q,[[m[0]-3,m[1]+1],[m[0]+4,m[1]-2]],'#3e2a1c',3)
+  }
+  function sheet(points,opacity,t){
+   if(opacity<.012)return
+   const lip='rgba(217,222,215,'+(.34*opacity)+')'
+   trace(q,[points[0],points[1]],lip,1.15)
+   // Ragged falling film: lines of differing length and thickness, not a
+   // solid blue plate that hides the wood or an unrelated particle spray.
+   for(let j=0;j<12;j++){
+    const u=(j+.37)/12+.014*Math.sin(t*1.6+j*4.3)
+    const p=lerp(points[0],points[1],u),v=lerp(points[3],points[2],u)
+    const ripple=.5+.5*Math.sin(t*1.75+j*2.7),d=.64+.36*ripple
+    const end=lerp(p,v,d),mid=lerp(p,end,.5);mid[0]+=(ripple-.5)*.8
+    trace(q,[p,mid,end],'rgba(186,210,212,'+((.14+.24*ripple)*opacity)+')',.64+ripple*.5)
+   }
+  }
+  function water(a,t,night){
+   // The blade caught under the feed moves continuously past it. On the
+   // descending side every spill starts at the real outer edge of that blade
+   // and falls to the next paddle down; the last spill lands below the rim.
+   const first=-1.42,last=1.46, candidates=[]
+   for(let j=0;j<N;j++){
+    let b=(a+j*step)%TAU;if(b>Math.PI)b-=TAU
+    if(b>=first&&b<=last)candidates.push(b)
+   }
+   candidates.sort((a,b)=>a-b)
+   const cold=1-.29*night
+   candidates.forEach((b,i)=>{
+    const wet=Math.min(1,(b-first)/.24+.24,(last-b)/.4+.12)*cold, next=candidates[i+1]
+    const p=fp(b-.05,1,.04),r=fp(b-.05,1,.96)
+    const finish=next===undefined?[p[0]+4,p[1]+12]:fp(next+.05,.84,.04)
+    const finishR=next===undefined?[r[0]+1,r[1]+13]:fp(next+.05,.84,.96)
+    finish[1]=Math.max(p[1]+3,finish[1]);finishR[1]=Math.max(r[1]+3,finishR[1])
+    sheet([p,r,finishR,finish],Math.max(0,wet*.61),t+i*.14)
+    trace(q,[p,r],'rgba(210,233,231,'+(wet*.26)+')',1.8)
+   })
+   const target=fp(-1.27,1,.38)
+   for(let j=0;j<8;j++){
+    const u=j/7,x=135+12*u,y=113+3*u,end=[target[0]+(u-.5)*17,target[1]+1.6*u]
+    const wave=Math.sin(t*2.7+j*.81)
+    trace(q,[[x,y],[x+3.1,y+4.4],[end[0]-1+wave*.9,end[1]-9],end],'rgba(181,218,228,'+((.19+.026*j)*cold)+')',1.45)
+   }
+   for(let j=0;j<7;j++){
+    const f=(t*.41+j*0.154)%1,x=126+20*f+7*Math.sin(5*j),y=278+18*f+2*Math.cos(j*2.7)
+    trace(q,[[x,y],[x-8*f,y+3*f],[x-13*f,y+3*f]],'rgba(195,225,230,'+(.23*(1-f)*cold)+')',1.1*(1-f)+.3)
+   }
+  }
+  function draw(t,opt={},dry=false){
+   const season=opt.season||'summer',night=opt.night||0,a=t*TAU/11.2
+   q.clearRect(0,0,W,H);q.drawImage(base(season),0,0)
+   rim(a,1,-29)
+   for(let j=0;j<N;j++){const b=a+j*step;if(Math.cos(b)<0)blade(b,j)}
+   rim(a,0,0)
+   for(let j=0;j<N;j++){const b=a+j*step;if(Math.cos(b)>=0)blade(b,j)}
+   axle(a)
+   // Original supporting timber remains above the axle, never over the water.
+   q.save();path(q,[[25,78],[145,102],[153,115],[148,122],[131,115],[47,103],[27,96]]);q.clip()
+   q.drawImage(base(season),0,0);q.restore()
+   if(!dry)water(a,t,night)
+   if(night>.004){
+    const glow=q.createRadialGradient(233,148,1,233,148,27)
+    glow.addColorStop(0,'rgba(255,157,62,'+(night*.28)+')');glow.addColorStop(1,'rgba(255,150,60,0)')
+    q.globalCompositeOperation='screen';q.fillStyle=glow;q.fillRect(213,126,42,45);q.globalCompositeOperation='source-over'
+   }
+   return result
+  }
+  return {draw}
+ }
+
  function start(){
   if(loading)return
   loading=true
@@ -10663,10 +10813,16 @@ const hanEra2=(()=>{
     const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h})
     renderer=globalThis.Han.create(images,canvas)
     miller=hanMillPack.create(images,canvas)
+    river=makeHanRiver(images,canvas)
     for(const id of Object.values(ids)){
      const im=id==='forge'?cleanForge:images[id+'.png']
      const c=Object.assign(document.createElement('canvas'),{width:im.width,height:im.height})
      c.getContext('2d').drawImage(im,0,0)
+     if(id==='river'){
+      const d=c.getContext('2d'),foot=buildingContact(c)
+      d.clearRect(0,0,c.width,c.height);d.drawImage(river.draw(0,{},true),0,0)
+      c.cityGeneratorFoot=foot
+     }
      art[id]=c
     }
     asset.image('forge-base.webp');asset.image('forge-0.webp')
@@ -10723,7 +10879,7 @@ const hanEra2=(()=>{
  const groundRims={
   camp:[[0,264],[103,264],[156,282],[217,275],[320,261]],
   mill:[[0,259],[62,262],[87,279],[182,279],[249,262],[320,249]],
-  river:[[0,260],[46,277],[137,302],[213,278],[320,272]],
+  river:[[0,205],[46,210],[112,274],[175,274],[223,279],[278,279],[320,265]],
   forge:[[0,270],[51,277],[146,302],[217,289],[282,267],[320,258]],
   saw:[[0,255],[69,258],[160,280],[221,268],[320,257]],
   mine:[[0,278],[70,284],[140,292],[196,298],[320,289]],
@@ -10754,17 +10910,17 @@ const hanEra2=(()=>{
   const g=seatGeometry(d,x,y,side),tick=calamityReduced()?0:Math.floor(ms/50)
   const season=displaySeason()
   const night=clamp01(darkness),snow=season==='winter'?Math.max(.92,winterBlend()):0
-  if(part==='ground'&&!snow)return false
+  if(part==='ground'&&(!snow||id==='river'))return false
   let rec=frames[id]
   if(!rec||rec.tick!==tick||rec.season!==season||Math.abs(rec.night-night)>.05){
    const sample=tick+i*19
    const options={season,night,sceneOwnsNight:true,snow,green:season!=='winter',wellMs:((sample%100)+100)%100*50,
     sunX:clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75}
-   const frame=id==='forge'?forge(sample,d,night,snow):id==='mill'?
+   const frame=id==='river'?river.draw(sample/20,options):id==='forge'?forge(sample,d,night,snow):id==='mill'?
     miller(sample/20,{...options,millerHeight:hanMillerHeight(y,g.h)}):renderer(id,sample/20,options)
    frames[id]=rec={tick,season,night,frame}
   }
-  if(part==='full'||!snow){ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h);return true}
+  if(id==='river'||part==='full'||!snow){ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h);return true}
   const ground=part==='ground',rim=groundRims[id],limit=ground?g.y+g.h:g.y
   const px=(u)=>g.x+u*g.w/320,py=(v)=>g.y+(v-(ground?.7:0))*g.h/352
   ctx.save();ctx.beginPath()
