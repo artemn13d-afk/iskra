@@ -10609,14 +10609,28 @@ const hanEra2=(()=>{
   }
   return forgeOut
  }
- function paint(i,x,y,side,ms){
+ // Base of the solid sprite in artist coordinates; anything beneath it
+ // belongs to the terrain. Trace the ground plane without clipping roofs or tools.
+ const groundRims={
+  camp:[[0,264],[103,264],[156,282],[217,275],[320,261]],
+  mill:[[0,259],[62,262],[87,279],[182,279],[249,262],[320,249]],
+  river:[[0,260],[46,277],[137,302],[213,278],[320,272]],
+  forge:[[0,270],[51,277],[146,302],[217,289],[282,267],[320,258]],
+  saw:[[0,255],[69,258],[160,280],[221,268],[320,257]],
+  mine:[[0,278],[70,284],[140,292],[196,298],[320,289]],
+  farm:[[0,194],[62,208],[132,220],[192,211],[238,211],[320,205]],
+  well:[[0,253],[91,251],[147,271],[195,268],[241,251],[320,241]]
+ }
+ function displaySeason(){const v=earthVisual();return (v.t<.5?v.a.key:v.b.key)||'summer'}
+ function paint(i,x,y,side,ms,part='full'){
   if(!active(i))return false
   start()
   const id=ids[i],d=art[id]
   if(!d)return false
-  const g=seatGeometry(d,x,y,side),tick=calamityReduced()?0:Math.floor(ms/50),v=earthVisual()
-  const season=(v.t<.5?v.a.key:v.b.key)||'summer'
+  const g=seatGeometry(d,x,y,side),tick=calamityReduced()?0:Math.floor(ms/50)
+  const season=displaySeason()
   const night=clamp01(darkness),snow=season==='winter'?Math.max(.92,winterBlend()):0
+  if(part==='ground'&&!snow)return false
   let rec=frames[id]
   if(!rec||rec.tick!==tick||rec.season!==season||Math.abs(rec.night-night)>.05){
    const sample=tick+i*19
@@ -10627,10 +10641,17 @@ const hanEra2=(()=>{
    })
    frames[id]=rec={tick,season,night,frame}
   }
-  ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h)
+  if(part==='full'||!snow){ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h);return true}
+  const ground=part==='ground',rim=groundRims[id],limit=ground?g.y+g.h:g.y
+  const px=(u)=>g.x+u*g.w/320,py=(v)=>g.y+(v-(ground?.7:0))*g.h/352
+  ctx.save();ctx.beginPath()
+  ctx.moveTo(g.x,limit)
+  for(const [u,v] of rim)ctx.lineTo(px(u),py(v))
+  ctx.lineTo(g.x+g.w,limit);ctx.closePath();ctx.clip()
+  ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h);ctx.restore()
   return true
  }
- return {active,start,poster,paint}
+ return {active,start,poster,paint,winterNow:()=>displaySeason()==='winter'}
 })()
 
 function buildingArt(i,a=stage(i),ground=true){
@@ -14237,6 +14258,11 @@ function sealLeafCycle(allow=true){
 function disableLeafCycle(){return sealLeafCycle(false)}
 function leafCycleVisible(){return s.c.world===0&&sealLeafCycle()}
 const leafCycleLookup=Object.fromEntries(leafCycleManifest.trees.map((a,i)=>[a.id,{...a,index:i}]))
+const hanFarmRoadTree=(()=>{
+ const tree=leafCycleLookup['near-golden-larch']
+ const dx=-185,dy=11
+ return {...tree,source:tree.source.map((n,k)=>n+(k===0?dx:k===1?dy:0)),foot:[tree.foot[0]+dx,tree.foot[1]+dy]}
+})()
 const earthGroundPatchCache=new WeakMap()
 function paintWestMeadowGround(q,art){
  // The old birch clean plate has radial smears instead of meadow texture.
@@ -14780,7 +14806,9 @@ function introTreeOutside(a){
 }
 function queueValleyLeaves(flood){
  if(!leafCycleVisible())return
- for(const a of Object.values(leafCycleLookup))if(a.kind!=='rail'&&!greenhouseClearsTree(a)){
+ for(const original of Object.values(leafCycleLookup))if(original.kind!=='rail'&&!greenhouseClearsTree(original)){
+  // The queued location is shared by the tree, its contact, cast shadow and thawed ground.
+  const a=epoch===1&&original.id===hanFarmRoadTree.id?hanFarmRoadTree:original
   const tx=a.foot[0]*W/1536,ty=a.foot[1]*H/1024
   if(sagaHomesteadPlots.some(([k,id,x])=>archive().sagaEnds?.includes(k)&&Math.abs(tx-x)<18&&Math.abs(ty-155)<26))continue
   // A canopy may overlap a nearby roof. Suppress only trunks rooted on
@@ -21858,6 +21886,7 @@ function draw(ms,animate=true){
  mountainDeparture()
  paintCloudGroundShadows(t,flood)
  captureSnowBankMeadow(ms,flood)
+ if(historic&&!flood)paintSourceGroundSnowLayer(ms)
  if(historic&&!flood)paintValleyDecorShadows()
  sourceSolarGround(flood,historic,null,t)
  if(sparkLevelVfx.size)paintGroundUpgradeRings(ms,flood,historic)
@@ -22351,6 +22380,32 @@ function paintFirstWorkTorch(i,t,flood,relight=false){
  }
  ctx.restore()
 }
+function paintSourceContactSnow(i,id,x,y,w,h){
+ let body=buildingArt(i)
+ const hearth=id===0
+ if(hearth)body=body&&hearthWoodTile(body)
+ else if(i===1)body=body?.fieldBody??body
+ else if(i===4&&dawnFX.active())body=dawnFX.wood()||body
+ if(hearth)paintRootSnowBank(x,y,w*.55,w*.32)
+ else if(body)paintObjectSnowBank(body,seatGeometry(body,x,y,w,h))
+}
+function paintSourceGroundSnowLayer(ms){
+ const drift=objectSnowDepth()>.024,cold=epoch===1&&hanEra2.winterNow()
+ if(!drift&&!cold)return
+ const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
+ for(const i of order){
+  if(!sourceOnField(i))continue
+  const a=stage(i),id=buildingSlot(i,a,true).id,side=groundSourceSide(i,a,true)
+  const [x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
+  const han=!!hanEra2.poster(i)
+  if(han&&!cold||!han&&!drift)continue
+  const lift=sourceUpgradeLift(i,ms)
+  ctx.save();ctx.translate(x,y);ctx.scale(sx*lift,sy*lift);ctx.translate(-x,-y)
+  if(han)hanEra2.paint(i,x,y,side,ms,'ground')
+  else paintSourceContactSnow(i,id,x,y,side,side)
+  ctx.restore()
+ }
+}
 function paintGroundSource(i,t,ms,flood,historic){
   const a=stage(i),id=buildingSlot(i,a,true).id,w=groundSourceSide(i,a,historic)
   const [x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
@@ -22369,7 +22424,7 @@ function paintGroundSource(i,t,ms,flood,historic){
    glow(x,y-w*.32,w*.64,w*.55,rarityColor[rank]+'90')
    if(i===1&&rank>=4)glow(x,y-w*.62,w*.56,w*.54,'#ffc12599')
   }
-  if(hanEra2.paint(i,x,y,w,ms)){
+  if(hanEra2.paint(i,x,y,w,ms,historic&&!flood?'body':'full')){
    raiseDust(i,x,y,w);ctx.restore();return
   }else if(i===4&&dawnFX.active()&&dawnFX.chop(t,x,y,w)){
    // The worksite replaces the industrial machine only in the first era.
@@ -22377,15 +22432,7 @@ function paintGroundSource(i,t,ms,flood,historic){
    drawStoneCampfire(t,x,y,w,h,flood,x,y)
    if(iskraFestiveArtActive())festiveStaticPaint(ctx,'hearth',x-w*.45,y-h,w*.90,h,festiveStaticMode(),darkness>.32,7)
   }else {const art=buildingArt(i);machine(i,id,x,y,w,h,t);if(i&&art?.atelier==null)frost(art,x,y,w,h);sourceMechanism(i,a,art,x,y,w,h,t)}
-  if(!flood&&objectSnowDepth()>.024){
-   let body=buildingArt(i)
-   const hearth=id===0
-   if(hearth)body=body&&hearthWoodTile(body)
-   else if(i===1)body=body?.fieldBody??body
-   else if(i===4&&dawnFX.active())body=dawnFX.wood()||body
-   if(hearth)paintRootSnowBank(x,y,w*.55,w*.32)
-   else if(body)paintObjectSnowBank(body,seatGeometry(body,x,y,w,h))
-  }
+  if(!historic&&!flood&&objectSnowDepth()>.024)paintSourceContactSnow(i,id,x,y,w,h)
   dawnFX.ice(i,x,y,w)
   raiseDust(i,x,y,w)
   ctx.restore()
