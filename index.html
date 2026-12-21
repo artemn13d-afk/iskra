@@ -16286,7 +16286,8 @@ function paintPhenologyTree(a,flood,city=false){
  if(!a||!leafCycleVisible())return false
  if(a.grove){paintEarlyGrove(a,flood,city);return true}
  const p=leafCycleProfile(seasonTime(),a.index),tile=leafCycleTile(a,p)
- const [x,y,w,h]=a.source,dest=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
+ const rect=a.displaySource??a.source
+ const [x,y,w,h]=rect,dest=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
  const anchor=a.foot[1]*H/1024,f=uxy(a.foot)
  const cut=floodCutY(flood,anchor)
  if(cut!==null&&cut<=dest[1])return true
@@ -16307,7 +16308,7 @@ function paintPhenologyTree(a,flood,city=false){
  }
  if(tint)ctx.filter='brightness(.88) saturate(.86)'
  const lean=treeWindLean(f[0])
- drawTreeLight(wholeSeasonSprite(tile),null,0,dest,darkness*(city?1:.53),atlasTreeFoot(a.foot,a.source,lean,p.green<=.004))
+ drawTreeLight(wholeSeasonSprite(tile),null,0,dest,darkness*(city?1:.53),atlasTreeFoot(a.foot,rect,lean,p.green<=.004))
  if(festive){
   ctx.globalAlpha=festiveAlpha;ctx.filter='none'
   ctx.transform(1,0,lean*.40,1,-lean*.40*anchor,0)
@@ -16562,7 +16563,8 @@ function earlyGroveTile(a,city){
 }
 function paintEarlyGrove(a,flood,city){
  if(a.firstForestBatch){paintFirstForestBatch(a);return}
- const [x,y,w,h]=a.source,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
+ const rect=a.displaySource??a.source
+ const [x,y,w,h]=rect,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
  const [fx,fy]=uxy(a.foot),cut=floodCutY(flood,fy)
  if(cut!==null&&cut<=to[1])return
  const tile=earlyGroveTile(a,city)
@@ -16577,7 +16579,7 @@ function paintEarlyGrove(a,flood,city){
  const conifer=!a.art,lean=(conifer?coniferLean(fx):treeWindLean(fx))*.82*(a.flip?-1:1)
  if(a.flip){ctx.translate(2*fx,0);ctx.scale(-1,1)}
  const original=earlyGroveRigAlbedo.get(tile)??tile
- paintAtlasTreeLayers(ctx,original,tile,to,...atlasTreeFoot(a.foot,a.source,lean,
+ paintAtlasTreeLayers(ctx,original,tile,to,...atlasTreeFoot(a.foot,rect,lean,
   !!a.art&&leafCycleProfile(earlyGroveFrame.time,a.art.index).green<=.004,a.flip,conifer))
  if(state)ctx.restore()
  paintRootSnowBank(fx,fy,to[2]*.42,to[3]*.26,flood)
@@ -22240,7 +22242,22 @@ let sceneryPlan=[],sceneryKey='',lastQueuedSceneryPlan=null,sortedSceneryTrees=[
 const sceneryQueue=[]
 const sceneryRecords=new FrameRecordPool(()=>({leaf:null,y:0,flood:null,valley:false,id:0,x:0,h:0}),r=>{r.leaf=r.flood=null},160)
 function resetSceneryQueue(){sceneryQueue.length=0;sceneryRecords.reset()}
+// The Han fields keep fewer trees. The roots, cutouts, road clearance
+// and occlusion order stay on the original surveyed locations.
+const hanRemovedMeadowTrees=new Set(["early-grove-5", "early-grove-9", "early-grove-17", "early-grove-18", "early-grove-19", "early-grove-22", "early-grove-25", "early-grove-32", "early-grove-33", "early-grove-34", "early-grove-42", "early-grove-43", "early-grove-47", "early-grove-49", "early-grove-50"])
+const hanGrownMeadowTrees=new WeakMap()
+function hanTreeLayoutActive(){return s.c.world===0&&epoch===1}
+function hanMeadowTree(leaf){
+ if(!hanTreeLayoutActive()||!leaf.source||!leaf.foot)return leaf
+ if(hanRemovedMeadowTrees.has(leaf.id))return null
+ const old=hanGrownMeadowTrees.get(leaf)
+ if(old)return old
+ const [x,y,w,h]=leaf.source,[fx,fy]=leaf.foot,scale=leaf.grove?1.18:1.10
+ const copy={...leaf,displaySource:[fx+(x-fx)*scale,fy+(y-fy)*scale,w*scale,h*scale]}
+ hanGrownMeadowTrees.set(leaf,copy);return copy
+}
 function recordSceneryLeaf(leaf,y,flood){
+ leaf=hanMeadowTree(leaf);if(!leaf)return
  const r=sceneryRecords.take();r.leaf=leaf;r.y=y;r.flood=flood;r.valley=false;sceneryQueue.push(r)
 }
 function recordSceneryBuilding(id,x,y,h,flood){
@@ -22818,7 +22835,7 @@ function paintValleyDecorShadows(){
   if(a.firstForestBatch){for(const p of a.firstForestBatch)grove(p);return}
   const tile=a.grove?earlyGroveTile(a,false):leafCycleTile(a,leafCycleProfile(seasonTime(),a.index))
   const im=a.grove?(earlyGroveRigAlbedo.get(tile)??tile):tile
-  if(im&&a.source)tree(im,nativeRect(a.source),uxy(a.foot),a.flip)
+  if(im&&a.source)tree(im,nativeRect(a.displaySource??a.source),uxy(a.foot),a.flip)
  }
  const shadeHut=(im,dst)=>{
   if(!im?.width||!im?.height)return
