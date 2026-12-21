@@ -10538,7 +10538,103 @@ function valleyDepot(season){
  const part={id:'bus-depot',x:0,y:0,w,h,foot:[43,64],source:[886,448,w,h],im:view(false),nightIm:view(true)}
  valleyDepotCache.set(key,part);return part
 }
+/* ISKRA_HAN_ERA2_V1 — separate view layer; preserve source IDs, save and production. */
+const hanEra2=(()=>{
+ const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',15:'farm',16:'well'})
+ let loading=false,renderer=null,asset=null,forgeIndex=-1,forgeOut=null
+ const art=Object.create(null),frames=Object.create(null)
+ const active=i=>epoch===1&&s.c.world===0&&Object.hasOwn(ids,i)
+ function start(){
+  if(loading)return
+  loading=true
+  const tag=document.createElement('script')
+  tag.src='han-era2.v1.js'
+  tag.onload=async()=>{
+   try{
+    asset=globalThis.HanEra2Assets
+    if(!asset||!globalThis.Han)throw Error('Missing Han artist pack')
+    const names=globalThis.Han.files
+    const images=Object.fromEntries(names.map(name=>[name,asset.image(name)]))
+    const poster=asset.image('forge-poster.webp')
+    await Promise.all([...Object.values(images),poster].map(im=>im.decode()))
+    renderer=globalThis.Han.create(images,(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h}))
+    for(const id of Object.values(ids)){
+     const im=id==='forge'?poster:images[id+'.png']
+     const c=Object.assign(document.createElement('canvas'),{width:im.width,height:im.height})
+     c.getContext('2d').drawImage(im,0,0)
+     art[id]=c
+    }
+    asset.image('forge-base.webp');asset.image('forge-0.webp')
+    if(asset.has('forge-snow.webp'))asset.image('forge-snow.webp')
+    if(epoch===1&&s.c.world===0)for(const c of document.querySelectorAll('canvas[data-building-art]')){
+     const [i,a,b]=c.dataset.buildingArt.split(':').map(Number)
+     if(active(i))buildingThumb(c,i,a,!!b)
+    }
+   }catch(e){console.warn('Han art unavailable; preserved original view',e);tag.remove()}
+  }
+  tag.onerror=()=>{console.warn('Han art unavailable; preserved original view');tag.remove()}
+  document.head.append(tag)
+ }
+ function poster(i){return active(i)?art[ids[i]]??null:null}
+ function forge(t,d,night,snow){
+  const m=asset.meta,j=t%m.frames,part=Math.floor(j/m.framesPerSheet),k=j%m.framesPerSheet
+  const im=asset.image('forge-'+part+'.webp'),base=asset.image('forge-base.webp')
+  if(k>=m.framesPerSheet-14)asset.image('forge-'+((part+1)%Math.ceil(m.frames/m.framesPerSheet))+'.webp')
+  const ready=im.complete&&im.naturalWidth&&base.complete&&base.naturalWidth
+  if(!forgeOut)forgeOut=Object.assign(document.createElement('canvas'),{width:base.width||320,height:base.height||352})
+  const q=forgeOut.getContext('2d')
+  if(!ready&&forgeIndex>=0)return forgeOut
+  forgeIndex=ready?j:-1
+  q.clearRect(0,0,forgeOut.width,forgeOut.height)
+  q.drawImage(ready?base:d,0,0)
+  if(ready){
+   const sx=k%m.columns*m.strideX+m.inset,sy=Math.floor(k/m.columns)*m.strideY+m.inset
+   q.clearRect(m.x,m.y,m.w,m.h)
+   q.drawImage(im,sx,sy,m.w,m.h,m.x,m.y,m.w,m.h)
+  }
+  if(snow>0&&asset.has('forge-snow.webp')){
+   const snowArt=asset.image('forge-snow.webp')
+   if(snowArt.complete&&snowArt.naturalWidth){q.globalAlpha=snow;q.drawImage(snowArt,0,0);q.globalAlpha=1}
+  }
+  if(night>.004){
+   q.globalCompositeOperation='source-atop'
+   q.fillStyle='rgba(9,24,52,'+(night*.61)+')';q.fillRect(0,0,forgeOut.width,forgeOut.height)
+   q.globalCompositeOperation='source-over'
+   if(ready&&m.hearth){
+    const [x,y,w,h]=m.hearth
+    const g=q.createRadialGradient(x,y,0,x,y,Math.max(w,h))
+    g.addColorStop(0,'rgba(255,132,35,'+night*.53+')');g.addColorStop(1,'rgba(255,132,35,0)')
+    q.globalCompositeOperation='source-atop';q.fillStyle=g;q.fillRect(x-w,y-h,w*2,h*2)
+    q.globalCompositeOperation='source-over'
+   }
+  }
+  return forgeOut
+ }
+ function paint(i,x,y,side,ms){
+  if(!active(i))return false
+  start()
+  const id=ids[i],d=art[id]
+  if(!d)return false
+  const g=seatGeometry(d,x,y,side),tick=calamityReduced()?0:Math.floor(ms/50),v=earthVisual()
+  const season=(v.t<.5?v.a.key:v.b.key)||'summer'
+  const night=clamp01(darkness),snow=season==='winter'?Math.max(.92,winterBlend()):0
+  let rec=frames[id]
+  if(!rec||rec.tick!==tick||rec.season!==season||Math.abs(rec.night-night)>.05){
+   const sample=tick+i*19
+   const frame=id==='forge'?forge(sample,d,night,snow):renderer(id,sample/20,{
+    season,night,snow,green:season!=='winter',wellMs:((sample%100)+100)%100*50,
+    sunX:clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75
+   })
+   frames[id]=rec={tick,season,night,frame}
+  }
+  ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h)
+  return true
+ }
+ return {active,start,poster,paint}
+})()
+
 function buildingArt(i,a=stage(i),ground=true){
+ const han=hanEra2.poster(i);if(han)return han
  const model=valleyModel(+i,a);if(model)return model
  if(+i===8)return dynamoSprite(a)
  if(+i===1)return windmillSprite(a)
@@ -20774,7 +20870,7 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
   if(!sourceOnField(i))continue
   const a=stage(i),[x,y]=worldSourceFoot(i)
   let art=buildingArt(i)
-  if(i===0&&buildingSlot(i,a,true).id===0){
+  if(i===0&&!hanEra2.poster(i)&&buildingSlot(i,a,true).id===0){
    if(activeCount===1)continue // keep the introductory campfire's existing contact
    const camp=buildingArt(0,0)||tile(0)
    art=camp&&hearthWoodTile(camp) // the material casts a shadow; flames and sparks do not
@@ -21088,6 +21184,7 @@ function advance(){
   settlement.textContent=cityTitle(n,route.group)+' ›'
   if(previous>=0&&n>0&&(n>previous||!route.chosen&&leader!==oldLeader)){pop(cityTitle(n,route.group),W*.27,H*.42)}
  }
+ if(n===1&&s.c.world===0)hanEra2.start()
  selectArchitecture();const route=cityDevelopmentRoute();settlement.style.color=tones[route.group];settlement.title=(route.chosen?route.name:branches[g])+' · '+eraOutputLabel(civilOutput)+' · Стратегии и связи'
  updateMusicUnlocks()
 }
@@ -22266,7 +22363,9 @@ function paintGroundSource(i,t,ms,flood,historic){
    glow(x,y-w*.32,w*.64,w*.55,rarityColor[rank]+'90')
    if(i===1&&rank>=4)glow(x,y-w*.62,w*.56,w*.54,'#ffc12599')
   }
-  if(i===4&&dawnFX.active()&&dawnFX.chop(t,x,y,w)){
+  if(hanEra2.paint(i,x,y,w,ms)){
+   raiseDust(i,x,y,w);ctx.restore();return
+  }else if(i===4&&dawnFX.active()&&dawnFX.chop(t,x,y,w)){
    // The worksite replaces the industrial machine only in the first era.
   }else if(id===0){
    drawStoneCampfire(t,x,y,w,h,flood,x,y)
