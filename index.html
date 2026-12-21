@@ -26,18 +26,22 @@
   const at=performance.now();
   try{return fn.apply(this,args)}finally{const stamp=performance.now();trace(phases,label,stamp-at,stamp)}
  };
+ window.iskraTraceIndexed=(label,fn)=>function(...args){
+  const at=performance.now();
+  try{return fn.apply(this,args)}finally{const stamp=performance.now();trace(phases,label(args[0]),stamp-at,stamp)}
+ };
  const latest=(rows,n,now)=>{
   while(rows.length&&rows[0].stamp<now-10000)rows.shift();
   const top=rows.slice().sort((a,b)=>b.time-a.time),seen=new Set(),out=[];
   for(const p of top)if(!seen.has(p.label)){seen.add(p.label);out.push(p.label+' '+p.time);if(out.length>=n)break}
-  return out.join(' · ');
+  return rows===phases?out.join('\n'):out.join(' · ');
  };
- const names={'map':'поляна','star':'бонус','gem':'бонус','collect':'собрать','pocketSettings':'настройки','pocketSources':'источники','hudWeather':'погода'};
+ const names={'help':'настройки','map':'поляна','star':'бонус','gem':'бонус','collect':'собрать','pocketSettings':'настройки','pocketSources':'источники','hudWeather':'погода'};
  const delay=(t)=>Math.max(0,Math.round(performance.now()-(t>1e12?t-(performance.timeOrigin||Date.now()-performance.now()):t)));
  const redraw=()=>{
   if(!panel){if(!document.body)return;panel=document.createElement('output');
    panel.setAttribute('aria-label','Диагностика нажатий');panel.id='iskraLocalInputDiagnostic';
-   panel.style.cssText='position:fixed;left:8px;bottom:max(55px,calc(env(safe-area-inset-bottom) + 55px));z-index:2147483647;pointer-events:none;background:#101b28ed;color:#fff4d2;padding:4px 7px;border-radius:4px;font:11px/1.35 monospace;white-space:pre';
+   panel.style.cssText='position:fixed;left:8px;bottom:max(55px,calc(env(safe-area-inset-bottom) + 55px));z-index:2147483647;pointer-events:none;background:#101b28ed;color:#fff4d2;padding:4px 7px;border-radius:4px;font:11px/1.3 monospace;white-space:pre-wrap;overflow-wrap:anywhere;box-sizing:border-box;max-width:calc(100vw - 16px)';
    document.body.append(panel);}
   // A modal lives above normal page layers. Keep the readout inside it
   // so opening Settings cannot hide the screenshot data behind its backdrop.
@@ -45,7 +49,7 @@
   const owner=dialogs[dialogs.length-1]||document.body;
   if(panel.parentElement!==owner)owner.append(panel);
   const v=last,largest=gaps.reduce((peak,gap)=>Math.max(peak,gap[1]),0);
-  const now=performance.now(),picks=latest(phases,3,now),task=latest(tasks,1,now),frame=latest(frames,1,now);
+  const now=performance.now(),picks=latest(phases,6,now),task=latest(tasks,1,now),frame=latest(frames,1,now);
  const text=(v?'Тап '+v.n+' · '+v.target+'\nОчередь '+v.wait+' мс · показ '+(v.paint===null?'…':v.paint+' мс'):'Диагностика: ждём тап')+'\nЗадержка таймера '+largest+' мс'+
   (picks?'\n'+picks:'')+(task?'\nJS: '+task:'')+(frame?'\nКадр: '+frame.slice(0,43):'');
   if(text!==printed){panel.textContent=text;printed=text}
@@ -8964,7 +8968,7 @@ function schedulePocketLight(){
 }
 function stepPocketLight(){
  const z=pocketLight;z.timer=0
- if(document.hidden)return
+ if(document.hidden||mobileSettingsOpen())return
  if(!booted||z.owner!==s.c||z.era!==epoch||z.world!==s.c.world||!mobileMeadow.matches){resetPocketLight();return}
  const until=performance.now()+2.5
  for(let steps=0;steps<5;steps++){
@@ -23565,7 +23569,8 @@ function queueSeasonWarm(ms){
 // ISKRA_MOBILE_INPUT_FIRST: keep the full raster and animate by elapsed
 // time, but don't trap fresh UI changes behind an expensive world draw.
 let mobileWorldQueued=false,mobileWorldCost=0,mobileInputUntil=0
-const mobileControls='#map,#mobileDevelopment,#pocketOverview,main>footer,main>#calendar,#ticker,#firstGuide'
+const mobileSettingsOpen=()=>mobileMeadow.matches&&modal.open&&title.textContent==='От искры до звёзд'
+const mobileControls='#map,#mobileDevelopment,#pocketOverview,main>footer,main>#calendar,#ticker,#firstGuide,#pocketSettings,#help'
 function protectMobileInput(e){
  if(!mobileMeadow.matches||e.pointerType!=='touch'||!e.target.closest?.(mobileControls))return
  mobileInputUntil=performance.now()+106
@@ -23581,7 +23586,7 @@ function queueMobileWorld(ms,busy){
  const world=()=>{
   mobileWorldQueued=false
   const now=performance.now()
-  if(document.hidden||rotatePhone.matches||!mobileMeadow.matches){nextMobileMeadowFrame=null;return}
+  if(document.hidden||rotatePhone.matches||!mobileMeadow.matches||mobileSettingsOpen()){nextMobileMeadowFrame=null;return}
   if(mobileInputPending()||mobileControlsBusy(now)&&now-last<mobilePaintHold())return
   draw(now,true,true)
  }
@@ -23593,7 +23598,9 @@ function queueMobileWorld(ms,busy){
 function draw(ms,animate=true,deferredWorld=false){
  if(animate&&!deferredWorld){
   requestAnimationFrame(draw)
-  if(document.hidden||rotatePhone.matches){nextMobileMeadowFrame=null;return}
+  // Settings makes the world inert. Keep the last full frame behind it
+  // instead of making every slider/button compete with the canvas.
+  if(document.hidden||rotatePhone.matches||mobileSettingsOpen()){nextMobileMeadowFrame=null;return}
   if(mobileMeadow.matches){
    const now=performance.now(),busy=mobileControlsBusy(now),pending=mobileInputPending()
    if(!busy&&!pending)queueSeasonWarm(ms)
@@ -34088,7 +34095,13 @@ if(typeof window.iskraTraceWrap==='function'){
  queueEarlyGroves=m('Лес',queueEarlyGroves);paintGroundDepth=m('Объекты',paintGroundDepth)
  leafCleanTerrain=m('Слой земли',leafCleanTerrain);riverSource=m('Река',riverSource)
  cleanTreeMatte=m('Маска дерева',cleanTreeMatte);leafCycleTile=m('Крона',leafCycleTile)
- stepPocketLight=m('Подготовка света',stepPocketLight);paintGroundSource=m('Источники',paintGroundSource);paintPhenologyTree=m('Деревья',paintPhenologyTree)
+ stepPocketLight=m('Подготовка света',stepPocketLight);paintPhenologyTree=m('Деревья',paintPhenologyTree)
+ const i=window.iskraTraceIndexed, names={0:'Костёр',1:'Мельница',2:'Водяная мельница',3:'Кузница',4:'Дровосек',5:'Шахта',15:'Ферма',16:'Колодец'}
+ paintGroundSource=i(n=>names[n]||'Источник '+n,paintGroundSource)
+ firstBacklight=m('Контражур',firstBacklight);drawStoneCampfire=m('Огонь и дым',drawStoneCampfire)
+ waterMillWheel=m('Водяное колесо',waterMillWheel);paintWheelRunoff=m('Струи воды',paintWheelRunoff)
+ flushFloodWaterline=m('Граница наводнения',flushFloodWaterline)
+ 
  sceneTone=m('Цвет спрайта',sceneTone);litHouse=m('Свет зданий',litHouse)
  lighting=m('Ночной слой',lighting);weatherArt=m('Погода',weatherArt)
  render=m('Интерфейс',render);tick=m('Расчёт игры',tick);weatherTick=m('Расчёт погоды',weatherTick)
