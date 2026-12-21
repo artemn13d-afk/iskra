@@ -18081,16 +18081,17 @@ for(let i=1;i<riverRuns.length;i++){
 // independent of the wall clock, season and weather. Only open water is sampled.
 const riverPeriod=8,riverSources=new WeakMap()
 let riverLayer
-function riverSource(art,warm=false){
+function riverSource(art,warm=false,preparedGround=null){
  const image=art.terrain
  if(riverSources.has(image))return riverSources.get(image)
- return seasonRasterPart(riverPrepJobs,image,0,()=>riverSourceWork(art),warm)
+ if(!warm&&mobileGroundAsync()){needPocketGround(art,1);return null}
+ return seasonRasterPart(riverPrepJobs,image,0,()=>riverSourceWork(art,preparedGround),warm)
 }
-function* riverSourceWork(art){
+function* riverSourceWork(art,preparedGround=null){
  const image=art.terrain,{x,y,w,h}=riverTile,c=document.createElement('canvas')
  c.width=w;c.height=h
  const q=c.getContext('2d',{willReadFrequently:true})
- q.drawImage(leafCleanTerrain(art),-x,-y)
+ q.drawImage(preparedGround??leafCleanTerrain(art),-x,-y)
  const tex=q.getImageData(0,0,w,h).data
  q.clearRect(0,0,w,h);q.drawImage(riverSheet,(riverSeasonIndex[art.key]??0)*w,0,w,h,0,0,w,h)
  const mask=q.getImageData(0,0,w,h).data
@@ -18135,6 +18136,7 @@ function* riverSourceWork(art){
 }
 function flowingWater(art,phase,night,shore,cycle){
  const {w,h,y}=riverTile,src=riverSource(art)
+ if(!src)return null
  const {c,q,frame,tex,cells,rowStarts,alphas,minX,maxX,minY,maxY,points,coords,ripple,weights}=src,p=frame.data
  const rowEnd=Math.max(0,Math.min(h,Math.ceil(shore-y))),end=rowStarts[rowEnd],stride=w*4
  // On flooding clear only previously painted texels that are now submerged.
@@ -18186,10 +18188,13 @@ function paintRiverCurrent(t,art,v=null,city=false){
  if(!riverLayer){riverLayer=document.createElement('canvas');riverLayer.width=w;riverLayer.height=h}
  const q=riverLayer.getContext('2d'),flood=activeFlood(),shore=flood?.shore==null?Infinity:flood.shore*1024/H
  const phase=((t%riverPeriod)+riverPeriod)%riverPeriod/riverPeriod,cycle=mapDayCycle(),night=city?darkness:0
- const mix=!ice&&v&&isEarthBlend(v)?v.t:0
+ const water=flowingWater(art,phase,night,shore,cycle)
+ const other=!ice&&v&&isEarthBlend(v)?flowingWater(v.b,phase,night,shore,cycle):null
+ if(!water&&!other)return
+ const mix=other?(water?v.t:1):0
  q.clearRect(0,0,w,h);q.save();q.globalCompositeOperation='lighter'
- q.globalAlpha=1-mix;q.drawImage(flowingWater(art,phase,night,shore,cycle),0,0)
- if(mix){q.globalAlpha=mix;q.drawImage(flowingWater(v.b,phase,night,shore,cycle),0,0)}
+ if(water){q.globalAlpha=1-mix;q.drawImage(water,0,0)}
+ if(other){q.globalAlpha=mix;q.drawImage(other,0,0)}
  q.restore()
  if(city){
   q.save();q.globalCompositeOperation='destination-out'
@@ -18955,13 +18960,81 @@ function paintHanGreatWallLights(t){
  }
 }
 
+// Build the same native-resolution early-era ground and river in short
+// tasks. Never synchronously drain an unfinished seasonal generator
+// from a mobile frame, including ice events and the first late asset.
+const pocketGround={owner:null,era:null,pending:new Map(),ready:new WeakMap(),timer:0,last:null}
+function mobileGroundAsync(){return mobileMeadow.matches&&s.c.world===0&&epoch<2&&historicalEarth()}
+function pocketGroundStamp(art){
+ return (detachedReady(art)|historicContactReady(art))|(lowerRidgeReady()?4:0)|(art.key==='winter'&&dawnFX.image('winter')?2048:0)
+}
+function resetPocketGround(){
+ const j=pocketGround
+ clearTimeout(j.timer);j.timer=0;j.pending.clear();j.ready=new WeakMap();j.owner=null;j.last=null
+}
+function schedulePocketGround(){
+ const j=pocketGround
+ if(!j.timer&&j.pending.size&&!document.hidden)j.timer=setTimeout(stepPocketGround,8)
+}
+function stepPocketGround(){
+ const j=pocketGround;j.timer=0
+ if(document.hidden||mobileSettingsOpen())return
+ if(j.owner!==s.c||j.era!==epoch||!mobileGroundAsync()){resetPocketGround();return}
+ if(mobileInputPending()||mobileControlsBusy(performance.now())){schedulePocketGround();return}
+ const jobs=[...j.pending.values()].sort((a,b)=>a.priority-b.priority)
+ for(const job of jobs){
+  const {art}=job,key=art.terrain,version=pocketGroundStamp(art)
+  if(!art.terrain.naturalWidth){j.pending.delete(key);continue}
+  if(job.version!==version){job.version=version;job.ground=job.plate=null;job.river=false}
+  if(!job.ground){job.ground=leafCleanTerrain(art,true);break}
+  if(!job.plate){
+   // The photographed overlay is optional. Do not force a second terrain
+   // build if it is still decoding or absent during a transient network failure.
+   job.plate=dawnFX.landscape(art,job.ground,true,epoch===1)
+   if(!job.plate&&performance.now()-job.start>1800&&!dawnFX.image(art.key)){
+    job.plate=job.ground
+    j.ready.set(key,{ground:job.ground,plate:job.ground,version,fallback:true})
+   }else if(job.plate)j.ready.set(key,{ground:job.ground,plate:job.plate,version})
+   break
+  }
+  if(!job.river&&riverSheet.naturalWidth===riverTile.w*4){
+   job.river=!!riverSource(art,true,job.ground)
+   if(!job.river)break
+  }
+  j.pending.delete(key);break
+ }
+ schedulePocketGround()
+}
+function needPocketGround(art,priority){
+ if(!art?.terrain?.naturalWidth)return null
+ const j=pocketGround
+ if(j.owner!==s.c||j.era!==epoch){resetPocketGround();j.owner=s.c;j.era=epoch}
+ const key=art.terrain,cached=j.ready.get(key),version=pocketGroundStamp(art)
+ if(!cached||cached.version!==version||cached.fallback&&dawnFX.image(art.key)||riverSheet.naturalWidth===riverTile.w*4&&!riverSources.has(key)){
+  let pending=j.pending.get(key)
+  if(!pending){
+   if(j.pending.size>=3)j.pending.delete(j.pending.keys().next().value)
+   pending={art,version,start:performance.now(),ground:cached?.version===version?cached.ground:null,plate:cached?.version===version&&!cached.fallback?cached.plate:null,river:false,priority}
+   j.pending.set(key,pending)
+  }else if(pending.priority>priority)pending.priority=priority
+  schedulePocketGround()
+ }
+ return cached
+}
 function drawValleyTerrain(t){
- const v=earthVisual(),base=leafCleanTerrain(v.a),alt=isEarthBlend(v)?leafCleanTerrain(v.b):null
+ const requested=earthVisual(),async=mobileGroundAsync()
+ const a=async?needPocketGround(requested.a,0):null
+ const b=async&&isEarthBlend(requested)?needPocketGround(requested.b,1):null
+ if(async&&a?.plate)pocketGround.last={art:requested.a,...a}
+ const old=async&&!a?pocketGround.last:null
+ const v=async?(old?{a:old.art,b:old.art,t:0}:b?requested:{a:requested.a,b:requested.a,t:0}):requested
+ const base=async?a?.ground??old?.ground??v.a.terrain:leafCleanTerrain(v.a)
+ const alt=async?b?.ground??null:isEarthBlend(v)?leafCleanTerrain(v.b):null
  setEarthSkyScene(v)
  // Ancient China uses the same clean, season-specific terrain plates as
  // the first era. Existing tree sprites continue through the shared light pass.
  const cleanTrees=!s.c.world&&epoch===1
- const plate=dawnFX.landscape(v.a,base,false,cleanTrees),next=alt&&dawnFX.landscape(v.b,alt,false,cleanTrees)
+ const plate=async?a?.plate??old?.plate??base:dawnFX.landscape(v.a,base,false,cleanTrees),next=async?b?.plate??null:alt&&dawnFX.landscape(v.b,alt,false,cleanTrees)
  paintValleyPlate(plate,next,v.t)
  paintHanLongji(v)
  if(!dawnFX.active()&&(!cleanTrees||plate===base))paintForegroundWind(base,alt,v.t)
@@ -23633,6 +23706,13 @@ function seasonWarmState(){
  return {n,key,owner:s.c,era:epoch}
 }
 function queueSeasonWarm(ms){
+ if(mobileGroundAsync()){
+  if(ms-seasonWarmAt<85)return
+  seasonWarmAt=ms
+  const p=seasonWarmState()
+  if(p){const art=preloadEarthSet(p.key);dawnFX.image(p.key);if(earthSceneAvailable(art))needPocketGround(art,2)}
+  return
+ }
  if(seasonWarmPending||ms-seasonWarmAt<85||typeof requestIdleCallback!=='function')return
  seasonWarmAt=ms
  const spec=seasonWarmState()
@@ -23766,6 +23846,7 @@ function drawWorldFrame(ms,animate){
  if(sparkLevelVfx.size)for(const [i,at] of sparkLevelVfx)if(ms-at>=650||!s.l[i])sparkLevelVfx.delete(i)
  if(valleyPlateScreen.plate&&!firstSparkEconomy())resetValleyPlateScreen()
  if(pocketTrees.worker&&!historicalEarth())resetPocketTrees()
+ if(pocketGround.owner&&!mobileGroundAsync())resetPocketGround()
  if(urbanEnabled()){arrange();drawUrban(t,ms);paintVolcanoNight();weatherVeil(t);publishWorldHud(ms,2);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
@@ -23856,7 +23937,7 @@ function leftRiverBoulderTile(art){
  // ISKRA_DAWN_RESTORE_WHOLE_LEFT_BOULDER_V1. The new meadow paints
  // grass over the former rock. Use its original seasonal RGB in this
  // fixed foreground mask, without restoring the old meadow or foliage.
- const visible=dawnFX.active()?art.terrain:leafCleanTerrain(art)
+ const visible=dawnFX.active()?art.terrain:mobileGroundAsync()?needPocketGround(art,1)?.ground??art.terrain:leafCleanTerrain(art)
  if(leftRiverBoulderCanvas.has(visible))return leftRiverBoulderCanvas.get(visible)
  const [x,y,w,h]=leftRiverBoulderRect,c=detachedTreeCanvas(w,h),q=c.getContext('2d')
  const points=art.key==='winter'?leftRiverBoulderSnow:leftRiverBoulderPath
