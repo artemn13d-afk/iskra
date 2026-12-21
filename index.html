@@ -10542,8 +10542,49 @@ function valleyDepot(season){
 const hanEra2=(()=>{
  const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',15:'farm',16:'well'})
  let loading=false,renderer=null,asset=null,forgeIndex=-1,forgeOut=null
- const art=Object.create(null),frames=Object.create(null)
+ const art=Object.create(null),frames=Object.create(null),shadowBodies=Object.create(null)
  const active=i=>epoch===1&&s.c.world===0&&Object.hasOwn(ids,i)
+ let forgeEdgeErase=null
+ function cleanOutdoorEdge(im,snow=false,erase=false){
+  const w=im.width,h=im.height,c=Object.assign(document.createElement('canvas'),{width:w,height:h})
+  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,0,0)
+  const frame=q.getImageData(0,0,w,h),src=frame.data,original=new Uint8ClampedArray(src)
+  const matte=erase?q.createImageData(w,h):null
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+   const k=(y*w+x)*4,a=original[k+3];if(!a||erase&&y<87)continue
+   const nearEmpty=Math.min(original[k-4+3],original[k+4+3],original[k-w*4+3],original[k+w*4+3])<34
+   const outer=a<180||nearEmpty
+   if(!outer)continue
+   let seed=-1,dist=1000
+   for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){
+    const d=dx*dx+dy*dy
+    if(d>=dist||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue
+    const l=((y+dy)*w+x+dx)*4
+    if(original[l+3]>=231){seed=l;dist=d}
+   }
+   const red=original[k],green=original[k+1],blue=original[k+2],mean=(red+green+blue)/3
+   const sat=Math.max(red,green,blue)-Math.min(red,green,blue)
+   const baseline=seed<0?mean:(original[seed]+original[seed+1]+original[seed+2])/3
+   const pale=clamp01((mean-108)/80)*clamp01((91-sat)/58)
+   // Keep opaque snow and highlights. Only clean the translucent outer fringe.
+   let alpha=a
+   if(snow){
+    if(a<53&&(seed<0||dist>=9))alpha=a*clamp01((a-14)/41)
+   }else{
+    if(a<158||nearEmpty)alpha=a*(1-(.24+.56*pale)*clamp01((213-a)/185+.10*(nearEmpty?1:0)))
+    if(a<38&&(seed<0||dist>=9))alpha*=clamp01((a-10)/29)
+    if(seed>=0&&seed!==k&&a<231){
+     const mix=clamp01((mean-baseline+7)/55)*pale*clamp01((251-a)/117)
+     for(let j=0;j<3;j++)src[k+j]=original[k+j]*(1-mix)+original[seed+j]*mix
+    }
+   }
+   src[k+3]=alpha
+   if(matte&&a>0)matte.data[k+3]=255*(1-alpha/a)
+  }
+  q.putImageData(frame,0,0)
+  if(matte){const layer=Object.assign(document.createElement('canvas'),{width:w,height:h});layer.getContext('2d').putImageData(matte,0,0);forgeEdgeErase=layer}
+  return c
+ }
  function start(){
   if(loading)return
   loading=true
@@ -10557,9 +10598,14 @@ const hanEra2=(()=>{
     const images=Object.fromEntries(names.map(name=>[name,asset.image(name)]))
     const poster=asset.image('forge-poster.webp')
     await Promise.all([...Object.values(images),poster].map(im=>im.decode()))
+    for(const id of globalThis.Han.ids)for(const suffix of ['','-green','-snow']){
+     const name=id+suffix+'.png'
+     if(images[name])images[name]=cleanOutdoorEdge(images[name],suffix==='-snow')
+    }
+    const cleanForge=cleanOutdoorEdge(poster,false,true)
     renderer=globalThis.Han.create(images,(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h}))
     for(const id of Object.values(ids)){
-     const im=id==='forge'?poster:images[id+'.png']
+     const im=id==='forge'?cleanForge:images[id+'.png']
      const c=Object.assign(document.createElement('canvas'),{width:im.width,height:im.height})
      c.getContext('2d').drawImage(im,0,0)
      art[id]=c
@@ -10607,6 +10653,10 @@ const hanEra2=(()=>{
     q.globalCompositeOperation='source-over'
    }
   }
+  if(ready&&forgeEdgeErase){
+   q.globalCompositeOperation='destination-out';q.drawImage(forgeEdgeErase,0,0)
+   q.globalCompositeOperation='source-over'
+  }
   return forgeOut
  }
  // Base of the solid sprite in artist coordinates; anything beneath it
@@ -10620,6 +10670,21 @@ const hanEra2=(()=>{
   mine:[[0,278],[70,284],[140,292],[196,298],[320,289]],
   farm:[[0,194],[62,208],[132,220],[192,211],[238,211],[320,205]],
   well:[[0,253],[91,251],[147,271],[195,268],[241,251],[320,241]]
+ }
+ function shadowBody(i){
+  const original=poster(i),id=ids[i]
+  if(!original)return null
+  if(shadowBodies[id])return shadowBodies[id]
+  // Move only solid geometry into the light-facing mask. The sprite seat
+  // is unchanged: snow, grass, glow and smoke cannot supply contact pixels.
+  const body=Object.assign(document.createElement('canvas'),{width:original.width,height:original.height})
+  const q=body.getContext('2d'),rim=groundRims[id],top=id==='forge'?89:id==='camp'?216:0
+  q.beginPath();q.moveTo(0,top);q.lineTo(320,top)
+  for(let n=rim.length-1;n>=0;n--)q.lineTo(...rim[n])
+  q.closePath();q.clip();q.drawImage(original,0,0)
+  body.cityGeneratorFoot=buildingContact(original)
+  body.hanSolidCaster=true
+  return shadowBodies[id]=body
  }
  function displaySeason(){const v=earthVisual();return (v.t<.5?v.a.key:v.b.key)||'summer'}
  function paint(i,x,y,side,ms,part='full'){
@@ -10651,7 +10716,7 @@ const hanEra2=(()=>{
   ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h);ctx.restore()
   return true
  }
- return {active,start,poster,paint,winterNow:()=>displaySeason()==='winter'}
+ return {active,start,poster,paint,shadowBody,winterNow:()=>displaySeason()==='winter'}
 })()
 
 function buildingArt(i,a=stage(i),ground=true){
@@ -14351,11 +14416,24 @@ function seasonRasterPart(map,key,variant,make,warm){
 }
 function leafCleanTerrain(art,warm=false){
  const ready=detachedReady(art)|historicContactReady(art)
- const terrainVersion=ready|(lowerRidgeReady()?4:0)
+ // The winter terrain includes a fixed photographic larch shadow that
+ // stuck out past the old cleaned sprite rectangle after relocation.
+ const cleanWinter=art.key==='winter'&&dawnFX.image('winter')
+ const terrainVersion=ready|(lowerRidgeReady()?4:0)|(cleanWinter?2048:0)
  if(earthGroundPatchCache.has(art.terrain)&&detachedTerrainGroundVersion.get(art.terrain)===terrainVersion)return earthGroundPatchCache.get(art.terrain)
- return seasonRasterPart(leafPrepJobs,art.terrain,terrainVersion,()=>leafGroundWork(art,ready,terrainVersion),warm)
+ return seasonRasterPart(leafPrepJobs,art.terrain,terrainVersion,()=>leafGroundWork(art,ready,terrainVersion,cleanWinter),warm)
 }
-function* leafGroundWork(art,ready,terrainVersion){
+function paintLarchShadowRepair(q,snow){
+ const patch=document.createElement('canvas'),l=597,t=880,w=231,h=90
+ patch.width=w;patch.height=h
+ const g=patch.getContext('2d')
+ g.save();g.translate(-l,-t);g.filter='blur(6px)'
+ g.beginPath();for(const [x,y] of [[608,891],[641,894],[672,897],[704,900],[730,908],[771,914],[801,925],[819,937],[807,948],[778,945],[747,940],[719,933],[694,929],[665,922],[640,913],[606,907]])g.lineTo(x,y)
+ g.closePath();g.fill();g.restore()
+ g.globalCompositeOperation='source-in';g.drawImage(snow,l,t,w,h,0,0,w,h)
+ q.drawImage(patch,l,t)
+}
+function* leafGroundWork(art,ready,terrainVersion,cleanWinter){
  const c=document.createElement('canvas');c.width=1536;c.height=1024
  const q=c.getContext('2d'),source=art.terrain
  q.drawImage(source,0,0,1536,1024);yield
@@ -14364,7 +14442,7 @@ function* leafGroundWork(art,ready,terrainVersion){
  lowerRidgeGrove(q,source,art.key);yield
  cutSummit(q,source);separateMountainSky(q,art.key,false,source);yield
  }
- paintLeafGround(q,art);yield
+ paintLeafGround(q,art);if(cleanWinter)paintLarchShadowRepair(q,cleanWinter);yield
  drawDetachedBacking(q,art,ready);yield
  paintHistoricContact(q,art,ready);detachedTerrainGroundVersion.set(art.terrain,terrainVersion)
  isolatedGroveSeason.set(c,[art.key,false]);groveArt(art.key)
@@ -17419,13 +17497,16 @@ function paintValleyPlate(plate,next,t,left,right){
 function drawValleyTerrain(t){
  const v=earthVisual(),base=leafCleanTerrain(v.a),alt=isEarthBlend(v)?leafCleanTerrain(v.b):null
  setEarthSkyScene(v)
- const plate=dawnFX.landscape(v.a,base),next=alt&&dawnFX.landscape(v.b,alt)
+ // Ancient China uses the same clean, season-specific terrain plates as
+ // the first era. Existing tree sprites continue through the shared light pass.
+ const cleanTrees=!s.c.world&&epoch===1
+ const plate=dawnFX.landscape(v.a,base,false,cleanTrees),next=alt&&dawnFX.landscape(v.b,alt,false,cleanTrees)
  const keys=ridgeCelestialKey(clockNow())
  const ridge=dawnFX.active()?dawnClearSkyPath():earthSkyPath(v.a.key)
  const left=prepareRidgeCelestial(plate,next?1-v.t:1,keys,ridge)
  const right=next&&prepareRidgeCelestial(next,v.t,keys,dawnFX.active()?ridge:earthSkyPath(v.b.key))
  paintValleyPlate(plate,next,v.t,left,right)
- if(!dawnFX.active())paintForegroundWind(base,alt,v.t)
+ if(!dawnFX.active()&&(!cleanTrees||plate===base))paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();paintCelestialSky();paintSummit();paintGameMeteorCrater()
  const mix=previous<0?1:clamp01((performance.now()-changedAt)/1200)
  if(mix<1&&previous<5)drawHistoricBackdrop(v,1-mix,previous,oldLeader,t)
@@ -20563,7 +20644,7 @@ function valleyKeyLights(){
   const amp=power*direct*b.alpha*(.70+.30*high)
   const open=amp>.001?ridgeTransmission(b,r):0
   const skyFill=lunar?0:(.24*snow+.13*(1-snow)+.055*coldSnow)*soft*b.alpha
-  const directional=epoch<=1&&s.c.world===0?amp*open:lunar?amp*open:Math.max(amp*open,skyFill)
+  const directional=s.c.world===0?amp*open:lunar?amp*open:Math.max(amp*open,skyFill)
   return {x:b.x,y:b.y,reach:lunar?.32+.27*(1-high)**1.19:sunGroundReach(at),lunar,soft,
    alpha:directional}
  }
@@ -20743,7 +20824,7 @@ function paintDawnSourceShadow(i,im,x,y,side,lights){
   hasCast=true
  }
  ctx.globalAlpha=opacity
- paintDawnShadowJoin(ctx,m.contactEdge,g,null,worldShadowDensity*((hasCast?.23:(i===0?.34:.46))+.29*shadowSnowStrength())*(1-.30*darkness))
+ paintDawnShadowJoin(ctx,m.contactEdge,g,null,worldShadowDensity*((hasCast?.23:(i===0?.34:.46))+(im.hanSolidCaster?.10:.29)*shadowSnowStrength())*(1-.30*darkness))
  ctx.restore()
 }
 // ISKRA_DECOR_CONTACT_SHADOWS_V1. Found terrain pixels are not sprites:
@@ -20890,29 +20971,30 @@ function paintValleyDecorShadows(){
 const detachedShadowAlbedo=new WeakMap()
 function sourceSolarGround(flood,historic,cityQueue=null,t=0){
  if(s.c.world!==0||flood)return
- const study=historic&&epoch<=1&&!cityQueue?valleyKeyLights():null
- const light=study?null:sourceSolarLight()
+ // Every built Earth source is a caster automatically. Use the same
+ // moving sun/moon, contact edge and cloud softness as the first epoch.
+ const study=valleyKeyLights()
  if(cityQueue){
   for(const a of cityQueue)if(a.kind==='building'){
    const i=a.id,mini=cityMiniLots[i],art=mini?cityMiniArt(i):buildingArt(i)
    const side=mini?cityMiniWidth(i,urbanBuildingWidth(a.y)):cityReadableSide(i,a.y,art)
-   paintSourceSolarFoot(i,i===1&&!mini?(art?.groundShadowBody||art?.fieldBody||art):art,a.data[0],a.y,side,light)
+   paintDawnSourceShadow(i,i===1&&!mini?(art?.groundShadowBody||art?.fieldBody||art):art,a.data[0],a.y,side,study)
   }
   return
  }
  for(const i of order){
   if(!sourceOnField(i))continue
   const a=stage(i),[x,y]=worldSourceFoot(i)
-  let art=buildingArt(i)
-  if(i===0&&!hanEra2.poster(i)&&buildingSlot(i,a,true).id===0){
+  const han=hanEra2.shadowBody(i)
+  let art=han||buildingArt(i)
+  if(i===0&&!han&&buildingSlot(i,a,true).id===0){
    if(activeCount===1)continue // keep the introductory campfire's existing contact
    const camp=buildingArt(0,0)||tile(0)
    art=camp&&hearthWoodTile(camp) // the material casts a shadow; flames and sparks do not
   }else if(i===1&&art)art=art.groundShadowBody||art.fieldBody||(study&&art.atelier!=null?windmillPose(art,a,t):art)
   else if(i===4&&dawnFX.active())art=dawnFX.wood()||art
   const side=groundSourceSide(i,a,historic)
-  if(study)paintDawnSourceShadow(i,art,x,y,side,study)
-  else paintSourceSolarFoot(i,art,x,y,side,light)
+  paintDawnSourceShadow(i,art,x,y,side,study)
  }
 }
 
@@ -21407,8 +21489,8 @@ const dawnFX=(()=>{
  }
  const active=()=>epoch===0&&s.c.world===0
  function sheet(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
- function landscape(art,old,warm=false){
-  if(!active())return old
+ function landscape(art,old,warm=false,cleanTrees=false){
+  if(!active()&&!cleanTrees)return old
   const im=image(art.key)
   if(!im||!old?.width)return warm?null:old
   if(plates.has(old))return plates.get(old)
@@ -21800,7 +21882,7 @@ function queueSeasonWarm(ms){
   const current=seasonWarmState()
   if(!current||current.owner!==owner||current.n!==n||current.era!==era||!deadline.didTimeout&&deadline.timeRemaining()<5)return
   const art=preloadEarthSet(key)
-  if(era===0)dawnFX.image(key)
+  if(era<=1)dawnFX.image(key)
   if(urbanEnabled()){
    transitRepairPack(art);loadCrossConnector(art);loadCityDepthProps(key)
   }
@@ -21815,7 +21897,7 @@ function queueSeasonWarm(ms){
     const city=cityComposition(art,true)
     if(city){job.plate=city;job.stage++}
    }else{
-    const plate=dawnFX.landscape(art,job.ground,true)
+    const plate=dawnFX.landscape(art,job.ground,true,era===1)
     if(plate){job.plate=plate;job.stage++}
    }
   }else if(job.stage===2){
