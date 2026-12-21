@@ -15476,7 +15476,7 @@ function paintLeafGround(q,art){
 }
 // ISKRA_SEASON_RASTER_WARM_V1: use the same generator on demand and in
 // short idle slices. A partly built raster is never used by the renderer.
-const leafPrepJobs=new WeakMap(),riverPrepJobs=new WeakMap(),ridgePrepJobs=new WeakMap(),cityPrepJobs=new Map()
+const leafPrepJobs=new WeakMap(),riverPrepJobs=new WeakMap(),cityPrepJobs=new Map()
 function seasonRasterPart(map,key,variant,make,warm){
  let j=map.get(key)
  if(j?.variant!==variant){j={variant,work:make()};map.set(key,j)}
@@ -18424,172 +18424,31 @@ function paintHistoricForegroundTrees(v,flood,slot=-1){
   if(flood)ctx.restore();else{ctx.setTransform(matrix);ctx.globalAlpha=alpha}
  }
 }
-// ISKRA_RIDGE_CELESTIAL_RELIGHT_V1. Neutral backing + directional slope masks.
-const ridgeCelestialTiles=new WeakMap()
-function ridgeCelestialArt(im,sky,warm=false){
- if(!im?.width)return null
- const old=ridgeCelestialTiles.get(im)
- if(old?.sky===sky)return old
- return seasonRasterPart(ridgePrepJobs,im,sky,()=>ridgeCelestialWork(im,sky),warm)
-}
-function* ridgeCelestialWork(im,sky){
- const w=480,h=177,fullH=320,make=()=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}
- const neutral=make(),q=neutral.getContext('2d',{willReadFrequently:true})
- q.save();q.scale(w/W,fullH/H);q.fillRect(0,0,W,H);q.globalCompositeOperation='destination-out';q.fill(sky);q.restore()
- q.globalCompositeOperation='source-in';q.drawImage(im,0,0,w,fullH);q.globalCompositeOperation='source-over'
- const field=q.getImageData(0,0,w,h),v=field.data;yield
- const small=document.createElement('canvas');small.width=128;small.height=48
- const sq=small.getContext('2d',{willReadFrequently:true})
- sq.drawImage(neutral,0,0,128,48)
- const low=sq.getImageData(0,0,128,48).data
- const tone=(x,y)=>{const j=(Math.max(0,Math.min(47,y))*128+Math.max(0,Math.min(127,x)))*4
-  return low[j+3]<180?null:.22*low[j]+.67*low[j+1]+.11*low[j+2]}
- // ISKRA_RIDGE_TOPOGRAPHIC_CAST_V2. A coarse elevation proxy follows the
- // photographed summit outline and low-frequency facets, not the baked shade.
- // Each point sees only the horizon along the selected direction of the light.
- const LW=128,LH=48,crest=new Float32Array(LW),elevation=new Float32Array(LW*LH)
- for(let x=0;x<LW;x++){
-  let y=0
-  while(y<LH-1&&low[(y*LW+x)*4+3]<165)y++
-  crest[x]=y
- }
- for(let y=0;y<LH;y++)for(let x=0;x<LW;x++){
-  const peak=Math.max(0,23-crest[x])
-  const distance=Math.max(0,y-crest[x])
-  const foot=1-seasonEase(clamp01(distance/(28+peak*.37)))
-  const patch=tone(x,y)??100
-  const west=tone(x-2,y)??patch,east=tone(x+2,y)??patch
-  const relief=Math.max(-2.2,Math.min(2.2,(patch-(west+east)/2)/17))
-  elevation[y*LW+x]=(5+peak*1.03)*foot+relief*(.35+.65*foot)
- }
- function height(x,y){
-  const u=Math.floor(x),v=Math.floor(y),f=x-u,g=y-v
-  const a=elevation[v*LW+u],b=elevation[v*LW+u+1]
-  const c=elevation[(v+1)*LW+u],d=elevation[(v+1)*LW+u+1]
-  return a+(b-a)*f+(c-a)*g+(d-c-b+a)*f*g
- }
- const directions=[[-.93,-.37],[0,-1],[.93,-.37]],fields=[]
- for(const grade of [.21,.89])for(const [vx,vy] of directions){
-  const shade=new Float32Array(LW*LH)
-  for(let y=1;y<LH-1;y++)for(let x=1;x<LW-1;x++){
-   if(y<crest[x])continue
-   const z=elevation[y*LW+x]
-   const nx=(height(x+.83,y)-height(x-.83,y))*.38
-   const ny=(height(x,y+.83)-height(x,y-.83))*.26
-   let occlusion=0
-   for(let n=1;n<=30;n++){
-    const u=x+vx*n,v=y+vy*n
-    if(u<0||u>=LW-1||v<0||v>=LH-1)break
-    if(v<crest[Math.round(u)]-.55)continue
-    occlusion=Math.max(occlusion,height(u,v)-z-n*grade)
-   }
-   const cast=seasonEase(clamp01((occlusion-.12)/2.75))
-   const facet=seasonEase(clamp01((-.08+nx*vx+ny*vy)*.79+.41))
-   shade[y*LW+x]=clamp01(.07+.30*facet+.69*cast)
-  }
-  fields.push(shade);yield
- }
- const masks=fields.map(make),pens=masks.map(c=>c.getContext('2d')),pixels=pens.map(c=>c.createImageData(w,h))
- function sample(f,x,y){
-  const u=Math.min(LW-2,Math.floor(x)),v=Math.min(LH-2,Math.floor(y)),dx=x-u,dy=y-v,k=v*LW+u
-  return f[k]*(1-dx)*(1-dy)+f[k+1]*dx*(1-dy)+f[k+LW]*(1-dx)*dy+f[k+LW+1]*dx*dy
- }
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  if(x===0&&y>0&&y%30===0)yield
-  const j=(y*w+x)*4,a=v[j+3]/255
-  if(a<.005)continue
-  const fx=x/w*(LW-1),fy=y/h*(LH-1),u=Math.floor(fx),z=Math.floor(fy), lum=.22*v[j]+.67*v[j+1]+.11*v[j+2]
-  const front=1-seasonEase(clamp01((y/fullH-.292)/.188))
-  const center=tone(u,z)??lum
-  const left=tone(u-2,z)??center,right=tone(u+2,z)??center
-  const broad=1-seasonEase(clamp01((center-45)/97))
-  // Recover the low-frequency fill, not the creases and snow texture.
-  const gain=front*broad*.16
-  v[j]=173;v[j+1]=189;v[j+2]=204
-  v[j+3]=255*a*gain
-  for(let k=0;k<fields.length;k++){
-   const p=pixels[k].data
-   const lithic=(k%3===0?1:k%3===2?-1:0)*Math.max(-1,Math.min(1,(right-left)/46))
-   const d=sample(fields[k],fx,fy)+.10*lithic
-   p[j]=36;p[j+1]=46;p[j+2]=63
-   p[j+3]=255*a*front*clamp01(d)
-  }
- }
- q.putImageData(field,0,0);pens.forEach((c,i)=>c.putImageData(pixels[i],0,0))
- const result={sky,neutral,masks,span:H*h/fullH,canvas:make(),last:null}
- ridgeCelestialTiles.set(im,result);return result
-}
-function ridgeCelestialKey(at){
- const {sun,moon,phase}=skyObjectPose(at),night=dusk(at),veil=skyWeatherVisibility()
- const from=(b,power)=>{
-  const side=Math.max(-1,Math.min(1,(b.x-W*.5)/(W*.36)))
-  const low=seasonEase(clamp01(b.y/72))
-  return {side,altitude:1-low,alpha:power*b.alpha*(.72+.28*low)}
- }
- return [from(sun,(1-night)*veil*.72),from(moon,night*veil*.24*((1-Math.cos(phase*Math.PI*2))*.5)**1.65)]
-}
-function prepareRidgeCelestial(im,opacity,keys,sky){
- if(opacity<.003)return
- const art=ridgeCelestialArt(im,sky);if(!art)return
- if(!art.last||keys.some((v,i)=>Math.abs(v.side-art.last[i].side)>.015||Math.abs(v.altitude-art.last[i].altitude)>.018||Math.abs(v.alpha-art.last[i].alpha)>.006)){
-  const q=art.canvas.getContext('2d')
-  q.clearRect(0,0,art.canvas.width,art.canvas.height)
-  q.drawImage(art.neutral,0,0)
-  for(const {side,alpha,altitude} of keys){
-   if(alpha<.005)continue
-   const lateral=Math.abs(side),wing=side<0?0:2
-   for(let band=0;band<2;band++){
-    const amp=Math.min(1,worldShadowDensity*alpha)*(band?altitude:1-altitude)
-    if(amp<.004)continue
-    q.globalAlpha=amp*lateral
-    q.drawImage(art.masks[band*3+wing],0,0)
-    q.globalAlpha=amp*(1-lateral)
-    q.drawImage(art.masks[band*3+1],0,0)
-   }
-  }
-  q.globalAlpha=1
-  art.last=keys;art.version=(art.version??0)+1
- }
- return art
-}
-function paintReadyRidge(q,art,opacity){
- if(!art)return
- const start=q.globalAlpha
- q.globalAlpha=start*opacity
- q.drawImage(art.canvas,0,0,W,art.span)
- q.globalAlpha=start
-}
-// ISKRA_OPAQUE_VALLEY_PLATE_CACHE_V1. Keep the opaque terrain and its
-// already computed ridge shading at native output pixels. Never hold a
-// moving camera, actual season crossfade, sky/weather/water, or a sprite.
-const valleyPlateScreen={canvas:null,draw:null,plate:null,art:null,version:0,matrix:null,valid:false}
+// Keep the seasonal mountain's original texture. Only the terrain raster
+// is cached here: camera movement, crossfades, sky and weather draw live.
+const valleyPlateScreen={canvas:null,draw:null,plate:null,matrix:null,valid:false}
 function resetValleyPlateScreen(){
  const p=valleyPlateScreen
  if(p.canvas&&(p.canvas.width||p.canvas.height)){p.canvas.width=0;p.canvas.height=0}
- p.plate=p.art=p.matrix=null;p.valid=false
+ p.plate=p.matrix=null;p.valid=false
 }
-function paintValleyPlate(plate,next,t,left,right){
- const direct=()=>{
-  paintOpaqueSeason(ctx,plate,next,t)
-  paintReadyRidge(ctx,left,next?1-t:1)
-  if(next)paintReadyRidge(ctx,right,t)
- }
- if(!firstSparkEconomy()||!left||next||quakeView[2]!==1||lastEvent===2||
+function paintValleyPlate(plate,next,t){
+ if(!firstSparkEconomy()||!plate?.width||next||quakeView[2]!==1||lastEvent===2||
   introCameraPullback?.owner===s.c&&last<introCameraPullback.at+1050||
   ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'){
-  return direct()
+  return paintOpaqueSeason(ctx,plate,next,t)
  }
  const p=valleyPlateScreen,m=ctx.getTransform(),w=map.width,h=map.height
  if(!p.canvas){p.canvas=document.createElement('canvas');p.draw=p.canvas.getContext('2d')}
  const c=p.canvas,q=p.draw
  if(c.width!==w||c.height!==h){c.width=w;c.height=h;p.valid=false}
  const old=p.matrix
- if(!p.valid||p.plate!==plate||p.art!==left||p.version!==left.version||
-  !old||m.a!==old.a||m.d!==old.d||m.e!==old.e||m.f!==old.f){
+ if(!p.valid||p.plate!==plate||
+  !old||m.a!==old.a||m.b!==old.b||m.c!==old.c||m.d!==old.d||m.e!==old.e||m.f!==old.f){
   q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,w,h)
   q.setTransform(m);q.imageSmoothingEnabled=true;q.imageSmoothingQuality='high'
-  paintOpaqueSeason(q,plate,null,0);paintReadyRidge(q,left,1)
-  p.plate=plate;p.art=left;p.version=left.version;p.matrix=m;p.valid=true
+  paintOpaqueSeason(q,plate,null,0)
+  p.plate=plate;p.matrix=m;p.valid=true
  }
  ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(c,0,0);ctx.restore()
 }
@@ -18777,11 +18636,7 @@ function drawValleyTerrain(t){
  // the first era. Existing tree sprites continue through the shared light pass.
  const cleanTrees=!s.c.world&&epoch===1
  const plate=dawnFX.landscape(v.a,base,false,cleanTrees),next=alt&&dawnFX.landscape(v.b,alt,false,cleanTrees)
- const keys=ridgeCelestialKey(clockNow())
- const ridge=dawnFX.active()?dawnClearSkyPath():earthSkyPath(v.a.key)
- const left=prepareRidgeCelestial(plate,next?1-v.t:1,keys,ridge)
- const right=next&&prepareRidgeCelestial(next,v.t,keys,dawnFX.active()?ridge:earthSkyPath(v.b.key))
- paintValleyPlate(plate,next,v.t,left,right)
+ paintValleyPlate(plate,next,v.t)
  paintHanLongji(v)
  if(!dawnFX.active()&&(!cleanTrees||plate===base))paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();paintHanGreatWall(v,t);paintCelestialSky();paintSummit();paintGameMeteorCrater()
@@ -23404,7 +23259,7 @@ function queueSeasonWarm(ms){
   seasonWarmJob={...spec,stage:0}
  }
  const job=seasonWarmJob
- if(job.stage>=4)return
+ if(job.stage>=3)return
  seasonWarmPending=true
  requestIdleCallback(deadline=>{
   seasonWarmPending=false
@@ -23429,8 +23284,6 @@ function queueSeasonWarm(ms){
     const plate=dawnFX.landscape(art,job.ground,true,era===1)
     if(plate){job.plate=plate;job.stage++}
    }
-  }else if(job.stage===2){
-   if(era>=5||ridgeCelestialArt(job.plate,era===0?dawnClearSkyPath():earthSkyPath(key),true))job.stage++
   }else if(riverSheet.naturalWidth===riverTile.w*4&&riverSource(art,true))job.stage++
  },{timeout:430})
 }
