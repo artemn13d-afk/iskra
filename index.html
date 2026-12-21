@@ -15743,8 +15743,9 @@ function paintLarchShadowRepair(q,snow){
 function* gradeMeadowGround(q,season){
  const winter=season==='winter',gain=winter?.07:.12
  const banks=[[370,253],[430,228],[480,119],[530,82],[605,141],[686,133],[758,112],[814,47],[900,0],[1024,-34]]
- for(let top=368,bank=1;top<1024;top+=80){
-  const w=1536,h=Math.min(80,1024-top),band=q.getImageData(0,top,w,h),p=band.data
+ const rowsPerSlice=mobileGroundAsync()?32:80
+ for(let top=368,bank=1;top<1024;top+=rowsPerSlice){
+  const w=1536,h=Math.min(rowsPerSlice,1024-top),band=q.getImageData(0,top,w,h),p=band.data
   for(let y=0;y<h;y++){
    const Y=top+y
    while(bank<banks.length-1&&Y>banks[bank][0])bank++
@@ -15782,8 +15783,8 @@ function* leafGroundWork(art,ready,terrainVersion,cleanWinter){
  const q=c.getContext('2d'),source=art.terrain
  q.drawImage(source,0,0,1536,1024);yield
  if(source.naturalWidth){
- alignValleyEdgeCrowns(q,source);yield
- lowerRidgeGrove(q,source,art.key);yield
+ yield* alignValleyEdgeCrownsWork(q,source);yield
+ yield* lowerRidgeGroveWork(q,source,art.key);yield
  cutSummit(q,source);separateMountainSky(q,art.key,false,source);yield
  }
  paintLeafGround(q,art);if(cleanWinter)paintLarchShadowRepair(q,cleanWinter);yield
@@ -27572,10 +27573,11 @@ function valleyMountainY(y,x){
  const depth=y<295?valleySmooth((y-134)/161):valleySmooth((base-y)/(base-295))
  return y+near*depth
 }
-function resampleRightRidge(q,source,left,w,h){
+function* resampleRightRidgeWork(q,source,left,w,h){
  q.drawImage(source,left,0,w,h,0,0,w,h)
  const src=q.getImageData(0,0,w,h),dst=q.createImageData(w,h),a=src.data,b=dst.data
  for(let x=0;x<w;x++){
+  if(x&&x%20===0)yield
   const worldX=left+x+.5,s=valleyMountainSample(worldX)[0]-left-.5,c=Math.max(0,Math.floor(s))
   const f=s-c
   let k=1,y0=0,y1=valleyMountainY(1,worldX)
@@ -27595,7 +27597,7 @@ function resampleRightRidge(q,source,left,w,h){
 // ISKRA_NATIVE_RIDGE_FOREST_V2. The outer slope provides the geometry
 // and broad light only. Replace its stretched crown detail with detail
 // sampled at native horizontal scale from the unwarped forest of this season.
-function restoreRightRidgeDetail(q,w,h,source){
+function* restoreRightRidgeDetailWork(q,w,h,source){
  const y0=198,y1=Math.min(h,518),n=y1-y0
  const im=q.getImageData(0,y0,w,n),p=im.data
  const donor=document.createElement('canvas'),dw=488,dh=190
@@ -27616,6 +27618,7 @@ function restoreRightRidgeDetail(q,w,h,source){
  const fade=valleySmooth
  const mirror=(x,max)=>max-Math.abs(x%(max*2)-max)
  for(let y=10;y<n-10;y++){
+  if(y!==10&&(y-10)%24===0)yield
   const yy=y+y0
   for(let x=12;x<w-10;x++){
    const k=y*w+x,i=k*4,l=lum[k],r=p[i],g=p[i+1],b=p[i+2]
@@ -27635,16 +27638,22 @@ function restoreRightRidgeDetail(q,w,h,source){
  }
  q.putImageData(im,0,y0)
 }
-function alignValleyEdgeCrowns(q,source){
+// Exact same terrain operations on a private scratch layer. The mobile
+// warm queue can yield between small batches and never draws a partial tile.
+function drainTerrainRaster(work){for(let result=work.next();!result.done;result=work.next()){}}
+function alignValleyEdgeCrowns(q,source){drainTerrainRaster(alignValleyEdgeCrownsWork(q,source))}
+function* alignValleyEdgeCrownsWork(q,source){
  let bank=valleyEdgePatches.get(source)
  if(!bank){
-  bank=[[0,valleyEdgeLeft,476],[1536-valleyEdgeRight,valleyEdgeRight,545]].map(([left,w,base])=>{
+  bank=[]
+  for(const [left,w,base] of [[0,valleyEdgeLeft,476],[1536-valleyEdgeRight,valleyEdgeRight,545]]){
    const c=document.createElement('canvas');c.width=w;c.height=base
    const a=c.getContext('2d')
    a.imageSmoothingEnabled=true;a.imageSmoothingQuality='high'
    const rows=[0,134,158,188,220,251,277,295,320,350,380,412,444,476,510,545].filter(y=>y<=base)
-   if(left)resampleRightRidge(a,source,left,w,base)
+   if(left)yield* resampleRightRidgeWork(a,source,left,w,base)
    else for(let i=0;i<w;i+=3){
+    if(i&&i%24===0)yield
     const step=Math.min(3,w-i),[x0]=valleyMountainSample(left+i),[x1]=valleyMountainSample(left+i+step),x=left+i+step*.5
     for(let j=1;j<rows.length;j++){
      const y0=rows[j-1],y1=rows[j],a0=valleyMountainY(y0,x),a1=valleyMountainY(y1,x)
@@ -27654,7 +27663,7 @@ function alignValleyEdgeCrowns(q,source){
      if(h>0)a.drawImage(source,x0,y0,x1-x0,y1-y0,i,y,step,h)
     }
    }
-   if(left)restoreRightRidgeDetail(a,w,base,source)
+   if(left)yield* restoreRightRidgeDetailWork(a,w,base,source)
    a.globalCompositeOperation='destination-in'
    const bottom=a.createLinearGradient(0,left?320:357,0,base)
    bottom.addColorStop(0,'#fff');bottom.addColorStop(.32,'#ffffffe6');bottom.addColorStop(.78,'#ffffff2a');bottom.addColorStop(1,'#fff0')
@@ -27669,8 +27678,8 @@ function alignValleyEdgeCrowns(q,source){
      a.lineWidth=w0+w1+15;a.beginPath();a.moveTo(x0,y0);a.lineTo(x1,y1);a.stroke()
     }
    }
-   return c
-  })
+   bank.push(c);yield
+  }
   valleyEdgePatches.set(source,bank)
  }
  q.drawImage(bank[0],0,0)
@@ -27705,7 +27714,8 @@ function groveRim(x){
  const [a,b]=groveContour[k-1],[c,d]=groveContour[k]
  return b+(d-b)*clamp01((x-a)/(c-a))
 }
-function lowerRidgeGrove(q,source,season){
+function lowerRidgeGrove(q,source,season){drainTerrainRaster(lowerRidgeGroveWork(q,source,season))}
+function* lowerRidgeGroveWork(q,source,season){
  const winter=season==='winter'
  const [ox,oy,w,h]=winter?[885,269,651,210]:[885,269,478,162]
  const ridgeY=x=>winter&&x>1348?groveRim(1348)+(x-1348)*.278:groveRim(x)
@@ -27752,15 +27762,26 @@ function lowerRidgeGrove(q,source,season){
   }
   rows.sort((a,b)=>a.y-b.y)
   const sprite=grid(32,42),paint=sprite.getContext('2d',{willReadFrequently:true})
+  // Only sixteen possible 32 x 42 templates (eight trees, two facings).
+  // Reuse the exact sampled pixels instead of reading Canvas for each tree.
+  const reuse=mobileGroundAsync(),templates=new Map(),output=reuse?paint.createImageData(32,42):null
+  let drawn=0
   for(const o of rows){
    const {x,y,tall:h1,wide:w1,kind,seed,pin}=o,[im,sx,sy,sw,sh]=kind
    const fx=Math.round(x-ox),fy=Math.round(y-oy),at=(fy*w+fx)*4
    if(at<0||at>=base.length||!mask(x,y-4))continue
-   paint.clearRect(0,0,32,42)
-   paint.save()
-   if(hash(seed+72)>.53){paint.translate(32,0);paint.scale(-1,1)}
-   paint.imageSmoothingQuality='high';paint.drawImage(im,sx,sy,sw,sh,0,0,32,42);paint.restore()
-   const pic=paint.getImageData(0,0,32,42),p=pic.data
+   const flip=hash(seed+72)>.53,key=kind===undefined?null:kind
+   let pair=templates.get(key),pic=reuse?pair?.[+flip]:null
+   if(!pic){
+    paint.clearRect(0,0,32,42)
+    paint.save()
+    if(flip){paint.translate(32,0);paint.scale(-1,1)}
+    paint.imageSmoothingQuality='high';paint.drawImage(im,sx,sy,sw,sh,0,0,32,42);paint.restore()
+    pic=paint.getImageData(0,0,32,42)
+    if(reuse){if(!pair){pair=[];templates.set(key,pair)}pair[+flip]=pic}
+   }
+   if(output){output.data.set(pic.data);pic=output}
+   const p=pic.data
    const r=bed[at],g=bed[at+1],b=bed[at+2],scene=.23*r+.65*g+.12*b
    const mid=season==='winter'?111:pin?62:93,light=(hash(seed+18)-.46)*33+(pin?-2:4)
    for(let j=0;j<p.length;j+=4){
@@ -27775,10 +27796,13 @@ function lowerRidgeGrove(q,source,season){
    paint.putImageData(pic,0,0)
    out.globalAlpha=(winter?.79:.64)+o.layer*(winter?.075:.12)+hash(seed+66)*(winter?.066:.096)
    out.drawImage(sprite,fx-w1/2,fy-h1,w1,h1)
+   if(++drawn%6===0)yield
   }
   out.globalAlpha=1
   const canopy=out.getImageData(0,0,w,h),v=canopy.data
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  for(let y=0;y<h;y++){
+   if(y&&y%16===0)yield
+   for(let x=0;x<w;x++){
    const j=(y*w+x)*4,m=mask(x+ox,y+oy),cover=v[j+3]/255
    if(m<.002){
     v[j+3]=0
@@ -27806,6 +27830,7 @@ function lowerRidgeGrove(q,source,season){
     v[j+k]=v[j+k]*cover+under*(1-cover)
    }
    v[j+3]=Math.round(255*m*(winter?.98:.62+.36*valleySmooth((x+ox-994)/118)))
+   }
   }
   out.putImageData(canopy,0,0)
   lowerRidgeGroveCache.set(source,tile)
