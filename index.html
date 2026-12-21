@@ -10104,8 +10104,56 @@ const firstRects={
  wood7:[84,32,88,161],
 }
 const firstViews=new Map(),dawnTracks=new Map(),dawnTrades=[{},{}]
+// ISKRA_DAWN_EXCLUSIVE_ART_LIFETIME_V1: only raster owners that never
+// draw outside the Stone Age are released. World/season plates (including
+// the Dawn plates shared with Ancient China), skies, trees, roads,
+// source lighting/shadows, wonders and all sound assets keep their owners.
+let dawnExclusiveWasActive=false
+function dropDawnExclusiveRaster(image){
+ if(image instanceof HTMLImageElement){
+  image.onload=image.onerror=null;image.removeAttribute('src')
+ }else if(image instanceof HTMLCanvasElement){image.width=0;image.height=0}
+}
+function uncacheDawnExclusiveFinish(image){
+ if(!image)return
+ const variant=sourceSurfaceTiles.get(image)
+ if(variant){
+  sourceSurfaceTiles.delete(image);sourceSurfacePixels-=variant.width*variant.height
+ }
+ // This worksite body and its grade are not the shared sawmill sprite.
+ // Remove only tone entries derived from these exact sprite identities.
+ const sourcePrefixes=[image,variant].filter(Boolean).map(im=>sceneToneSources.get(im)).filter(Boolean).map(id=>id+'/')
+ for(const [key,c] of sceneToneTiles)if(sourcePrefixes.some(prefix=>key.startsWith(prefix))){
+  sceneToneTiles.delete(key);sceneTonePixels-=c.width*c.height;dropDawnExclusiveRaster(c)
+ }
+ if(variant)dropDawnExclusiveRaster(variant)
+ dropDawnExclusiveRaster(image)
+}
+function syncDawnExclusiveArtLifetime(){
+ const active=firstSparkEconomy(),was=dawnExclusiveWasActive
+ dawnExclusiveWasActive=active
+ if(!was||active)return
+ for(const image of firstViews.values())dropDawnExclusiveRaster(image)
+ firstViews.clear()
+ for(const c of folkCache.values())if(sceneToneSources.has(c))uncacheDawnExclusiveFinish(c);else dropDawnExclusiveRaster(c)
+ folkCache.clear();dropDawnExclusiveRaster(firstFolk);firstFolk=null
+ for(const name of Object.keys(mammothAssets)){
+  dropDawnExclusiveRaster(mammothAssets[name]);delete mammothAssets[name]
+ }
+ dawnTracks.clear();mammothTapTargets.length=0
+ dawnTrades[0]={};dawnTrades[1]={}
+ for(const canvas of dawnHutConstructionCache.values())dropDawnExclusiveRaster(canvas)
+ dawnHutConstructionCache.clear()
+ for(const value of valleyIndoorArt.values())if(value)dropDawnExclusiveRaster(value.c)
+ valleyIndoorArt.clear()
+ // Stop the unused first-era warm job without evicting any shared tiles.
+ houseLightWarm.rows.clear();houseLightWarm.job=null;houseLightWarm.owner=null
+ dawnFX.releaseExclusive()
+}
+
 let dawnTick=0,dawnSun=null
 function firstStrip(role,octant){
+ if(!firstSparkEconomy())return null
  const key=role+octant
  let im=firstViews.get(key)
  if(!im){
@@ -10613,6 +10661,30 @@ const hanEra2=(()=>{
  const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',15:'farm',16:'well'})
  let loading=false,renderer=null,miller=null,river=null,farming=null,asset=null,forgeIndex=-1,forgeOut=null
  const art=Object.create(null),frames=Object.create(null),shadowBodies=Object.create(null)
+ // One reusable scene slot per source. Keep expensive Canvas geometry and
+ // frame metadata alive across body, snow and night-emission passes.
+ const hanFrameSlots=new FrameRecordPool(()=>({
+  x:NaN,y:NaN,side:NaN,img:null,geometry:null,groundClip:null,bodyClip:null,
+  tick:-Infinity,season:'',night:NaN,frame:null,options:{sceneOwnsNight:true}
+ }),v=>{v.img=v.geometry=v.groundClip=v.bodyClip=v.frame=null;v.tick=-Infinity},8)
+ let hanSunFrame=-1,hanSunX=0
+ function sourceSlot(id,d,x,y,side){
+  const r=frames[id]??(frames[id]=hanFrameSlots.take())
+  if(r.img!==d||r.x!==x||r.y!==y||r.side!==side){
+   r.img=d;r.x=x;r.y=y;r.side=side;r.geometry=seatGeometry(d,x,y,side)
+   r.groundClip=r.bodyClip=null
+  }
+  return r
+ }
+ function hanGroundBoundary(r,id,ground){
+  const key=ground?'groundClip':'bodyClip'
+  if(r[key])return r[key]
+  const g=r.geometry,c=new Path2D(),limit=ground?g.y+g.h:g.y
+  c.moveTo(g.x,limit)
+  for(const [u,v] of groundRims[id])c.lineTo(g.x+u*g.w/320,g.y+(v-(ground?.7:0))*g.h/352)
+  c.lineTo(g.x+g.w,limit);c.closePath()
+  return r[key]=c
+ }
  const active=i=>epoch===1&&s.c.world===0&&Object.hasOwn(ids,i)
  let forgeEdgeErase=null,hanFlameArt=null
  function cleanOutdoorEdge(im,snow=false,erase=false){
@@ -11039,27 +11111,23 @@ const hanEra2=(()=>{
   start()
   const id=ids[i],d=art[id]
   if(!d)return false
-  const g=seatGeometry(d,x,y,side),tick=calamityReduced()?0:Math.floor(ms/50)
+  const tick=calamityReduced()?0:Math.floor(ms/50)
   const season=displaySeason()
   const night=clamp01(darkness),snow=season==='winter'?Math.max(.92,winterBlend()):0
   if(part==='ground'&&(!snow||id==='river'))return false
+  const rec=sourceSlot(id,d,x,y,side),g=rec.geometry
   if(id==='camp'&&(part==='full'||(snow?part==='ground':part==='body')))paintHanCampContact(g)
-  let rec=frames[id]
-  if(!rec||rec.tick!==tick||rec.season!==season||Math.abs(rec.night-night)>.05){
-   const sample=tick+i*19
-   const options={season,night,sceneOwnsNight:true,snow,green:season!=='winter',wellMs:((sample%100)+100)%100*50,
-    sunX:clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75}
-   const frame=id==='river'?river.draw(sample/20,options):id==='forge'?forge(sample,d,night,snow):id==='mill'?
-    miller(sample/20,{...options,millerHeight:hanMillerHeight(y,g.h)}):(id==='farm'&&farming?farming:renderer)(id,sample/20,options)
-   frames[id]=rec={tick,season,night,frame}
+  if(rec.tick!==tick||rec.season!==season||Math.abs(rec.night-night)>.05){
+   const sample=tick+i*19,options=rec.options
+   if(hanSunFrame!==ms){hanSunFrame=ms;hanSunX=clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75}
+   options.season=season;options.night=night;options.snow=snow;options.green=season!=='winter';options.wellMs=((sample%100)+100)%100*50;options.sunX=hanSunX
+   if(id==='mill')options.millerHeight=hanMillerHeight(y,g.h)
+   rec.frame=id==='river'?river.draw(sample/20,options):id==='forge'?forge(sample,d,night,snow):id==='mill'?
+    miller(sample/20,options):(id==='farm'&&farming?farming:renderer)(id,sample/20,options)
+   rec.tick=tick;rec.season=season;rec.night=night
   }
   if(id==='river'||part==='full'||!snow){ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h);return true}
-  const ground=part==='ground',rim=groundRims[id],limit=ground?g.y+g.h:g.y
-  const px=(u)=>g.x+u*g.w/320,py=(v)=>g.y+(v-(ground?.7:0))*g.h/352
-  ctx.save();ctx.beginPath()
-  ctx.moveTo(g.x,limit)
-  for(const [u,v] of rim)ctx.lineTo(px(u),py(v))
-  ctx.lineTo(g.x+g.w,limit);ctx.closePath();ctx.clip()
+  ctx.save();ctx.clip(hanGroundBoundary(rec,id,part==='ground'))
   ctx.drawImage(rec.frame,g.x,g.y,g.w,g.h);ctx.restore()
   return true
  }
@@ -11076,7 +11144,7 @@ const hanEra2=(()=>{
  function paintNight(i,t,flood,ms){
   const id=ids[i],d=poster(i),lights=emitters[id]
   if(!d||!lights||!targets[i])return
-  const [x,y]=targets[i],g=seatGeometry(d,x,y,groundSourceSide(i,stage(i),true))
+  const [x,y]=targets[i],r=frames[id],g=r?.img===d&&r.x===x&&r.y===y?r.geometry:sourceSlot(id,d,x,y,groundSourceSide(i,stage(i),true)).geometry
   const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect),lift=sourceUpgradeLift(i,ms)
   const n=seasonEase(clamp01((darkness-.17)/.67)),quiet=calamityReduced()
   if(n<.005)return
@@ -12072,10 +12140,13 @@ function drawCargoWalkerAtlas(p,x,y,h){
  ctx.restore();return true
 }
 
-const firstFolk=new Image(),folkCache=new Map()
-firstFolk.decoding='async'
+let firstFolk=null
+const folkCache=new Map()
 function folkTile(id,yaw,frame,cargo){
- if(!firstFolk.src)firstFolk.src='dawn/people.webp'
+ if(!firstSparkEconomy())return null
+ if(!firstFolk){
+  firstFolk=new Image();firstFolk.decoding='async';firstFolk.src='dawn/people.webp'
+ }
  if(!firstFolk.complete||!firstFolk.naturalWidth)return null
  const role=cargo==='pail'||cargo==='water'?2:cargo==='grain'||cargo==='flour'?3:+resident(id).female
  const dir=Math.round(yaw/16)&3,row=dir===0?2:dir===2?1:0
@@ -21969,6 +22040,7 @@ function advance(){
   settlement.textContent=cityTitle(n,route.group)+' ›'
   if(previous>=0&&n>0&&(n>previous||!route.chosen&&leader!==oldLeader)){pop(cityTitle(n,route.group),W*.27,H*.42)}
  }
+ syncDawnExclusiveArtLifetime()
  if(n===1&&s.c.world===0)hanEra2.start()
  selectArchitecture();const route=cityDevelopmentRoute();settlement.style.color=tones[route.group];settlement.title=(route.chosen?route.name:branches[g])+' · '+eraOutputLabel(civilOutput)+' · Стратегии и связи'
  updateMusicUnlocks()
@@ -22152,7 +22224,9 @@ function hearthWoodTile(im){
 const dawnFX=(()=>{
  const assets={},plates=new Map(),snow=new Map(),landscapeJobs=new WeakMap()
  let riverMatte=null,warmRiverMatte=null
+ const exclusiveKeys=new Set(['axe','camp','chopping','stump','fire'])
  function image(key){
+  if(exclusiveKeys.has(key)&&!active())return null
   if(!assets[key]){const im=new Image();assets[key]=im;im.src='dawn/'+key+'.webp'}
   return assets[key].naturalWidth?assets[key]:null
  }
@@ -22309,7 +22383,8 @@ const dawnFX=(()=>{
  }
  function fire(t,x,y,w,damp,wind,late=false){
   if(!late)hearthLight=null
-  const im=image('fire');if(!im||!active())return false
+  if(!active())return false
+  const im=image('fire');if(!im)return false
   if(!late&&darkness>.08)hearthLight={pose:ctx.getTransform(),alpha:ctx.globalAlpha,args:[t,x,y,w,damp,wind]}
   const a=ctx.globalAlpha,p=t*8,b=Math.floor(p),f=p-b
   ctx.save();ctx.translate(x,y);ctx.scale(w,w);ctx.transform(1,0,-wind*1.35,1,0,0)
@@ -22351,7 +22426,18 @@ const dawnFX=(()=>{
   const g=seatGeometry(im,x,y,w,w)
   ctx.drawImage(item.c,g.x,g.y,g.w,g.h)
  }
- return {relight,landscape,active,wood,chop,fire,ice,image}
+ function releaseExclusive(){
+  for(const key of exclusiveKeys)if(assets[key]){
+   dropDawnExclusiveRaster(assets[key]);delete assets[key]
+  }
+  for(const c of tongues)if(c)dropDawnExclusiveRaster(c)
+  tongues.length=0;hearthLight=null
+  for(const {c} of snow.values())dropDawnExclusiveRaster(c)
+  snow.clear()
+  uncacheDawnExclusiveFinish(hut);hut=null
+  dropDawnExclusiveRaster(axeSheet);axeSheet=null
+ }
+ return {relight,landscape,active,wood,chop,fire,ice,image,releaseExclusive}
 })()
 
 function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
@@ -22751,9 +22837,10 @@ function hanHutAtlasReady(){
  }
  return !!hanHutArt.im.naturalWidth
 }
+function hanCottageSource(id){return id===8||id===9?0:id===10?1:id===11?4:id}
 function hanHutFrame(id,season,phase,night=false){
  if(!hanHutAtlasReady())return null
- if(id===8||id===9)id=0
+ id=hanCottageSource(id)
  const row=hanHutArt.ids.indexOf(id),si=hanHutArt.seasons.indexOf(season)
  if(row<0||si<0||phase<1||phase>4)return null
  const frame=(((si*2+Number(night))*4+row)*4+phase-1)
@@ -22857,20 +22944,21 @@ function dawnHutDecorPlan(){
  // Match the near cottages' window scale to the upper row, without moving the lots.
  if(epoch===1){
   for(const hut of chosen){const scale=hut.id===0?1.23:hut.id===4?1.16:1;hut.h*=scale;hut.w*=scale}
-  const original=chosen.find(hut=>hut.id===0)
-  if(original){
-   // Surveyed feet from the two placement arrows; inherit the source hut art and scale.
-   for(const [id,nx,ny] of [[8,279,546],[9,474,633]]){
-    const [x,y]=uxy([nx,ny])
-    chosen.push({id,x,y,w:original.w,h:original.h})
-   }
+  // All sites are registered in the same 1536 by 1024 meadow space as the roofs.
+  // The farther copy uses the same perspective scale as other scene props.
+  for(const [id,nx,ny] of [[8,279,546],[9,474,633],[10,826,587],[11,861,489]]){
+   const original=chosen.find(hut=>hut.id===hanCottageSource(id))
+   if(!original)continue
+   const [x,y]=uxy([nx,ny])
+   const depthScale=id===10?1.12:id===11?Math.max(.70,Math.min(1,roadDepth(y)/roadDepth(original.y))):1
+   chosen.push({id,x,y,w:original.w*depthScale,h:original.h*depthScale})
   }
  }
  dawnDecorPlanKey=key;return dawnDecorPlan=chosen
 }
 const dawnDecorHutMilestones={0:[80,115,160,220],1:[440,580,730,900],4:[1500,2000,2550,3200],7:[5400,6900,8700,11000]}
 function dawnDecorHutPhase(id,earned=s.sum){
- return (dawnDecorHutMilestones[id===8||id===9?0:id]??[]).reduce((stage,need)=>stage+(earned>=need),0)
+ return (dawnDecorHutMilestones[epoch===1?hanCottageSource(id):id]??[]).reduce((stage,need)=>stage+(earned>=need),0)
 }
 const dawnHutConstructionCache=new Map()
 function dawnHutConstruction(id,key,phase){
@@ -23238,7 +23326,8 @@ function paintGroundSource(i,t,ms,flood,historic){
   const [x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
   let h=w
   let sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
-  targets[i]=[x,y,Math.max(18,w*sx),Math.max(18,w*sy)]
+  const target=targets[i]??(targets[i]=[0,0,0,0])
+  target[0]=x;target[1]=y;target[2]=Math.max(18,w*sx);target[3]=Math.max(18,w*sy)
   if(flood&&i)floodBuildingRipples(flood,t,x,y,w*sx,i,x,floodSourceContact(i,buildingArt(i),x,y,w,sourceUpgradeLift(i,ms)))
   paintFirstWorkTorch(i,t,flood)
   ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(sx,sy);ctx.translate(-x,-y)
@@ -30289,7 +30378,7 @@ function historicTrailLamps(){
   const [x,y]=uxy(tree.foot)
   blocked.push({x,y,rx:3.3,top:y-9,bottom:y+2})
  }
- let j=0
+ let j=0,hanWestTorch=-1
  for(const street of streets.filter(r=>r.kind!=='path'&&r.length>14)){
   const rows=ribbons[streets.indexOf(street)]
   if(!rows)continue
@@ -30301,9 +30390,16 @@ function historicTrailLamps(){
    if(blocked.some(p=>Math.abs(p.x-x)<p.rx+3&&y>p.top-1&&y-h<p.bottom+1))continue
    if(historicLampSpots.some(p=>roadDistance(p,[x,y])<13))continue
    if(ribbons.some(r=>r.some((b,i)=>i&&sceneryPointSegment(x,y,r[i-1].v,b.v)<(b.w+.85)*roadDepth(y))))continue
+   // Identify the Han west branch by its fixed, surveyed lane endpoint.
+   const end=street.at(-1)
+   if(epoch===1&&s.c.world===0&&street.kind==='branch'&&
+    Math.abs(end[0]-76.302)<1&&Math.abs(end[1]-162.031)<1)hanWestTorch=historicLampSpots.length
    historicLampSpots.push([x,y]);break
   }
  }
+ // Move this post after resolving spacing so every other lamp keeps its
+ // original location/seed. The same point drives base, flame and halo.
+ if(hanWestTorch>=0)historicLampSpots[hanWestTorch]=[89.2,180.0]
  return historicLampSpots
 }
 // Bake the radial falloff once; all existing lanterns share this light texture.
@@ -30349,6 +30445,21 @@ function paintHistoricTrailTorch(x,y,h,t,id,flood){
  ctx.restore();return true
 }
 
+const trailLampDayCells=new Map()
+function paintTrailDayLamp(id,x,y,h){
+ if(!actors.naturalWidth)return
+ let tile=trailLampDayCells.get(id)
+ if(!tile){
+  const n=actors.width/6,sz=n-2
+  tile=document.createElement('canvas');tile.width=tile.height=sz
+  const q=tile.getContext('2d')
+  q.filter='saturate(.35) brightness(.77)';q.drawImage(actors,n*(id%6)+1,Math.floor(id/6)*n+1,sz,sz,0,0,sz,sz)
+  trailLampDayCells.set(id,tile)
+ }
+ // Same filtered art and outline, now a normal scaled blit instead of a
+ // separate filtered canvas draw for every lantern in the frame.
+ ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);ctx.drawImage(tile,-h/2,-h,h,h);ctx.restore()
+}
 function lamps(t,flood){
  lightWellStream()
  if(epoch<1)return
@@ -30362,8 +30473,8 @@ function lamps(t,flood){
  if(historical&&epoch<7&&darkness>.16){paintHistoricTrailTorch(x,y,h,t,k,flood);continue}
  if(!historical&&order.some(i=>{if(!s.l[i])return false;const [u,v]=worldSourceFoot(i);return Math.hypot(x-u,y-v)<sizes[i]*.42}))continue
  if(darkness){ctx.save();ctx.globalAlpha=darkness;ctx.globalCompositeOperation='screen';glow(x,y,10*aspect,3,c+'a0');glow(x,y-h*.78,8*aspect,9,c+'88');ctx.restore()}
- ctx.save();if(!darkness)ctx.filter="saturate(.35) brightness(.77)"
- sprite(actors,24+eraSkin(),x,y,h);ctx.restore()
+ if(!darkness)paintTrailDayLamp(24+eraSkin(),x,y,h)
+ else sprite(actors,24+eraSkin(),x,y,h)
  }
 }
 const tales=['Лесной дух','Ведьма','Серебряный след','Призрачный всадник','Алхимик','Снежный человек','Призрак реки','Хранитель времени','Человек в чёрном','Путешественник во времени','Двойник','Свет над перевалом']
@@ -32303,6 +32414,7 @@ const mammothArtFiles={
 }
 const mammothAssets=Object.create(null)
 function mammothAtlas(name){
+ if(!firstSparkEconomy())return null
  if(!mammothAssets[name]){
   const im=new Image();im.decoding='async';im.src=mammothArtFiles[name];mammothAssets[name]=im
  }
