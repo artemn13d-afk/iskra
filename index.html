@@ -16051,7 +16051,86 @@ function workTreePine(i,level){
  return photo?workTreeFit(photo,Math.min(2,i%3),90,91,5,4,85,87,45):null
 }
 
+// Mobile: generate the same crown, anti-halo matte and native-resolution
+// day/night art off the UI thread. Only transfer finished images. Keep the
+// last finished crown while seasons advance; do not lower resolution or
+// alter wind, depth, contact, lighting, or hit detection.
+const pocketTrees={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),sent:new Set(),flight:null}
+const nativeTreePrepFns=()=>[leafCycleTileNative,leafCycleField,leafSheddingField,leafBareWood,workTreeFit,workTreeFitCanopy,workTreeSpecies,mainTrailLeafReadability,cleanAlpineAtlasCell,workAlpineTile,workAlpineLeaf,workTreeLeaves,seasonalSprite,cleanTreeMatteNative,sculptTreeVolume,gradeTreeMoonPixel,treeLight]
+function pocketTreeWorker(){
+ const j=pocketTrees
+ if(j.failed||typeof Worker!=='function'||typeof OffscreenCanvas!=='function'||typeof createImageBitmap!=='function')return null
+ if(j.worker)return j.worker
+ try{
+  const fns=nativeTreePrepFns()
+  const program=[
+   "const document={createElement:()=>new OffscreenCanvas(1,1)};",
+   "let leafCycleImage=null,workAlpineForest=null,earthSpriteMix=null;const photos=new Map(),s={c:{world:0}};",
+   "const workTreePhoto=n=>photos.get(n)||null,workAlpineReady=()=>!!workAlpineForest;",
+   "const leafCycleTileCache=new Map(),leafCycleFields=new Map(),leafSheddingFields=new Map(),leafBareWoodCache=new Map(),workTreeTiles=new WeakMap(),workTreeRefBounds=new Map(),mainTrailSpringCrown=new WeakMap(),cleanAlpineCells=new Map(),workAlpineTiles=new Map(),treeMatteClean=new WeakSet(),treeCrops=new WeakMap();",
+   'const workTreeGeometry='+JSON.stringify(workTreeGeometry)+',alpineAtlasScraps='+JSON.stringify(alpineAtlasScraps)+',workAlpineSeasonKeys='+JSON.stringify(workAlpineSeasonKeys)+';',
+   'const clamp01='+clamp01.toString()+',leafRamp='+leafRamp.toString()+',seasonEase='+seasonEase.toString()+',wholeSeasonSprite='+wholeSeasonSprite.toString()+',workAlpineSpecies='+workAlpineSpecies.toString()+';',
+   ...fns.map(fn=>fn.toString()),
+   "onmessage=e=>{const m=e.data;if(m.asset){if(m.asset==='leaf')leafCycleImage=m.im;else if(m.asset==='alpine')workAlpineForest=m.im;else{m.im.src='work-trees-'+m.asset+'.webp';photos.set(m.asset,m.im)}return;}const r=leafCycleTileNative(m.a,m.p);const pair=treeLight(wholeSeasonSprite(r));const raw=r.transferToImageBitmap(),day=pair[0].transferToImageBitmap(),night=pair[1].transferToImageBitmap();leafCycleTileCache.delete(m.a.id);treeCrops.delete(r);postMessage({key:m.key,raw,day,night},[raw,day,night]);};"
+  ].join('\n')
+  const url=URL.createObjectURL(new Blob([program],{type:'text/javascript'}))
+  let worker;try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+  worker.onerror=e=>{if(j.worker!==worker)return;window.iskraTreeWorkerFailure=e.message;resetPocketTrees();j.failed=true}
+  worker.onmessage=({data})=>{
+   const job=j.flight;j.flight=null
+   if(j.worker!==worker||!job||data.key!==job.key){for(const k of ['raw','day','night'])data[k]?.close();return}
+   const im=data.raw
+   treeMatteClean.add(im)
+   treeCrops.set(im,new Map([[('0,0,'+im.width+','+im.height+',1'),[data.day,data.night]]]))
+   j.ready.set(job.a.id,{key:job.key,im})
+   pumpPocketTrees()
+  }
+  j.worker=worker;return worker
+ }catch{j.failed=true;return null}
+}
+function resetPocketTrees(){
+ const j=pocketTrees
+ j.worker?.terminate();j.worker=null;j.pending.clear();j.ready.clear();j.sent.clear();j.flight=null;j.owner=null
+}
+function pumpPocketTrees(){
+ const j=pocketTrees,w=j.worker
+ if(!w||j.flight||!j.pending.size||document.hidden||mobileSettingsOpen())return
+ const [id,job]=j.pending.entries().next().value
+ j.pending.delete(id);j.flight=job
+ const images=[['leaf',leafCycleImage],['alpine',workAlpineReady()?workAlpineForest:null]]
+ if(!workAlpineReady())for(const k of ['spring','summer','autumn'])images.push([k,workTreePhotos.get(k)])
+ Promise.all(images.filter(([k,im])=>!j.sent.has(k)&&im?.naturalWidth).map(async([k,im])=>[k,await createImageBitmap(im)])).then(sources=>{
+  if(j.worker!==w||j.flight!==job){for(const [,im] of sources)im.close();return}
+  for(const [asset,im] of sources){w.postMessage({asset,im},[im]);j.sent.add(asset)}
+  w.postMessage({a:job.a,p:job.p,key:job.key})
+ }).catch(e=>{if(j.worker===w){window.iskraTreeWorkerFailure=String(e);resetPocketTrees();j.failed=true}})
+}
 function leafCycleTile(a,p){
+ if(!mobileMeadow.matches||!historicalEarth()||!leafCycleImage.naturalWidth)return leafCycleTileNative(a,p)
+ const j=pocketTrees
+ if(j.owner!==s.c||j.era!==epoch){resetPocketTrees();j.owner=s.c;j.era=epoch}
+ const w=pocketTreeWorker();if(!w)return leafCycleTileNative(a,p)
+ const fallback=workAlpineReady()?8:p.s===2?Number(!!workTreePhoto('summer'))*2:p.s<=1?Number(!!workTreePhoto(p.s===0?'spring':'summer')):0
+ const key=[a.id,p.s,Math.round(p.green*112),Math.round(p.gold*112),Math.round(p.snow*112),fallback].join('/')
+ const done=j.ready.get(a.id)
+ if(done?.key===key){j.pending.delete(a.id);return done.im}
+ if(j.flight?.key!==key)j.pending.set(a.id,{a:{id:a.id,index:a.index,source:a.source,foot:a.foot,tiles:a.tiles},p,key})
+ pumpPocketTrees()
+ if(done)return done.im
+ // During the first decode use the art from the same registered source
+ // atlas, not an empty slot. The exact prepared crown replaces it.
+ const [,,width,height]=a.source,c=document.createElement('canvas')
+ c.width=width;c.height=height
+ const q=c.getContext('2d')
+ const kind=p.snow>.54?'snow':p.green<.12?'dry':p.gold>.5?'gold':'green'
+ q.drawImage(leafCycleImage,...a.tiles[kind],width,height,0,0,width,height)
+ treeMatteClean.add(c)
+ treeCrops.set(c,new Map([[('0,0,'+width+','+height+',1'),[c,c]]]))
+ j.ready.set(a.id,{key:null,im:c})
+ return c
+}
+
+function leafCycleTileNative(a,p){
  if(p.s===0&&a.id==='main-junction-orange-canopy'&&p.green>0&&p.green<1){
   const thaw=1-leafRamp(p.snow,.08,.54)
   p={...p,green:clamp01(p.green+p.green*(1-p.green)*.74*thaw)}
@@ -19841,6 +19920,7 @@ function atlasTreeFoot(foot,source,lean,leafless=false,flip=false,conifer=false)
 // ISKRA_TREE_MATTE_INTERIOR_V1. Treat transparent holes in a canopy
 // exactly like its outside edge; never erode the solid bark/snow silhouette.
 const treeMatteClean=new WeakSet()
+const cleanTreeMatteNative=cleanTreeMatte
 function cleanTreeMatte(q,alreadyClean=false,mode='edge'){
  const {width:w,height:h}=q.canvas
  if(!w||!h||alreadyClean||treeMatteClean.has(q.canvas))return
@@ -23685,6 +23765,7 @@ function drawWorldFrame(ms,animate){
  updateCivilianStreetDensity(ms)
  if(sparkLevelVfx.size)for(const [i,at] of sparkLevelVfx)if(ms-at>=650||!s.l[i])sparkLevelVfx.delete(i)
  if(valleyPlateScreen.plate&&!firstSparkEconomy())resetValleyPlateScreen()
+ if(pocketTrees.worker&&!historicalEarth())resetPocketTrees()
  if(urbanEnabled()){arrange();drawUrban(t,ms);paintVolcanoNight();weatherVeil(t);publishWorldHud(ms,2);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
