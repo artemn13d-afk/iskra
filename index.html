@@ -8556,7 +8556,7 @@ const leftWindmillPose=(entry,key)=>{
  grain.addColorStop(0,'#e1ba7b');grain.addColorStop(.43,'#a87544');grain.addColorStop(1,'#674127')
  q.fillStyle=grain;q.beginPath();q.ellipse(-.75,-.4,7.6,7.7,0,0,Math.PI*2);q.fill()
  q.fillStyle='#604126';q.beginPath();q.arc(-.9,-.6,3.2,0,Math.PI*2);q.fill();q.restore()
- Object.assign(v,{isBuildingVariant:true,atelier:entry.body.atelier,windmillFlow:windmillFrames[0].flow,cityGeneratorFoot:entry.body.cityGeneratorFoot,bottom:entry.body.bottom,groundShadowBody:entry.body})
+ Object.assign(v,{isBuildingVariant:true,atelier:entry.body.atelier,windmillFlow:windmillFrames[0].flow,cityGeneratorFoot:entry.body.cityGeneratorFoot,bottom:entry.body.bottom,groundShadowBody:entry.body,windmillLightPose:key})
  entry.frames.set(key,v);return v
 }
 function windmillSprite(a){
@@ -8957,10 +8957,10 @@ function litHouse(im,i,nightOverride=null){
 // Do not drain cold lighting rasters inside the mobile depth pass. Keep the
 // last complete material tile while the identical native-size raster is built
 // in small tasks. A stage/era/save change cannot publish an obsolete tile.
-const pocketLight={owner:null,era:null,world:null,rows:new Map(),timer:0}
+const pocketLight={owner:null,era:null,world:null,rows:new Map(),timer:0,mill:null}
 function resetPocketLight(){
  const z=pocketLight
- clearTimeout(z.timer);z.timer=0;z.rows.clear();z.owner=null
+ clearTimeout(z.timer);z.timer=0;z.rows.clear();z.owner=null;z.mill=null
 }
 function schedulePocketLight(){
  const z=pocketLight
@@ -8977,7 +8977,11 @@ function stepPocketLight(){
    if(!sourceOnField(i)){z.rows.delete(i);continue}
    for(const job of row.jobs.values())if(!pending||job.priority<pending.priority)pending=job
   }
-  if(!pending)return
+  if(!pending){
+   if(!stepPocketMillLight())return
+   if(performance.now()>=until)break
+   continue
+  }
   const {spec,row}=pending
   if(houseLightGet(lightingCache.get(spec.im),spec.key)){row.jobs.delete(spec.key);continue}
   if(!pending.step)pending.step=buildHouseLight(spec,lightingCache.get(spec.im)||new Map())
@@ -9009,7 +9013,54 @@ function pocketHouseLights(im,i,low,high){
  if(left||right)row.last=left||right
  return [left||right||row.last||im,left&&right?right:null]
 }
-function* buildHouseLight(spec,cache){
+// Do not alternate native day art with a processed sprite as the sails turn.
+// A complete grade is published for all 20 exact poses at once; each pose
+// uses the standard lighting calculator and is prepared outside the draw.
+function stepPocketMillLight(){
+ const mill=pocketLight.mill
+ if(!mill||!mill.jobs.size||mobileInputPending()||mobileControlsBusy(performance.now()))return false
+ const job=mill.jobs.values().next().value
+ if(!job.step){
+  const im=leftWindmillPose(mill.art,job.frames.length)
+  job.step=buildHouseLight({...job.spec,im},null,false)
+ }
+ const result=job.step.next()
+ if(result.done){
+  job.step=null;job.frames.push(result.value)
+  if(job.frames.length===20){
+   mill.jobs.delete(job.spec.key)
+   // Keep the most recent exact pair plus one fallback (e.g. full daylight).
+   if(mill.ready.size>=3)mill.ready.delete(mill.ready.keys().next().value)
+   mill.ready.set(job.spec.key,job)
+  }
+ }
+ return true
+}
+function pocketMillLights(im,low,high){
+ const z=pocketLight
+ if(z.owner!==s.c||z.era!==epoch||z.world!==s.c.world){
+  resetPocketLight();z.owner=s.c;z.era=epoch;z.world=s.c.world
+ }
+ const art=leftWindmillArt
+ if(z.mill?.art!==art)z.mill={art,jobs:new Map(),ready:new Map()}
+ const mill=z.mill,a=houseLightSpec(im,1,low),b=high==null?null:houseLightSpec(im,1,high)
+ for(const key of mill.jobs.keys())if(key!==a.key&&key!==b?.key)mill.jobs.delete(key)
+ const request=spec=>{
+  const hit=mill.ready.get(spec.key)
+  if(hit){mill.ready.delete(spec.key);mill.ready.set(spec.key,hit);return hit}
+  if(!mill.jobs.has(spec.key))mill.jobs.set(spec.key,{spec,frames:[],step:null})
+  schedulePocketLight();return null
+ }
+ const left=request(a),right=b?request(b):null,pose=im.windmillLightPose
+ if(left&&right)return [left.frames[pose],right.frames[pose]]
+ // As a season changes, hold a completed matching grade instead of the
+ // raw tile. Never use a night grade when the clock says full daylight.
+ let previous=null
+ for(const ready of mill.ready.values())if((a.night>0||ready.spec.night===0)&&
+    (!previous||Math.abs(ready.spec.night-a.night)<=Math.abs(previous.spec.night-a.night)))previous=ready
+ return [(left||right||previous)?.frames[pose]||im,null]
+}
+function* buildHouseLight(spec,cache,keep=true){
  const {key,im,i,season,next,shift,snow,night,timberFarm,stoneMillNight,naturalValleyNight,underBlueWash,earthCityMoon,south,sun}=spec
  const c=document.createElement('canvas');c.width=im.width;c.height=im.height
  const q=c.getContext('2d',{willReadFrequently:true}),f=buildingContact(im),w=c.width,h=c.height
@@ -9125,8 +9176,8 @@ function* buildHouseLight(spec,cache){
  }
  // One pixel budget on both pointer types. Desktop must not discard the
  // neighboring shades it will need again as the light moves back.
- keepMobileLightTile(key,c,cache)
- lightingCache.set(im,cache);return c
+ if(keep){keepMobileLightTile(key,c,cache);lightingCache.set(im,cache)}
+ return c
 }
 // ISKRA_TRANSITION_LIGHT_WARM_V1: only idle work; if a colour is needed
 // before it is ready, resume the very same raster synchronously. No
@@ -11110,7 +11161,10 @@ function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86){
 function firstHouse(i,im,g,t){
  const n=clamp01(darkness)*8,k=Math.floor(n),f=n-k
  const high=f>.002?(k+1)/8:null
- const [lo,hi]=mobileMeadow.matches?pocketHouseLights(im,i,k/8,high):[litHouse(im,i,k/8),high==null?null:litHouse(im,i,high)]
+ const [lo,hi]=mobileMeadow.matches?(
+  i===1&&Number.isInteger(im.windmillLightPose)&&im.groundShadowBody===leftWindmillArt?.body?
+   pocketMillLights(im,k/8,high):pocketHouseLights(im,i,k/8,high)
+ ):[litHouse(im,i,k/8),high==null?null:litHouse(im,i,high)]
  firstBacklight(g,i,q=>{
   seasonalSprite(q,wholeSeasonSprite(lo),hi&&wholeSeasonSprite(hi),f,[0,0,320,320])
   const tile={x:0,y:0,w:320,h:320}
@@ -11134,9 +11188,11 @@ function firstSoilPattern(q){
  if(pat)pat.setTransform(new DOMMatrix().scale(.097*aspect,.063))
  return pat
 }
-function firstTrailDetail(q,ribbons,snow){
+function* firstTrailDetailWork(q,ribbons,snow){
  q.save()
+ let count=0
  for(const [k,rows] of ribbons.entries())for(let j=1;j<rows.length;j++){
+  if(++count%28===0)yield
   const a=rows[j-1],b=rows[j],n=Math.ceil((b.d-a.d)*2.1)
   for(let m=0;m<n;m++){
    const seed=j*1937+k*239+m*47,r=sceneryRandom(seed,21),u=(m+r)/n
@@ -21482,17 +21538,71 @@ function arrange(){
   }
  }
 }
+const pocketRoad={family:null,epoch:null,tiles:new Map(),last:null,job:null,timer:0}
+function pocketRoadEnabled(){return mobileMeadow.matches&&s.c.world===0&&epoch<2&&historicalEarth()}
+function resetPocketRoad(){
+ const z=pocketRoad;clearTimeout(z.timer);z.timer=0;z.family=null;z.epoch=null;z.tiles.clear();z.job=null;z.last=null
+}
+function schedulePocketRoad(){
+ const z=pocketRoad
+ if(!z.timer&&z.job&&!document.hidden)z.timer=setTimeout(stepPocketRoad,6)
+}
+function stepPocketRoad(){
+ const z=pocketRoad;z.timer=0
+ if(document.hidden||mobileSettingsOpen())return
+ if(!pocketRoadEnabled()||z.epoch!==epoch){resetPocketRoad();return}
+ const j=z.job;if(!j)return
+ if(j.layout!==plotKey||j.aspect!==aspect){z.job=null;return}
+ if(mobileInputPending()||mobileControlsBusy(performance.now())){schedulePocketRoad();return}
+ const until=performance.now()+3.5
+ for(let n=0;n<3;n++){
+  if(j.work.next().done){
+   z.tiles.set(j.key,j.c)
+   if(z.tiles.size>3)z.tiles.delete(z.tiles.keys().next().value)
+   z.last=j.c;z.job=null;return
+  }
+  if(performance.now()>=until)break
+ }
+ schedulePocketRoad()
+}
+function* paintPocketRoad(c,visual,paths){
+ const q=c.getContext('2d')
+ q.scale(c.width/W,c.height/H)
+ yield* drawEarthRoadNetworkWork(q,visual,paths)
+}
+function requestPocketRoad(v,key){
+ const z=pocketRoad,w=Math.min(1920,Math.max(1200,map.width)),h=Math.min(1440,Math.max(1020,map.height))
+ const family=[s.c.world,epoch,plotKey,w,h,aspect,firstSoil.naturalWidth].join('/')
+ if(z.family!==family){
+  // Old season is fine while loading. An old layout or another era is not.
+  const prev=z.epoch===epoch&&z.job?.layout===plotKey?z.last:null
+  clearTimeout(z.timer);z.timer=0;z.family=family;z.epoch=epoch;z.tiles.clear();z.last=prev;z.job=null
+ }
+ const tile=z.tiles.get(key)
+ if(tile){z.tiles.delete(key);z.tiles.set(key,tile);z.last=tile;return tile}
+ if(!z.job){
+  const c=document.createElement('canvas');c.width=w;c.height=h
+  z.job={key,c,layout:plotKey,aspect,work:paintPocketRoad(c,v,valleyRoadPaths())}
+ }
+ schedulePocketRoad();return z.last
+}
 function road(t){
  if(!streets.length&&!(historicalEarth()&&valleyRoadStyle())){citizens(t);return}
  const v=historicalEarth()?earthVisual():null
  const key=[plotKey,epoch,v&&valleyRoadStyle(),v?.a.materials?.naturalWidth,v?.b.materials?.naturalWidth,v?v.a.key+':'+v.b.key+':'+Math.round(v.t*64):climate(),map.width,map.height,Number(!!earthRoadMaterials.naturalWidth)].join('/')
- if(key!==roadKey){
-  roadKey=key;pavement=document.createElement('canvas')
-  pavement.width=Math.min(1920,Math.max(v?1200:0,map.width));pavement.height=Math.min(1440,Math.max(v?1020:0,map.height))
-  paintStreetNetwork(pavement.getContext('2d'))
+ if(v&&pocketRoadEnabled()){
+  const ready=requestPocketRoad(v,key)
+  if(ready){pavement=ready;roadKey=null;paintSnowPath(ctx,'earth-roads',null,ready)}
+ }else{
+  if(pocketRoad.family!==null)resetPocketRoad()
+  if(key!==roadKey){
+   roadKey=key;pavement=document.createElement('canvas')
+   pavement.width=Math.min(1920,Math.max(v?1200:0,map.width));pavement.height=Math.min(1440,Math.max(v?1020:0,map.height))
+   paintStreetNetwork(pavement.getContext('2d'))
+  }
+  if(s.c.world===0)paintSnowPath(ctx,'earth-roads',null,pavement)
+  else ctx.drawImage(pavement,0,0,W,H)
  }
- if(s.c.world===0)paintSnowPath(ctx,'earth-roads',null,pavement)
- else ctx.drawImage(pavement,0,0,W,H)
  if(s.c.world===1){
   for(const [x,y] of [streets[0][0],streets[0].at(-1)]){
    oval(x,y,7,3,'#9bb6cb');oval(x,y,5,2,'#49647b')
@@ -21756,7 +21866,7 @@ function maskValleyTreeRoad(q,winter){
 }
 // ISKRA_HAND_TRODDEN_TRAILS_V1. A compressed grass verge with an irregular exposed
 // soil core. No road-edge lines, retaining stones, ruts, or paving at footpaths.
-function paintHandTroddenTrails(q,paths,v,snow){
+function* paintHandTroddenTrailsWork(q,paths,v,snow){
  if(!paths.length)return
  const season=['spring','summer','autumn','winter'].indexOf(v.a.key)
  const colors=[
@@ -21780,6 +21890,7 @@ function paintHandTroddenTrails(q,paths,v,snow){
   })
  })
  for(const [spread,c,a] of [[2.10,0,.19],[1.68,0,.30],[1.26,1,.43],[.96,1,.58],[.59,2,.22]]){
+  yield
   q.beginPath()
   for(const rows of ribbons){
    if(rows.length<2)continue
@@ -21797,7 +21908,7 @@ function paintHandTroddenTrails(q,paths,v,snow){
    if(pattern){q.save();q.fillStyle=pattern;q.globalAlpha=.78*(1-.74*snow);q.fill();q.restore()}
   }
  }
- if(!epoch)firstTrailDetail(q,ribbons,snow)
+ if(!epoch)yield* firstTrailDetailWork(q,ribbons,snow)
  if(epoch===1)for(let k=0;k<ribbons.length;k++){
   if(paths[k].kind==='path')continue
   const rows=ribbons[k]
@@ -21812,7 +21923,9 @@ function paintHandTroddenTrails(q,paths,v,snow){
   }
  }
  // Darker tufts bite into both edges, gently breaking up the uniform line.
+ let tufts=0
  for(const [k,rows] of ribbons.entries())for(let j=2;j<rows.length;j++){
+  if(++tufts%96===0)yield
   const r=rows[j],z=roadDepth(r.v[1]),f=sceneryRandom(k+1511,j)
   if(f<.52)continue
   const side=f>.77?1:-1,xor=sceneryRandom(k+1601,j),[x,y]=roadShift(r.v,r.n,side*r.w*(.76+xor*.86))
@@ -21844,7 +21957,8 @@ function hanEarthRibbons(paths){
   })
  })
 }
-function paintHanTroddenRoads(q,paths,v,snow){
+function paintHanTroddenRoads(q,paths,v,snow){drainTerrainRaster(paintHanTroddenRoadsWork(q,paths,v,snow))}
+function* paintHanTroddenRoadsWork(q,paths,v,snow){
  const ribbons=hanEarthRibbons(paths),kinds=paths.map(p=>p.kind==='main'||p.standCartRoad)
  const season=['spring','summer','autumn','winter'].indexOf(v.a.key)
  const colors=[
@@ -21880,7 +21994,7 @@ function paintHanTroddenRoads(q,paths,v,snow){
  // exposed, world-aligned photographic earth that narrows towards the forest.
  paint(shape(1.77),rgb(0,.075))
  paint(shape(1.55),rgb(0,.14))
- paint(shape(1.33),rgb(0,.21))
+ paint(shape(1.33),rgb(0,.21));yield
  paint(shape(1.14),rgb(1,.32))
  const core=shape(.98)
  paint(core,rgb(2,.75))
@@ -21894,9 +22008,11 @@ function paintHanTroddenRoads(q,paths,v,snow){
  // Small patches of densely packed soil break up the surface. Clip their
  // soft tails to the worn track, and orient them along the actual slope.
  q.save();q.clip(core)
+ let patches=0
  for(let k=0;k<ribbons.length;k++){
   const rows=ribbons[k]
   for(let i=3;i<rows.length-2;i++){
+   if(++patches%60===0)yield
    const r=sceneryRandom(k+981,i)
    if(r<.79)continue
    const a=rows[i],z=roadDepth(a.v[1]),f=sceneryRandom(k+394,i),[x,y]=roadShift(a.v,a.n,a.w*(f-.5)*.81)
@@ -21911,9 +22027,11 @@ function paintHanTroddenRoads(q,paths,v,snow){
  // Add scuffed patches rather than a pair of solid decorative lines. The
  // wheel marks belong to the cart lanes only and fade out at junctions.
  const mouths=paths.flatMap(p=>p.kind==='main'?[]:[p[0],p.at(-1)])
+ let edgePoints=0
  for(let k=0;k<ribbons.length;k++){
   const rows=ribbons[k],cart=kinds[k]
   for(let i=1;i<rows.length;i++){
+   if(++edgePoints%36===0)yield
    const a=rows[i],b=rows[i-1],z=roadDepth(a.v[1]),r=sceneryRandom(k+722,i),rnd=sceneryRandom(k+517,i)
    const rim=r>.50?1:-1
    const [x,y]=roadShift(a.v,a.n,rim*a.w*(.89+rnd*.42))
@@ -21967,13 +22085,14 @@ function paintHanHutPaths(){
  paintSnowPath(ctx,'han-hut-paths',null,hanHutTrailRaster.canvas)
 }
 
-function drawEarthRoadNetwork(q){
+function* drawEarthRoadNetworkWork(q,v=earthVisual(),all=valleyRoadPaths()){
  if(epoch===1&&s.c.world===0){
-  const v=earthVisual(),snow=winterBlend(v)
-  paintHanTroddenRoads(q,valleyRoadPaths(),v,snow);maskValleyTreeRoad(q,snow);return
+  const snow=winterBlend(v)
+  yield* paintHanTroddenRoadsWork(q,all,v,snow)
+  maskValleyTreeRoad(q,snow);return
  }
  const early=epoch<3,soil=epoch<2?0:valleyRoadStyle()==='rome'?2:epoch===2||valleyRoadStyle()==='frontier'?1:2,fallback=['#a78d64','#9b8467','#938270'][soil]
- const all=valleyRoadPaths(),isTrail=p=>p.kind==='path'||epoch<2,paths=all.filter(p=>!isTrail(p)),trails=all.filter(isTrail),ribbons=paths.map(earthStreetRibbon)
+ const isTrail=p=>p.kind==='path'||epoch<2,paths=all.filter(p=>!isTrail(p)),trails=all.filter(isTrail),ribbons=paths.map(earthStreetRibbon)
  q.save()
  function mask(spread,alpha){
   q.beginPath()
@@ -21989,8 +22108,7 @@ function drawEarthRoadNetwork(q){
   }
   q.globalAlpha=alpha;q.fillStyle='#fff';q.fill()
  }
- mask(1.24,.23);mask(.72,.49);mask(.24,.79);mask(-.18,.92)
- const v=earthVisual()
+ mask(1.24,.23);mask(.72,.49);mask(.24,.79);mask(-.18,.92);yield
  q.globalAlpha=1;q.globalCompositeOperation='source-in';q.fillStyle=earthRoadPattern(q,soil,v.a.materials)||fallback
  q.fillRect(0,0,W,H)
  q.globalCompositeOperation='source-atop'
@@ -22017,7 +22135,7 @@ function drawEarthRoadNetwork(q){
   }
   q.restore()
  }
- paintHandTroddenTrails(q,trails,v,snow)
+ yield* paintHandTroddenTrailsWork(q,trails,v,snow)
  maskValleyTreeRoad(q,snow)
  q.restore()
 }
@@ -22047,7 +22165,7 @@ function paintStreetNetwork(q){
   }
   q.fill()
  }
- if(historicalEarth()){drawEarthRoadNetwork(q);return}
+ if(historicalEarth()){drainTerrainRaster(drawEarthRoadNetworkWork(q));return}
  const tracks=streets.filter(r=>r.kind!=='path'),walks=streets.filter(r=>r.kind==='path')
  const stroke=(paths,color,width)=>band(paths,color,s=>width(s),s=>-width(s))
  stroke(tracks,palette[0]+'85',s=>s.lane+s.curb+s.walk+1.25)
@@ -23848,6 +23966,7 @@ function drawWorldFrame(ms,animate){
  if(valleyPlateScreen.plate&&!firstSparkEconomy())resetValleyPlateScreen()
  if(pocketTrees.worker&&!historicalEarth())resetPocketTrees()
  if(pocketGround.owner&&!mobileGroundAsync())resetPocketGround()
+ if(pocketRoad.family!==null&&!pocketRoadEnabled())resetPocketRoad()
  if(urbanEnabled()){arrange();drawUrban(t,ms);paintVolcanoNight();weatherVeil(t);publishWorldHud(ms,2);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth()
  if(historic)drawValleyTerrain(t);else landscape(t)
