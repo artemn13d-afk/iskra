@@ -19224,6 +19224,32 @@ function cityDepthProps(){return loadCityDepthProps(activeEarthSet().key)}
 const treeRigSeparation=new WeakMap(),treeRigPoses=new WeakMap()
 const treeRigLRU=new Map()
 let treeRigBytes=0
+// ISKRA_MOBILE_TREE_POSE_SURFACES: recycle evicted backing canvases at
+// identical native dimensions, not poses, after the old preview is stale.
+const mobileTreePoseSurfaces=new Map()
+let mobileTreePosePixels=0
+function recycleTreePoseSurface(p){
+ if(!mobileMeadow.matches||!(treeWindFrame.t-p.usedAt>.20))return
+ const w=p.im.width,h=p.im.height,area=p.pixels,key=w+'x'+h
+ let bucket=mobileTreePoseSurfaces.get(key)
+ if(bucket?.length>=2||mobileTreePosePixels+area>1600000)return
+ if(!bucket){bucket=[];mobileTreePoseSurfaces.set(key,bucket)}
+ // A recent-map entry may still hold this obsolete pose object.
+ // Mark it unusable before making its canvas writable again.
+ p.retired=true;bucket.push(p.im);mobileTreePosePixels+=area
+}
+function takeTreePoseSurface(w,h){
+ const key=w+'x'+h,bucket=mobileMeadow.matches?mobileTreePoseSurfaces.get(key):null
+ if(bucket?.length){
+  const c=bucket.pop()
+  if(!bucket.length)mobileTreePoseSurfaces.delete(key)
+  mobileTreePosePixels-=w*h
+  const q=c.getContext('2d')
+  q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,w,h)
+  return c
+ }
+ const c=document.createElement('canvas');c.width=w;c.height=h;return c
+}
 function treeRigLayers(day,image,rx,ry,leafless=false){
  const key=[Math.round(rx*32),Math.round(ry*32),+leafless].join('/')
  let byImage=treeRigSeparation.get(image)
@@ -19438,6 +19464,7 @@ function atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless=false,poin
  const cached=poses.get(key)
  if(cached){
   treeRigLRU.delete(cached);treeRigLRU.set(cached,poses)
+  cached.usedAt=treeWindFrame.t
   recent.set(recentAnchor,{pose:cached,t:treeWindFrame.t});return cached
  }
  if(treeRigFrame!==treeWindFrame.t){treeRigFrame=treeWindFrame.t;treeRigBuilt=0}
@@ -19445,12 +19472,14 @@ function atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless=false,poin
  const interacting=treeQuakeImpulse.energy>.016||point&&treeBranchPointerImpulse(point.x,point.y-point.h*.50,treeWindFrame.t,point.w*.55,point.h*.39).energy>.012
  // Stagger expensive new wind poses across consecutive frames. Art
  // is never resampled or downgraded; contacts and tremors stay immediate.
- if(!interacting&&treeRigBuilt>=8&&prior&&treeWindFrame.t-prior.t<.15)return prior.pose
+ if(!interacting&&treeRigBuilt>=8&&prior&&!prior.pose.retired&&treeWindFrame.t-prior.t<.15){
+  prior.pose.usedAt=treeWindFrame.t;return prior.pose
+ }
  treeRigBuilt++
  const parts=treeBranchLayers(image,x,y)
- const w=image.width,h=image.height,pad=Math.ceil(h*.23)+2,im=document.createElement('canvas')
+ const w=image.width,h=image.height,pad=Math.ceil(h*.23)+2
  const padY=broadleaf?Math.ceil(w*.16)+2:0
- im.width=w+2*pad;im.height=h+2*padY
+ const im=takeTreePoseSurface(w+2*pad,h+2*padY)
  const q=im.getContext('2d'),root=h*y,rootX=w*x,woody=ticks[0]/grid
  q.imageSmoothingQuality='high'
  if(broadleaf)drawBroadleafFlex(q,parts,ticks,grid,pad,padY,rootX,root)
@@ -19464,11 +19493,12 @@ function atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless=false,poin
   }
   q.drawImage(layer.tile,layer.x,layer.y)
  }
- const pixels=im.width*im.height,result={im,pad,padY,key,pixels}
+ const pixels=im.width*im.height,result={im,pad,padY,key,pixels,usedAt:treeWindFrame.t,retired:false}
  if(pixels<=3000000){
   while(treeRigBytes+pixels>8800000&&treeRigLRU.size){
    const [old,owner]=treeRigLRU.entries().next().value
    owner.delete(old.key);treeRigLRU.delete(old);treeRigBytes-=old.pixels
+   recycleTreePoseSurface(old)
   }
   poses.set(key,result);recent.set(recentAnchor,{pose:result,t:treeWindFrame.t});treeRigLRU.set(result,poses);treeRigBytes+=pixels
  }
