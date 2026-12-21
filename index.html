@@ -2174,17 +2174,21 @@ main #firstGuide h2{white-space:normal;overflow:visible;text-overflow:clip;line-
 @media (orientation:portrait) and (max-width:850px) and (pointer:coarse){
  body:not(.iskra-map-focus){
   --meadow-screen-h:min(100vh,var(--meadow-visual-h,100vh));
+  --meadow-frame-screen:var(--meadow-initial-h,100vh);
   height:var(--meadow-screen-h)
  }
  @supports (height:100dvh){
   body:not(.iskra-map-focus){--meadow-screen-h:min(100dvh,var(--meadow-visual-h,100dvh))}
  }
+ @supports (height:100svh){
+  body:not(.iskra-map-focus){--meadow-frame-screen:100svh}
+ }
  body:not(.iskra-map-focus) main,
  body:not(.iskra-map-focus) main.introVisible{
-  /* Reserve the scene before assigning the remainder to the scrollable sources. */
-  --meadow-height-floor:min(66.667vw,max(125px,calc(var(--meadow-screen-h) - 320px - env(safe-area-inset-top) - env(safe-area-inset-bottom))));
-  --pocket-drawer:max(0px,calc(var(--meadow-screen-h) / 2 - 46px - env(safe-area-inset-bottom)));
-  grid-template-rows:max-content minmax(var(--meadow-height-floor),1fr) repeat(4,max-content) minmax(0,var(--pocket-drawer)) max-content!important
+  /* The map has a fixed portrait frame. Browser chrome, the guide and news
+     can change available height; the scrollable information dock absorbs it. */
+  --meadow-frame-height:min(66.667vw,max(125px,calc(var(--meadow-frame-screen) - 320px - env(safe-area-inset-top) - env(safe-area-inset-bottom))));
+  grid-template-rows:max-content var(--meadow-frame-height) repeat(4,max-content) minmax(0,1fr) max-content!important
  }
  body:not(.iskra-map-focus) main>#sceneViewport{
   grid-template: minmax(0,1fr) / minmax(0,1fr);overflow:hidden
@@ -32830,11 +32834,21 @@ const pocketLayout=matchMedia('(orientation:portrait) and (max-width:850px) and 
 
 // Expanded browser chrome can make the visual viewport smaller than the layout viewport.
 const pocketVisualViewport=window.visualViewport
-let pocketVisualFrame=0,pocketVisualHeight=-1
+let pocketVisualFrame=0,pocketVisualHeight=-1,pocketFrameWidth=-1
 function sizePocketVisualViewport(){
  pocketVisualFrame=0
  const height=pocketLayout.matches&&pocketVisualViewport&&Math.abs(pocketVisualViewport.scale-1)<.01
   ?Math.floor(pocketVisualViewport.height):-1
+ // Older mobile engines only: use one portrait height per window width.
+ if(pocketLayout.matches&&!CSS.supports('height','100svh')){
+  const width=document.documentElement.clientWidth
+  if(pocketFrameWidth!==width){
+   pocketFrameWidth=width
+   document.body.style.setProperty('--meadow-initial-h',(height>0?height:innerHeight)+'px')
+  }
+ }else if(pocketFrameWidth!==-1){
+  pocketFrameWidth=-1;document.body.style.removeProperty('--meadow-initial-h')
+ }
  if(height===pocketVisualHeight)return
  pocketVisualHeight=height
  if(height>0)document.body.style.setProperty('--meadow-visual-h',height+'px')
