@@ -20803,6 +20803,10 @@ function dawnUnifiedCast(i,im,m,ray0,lunar,soft=0){
  releaseShadowCanvas(seed)
  cache.set(key,out);return out
 }
+// Cast masks already include the footprint rim. Fill only missing contact
+// under diffuse light, rather than drawing a second rim over a strong cast.
+const valleyCastCover=a=>Math.min(.49,Math.max(0,a)*worldShadowDensity*.79)
+const valleyContactFill=(cast,fallback)=>Math.max(0,fallback-cast)
 function paintDawnSourceShadow(i,im,x,y,side,lights){
  if(!im?.width||!im?.height)return
  const g=seatGeometry(im,0,0,side),m=dawnSeatedShadowMask(im),dx=g.w/m.w,dy=g.h/m.h
@@ -20811,17 +20815,18 @@ function paintDawnSourceShadow(i,im,x,y,side,lights){
  const opacity=ctx.globalAlpha
  ctx.save();ctx.translate(x,y);ctx.scale(rx,ry)
  // A tight contact under diffuse sky; much shorter than a directional cast.
- let hasCast=false
+ let strongest=0
  for(const light of lights){
-  const soft=lightShadowCover(light.soft,cover),a=light.alpha*shadeLightVisibility(soft,cover)
+  const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
   if(a<.014)continue
   const p=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,im,m,p,light.lunar,soft)
-  ctx.globalAlpha=opacity*worldShadowDensity*Math.min(.68,a)
+  ctx.globalAlpha=opacity*a
   ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
-  hasCast=true
+  strongest=Math.max(strongest,a)
  }
  ctx.globalAlpha=opacity
- paintDawnShadowJoin(ctx,m.contactEdge,g,null,worldShadowDensity*((hasCast?.23:(i===0?.34:.46))+(im.hanSolidCaster?.10:.29)*shadowSnowStrength())*(1-.30*darkness))
+ const fill=((i===0?.17:.238)+.064*shadowSnowStrength())*(1-.30*darkness)
+ paintDawnShadowJoin(ctx,m.contactEdge,g,null,valleyContactFill(strongest*.70,fill))
  ctx.restore()
 }
 // ISKRA_DECOR_CONTACT_SHADOWS_V1. Found terrain pixels are not sprites:
@@ -20879,18 +20884,20 @@ function paintValleyDecorShadows(){
   if(x < -w || x > W+w || y<0 || y>H+h)return
   const ux=(x-u)/w,uy=(y-j)/h,cover=lights.length?solarCloudCoverAt(x,y):0
   ctx.save();ctx.translate(x,y)
+  let strongest=0
   for(const light of lights){
-   const soft=lightShadowCover(light.soft,cover),a=light.alpha*shadeLightVisibility(soft,cover)*weight*.78
+   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*weight*.78)
    if(a<.009)continue
    const m=decorTreeShadeMask(im,ux,uy,soft);if(!m)continue
    const wx=w/m.w,hy=h/m.h
    const ray=dawnShadowDirection(light,x,y,1,1)
-   ctx.save();ctx.globalAlpha=opacity*Math.min(1,worldShadowDensity*a)
+   ctx.save();ctx.globalAlpha=opacity*a
    ctx.transform(flip?-1:1,0,-ray.x*.82,-ray.y*.78,0,.13)
    ctx.drawImage(m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy)
    ctx.restore()
+   strongest=Math.max(strongest,a)
   }
-  ctx.globalAlpha=opacity*worldShadowDensity*weight*(.28+.20*snow)*(1-.28*darkness)
+  ctx.globalAlpha=opacity*valleyContactFill(strongest*.35,weight*(.17+.075*snow)*(1-.28*darkness))
   const rootWidth=Math.max(.36,Math.min(w*(.061+.026*snow),2.8))
   ctx.drawImage(valleyRootStamp(),-rootWidth,-rootWidth*.50,rootWidth*2,rootWidth)
   ctx.restore()
@@ -20908,18 +20915,19 @@ function paintValleyDecorShadows(){
    x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h
   const cover=solarCloudCoverAt(x,y)
   ctx.save();ctx.translate(x,y)
-  let cast=false
+  let strongest=0
   for(const light of lights){
-   const soft=lightShadowCover(light.soft,cover),a=light.alpha*shadeLightVisibility(soft,cover)*.83
+   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83)
    if(a<.010)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
    const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft)
-   ctx.globalAlpha=opacity*Math.min(1,worldShadowDensity*a)
+   ctx.globalAlpha=opacity*a
    ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy)
-   cast=true
+   strongest=Math.max(strongest,a)
   }
   ctx.globalAlpha=opacity
-  paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,worldShadowDensity*((cast?.21:.39)+.28*snow)*(1-.30*darkness))
+  const fill=(.216+.068*snow)*(1-.30*darkness)
+  paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill))
   ctx.restore()
  }
  const atlasHut=(id,x,y,h)=>{
