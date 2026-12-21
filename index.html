@@ -4347,7 +4347,20 @@ function paintGameMeteor(){
  if(!p||p.elapsed<0||!api||!meteorCanPlay())return
  api.paint(ctx,{elapsed:p.elapsed,width:W,height:H,reduced:calamityReduced()})
 }
-function eventAt(now){return s.weatherEnd>now&&events[s.weather]?events[s.weather]:null}
+// In Ancient China, terraced paddies channel a short flood into shallow irrigation.
+const HAN_FLOOD_FARM_FACTOR=1.30
+const hanFloodEpoch=(era=epoch)=>era===1&&s.c.world===0
+const hanFloodEffects='Рисовая ферма: +30% к выработке · Клики ×3 · Остальные источники без штрафа.'
+const hanFloodReason='В Древнем Китае каналы и земляные валы направляют воду с реки на рисовые поля. Неглубокий слой воды орошает корни, а листья остаются над водой.'
+const hanFloodEvent=['Наводнение',hanFloodEffects+' '+hanFloodReason,1,3]
+function hanFloodFarmFactor(i,at,era,permanent){
+ return !permanent&&i===15&&hanFloodEpoch(era)&&s.weather===0&&at>=s.weatherEnd-eventSeconds(0)*1000&&at<s.weatherEnd?HAN_FLOOD_FARM_FACTOR:1
+}
+function eventAt(now){
+ if(!(s.weatherEnd>now))return null
+ if(s.weather===0&&hanFloodEpoch())return now>=s.weatherEnd-eventSeconds(0)*1000?hanFloodEvent:null
+ return events[s.weather]??null
+}
 function weatherTick(){
  let now=clockNow()
  iceStoryTick(now)
@@ -4378,7 +4391,7 @@ function weatherTick(){
  if(!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&!(s.c.world===0&&epoch>=4&&archive().meteorImpact?.stage===2)&&now>=s.nextWeather){
   tick();s.weather=rollEvent()
 
-  report(2,s.weather);addUnique(archive().events,s.weather);s.weatherEnd=now+eventSeconds(s.weather)*1000;s.nextWeather=now+95000+Math.random()*85000;save()
+  report(2,s.weather,s.weather===0&&hanFloodEpoch()?1:0);addUnique(archive().events,s.weather);s.weatherEnd=now+eventSeconds(s.weather)*1000;s.nextWeather=now+95000+Math.random()*85000;save()
  }
  let e=eventAt(now),meteorLeft=meteorHudSeconds()
  weatherPanel.hidden=!e&&meteorLeft===null
@@ -5814,7 +5827,7 @@ function productionNightEdges(start,end){
  return edges
 }
 function power(i,at=clockNow(),permanent=false,f=factors,era=epoch,weatherAt=at,rest=true){
- return sourcePowerBase(i,at,permanent,f,era,weatherAt)*(i?hanLongjiFactor(era):1)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)
+ return sourcePowerBase(i,at,permanent,f,era,weatherAt)*(i?hanLongjiFactor(era):1)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)
 }
 function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  if(!sourceEraOpen(i,era))return 0
@@ -6132,7 +6145,7 @@ function tick(){
  if(overlayPause)return
  let now=clockNow(),t=timeline(),start=Math.max(Math.min(s.time,now),now-hours()*3600000)
  if(offlineTick&&!clockTrusted){s.time=now;return}
- let edges=[start,...[s.until,s.weatherEnd,t.adBoost,penaltyUntil,t.hearth,ridgeBonusStart(),ridgeBonusEnd(),...story().active].filter(v=>v>start&&v<now).sort((a,b)=>a-b),now]
+ let edges=[start,...[s.until,s.weatherEnd,(s.weather===0&&hanFloodEpoch()?s.weatherEnd-eventSeconds(0)*1000:0),t.adBoost,penaltyUntil,t.hearth,ridgeBonusStart(),ridgeBonusEnd(),...story().active].filter(v=>v>start&&v<now).sort((a,b)=>a-b),now]
  // Sample earlier weather while the player was away, not the current
  // sky across the whole payout. Bound large offline windows to 900 samples.
  if(firstSparkEconomy()&&now-start>=weatherSlotMS){
@@ -23853,6 +23866,7 @@ function headline([type,id,year,extra]){
  if(type===FIRST_ICE_NEWS)return firstIceHeadlines[id]||'Ледниковый период'
  if(type===METEOR_NEWS)return meteorHeadlines[id]||'Вести обсерватории'
  if(type===23)return editorialById.get(id)?.[5]||"Заметка редакции долины"
+ if(type===2&&id===0&&extra===1)return 'Наводнение напоило рисовые поля: выработка фермы +30%.'
  if(type===21)return 'Встреча на поляне: '+(guests[id]||'редкий гость')+'. Знакомство записано в книгу гостей.'
  if(type===22){const v=civicCouncilCases[id];return v?"Совет · "+v.title+". Решили: "+(v.options[extra]?.[0]||"согласовать проект")+".":"Вести Совета"}
  if(type===20)return skyCivilTitles[id]||"Праздник в долине"
@@ -24134,7 +24148,7 @@ function indexPanel(){
  if(pageType===1)h+=discoveries.filter(glimpse).map(d=>card(remembered(d)?d.label:techShadow(d),names[d.i][0]+' · '+d.level+' ур.'+(remembered(d)?' · '+infoEffect(d):''),button('ⓘ','study',discoveries.indexOf(d)))).join('')
  if(pageType===2)h+=epochs.map((v,i)=>card(a.ages.includes(i)?v:'◈ ?',eraOutputLabel(eraGoalTarget(i))+' · '+(a.ages.includes(i)?paths.map(row=>row[i]).join(' · '):'Достигните эпохи'))).join('')+pathsHidden.map((v,i)=>card(s.c.secrets.includes(i)?v:'◈ ?',hints[i])).join('')
  if(pageType===3)h+=worlds.map((v,i)=>card(canVisit(i)||s.c.world===i?terrainIcon(i)+v:'◈ ?',minerals[i]+' · '+fmt(planetReq(i))+' ϟ/с')).join('')
- if(pageType===4)h+=events.map((v,i)=>card(a.events.includes(i)?v[0]:'◈ ?',v[1])).join('')+hazards.map((v,i)=>card(heritage().solved.includes(i)?v:'◈ ?',hazardTech[i])).join('')
+ if(pageType===4)h+=events.map((v,i)=>card(a.events.includes(i)?v[0]:'◈ ?',i===0&&hanFloodEpoch()?hanFloodEvent[1]:v[1])).join('')+hazards.map((v,i)=>card(heritage().solved.includes(i)?v:'◈ ?',hazardTech[i])).join('')
  if(pageType===5)h+=peaks.map((v,i)=>card(a.mountains.includes(i)?v:'◈ ?',i<7?'С начала игры':['Средневековье','Электричество','Наука','Будущее','Космос'][i-7])).join('')
  if(pageType===6)h+=a.past.slice().reverse().map(([seed,serial,world,age,n,energy,depth,achievements,look])=>card(landmarkIcon(look)+lineage({seed,serial}),worlds[world]+' · '+age+' лет · '+n+' ур. · '+fmt(energy)+' ϟ · достижений '+achievements+' · '+(depth?strata[depth-1]:'Перерождение'))).join('')+(a.past.length?'':'После первого перерождения здесь появится история мира.')
  if(pageType===8)h+=folklorePanel()
@@ -28393,7 +28407,7 @@ function edition(){
  let item=festiveNewsRows()[0];if(!item)return ''
  if(epoch===0&&item[0]!==METEOR_NEWS)return card('<span class="news-card-mast">'+caveNewsFrames(item)+'<span>'+caveMediumLabel(item)+' · '+headline(item)+'</span></span>',shamanNarrates(item)?'Шаман рассказал у костра':'Записано на скале')
  const medium=iskraNewsMediaKey(item)
- return card('<span class="news-card-mast">'+iskraNewsSprite(medium,'news-story-art news-story-medium')+'<span>'+caveMediumLabel(item)+' · '+headline(item)+'</span></span>',cityTitle(epoch,leader)+' · '+newsKind(item)[0]+(item[0]===2?' · '+events[item[1]][1]:item[0]===1?' · '+infoEffect(discoveries[item[1]]):''))
+ return card('<span class="news-card-mast">'+iskraNewsSprite(medium,'news-story-art news-story-medium')+'<span>'+caveMediumLabel(item)+' · '+headline(item)+'</span></span>',cityTitle(epoch,leader)+' · '+newsKind(item)[0]+(item[0]===2?' · '+(item[1]===0&&item[3]===1?hanFloodEvent[1]:events[item[1]][1]):item[0]===1?' · '+infoEffect(discoveries[item[1]]):''))
 }
 press.onclick=()=>book(13)
 const knows=label=>discoveries.some(d=>d.label===label&&has(d.id))
@@ -30568,7 +30582,7 @@ function nextJoke(){
  if(id!==undefined)state.jokes.push(id)
  return id
 }
-function newsKind([type,id]){
+function newsKind([type,id,,extra]){
  if(type===CAVE_HUNT_NEWS)return ["Охота","plain"]
  if(type===CAVE_BUILD_NEWS)return ['Постройка','plain']
  if(type===CAVE_EXPEDITION_NEWS)return ['Экспедиция','plain']
@@ -30587,6 +30601,7 @@ function newsKind([type,id]){
  if(type===15)return ['Линии времени','time']
  if(type===1||type===5||type===16)return ['Наука','science']
  if(type===7||type===9||type===6)return ['Достижения','success']
+ if(type===2&&id===0&&extra===1)return ['Наводнение','success']
  if(type===2&&[0,2,9,10,11,12,13,14,NORDOST,RIDGE_WALKER].includes(id))return ['Тревога','alert']
  if(type===10)return ['Экстренно','alert']
  return ['Вести','plain']
