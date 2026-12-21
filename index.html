@@ -15441,6 +15441,32 @@ function paintLarchShadowRepair(q,snow){
  g.globalCompositeOperation='source-in';g.drawImage(snow,l,t,w,h,0,0,w,h)
  q.drawImage(patch,l,t)
 }
+// Grade the meadow raster only, before live lighting, objects and weather.
+function* gradeMeadowGround(q,season){
+ const winter=season==='winter',gain=winter?.07:.12
+ const banks=[[370,253],[430,228],[480,119],[530,82],[605,141],[686,133],[758,112],[814,47],[900,0],[1024,-34]]
+ for(let top=368,bank=1;top<1024;top+=80){
+  const w=1536,h=Math.min(80,1024-top),band=q.getImageData(0,top,w,h),p=band.data
+  for(let y=0;y<h;y++){
+   const Y=top+y
+   while(bank<banks.length-1&&Y>banks[bank][0])bank++
+   const [y0,x0]=banks[bank-1],[y1,x1]=banks[bank]
+   const edge=x0+(x1-x0)*clamp01((Y-y0)/(y1-y0))
+   const amount=gain*seasonEase(clamp01((Y-368)/116))
+   for(let x=Math.max(0,Math.ceil(edge));x<w;x++){
+    const i=(y*w+x)*4
+    if(!p[i+3])continue
+    const r=p[i],g=p[i+1],b=p[i+2],chroma=Math.max(r,g,b)-Math.min(r,g,b)
+    if(chroma<2)continue
+    const l=.2126*r+.7152*g+.0722*b
+    const k=amount*seasonEase(clamp01((x-edge)/72))*(winter?seasonEase(clamp01((248-l)/39)):1)
+    p[i]=r+(r-l)*k;p[i+1]=g+(g-l)*k;p[i+2]=b+(b-l)*k
+   }
+  }
+  q.putImageData(band,0,top)
+  if(top+h<1024)yield
+ }
+}
 function* leafGroundWork(art,ready,terrainVersion,cleanWinter){
  const c=document.createElement('canvas');c.width=1536;c.height=1024
  const q=c.getContext('2d'),source=art.terrain
@@ -15452,7 +15478,9 @@ function* leafGroundWork(art,ready,terrainVersion,cleanWinter){
  }
  paintLeafGround(q,art);if(cleanWinter)paintLarchShadowRepair(q,cleanWinter);yield
  drawDetachedBacking(q,art,ready);yield
- paintHistoricContact(q,art,ready);detachedTerrainGroundVersion.set(art.terrain,terrainVersion)
+ paintHistoricContact(q,art,ready);yield
+ yield* gradeMeadowGround(q,art.key)
+ detachedTerrainGroundVersion.set(art.terrain,terrainVersion)
  isolatedGroveSeason.set(c,[art.key,false]);groveArt(art.key)
  earthGroundPatchCache.set(art.terrain,c);return c
 }
@@ -22951,6 +22979,7 @@ const dawnFX=(()=>{
    yield
   }
   yield
+  yield* gradeMeadowGround(q,art.key)
   q.globalCompositeOperation='destination-out';q.drawImage(riverMatte,0,302)
   q.globalCompositeOperation='destination-over';q.drawImage(old,0,0,1536,1024)
   q.globalCompositeOperation='source-over';separateMountainSky(q,art.key,true,im)
