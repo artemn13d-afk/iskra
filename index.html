@@ -1,16 +1,23 @@
 <!doctype html><html lang="ru"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Искра</title>
 <script>
 (()=>{ // ISKRA_LOCAL_INPUT_DIAGNOSTIC; opt-in and entirely on-device.
- if(new URLSearchParams(location.search).get('inputdiag')!=='1')return;
+ let staged=false;
+ try{staged=Number(sessionStorage.getItem('iskraInputDiagnosticsUntil'))>Date.now();}catch{}
+ if(new URLSearchParams(location.search).get('inputdiag')!=='1'&&location.hash!=='#inputdiag'&&!staged)return;
  let panel=null,last=null,ago=0,wasReady=false,n=0,printed='';
  const gaps=[];
  const names={'map':'поляна','star':'бонус','gem':'бонус','collect':'собрать','pocketSettings':'настройки','pocketSources':'источники','hudWeather':'погода'};
- const delay=(t)=>Math.max(0,Math.round(performance.now()-t));
+ const delay=(t)=>Math.max(0,Math.round(performance.now()-(t>1e12?t-(performance.timeOrigin||Date.now()-performance.now()):t)));
  const redraw=()=>{
   if(!panel){if(!document.body)return;panel=document.createElement('output');
    panel.setAttribute('aria-label','Диагностика нажатий');panel.id='iskraLocalInputDiagnostic';
-   panel.style.cssText='position:fixed;left:8px;top:max(32px,calc(env(safe-area-inset-top) + 32px));z-index:2147483647;pointer-events:none;background:#101b28ed;color:#fff4d2;padding:4px 7px;border-radius:4px;font:11px/1.35 monospace;white-space:pre';
+   panel.style.cssText='position:fixed;left:8px;bottom:max(55px,calc(env(safe-area-inset-bottom) + 55px));z-index:2147483647;pointer-events:none;background:#101b28ed;color:#fff4d2;padding:4px 7px;border-radius:4px;font:11px/1.35 monospace;white-space:pre';
    document.body.append(panel);}
+  // A modal lives above normal page layers. Keep the readout inside it
+  // so opening Settings cannot hide the screenshot data behind its backdrop.
+  const dialogs=document.querySelectorAll('dialog[open]');
+  const owner=dialogs[dialogs.length-1]||document.body;
+  if(panel.parentElement!==owner)owner.append(panel);
   const v=last,largest=gaps.reduce((peak,gap)=>Math.max(peak,gap[1]),0);
   const text=(v?'Тап '+v.n+' · '+v.target+'\nОчередь '+v.wait+' мс · показ '+(v.paint===null?'…':v.paint+' мс'):'Диагностика: ждём тап')+'\nПауза JS за 10 с '+largest+' мс';
   if(text!==printed){panel.textContent=text;printed=text}
