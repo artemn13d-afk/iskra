@@ -35,16 +35,20 @@ ctx.drawImage(src,sx,sy,100,100,x-h/2,y-h,h,h);ctx.restore()}
 let lights=()=>{}
 draw()
 if(id==='mine'){
-let entry=R(0,36),out=R(68,111),exit=R(148,185),carry=n>=65&&n<131
-let x=carry?171-19*out:n<65?149+22*entry:152+19*exit
-let y=carry?235+64*out:n<65?300-65*entry:299-64*exit
-let vis=1-R(24,36)+R(68,80)-R(171,185),z=69+(y-235)*.31,walk=n%16/4
-let pose=n<65?walk:n<108?5+walk:n<112?8+2*R(108,112):n<131?10+3*R(112,130):n<149?14+2*R(131,148):n<152?16+R(149,152):walk
-if(n>=130){let a=1-R(190,199);person(18,156,302,70,a)}
-if(night){light(173,216,34,47,night*.78);light(175,251,45,24,.34*night);light(170,199,15,21,night*.61)}
-if(vis>0)person(pose,x,y-abs(sin(n*PI/8))*1.6,z,vis)
-if(y<266){back([95,147,225,137,231,173,99,180]);back([195,156,211,148,229,224,210,239])}
-lights=()=>{light(171,201,23,29,night*.5*(1-.78*vis*(1-out)));light(181,247,42,18,.12*night);if(vis)light(x+12,y-z*.74,12,30,.14*night*vis)}
+ // Stay hidden while working underground. The only visible appearances
+ // originate inside the same doorway and leave with a bag.
+ const out=R(42,91),into=R(139,181)
+ const x=171-19*(out-into),y=235+64*(out-into)
+ const vis=(R(44,59)-R(163,181)),h=69+(y-235)*.31
+ const gait=k=>((k%16)+16)%16/4
+ let pose=n<91?5+gait(n-42):n<117?10+3*R(91,117):n<139?14+3*R(117,139):gait(n-139)
+ const sack= n>=117?R(117,121):1-R(28,38)
+ if(sack>.003)person(18,156,302,70,sack)
+ if(night){light(173,216,34,47,night*.78);light(175,251,45,24,.34*night);light(170,199,15,21,night*.61)}
+ const walking=n>=42&&n<91||n>=139&&n<181,step=walking?abs(sin(n*PI/8))*1.6:0
+ if(vis>.003)person(pose,x,y-step,h,vis)
+ if(y<266){back([95,147,225,137,231,173,99,180]);back([195,156,211,148,229,224,210,239])}
+ lights=()=>{light(171,201,23,29,night*.5*(1-.78*vis*(1-out)));light(181,247,42,18,.12*night);if(vis>.003)light(x+12,y-h*.74,12,30,.14*night*vis)}
 }
 if(id==='farm'){
 let x=156-13*R(37,61)+18*R(83,110)-5*R(143,161)
