@@ -1,4 +1,42 @@
 <!doctype html><html lang="ru"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Искра</title>
+<script>
+(()=>{ // ISKRA_LOCAL_INPUT_DIAGNOSTIC; opt-in and entirely on-device.
+ if(new URLSearchParams(location.search).get('inputdiag')!=='1')return;
+ let panel=null,last=null,ago=0,wasReady=false,n=0,printed='';
+ const gaps=[];
+ const names={'map':'поляна','star':'бонус','gem':'бонус','collect':'собрать','pocketSettings':'настройки','pocketSources':'источники','hudWeather':'погода'};
+ const delay=(t)=>Math.max(0,Math.round(performance.now()-t));
+ const redraw=()=>{
+  if(!panel){if(!document.body)return;panel=document.createElement('output');
+   panel.setAttribute('aria-label','Диагностика нажатий');panel.id='iskraLocalInputDiagnostic';
+   panel.style.cssText='position:fixed;left:8px;top:max(32px,calc(env(safe-area-inset-top) + 32px));z-index:2147483647;pointer-events:none;background:#101b28ed;color:#fff4d2;padding:4px 7px;border-radius:4px;font:11px/1.35 monospace;white-space:pre';
+   document.body.append(panel);}
+  const v=last,largest=gaps.reduce((peak,gap)=>Math.max(peak,gap[1]),0);
+  const text=(v?'Тап '+v.n+' · '+v.target+'\nОчередь '+v.wait+' мс · показ '+(v.paint===null?'…':v.paint+' мс'):'Диагностика: ждём тап')+'\nПауза JS за 10 с '+largest+' мс';
+  if(text!==printed){panel.textContent=text;printed=text}
+ };
+ window.addEventListener('pointerup',e=>{
+  if(!e.isTrusted||!e.isPrimary)return;
+  const el=e.target instanceof Element?e.target.closest('#star,#map,button,[role="button"]'):null;
+  const rec={n:++n,target:names[el?.id]||(el?.matches('button,[role="button"]')?'кнопка':'вне игры'),wait:delay(e.timeStamp),paint:null};
+  last=rec;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    rec.paint=delay(e.timeStamp);
+    if(last===rec)redraw();
+  }));
+ },{capture:true,passive:true});
+ setInterval(()=>{
+  const now=performance.now();
+  const ready=document.querySelector('main:not([inert])')!==null;
+  if(ready!==wasReady){gaps.length=0;ago=0;wasReady=ready;}
+  if(ago&&!document.hidden)gaps.push([now,Math.round(Math.max(0,now-ago-250))]);
+  while(gaps.length&&gaps[0][0]<now-10000)gaps.shift();
+  ago=now;redraw();
+ },250);
+ document.addEventListener('visibilitychange',()=>{ago=0;gaps.length=0;});
+})();
+</script>
+
 <style>
 /* ISKRA_LOADING_V1 */
 #guestOnMap{position:absolute;z-index:8;transform:translate(-50%,-50%);width:44px;height:44px;background:transparent;box-shadow:none;padding:0;border:0;border-radius:22px;touch-action:manipulation}
@@ -4192,21 +4230,34 @@ function centerPrize(q,id){
   prizeCache.set(id,[c,60-(l+r+1)/2,60-(u+b+1)/2])
  }
  q.drawImage(...prizeCache.get(id))
+ return true
 }
+// The bonus counter still updates every clock tick. The fixed jewel,
+// placement and label do not need an additional drawing/layout update.
+let renderedStarGem=-1,renderedStarX,renderedStarY
 function checkStar(){
  let now=clockNow()
  paintStarAd(now)
- if(starRewardBlocked()){star.hidden=true;return}
+ if(starRewardBlocked()){if(!star.hidden)star.hidden=true;return}
  if(now>=s.next){
   s.appear=now;s.x=24+Math.random()*52;s.y=37+Math.random()*8;s.prize=pickStarPrize();schedule(now);save()
  }
- const lifeMs=rareStarLifetime();let left=(s.appear||0)+lifeMs-now
- star.hidden=left<=0
- if(left>0){
- let id=192+[0,0,1,2,3,3,4,5,6,6,7][Math.min(10,epoch)]
- let q=gem.getContext('2d');q.clearRect(0,0,120,120);centerPrize(q,id)
- star.classList.toggle('rareStar',!!rareStarTypes[s.prize]);star.title=rareStarTypes[s.prize]?.name||'Бонус';star.setAttribute('aria-label',star.title)
- star.style.left=s.x+'%';star.style.top=s.y+'%';star.style.setProperty('--arc',left/lifeMs*100+'%')}
+ const lifeMs=rareStarLifetime(),left=(s.appear||0)+lifeMs-now,hidden=left<=0
+ if(star.hidden!==hidden)star.hidden=hidden
+ if(!hidden){
+  const id=192+[0,0,1,2,3,3,4,5,6,6,7][Math.min(10,epoch)]
+  if(renderedStarGem!==id){
+   const q=gem.getContext('2d');q.clearRect(0,0,120,120)
+   if(centerPrize(q,id))renderedStarGem=id
+  }
+  const rare=rareStarTypes[s.prize],label=rare?.name||'Бонус'
+  if(star.classList.contains('rareStar')!==!!rare)star.classList.toggle('rareStar',!!rare)
+  if(star.title!==label)star.title=label
+  if(star.getAttribute('aria-label')!==label)star.setAttribute('aria-label',label)
+  if(renderedStarX!==s.x){renderedStarX=s.x;star.style.left=s.x+'%'}
+  if(renderedStarY!==s.y){renderedStarY=s.y;star.style.top=s.y+'%'}
+  star.style.setProperty('--arc',left/lifeMs*100+'%')
+ }
 }
 let activeBonusBurst=null,bonusBurstCleanup=0,rareBonusCleanup=0
 function bonusWaveLayer(root,className){
