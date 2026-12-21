@@ -20306,7 +20306,132 @@ function paintHandTroddenTrails(q,paths,v,snow){
  q.restore()
 }
 
+// ISKRA_HAN_TRODDEN_PATHS. Paint on the routing polylines, not on separate decals.
+function hanEarthRibbons(paths){
+ return paths.map((path,k)=>{
+  const raw=earthStreetRibbon(path,k),r=[], used=path.kind==='main'?2.66:path.standCartRoad?1.83:path.kind==='branch'?1.42:path.hanHut?.98:1.04+Math.min(.37,(path.trailTraffic??0)*.10)
+  let d=0
+  for(let i=1;i<raw.length;i++){
+   const a=raw[i-1].v,b=raw[i].v,len=roadDistance(a,b)
+   if(len<.01)continue
+   const steps=Math.max(1,Math.ceil(len/.87))
+   for(let j=0;j<steps;j++){const f=j/steps;r.push({v:[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f],d:d+len*f})}
+   d+=len
+  }
+  if(raw.length)r.push({v:raw.at(-1).v,d})
+  return r.map((a,i)=>{
+   const n=roadNormal(r[Math.max(0,i-2)].v,r[Math.min(r.length-1,i+2)].v)
+   const start=path.hanHut?.28+.72*clamp01(a.d/5):path.town?.45+.55*clamp01(a.d/26):.65+.35*clamp01(a.d/3.7)
+   const end=path.kind==='main'?1:.27+.73*clamp01((d-a.d)/(path.hanHut?3.9:5))
+   const w=used*(.60+.49*roadDepth(a.v[1]))*Math.min(start,end)*(1+.12*Math.sin(a.d*.22+k)+.062*Math.sin(a.d*.86+k*.68))
+   return {...a,n,w}
+  })
+ })
+}
+function paintHanTroddenRoads(q,paths,v,snow){
+ const ribbons=hanEarthRibbons(paths),kinds=paths.map(p=>p.kind==='main'||p.standCartRoad)
+ const season=['spring','summer','autumn','winter'].indexOf(v.a.key)
+ const colors=[
+  [[92,87,54],[114,99,68],[143,119,87],[94,105,64]],
+  [[100,94,58],[127,108,76],[155,130,94],[97,109,66]],
+  [[106,94,65],[128,105,76],[151,121,86],[113,108,67]],
+  [[127,137,136],[143,140,123],[170,164,143],[156,169,167]]
+ ][Math.max(0,season)]
+ const rgb=(i,a)=>{
+  const mix=snow*.76,c=colors[i],s=[140+7*i,148+3*i,146+2*i]
+  return 'rgba('+c.map((v,k)=>Math.round(v+(s[k]-v)*mix)).join(',')+','+a+')'
+ }
+ const paint=(path,style,alpha=1)=>{q.save();q.globalAlpha=alpha;q.fillStyle=style;q.fill(path);q.restore()}
+ const shape=(spread,which=null)=>{
+  const path=new Path2D()
+  for(let k=0;k<ribbons.length;k++){
+   if(which!==null&&!which(k))continue
+   const rows=ribbons[k]
+   if(rows.length<2)continue
+   for(const side of [1,-1])for(let i=0;i<rows.length;i++){
+    const a=rows[side===1?i:rows.length-1-i],phi=k*2.35+side*2.04
+    const l=1+.13*Math.sin(a.d*.54+phi)+.045*Math.sin(a.d*1.41+phi)+.087*Math.sin(a.d*.18-phi)
+    const p=roadShift(a.v,a.n,side*a.w*spread*l)
+    if(i===0&&side===1)path.moveTo(...p);else path.lineTo(...p)
+   }
+   path.closePath()
+  }
+  return path
+ }
+ q.save()
+ const soil=firstSoilPattern(q),clay=earthRoadPattern(q,0,v.a.materials)||earthRoadPattern(q,0,earthRoadMaterials),grit=earthRoadPattern(q,1,v.a.materials)||earthRoadPattern(q,1,earthRoadMaterials)
+ // The outermost edge is just flattened grass; the usable foot track is
+ // exposed, world-aligned photographic earth that narrows towards the forest.
+ paint(shape(1.70),rgb(0,.15))
+ paint(shape(1.41),rgb(0,.25))
+ paint(shape(1.17),rgb(1,.39))
+ const core=shape(.97)
+ paint(core,rgb(2,.76))
+ if(clay)paint(core,clay,.32*(1-.46*snow))
+ if(soil){
+  paint(shape(.82),soil,.56*(1-.52*snow))
+  if(grit)paint(shape(.57,k=>kinds[k]),grit,.32*(1-.42*snow))
+ }
+ if(snow>.015)paint(core,'rgba(151,159,153,'+(.35*snow)+')')
+ // Add scuffed patches rather than a pair of solid decorative lines. The
+ // wheel marks belong to the cart lanes only and fade out at junctions.
+ const mouths=paths.flatMap(p=>p.kind==='main'?[]:[p[0],p.at(-1)])
+ for(let k=0;k<ribbons.length;k++){
+  const rows=ribbons[k],cart=kinds[k]
+  for(let i=1;i<rows.length;i++){
+   const a=rows[i],b=rows[i-1],z=roadDepth(a.v[1]),r=sceneryRandom(k+722,i),rnd=sceneryRandom(k+517,i)
+   const rim=r>.50?1:-1
+   const [x,y]=roadShift(a.v,a.n,rim*a.w*(.89+rnd*.42))
+   // Pale, low grit and occasional fine dry grass merge the dirt edge into the meadow.
+   if(r>.45){
+    const len=(.16+rnd*.39)*z,qx=len*aspect,qy=len*(.40+.25*r)
+    q.fillStyle=r>.83?rgb(2,.39):rgb(3,.49)
+    q.beginPath();q.ellipse(x,y,qx,qy,-.4+r,0,Math.PI*2);q.fill()
+    if(snow<.56&&rnd>.67&&a.w>.40){
+     q.strokeStyle=rgb(3,.45*(1-snow));q.lineWidth=.14*z;q.beginPath()
+     q.moveTo(x,y);q.quadraticCurveTo(x+.12*z,y-.46*z,x+rim*(.28+.32*r)*z,y-(.9+.38*r)*z);q.stroke()
+    }
+   }
+   if(!cart||a.d<3||Math.sin(a.d*.37+k)+.42*Math.sin(a.d*.90+k)<-.19||mouths.some(j=>(j[0]-a.v[0])**2+(j[1]-a.v[1])**2<8))continue
+   q.lineCap='round'
+   for(const side of [-1,1]){
+    const f=side*(.42+.065*Math.sin(a.d*.27+side))
+    q.lineWidth=(.27+.11*rnd)*z
+    q.strokeStyle=rgb(0,.30*(1-.68*snow));q.beginPath()
+    q.moveTo(...roadShift(b.v,b.n,b.w*f));q.lineTo(...roadShift(a.v,a.n,a.w*f));q.stroke()
+   }
+  }
+ }
+ q.restore()
+}
+const hanHutTrailRaster={key:'',canvas:null}
+function paintHanHutPaths(){
+ const all=dawnHutDecorPlan(),v=earthVisual(),paths=[]
+ for(const h of all){
+  if(!dawnDecorHutPhase(h.id))continue
+  const p=dawnHutTrail(h,all)
+  if(p.length>1)paths.push(Object.assign(p.slice(),{kind:'path',hanHut:true}))
+ }
+ if(!paths.length)return
+ const snow=winterBlend(v),w=pavement?.width??Math.max(1200,map.width),h=pavement?.height??Math.max(1020,map.height)
+ const key=[plotKey,aspect,w,h,v.a.key,Math.round(snow*16),firstSoil.naturalWidth,v.a.materials.naturalWidth,...paths.flat(1).map(p=>p.join(','))].join(':')
+ if(key!==hanHutTrailRaster.key){
+  const c=hanHutTrailRaster.canvas??=document.createElement('canvas')
+  c.width=w;c.height=h
+  const q=c.getContext('2d');q.scale(w/W,h/H)
+  paintHanTroddenRoads(q,paths,v,snow);maskValleyTreeRoad(q,snow)
+  hanHutTrailRaster.key=key
+  // paintSnowPath caches by canvas identity; this raster has just changed.
+  troddenPathLayers.delete('han-hut-paths')
+ }
+ paintSnowPath(ctx,'han-hut-paths',null,hanHutTrailRaster.canvas)
+}
+
 function drawEarthRoadNetwork(q){
+ if(epoch===1&&s.c.world===0){
+  const v=earthVisual(),snow=winterBlend(v)
+  paintHanTroddenRoads(q,valleyRoadPaths(),v,snow);maskValleyTreeRoad(q,snow);return
+ }
  const early=epoch<3,soil=epoch<2?0:valleyRoadStyle()==='rome'?2:epoch===2||valleyRoadStyle()==='frontier'?1:2,fallback=['#a78d64','#9b8467','#938270'][soil]
  const all=valleyRoadPaths(),isTrail=p=>p.kind==='path'||epoch<2,paths=all.filter(p=>!isTrail(p)),trails=all.filter(isTrail),ribbons=paths.map(earthStreetRibbon)
  q.save()
@@ -22393,7 +22518,7 @@ function dawnDecorHutDestinations(){
   return path.length>1?[{...h,phase,foot:[h.x,h.y],approach:path.at(-1),path}]:[]
  })
 }
-function paintDawnHutPaths(){paintSnowPath(ctx,'paintDawnHutPaths',paint_paintDawnHutPaths)}
+function paintDawnHutPaths(){if(epoch===1&&s.c.world===0){paintHanHutPaths();return}paintSnowPath(ctx,'paintDawnHutPaths',paint_paintDawnHutPaths)}
 function paint_paintDawnHutPaths(q){
  const all=dawnHutDecorPlan()
  for(const h of all){
