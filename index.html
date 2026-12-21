@@ -23265,6 +23265,25 @@ const dawnFX=(()=>{
   ctx.restore()
  }
  const tongues=[]
+ // The cleaned 16 frames are generated from the same source atlas offline.
+ // In the mobile render loop avoid canvas readback and pixel edits entirely.
+ let preparedFire=null,preparedTongues=null,preparedFailed=false
+ function prefetchFire(){
+  if(!active()||!mobileMeadow.matches)return
+  if(preparedFire)return
+  const im=preparedFire=new Image();im.decoding='async'
+  im.onload=()=>{
+   if(im!==preparedFire)return
+   if(im.naturalWidth!==776||im.naturalHeight!==776||typeof createImageBitmap!=='function'){preparedFailed=true;return}
+   Promise.allSettled(Array.from({length:16},(_,k)=>createImageBitmap(im,k%4*194+1,Math.floor(k/4)*194+1,192,192))).then(results=>{
+    const tiles=results.flatMap(r=>r.status==='fulfilled'?[r.value]:[])
+    if(im!==preparedFire||tiles.length!==16){for(const tile of tiles)tile.close();if(im===preparedFire)preparedFailed=true;return}
+    preparedTongues=tiles
+   })
+  }
+  im.onerror=()=>{if(im===preparedFire)preparedFailed=true}
+  im.src='iskra-dawn-fire-v1.png'
+ }
  function flame(im,k){
   if(tongues[k])return tongues[k]
   const c=sheet(192,192),q=c.getContext('2d')
@@ -23291,7 +23310,12 @@ const dawnFX=(()=>{
  function fire(t,x,y,w,damp,wind,late=false){
   if(!late)hearthLight=null
   if(!active())return false
-  const im=image('fire');if(!im)return false
+  prefetchFire()
+  const atlas=mobileMeadow.matches?preparedTongues:null
+  // While the prepared atlas arrives, retain the existing procedural fire.
+  // Only legacy/missing atlas clients need the original pixel-cleanup path.
+  if(mobileMeadow.matches&&!atlas&&preparedFire&&!preparedFailed)return false
+  const im=atlas||image('fire');if(!im)return false
   if(!late&&darkness>.08)hearthLight={pose:ctx.getTransform(),alpha:ctx.globalAlpha,args:[t,x,y,w,damp,wind]}
   const a=ctx.globalAlpha,p=t*8,b=Math.floor(p),f=p-b
   ctx.save();ctx.translate(x,y);ctx.scale(w,w);ctx.transform(1,0,-wind*1.35,1,0,0)
@@ -23303,7 +23327,8 @@ const dawnFX=(()=>{
   for(let j=0;j<2;j++){
    let k=(b+j)%16,ht=(.58+.045*Math.sin(t*6+j))*damp
    ctx.globalAlpha=a*Math.sqrt(j===0?1-f:f)
-   ctx.drawImage(flame(im,k),-ht*.46,-ht*.78,ht*.92,ht)
+   if(atlas)ctx.drawImage(atlas[k],-ht*.46,-ht*.78,ht*.92,ht)
+   else ctx.drawImage(flame(im,k),-ht*.46,-ht*.78,ht*.92,ht)
   }
   ctx.restore();return true
  }
@@ -23338,13 +23363,13 @@ const dawnFX=(()=>{
    dropDawnExclusiveRaster(assets[key]);delete assets[key]
   }
   for(const c of tongues)if(c)dropDawnExclusiveRaster(c)
-  tongues.length=0;hearthLight=null
+  tongues.length=0;hearthLight=null;preparedFire=null;preparedFailed=false;for(const tile of preparedTongues||[])tile.close();preparedTongues=null
   for(const {c} of snow.values())dropDawnExclusiveRaster(c)
   snow.clear()
   uncacheDawnExclusiveFinish(hut);hut=null
   dropDawnExclusiveRaster(axeSheet);axeSheet=null
  }
- return {relight,landscape,active,wood,chop,fire,ice,image,releaseExclusive}
+ return {relight,landscape,active,wood,chop,fire,ice,image,releaseExclusive,prefetchFire}
 })()
 
 function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
@@ -32570,6 +32595,7 @@ function earthSceneAvailable(art){
 const loadRoleNames={terrain:'пейзаж',houses:'городские здания',roads:'улицы',back:'дальний край моста',front:'ближний край моста',plant:'электростанция',village:'архитектура долины',materials:'покрытия дорог'}
 const loadSeasonNames=['весна','лето','осень','зима']
 function firstScene(){
+ dawnFX.prefetchFire()
  const map=new Map(),add=(label,im,optional=false)=>{if(im&&!map.has(im)){im.fetchPriority=optional?'auto':'high';map.set(im,{label,im,optional})}}
  let key='world:'+s.c.world+'|'+epoch,description=worlds[s.c.world]+' · '+cityTitle(epoch,leader)
  const city=s.c.world===0&&epoch>=5
