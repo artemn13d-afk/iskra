@@ -5814,7 +5814,7 @@ function productionNightEdges(start,end){
  return edges
 }
 function power(i,at=clockNow(),permanent=false,f=factors,era=epoch,weatherAt=at,rest=true){
- return sourcePowerBase(i,at,permanent,f,era,weatherAt)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)
+ return sourcePowerBase(i,at,permanent,f,era,weatherAt)*(i?hanLongjiFactor(era):1)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)
 }
 function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  if(!sourceEraOpen(i,era))return 0
@@ -10642,6 +10642,103 @@ const hanEra2=(()=>{
   if(matte){const layer=Object.assign(document.createElement('canvas'),{width:w,height:h});layer.getContext('2d').putImageData(matte,0,0);forgeEdgeErase=layer}
   return c
  }
+ // Ancient China only: neutralise the pale cutout at the hearth's earth
+ // edge, preserving the surveyed foot and treating snow as intentional art.
+ function cleanHanCampLayers(images){
+  const files=['camp.png','camp-green.png','camp-snow.png']
+  const rasters=files.map(name=>{
+   const im=images[name],c=Object.assign(document.createElement('canvas'),{width:im.width,height:im.height})
+   const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,0,0)
+   const image=q.getImageData(0,0,c.width,c.height)
+   return {c,q,image,src:new Uint8ClampedArray(image.data)}
+  })
+  const {c}=rasters[0],w=c.width,h=c.height
+  const foot=buildingContact(c),base=rasters[0].src
+  const sat=(a,k)=>Math.max(a[k],a[k+1],a[k+2])-Math.min(a[k],a[k+1],a[k+2])
+  const luminance=(a,k)=>a[k]*.26+a[k+1]*.58+a[k+2]*.16
+  const coverage=(a,k)=>a[k+3]
+  for(let n=0;n<rasters.length;n++){
+   const {c,q,image,src}=rasters[n],p=image.data
+   for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+    const k=(y*w+x)*4,a=coverage(src,k)
+    if(!a)continue
+    // Do not touch the live fire, the baked ember/ceramic highlights at the
+    // centre, or snow on the interior masonry. Work only at the cutout.
+    if(n===0&&x>89&&x<236&&y>164&&y<259)continue
+    const near=Math.min(coverage(src,k-4),coverage(src,k+4),coverage(src,k-w*4),coverage(src,k+w*4))
+    const weak=a<218||near<131
+    // Feather the authored ground photograph outward before its alpha edge.
+    // The matte applies to the low foreground, not to the hearth's stone rim,
+    // fire or pots. Three broad patches avoid a uniformly cut oval.
+    if(y>274){
+     const boundary=279+6*Math.cos((x-161)*.015)+3*Math.sin(x*.071)+3*Math.cos(x*.139)
+     const fade=clamp01((y-boundary)/23)
+     const rough=.78+.12*Math.sin(x*.72)+.1*Math.cos(x*.34+y*.28)
+     p[k+3]*=1-(n===2?.76:.68)*fade*rough
+    }
+    if(!weak)continue
+    const green=n===1,snow=n===2
+    const value=luminance(src,k),pale=clamp01((value-102)/69)*clamp01((69-sat(src,k))/50)
+    let seed=-1,dist=10000,local=0
+    for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){
+     const px=x+dx,py=y+dy,r=dx*dx+dy*dy
+     if(px<0||px>=w||py<0||py>=h||r>=dist||r>25)continue
+     const j=(py*w+px)*4,solid=coverage(n===2?base:src,j)
+     local=Math.max(local,solid)
+     if(solid>=232){seed=j;dist=r}
+    }
+    const feather=clamp01((217-a)/155)*clamp01((147-near)/147)
+    if(!snow&&pale>.03){
+     // Borrow muted neighbour colour instead of producing a charcoal outline.
+     const sample=seed>=0?src:base,where=seed>=0?seed:k
+     const fade=pale*clamp01((value-luminance(sample,where)+24)/68)*(.27+.67*feather)
+     if(coverage(sample,where)>120)for(let j=0;j<3;j++)p[k+j]=src[k+j]+(sample[where+j]-src[k+j])*fade
+    }
+    const outputAlpha=p[k+3]
+    const edgeFade=outputAlpha*(1-clamp01((.12+.62*pale)*(feather+(near<24?.12:0))))
+    if(snow){
+     // Keep the snow white; shorten only its semitransparent fringe beyond the lot.
+     if(coverage(base,k)<100)p[k+3]=outputAlpha*(1-clamp01((.25+(local<175?.52:0))*feather))
+    }else{
+     p[k+3]=edgeFade
+     if(a<51&&seed<0)p[k+3]*=clamp01((a-14)/38)
+     // A wider, softer feather only on the earthy bottom lip. Leaves and
+     // stones above it keep their sharp original silhouette.
+     if(y>267){
+      const shape=clamp01((y-(275+5*Math.sin(x*.071)+3*Math.cos(x*.139)))/28)
+      const integration=shape*(near<172?.55:.18)*(.68+.32*pale)
+      p[k+3]*=1-integration
+      const earth=green?.025:.118
+      for(let j=0;j<3;j++)p[k+j]*=1-earth*shape*(.55+.45*pale)
+     }
+    }
+   }
+   q.putImageData(image,0,0)
+   if(n===0)c.cityGeneratorFoot=foot
+   images[files[n]]=c
+  }
+ }
+ // Small contact umbra underneath the stones and vessels, not a separate
+ // bright platform. It is soft, and sits behind the winter drift as well.
+ let hanCampContact=null
+ function paintHanCampContact(g){
+  if(!hanCampContact){
+   const c=hanCampContact=Object.assign(document.createElement('canvas'),{width:320,height:352})
+   const q=c.getContext('2d')
+   const spot=(x,y,w,h,opacity)=>{
+    q.save();q.translate(x,y);q.scale(w,h)
+    const f=q.createRadialGradient(0,0,.03,0,0,1)
+    f.addColorStop(0,'rgba(49,39,26,'+opacity+')');f.addColorStop(.59,'rgba(49,39,26,'+(opacity*.53)+')')
+    f.addColorStop(1,'rgba(49,39,26,0)');q.fillStyle=f;q.fillRect(-1,-1,2,2);q.restore()
+   }
+   spot(159,268,140,54,.24)
+   spot(124,290,73,24,.20)
+   spot(213,277,71,26,.17)
+   spot(82,281,34,13,.18)
+  }
+  ctx.drawImage(hanCampContact,g.x,g.y,g.w,g.h)
+ }
+
  // Ancient China only. All wheel geometry rotates in its own plane, then
  // projects into the camera. The two rims, spokes and paddles share one angle.
  function makeHanRiver(images,canvas){
@@ -10809,6 +10906,7 @@ const hanEra2=(()=>{
      const name=id+suffix+'.png'
      if(images[name]&&id!=='mill')images[name]=cleanOutdoorEdge(images[name],suffix==='-snow')
     }
+    cleanHanCampLayers(images)
     const cleanForge=cleanOutdoorEdge(poster,false,true)
     const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h})
     renderer=globalThis.Han.create(images,canvas)
@@ -10818,6 +10916,7 @@ const hanEra2=(()=>{
      const im=id==='forge'?cleanForge:images[id+'.png']
      const c=Object.assign(document.createElement('canvas'),{width:im.width,height:im.height})
      c.getContext('2d').drawImage(im,0,0)
+     if(id==='camp')c.cityGeneratorFoot=im.cityGeneratorFoot
      if(id==='river'){
       const d=c.getContext('2d'),foot=buildingContact(c)
       d.clearRect(0,0,c.width,c.height);d.drawImage(river.draw(0,{},true),0,0)
@@ -10912,6 +11011,7 @@ const hanEra2=(()=>{
   const season=displaySeason()
   const night=clamp01(darkness),snow=season==='winter'?Math.max(.92,winterBlend()):0
   if(part==='ground'&&(!snow||id==='river'))return false
+  if(id==='camp'&&(part==='full'||(snow?part==='ground':part==='body')))paintHanCampContact(g)
   let rec=frames[id]
   if(!rec||rec.tick!==tick||rec.season!==season||Math.abs(rec.night-night)>.05){
    const sample=tick+i*19
@@ -17744,7 +17844,7 @@ function paintValleyPlate(plate,next,t,left,right){
 }
  // Longji paddies replace only the surveyed distant strip in Ancient China.
  // Seasonal art stays behind the tree sprites, clouds and the shared moonlight.
- const hanLongji={im:new Image(),world:[0,77.90,168.62,22.91],keys:['spring','summer','autumn','winter'],tiles:[],mask:null}
+ const hanLongji={im:new Image(),world:[0,77.90,168.62,22.91],keys:['spring','summer','autumn','winter'],tiles:[],mask:null,clickAlpha:new WeakMap()}
  hanLongji.im.decoding='async'
  function hanLongjiTile(key){
   const a=hanLongji,index=Math.max(0,a.keys.indexOf(key))
@@ -17773,11 +17873,47 @@ function paintValleyPlate(plate,next,t,left,right){
  function paintHanLongji(v){
   if(epoch!==1||s.c.world!==0)return false
   const {im,world}=hanLongji
-  if(!im.getAttribute('src'))im.src='han-longji.webp?v=1'
+  if(!im.getAttribute('src'))im.src='han-longji-edge.webp?v=1'
   if(!im.naturalWidth||im.naturalHeight%4)return false
   const first=wholeSeasonSprite(hanLongjiTile(v.a.key))
   const second=isEarthBlend(v)?wholeSeasonSprite(hanLongjiTile(v.b.key)):null
   seasonalSprite(ctx,first,second,v.t,world)
+  return true
+ }
+
+ // A discovered landmark is archived across prestige, but boosts sources
+ // only while this very Earth era is being played.
+ function hanLongjiFactor(era){
+  return era===1&&s.c.world===0&&s.c.library?.longjiDiscovered===true?1.05:1
+ }
+ function hanLongjiHit(x,y){
+  if(epoch!==1||s.c.world!==0||!booted||modal.open||s.c.library?.longjiDiscovered===true||!hanLongji.im.naturalWidth)return false
+  const [dx,dy,w,h]=hanLongji.world,u=(x-dx)/w,v=(y-dy)/h
+  if(u<0||u>=1||v<0||v>=1)return false
+  const ground=earthVisual(),tile=hanLongjiTile(ground.t>=.5?ground.b.key:ground.a.key)
+  let alpha=hanLongji.clickAlpha.get(tile)
+  if(!alpha){
+   alpha=tile.getContext('2d').getImageData(0,0,tile.width,tile.height).data
+   hanLongji.clickAlpha.set(tile,alpha)
+  }
+  return alpha[(Math.floor(v*tile.height)*tile.width+Math.floor(u*tile.width))*4+3]>=150
+ }
+ function discoverHanLongji(x,y){
+  if(!hanLongjiHit(x,y))return false
+  const a=archive()
+  // Duplicate clicks and another tab of this generation must not rediscover it.
+  try{
+   const stored=JSON.parse(localStorage.iskra3||'null')
+   if((stored?.generation??0)===generation&&stored?.c?.library?.longjiDiscovered===true){
+    a.longjiDiscovered=true;return false
+   }
+  }catch{}
+  tick();a.longjiDiscovered=true
+  save();render()
+  show('Рисовые террасы Лунцзи',
+   '<p>Лунцзи — рисовые террасы в уезде Луншэн, на юге Китая. Ступени повторяют изгибы склонов, а вода для полива спускается самотёком с верхних полей на нижние.</p>'+
+   '<p class="found"><b>Открытие: +5% к выработке источников во II эпохе.</b></p>'+
+   '<p>Бонус получен один раз и действует только в Древнем Китае.</p>')
   return true
  }
 
@@ -22861,7 +22997,7 @@ function paintGroundDepth(t,ms,flood,historic){
   if(s.l[3])for(let i=0;i<forgePineFeet.length;i++)add(forgePineFeet[i][1]*H/1024,'forge-pine-'+i,()=>paintForgeConifers(scene,flood,i))
   if(typeof queueDetachedTerrainTrees==='function')queueDetachedTerrainTrees(scene,flood,false,add)
   add(H,'left-river-boulder',()=>paintLeftRiverBoulder(scene,flood),8)
-  if(dawnFX.active())add(H,'dawn-native-foreground-rock',()=>paintDawnForegroundRock(scene,flood),8)
+  if(dawnFX.active()||(epoch===1&&s.c.world===0))add(H,'dawn-native-foreground-rock',()=>paintDawnForegroundRock(scene,flood),8)
  }
  queue.sort(groundOcclusionOrder)
  meadowActorLighting=historic&&!flood?true:null
@@ -23187,12 +23323,13 @@ map.onmouseleave=()=>{hoveredLot=-1}
 map.onmousemove=e=>{
  let p=point(e);hoveredLot=p?.[2]==='cast'?p[3]:-1;map.style.cursor=p?'pointer':'default'
  if(document.body.classList.contains('iskra-map-zoom'))map.toggleAttribute('data-map-target',Boolean(p))
- map.title=p?.[2]==='mammoth'?'Осмотреть мамонта':p?.[2]==='wonder'?'Осмотреть: '+feats[p[3]]:p?.[2]==='air'?'Осмотреть: '+p[3].title:p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Забрать находку':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
+ map.title=p?.[2]==='longji'?'Осмотреть рисовые террасы Лунцзи':p?.[2]==='mammoth'?'Осмотреть мамонта':p?.[2]==='wonder'?'Осмотреть: '+feats[p[3]]:p?.[2]==='air'?'Осмотреть: '+p[3].title:p?.[2]==='cast'?details(p[3]):p?.[2]==='peak'?'Забрать находку':p?.[2]==='quest'?'Поручение':p?.[2]==='ridge'?'Осмотреть исполина':''
 }
 map.onclick=e=>{
  let p=point(e);if(!p)return
  let [x,y,type,i]=p;if(type==='secret')return revealSecret()
  if(type==='ridge'){if(e.isTrusted)claimRidgeReward(x,y);return}
+ if(type==='longji'){if(e.isTrusted)discoverHanLongji(x,y);return}
  if(type==='quest')book(12)
  if(type==='visitor')guestDialog()
  if(type==='mammoth'){if(e.isTrusted)mammothDialog(i);return}
@@ -23338,7 +23475,7 @@ function folkloreStep(f,dt,c,spot){
 function newStory(seed=Math.floor(Math.random()*1e8)){
  return {seed,serial:0,ends:Array(30).fill(0),active:Array(30).fill(0),uses:Array(30).fill(0),quest:-1,seen:[],sagaSeen:[],done:0,count:0,harvest:0,pieces:[],news:[],used:0}
 }
-function newArchive(){return {firstIce:normalizeFirstIce(),iceResetReceipt:null,meteorImpact:normalizeMeteorImpact(),ridgeReward:normalizeRidgeReward(),airFlybys:airFlybySaved(),skyCivilLedger:[],folklore:normalizeFolklore(),festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:12},()=>[0,0]),epic:[],highTech:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
+function newArchive(){return {longjiDiscovered:false,firstIce:normalizeFirstIce(),iceResetReceipt:null,meteorImpact:normalizeMeteorImpact(),ridgeReward:normalizeRidgeReward(),airFlybys:airFlybySaved(),skyCivilLedger:[],folklore:normalizeFolklore(),festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:12},()=>[0,0]),epic:[],highTech:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
 const story=()=>s.b.story,archive=()=>s.c.library
 const lineage=x=>peoples[x.seed%12]+' · '+region[x.seed%5]+' №'+(x.serial+1)
 const civilization=x=>x.seed%5
@@ -23407,6 +23544,7 @@ function migrate(c,b,raw,local){
  h.airFlybys=airFlybySaved(a.airFlybys)
  h.skyCivilLedger=skyCivilLedger(a.skyCivilLedger)
  h.ridgeReward=normalizeRidgeReward(a.ridgeReward)
+ h.longjiDiscovered=a.longjiDiscovered===true
  h.firstIce=normalizeFirstIce(a.firstIce)
  h.mammothRewardDay=mammothRewardStamp(a.mammothRewardDay)
  h.iceResetReceipt=normalizeIceResetRecord(a.iceResetReceipt)
@@ -26475,6 +26613,7 @@ function graphClick(e){
  if(guestPoint&&dist(...guestPoint)<19)return [x,y,'visitor']
  if(meadowWonderHit?.kind==='sky'&&wonderHitAt(x,y))return [x,y,'wonder',meadowWonderHit.id]
  const aerial=airTargetAt(x,y,r.width*z,r.height*z);if(aerial)return [x,y,'air',aerial]
+ if(hanLongjiHit(x,y))return [x,y,'longji']
  if(ridgeRewardEligible()&&ridgeHitAt(x,y))return [x,y,'ridge']
  if(mountain&&(dist(mountain.x,mountain.y)<18||dist(mountain.x,mountain.y-10)<18))return [x,y,'peak']
  let found=-1,best=Infinity
@@ -28636,6 +28775,7 @@ function preserve(data){
  data.c.library.folklore=normalizeFolklore({...liveFolklore,found:[...liveFolklore.found,...pastFolklore.found]})
  data.c.library.meteorImpact=mergeMeteorImpact(data.c.library.meteorImpact,archive().meteorImpact)
  data.c.library.ridgeReward=mergeRidgeReward(mergeRidgeReward(data.c.library.ridgeReward,ridgeRecord()),ridgeJournal())
+ data.c.library.longjiDiscovered=data.c.library.longjiDiscovered===true||archive().longjiDiscovered===true
  data.c.loginGifts=mergeLoginGifts(mergeLoginGifts(data.c.loginGifts,s.c.loginGifts),readLoginGiftJournal())
  data.time=clockNow();for(let v of Object.values(data.c.park))v.time=data.time
  data.generation=generation
