@@ -12829,6 +12829,29 @@ function firstStrip(role,octant){
 // silhouette using the same light and weather model as the seated sources.
 let meadowActorLighting=null
 const meadowActorMasks=new WeakMap()
+// All animation poses can remain resident. A shared, byte-bounded LRU limits
+// memory across walkers, animals, porters and expeditions, and is cleared by era.
+const meadowActorMaskLRU=new Map()
+let meadowActorMaskBytes=0,meadowActorMaskEra=-1,meadowActorMaskWorld=-1
+const meadowActorMaskProfile={hit:0,miss:0,evicted:0}
+function forgetActorMask(entry){
+ if(!meadowActorMaskLRU.delete(entry))return
+ meadowActorMaskBytes-=entry.c.width*entry.c.height*4
+ entry.bank.delete(entry.key);releaseShadowCanvas(entry.c)
+}
+function syncActorMaskEra(){
+ if(meadowActorMaskEra===epoch&&meadowActorMaskWorld===s.c.world)return
+ for(const entry of meadowActorMaskLRU.keys())forgetActorMask(entry)
+ meadowActorMaskEra=epoch;meadowActorMaskWorld=s.c.world
+}
+function rememberActorMask(entry){
+ const bytes=entry.c.width*entry.c.height*4,budget=mobileMeadow.matches?6*1048576:12*1048576
+ while(meadowActorMaskBytes+bytes>budget&&meadowActorMaskLRU.size){
+   forgetActorMask(meadowActorMaskLRU.keys().next().value);meadowActorMaskProfile.evicted++
+ }
+ meadowActorMaskLRU.set(entry,true);meadowActorMaskBytes+=bytes
+}
+
 // ISKRA_RICKSHAW_BAKED_MASKS_V1: all 64 atlas cells at five softness levels,
 // rasterized offline with the original blur, silhouette and fade. Direction,
 // opacity, contact shadow and depth order remain on the existing live path.
@@ -12889,9 +12912,12 @@ function meadowActorShadowMask(im,sx,sy,sw,sh,soft){
  const softness=Math.round(soft*4),baked=hanRickshawBakedMask(im,sx,sy,sw,sh,softness)
  if(baked)return baked
  const key=[sx,sy,sw,sh,softness].join(':')
- if(bank.has(key))return bank.get(key)
+ if(bank.has(key)){
+  const entry=bank.get(key);meadowActorMaskLRU.delete(entry);meadowActorMaskLRU.set(entry,true)
+  meadowActorMaskProfile.hit++;return entry
+ }
+ meadowActorMaskProfile.miss++
  const z=Math.min(1,38/Math.max(sw,sh)),w=Math.ceil(sw*z),h=Math.ceil(sh*z),pad=3+softness
- if(bank.size>=20)evictShadow(bank)
  const c=takeShadowCanvas(w+2*pad,h+2*pad)
  const q=c.getContext('2d')
  q.filter='blur('+(.38+softness*.50)+'px)'
@@ -12901,8 +12927,8 @@ function meadowActorShadowMask(im,sx,sy,sw,sh,soft){
  const fade=q.createLinearGradient(0,pad,0,pad+h)
  fade.addColorStop(0,'#0007');fade.addColorStop(.59,'#000c');fade.addColorStop(1,'#000')
  q.fillStyle=fade;q.fillRect(0,0,c.width,c.height)
- const out={c,pad,w,h}
- bank.set(key,out);return out
+ const out={c,pad,w,h,bank,key}
+ bank.set(key,out);rememberActorMask(out);return out
 }
 function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=false){
  if(!meadowActorLighting||!im||sw<=0||sh<=0||w<=0||h<=0)return false
@@ -25983,16 +26009,52 @@ function hanMarketGlow(base){
  q.globalCompositeOperation='destination-in';q.drawImage(base,0,0)
  return a.glow=c
 }
+// Render the stationary market artwork once at its actual backing-store
+// pixel position, not at a reduced quality setting. Preserve the existing
+// transform, interpolation, flood clip and screen glow on the main canvas.
+const marketPhysicalFrames=new Map()
+let marketPhysicalPixels=0
+function clearMarketPhysicalFrames(){
+ for(const {bitmap} of marketPhysicalFrames.values())bitmap?.close()
+ marketPhysicalFrames.clear();marketPhysicalPixels=0
+}
+function paintMarketPhysical(im,dst){
+ const m=ctx.getTransform()
+ if(m.b||m.c||m.a<=0||m.d<=0||!im||typeof OffscreenCanvas!=='function')return ctx.drawImage(im,...dst)
+ const [x,y,w,h]=dst,left=Math.floor(m.a*x+m.e)-1,top=Math.floor(m.d*y+m.f)-1
+ const width=Math.ceil(m.a*(x+w)+m.e)-left+1,height=Math.ceil(m.d*(y+h)+m.f)-top+1
+ if(width<=0||height<=0||width*height>350000)return ctx.drawImage(im,...dst)
+ const k=[dawnLightImageId(im),m.a,m.d,m.e-left,m.f-top,x,y,w,h,width,height,ctx.imageSmoothingQuality,Number(ctx.imageSmoothingEnabled)].join('|')
+ let frame=marketPhysicalFrames.get(k)
+ if(frame){marketPhysicalFrames.delete(k);marketPhysicalFrames.set(k,frame)}
+ else{
+  while(marketPhysicalFrames.size>=12||marketPhysicalPixels+width*height>450000){
+   if(!marketPhysicalFrames.size)break
+   const first=marketPhysicalFrames.keys().next().value,drop=marketPhysicalFrames.get(first)
+   marketPhysicalFrames.delete(first);marketPhysicalPixels-=drop.width*drop.height;drop.bitmap?.close()
+  }
+  const c=new OffscreenCanvas(width,height),q=c.getContext('2d')
+  q.imageSmoothingEnabled=ctx.imageSmoothingEnabled;q.imageSmoothingQuality=ctx.imageSmoothingQuality
+  q.setTransform(m.a,0,0,m.d,m.e-left,m.f-top)
+  q.drawImage(im,...dst)
+  const bitmap=typeof c.transferToImageBitmap==='function'?c.transferToImageBitmap():null
+  frame={image:bitmap||c,bitmap,width,height}
+  marketPhysicalFrames.set(k,frame);marketPhysicalPixels+=width*height
+ }
+ ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(frame.image,left,top);ctx.setTransform(m)
+}
 function drawHanMarket(v,flood,base,alt){
  const dst=hanMarketRect(),{x,y}=hanMarket
  if(flood)floodDecorRipples(flood,x,y,dst,base,null,17)
  ctx.save();clipFloodBuilding(flood,y,x,17)
  const tone=hanStaticMeadowTone(),resolve=im=>tone==='none'?im:sceneTone(im,tone)||im
- seasonalSprite(ctx,wholeSeasonSprite(resolve(base)),alt?wholeSeasonSprite(resolve(alt)):null,v.t,dst)
+ if(!alt||v.t<=.00001)paintMarketPhysical(resolve(base),dst)
+ else if(v.t>=.99999)paintMarketPhysical(resolve(alt),dst)
+ else seasonalSprite(ctx,wholeSeasonSprite(resolve(base)),wholeSeasonSprite(resolve(alt)),v.t,dst)
  const n=seasonEase(clamp01((darkness-.17)/.67))
  if(n>.01){
   ctx.globalCompositeOperation='screen';ctx.globalAlpha*=n*.85
-  ctx.drawImage(hanMarketGlow(base),...dst)
+  paintMarketPhysical(hanMarketGlow(base),dst)
  }
  ctx.restore()
 }
@@ -27406,6 +27468,8 @@ function draw(ms,animate=true,deferredWorld=false){
  }
 }
 function drawWorldFrame(ms,animate){
+ if((epoch!==1||s.c.world!==0)&&marketPhysicalFrames.size)clearMarketPhysicalFrames()
+ syncActorMaskEra()
  if(epoch!==1||s.c.world!==0)hanRickshaw.releaseMasks()
  bakedTreeRenderFrame++;bakedTreeShadowLeases.clear();bakedTreeBank.required.clear();bakedTreeBank.families.clear();hanHutEmissionCount=0;beginDawnLightFrame()
  if(epoch!==1||s.c.world!==0||!mobileMeadow.matches)hanEra2.releaseWorker()
@@ -30790,7 +30854,7 @@ const hanRickshaw=(()=>{
   for(const m of baked.cells)if(m){m.c.width=m.c.height=0}
   baked.cells.fill(null);atlas.onload=null;atlas.removeAttribute('src')
   const live=meadowActorMasks.get(art)
-  if(live){while(live.size)evictShadow(live);meadowActorMasks.delete(art)}
+  if(live){for(const entry of live.values())forgetActorMask(entry);meadowActorMasks.delete(art)}
  }
  let layout=null,state=null,phaseTick=null,facingAngle=0
  const enabled=()=>epoch===1&&s.c.world===0
