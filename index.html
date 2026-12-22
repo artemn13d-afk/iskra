@@ -8830,7 +8830,7 @@ function paintSagaHomesteads(flood,add=null){
    floodDecorRipples(flood,x,y,[x+g.x*sx,y+g.y*sy,g.w*sx,g.h*sy],im,null,68)
   }
   ctx.save();clipFloodBuilding(flood,y,x,68);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
-  if(!epoch)firstBacklight(seatGeometry(im,0,0,w,w),-1,q=>drawTonedSprite(q,im,0,0,320,320,sceneBrightness(1+sceneNightBand()*.38)),x,y)
+  if(!epoch)firstBacklight(seatGeometry(im,0,0,w,w),-1,q=>drawTonedSprite(q,im,0,0,320,320,sceneBrightness(1+sceneNightBand()*.38)),x,y,dawnLightArtKey(im,sceneNightBand()))
   else drawSeated(ctx,im,0,0,w,w,'normal',id+40,sceneBrightness(1+sceneNightBand()*.38))
   if(darkness>.18)glow(0,-w*.31,w*.24,w*.17,'rgba(255,157,58,'+darkness*.45+')')
   if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(im,seatGeometry(im,0,0,w))
@@ -12811,12 +12811,17 @@ function firstTradeFrame(ms,flood,add){
 // One shared lighting calculation for the settlement. The sun is beyond
 // the mountains. Its projection runs from the disk through each ground anchor.
 const dawnLightPool=[];let dawnLightCursor=0
+const dawnLightImageIds=new WeakMap();let dawnLightImageSerial=0
+const dawnRebuildProfile={hits:0,misses:0,dynamic:0}
+function dawnLightImageId(im){if(!im)return 0;let id=dawnLightImageIds.get(im);if(!id){id=++dawnLightImageSerial;dawnLightImageIds.set(im,id)}return id}
+function dawnLightSpriteKey(left,right,f){const crop=v=>v?[dawnLightImageId(v[0]),...v.slice(1)].join(','):'0';return crop(left)+'/'+crop(right)+'/'+Math.round(f*256)}
+function dawnLightArtKey(im,tone){return dawnLightImageId(im)+'/'+tone}
 function getDawnLightSlot(g){
  const index=dawnLightCursor++;let slot=dawnLightPool[index%32]
  const m=ctx.getTransform(),pixels=Math.max(Math.hypot(m.a,m.b)*g.w,Math.hypot(m.c,m.d)*g.h)
  const side=mobileMeadow.matches?Math.min(320,Math.max(160,Math.ceil(pixels*1.6/32)*32)):320
  if(!slot){const c=document.createElement('canvas');slot={q:c.getContext('2d'),edge:null};dawnLightPool[index%32]=slot}
- if(slot.q.canvas.width!==side||slot.q.canvas.height!==side){slot.q.canvas.width=slot.q.canvas.height=side}
+ if(slot.q.canvas.width!==side||slot.q.canvas.height!==side){slot.q.canvas.width=slot.q.canvas.height=side;slot.key=null}
  slot.side=side;slot.q.setTransform(side/320,0,0,side/320,0,0);slot.q.imageSmoothingQuality='high'
  return slot
 }
@@ -12826,7 +12831,7 @@ function firstSun(){
  const open=sun.alpha>0?ridgeTransmission(sun,4):0
  return {sun,snow:shadowSnowStrength(),power:direct*sun.alpha*open*(1-clamp01(darkness))}
 }
-function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86){
+function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86,staticKey=null){
  const slot=getDawnLightSlot(g),q=slot.q
  const {sun,snow,power}=dawnSun||firstSun()
  const direct=power*(1-clamp01(solarCloudCoverAt(wx,wy)))
@@ -12835,6 +12840,11 @@ function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86){
  // The surveyed first mill keeps a soft rear-sky rim even when the sun
  // is behind a cloud or ridge. Never relight the wheel mill or night art.
  const rear=id===1&&epoch===0&&s.c.world===0?Math.max(direct,.32*day*day):direct
+ // A 1/64 slope change shifts the native rim by <0.05px; light opacity bins are 1/256.
+ // This cache holds the last actual shade, never a new approximated or lower-resolution sprite.
+ const key=staticKey!==null?[id,staticKey,slot.side,Math.round(slope*64),Math.round(low*128),Math.round(day*256),Math.round(direct*256),Math.round(rear*256),Math.round(snow*256)].join('|'):null
+ if(key!==null&&key===slot.key){dawnRebuildProfile.hits++;ctx.drawImage(q.canvas,g.x,g.y,g.w,g.h);return}
+ slot.key=key;if(key===null)dawnRebuildProfile.dynamic++;else dawnRebuildProfile.misses++
  q.clearRect(0,0,320,320);q.save()
  paint(q)
  if(day===0&&rear<=.001){q.restore();ctx.drawImage(q.canvas,g.x,g.y,g.w,g.h);return}
@@ -12868,20 +12878,26 @@ function firstHouse(i,im,g,t){
   i===1&&Number.isInteger(im.windmillLightPose)&&im.groundShadowBody===leftWindmillArt?.body?
    pocketMillLights(im,k/8,high):pocketHouseLights(im,i,k/8,high)
  ):[litHouse(im,i,k/8),high==null?null:litHouse(im,i,high)]
- if(darkness===1&&!(i===2&&im.atelier===120)&&!(i===15&&(im.atelier===375||im.atelier===376))&&!(i===16&&im.atelier===111)&&!(i===20&&im.atelier===130&&firstSparkEconomy())){seasonalSprite(ctx,wholeSeasonSprite(lo),hi&&wholeSeasonSprite(hi),f,[g.x,g.y,g.w,g.h]);return}
- firstBacklight(g,i,q=>{
-  seasonalSprite(q,wholeSeasonSprite(lo),hi&&wholeSeasonSprite(hi),f,[0,0,320,320])
+ const still=!(i===2&&im.atelier===120)&&!(i===15&&(im.atelier===375||im.atelier===376))&&!(i===16&&im.atelier===111)&&!(i===20&&im.atelier===130&&firstSparkEconomy()),left=wholeSeasonSprite(lo),right=hi&&wholeSeasonSprite(hi)
+ const paint=q=>{
+  seasonalSprite(q,left,right,f,[0,0,320,320])
   const tile={x:0,y:0,w:320,h:320}
   if(i===2&&im.atelier===120)waterMillWheel(q,lo,hi,f,tile,t)
   if(i===15&&im.atelier===375)paintFirstFarmWheat(q,tile,t)
   if(i===15&&im.atelier===376)paintWorkingFarm(q,tile,f>.5&&hi?hi:lo,t)
   if(i===16&&im.atelier===111)paintStationPump(q,tile,f>.5&&hi?hi:lo,t)
   if(i===20&&im.atelier===130&&firstSparkEconomy())paintFirstGreenhouseGrowth(q,tile)
- })
+ }
+ if(darkness===1&&ctx.globalAlpha===1&&ctx.globalCompositeOperation==='source-over'&&ctx.filter==='none'){
+  if(still)seasonalSprite(ctx,left,right,f,[g.x,g.y,g.w,g.h])
+  else{ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/320,g.h/320);ctx.beginPath();ctx.rect(0,0,320,320);ctx.clip();paint(ctx);ctx.restore()}
+  return
+ }
+ firstBacklight(g,i,paint,undefined,undefined,still&&(i!==1||Number.isInteger(im.windmillLightPose))?dawnLightSpriteKey(left,right,f):null)
 }
 function firstHut(dst,left,right,f){
  const [x,y,w,h]=dst
- if(darkness===1)seasonalSprite(ctx,left,right,f,[x,y,w,h]);else firstBacklight({x,y,w,h},-1,q=>seasonalSprite(q,left,right,f,[0,0,320,320]))
+ if(darkness===1)seasonalSprite(ctx,left,right,f,[x,y,w,h]);else firstBacklight({x,y,w,h},-1,q=>seasonalSprite(q,left,right,f,[0,0,320,320]),undefined,undefined,dawnLightSpriteKey(left,right,f))
 }
 const firstSoil=new Image()
 firstSoil.onload=()=>{roadKey=null}
@@ -25861,7 +25877,7 @@ const dawnFX=(()=>{
  function chop(t,x,y,w){
   const im=wood();if(!im)return false
   const g=seatGeometry(im,x,y,w,w)
-  if(darkness===1)drawFinishedSource(ctx,im,g.x,g.y,g.w,g.h,sceneBrightness(1-darkness*.38));else firstBacklight(g,4,q=>drawFinishedSource(q,im,0,0,320,320,sceneBrightness(1-darkness*.38)),x,y)
+  if(darkness===1)drawFinishedSource(ctx,im,g.x,g.y,g.w,g.h,sceneBrightness(1-darkness*.38));else firstBacklight(g,4,q=>drawFinishedSource(q,im,0,0,320,320,sceneBrightness(1-darkness*.38)),x,y,dawnLightArtKey(im,Math.round(darkness*256)))
   const stump=image('stump')
   const src=firstStrip('chop',0)?null:image('chopping')
   if(src&&!axeSheet){
@@ -26124,7 +26140,7 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
  if(im){
   const fuel=hearthFuelAtHeat(hearthWoodTile(im),heat),g=seatGeometry(fuel,x,y,w,h),light=sceneNightBand()
   // Stone silhouette alone seats the campfire; no synthetic oval.
-  if(!epoch&&!s.c.world&&darkness!==1)firstBacklight(g,0,q=>drawFinishedSource(q,fuel,0,0,320,320,sceneBrightness(1-.48*light)),x,y)
+  if(!epoch&&!s.c.world&&darkness!==1)firstBacklight(g,0,q=>drawFinishedSource(q,fuel,0,0,320,320,sceneBrightness(1-.48*light)),x,y,dawnLightArtKey(fuel,light))
   else drawFinishedSource(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-.48*light))
   base=g.y+g.h*(im.atelier===300?.65:.74)
  }
