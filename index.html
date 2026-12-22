@@ -3207,6 +3207,10 @@ body #transfer .audio-switch[aria-checked=true]{background-color:#514125!importa
 }
 </style><style>/* ISKRA_QUICK_CONTROLS_V2: no manual prestige, map focus or audio controls on the valley toolbar. */
 body #reset,body #mapFocusToggle,body #mapFocusZoom,body #mapFocusJournal,body #mapFocusHint,body #landscapeQuick .audio,body main footer .audio{display:none!important}
+</style><style>
+body #expeditionBadge[data-signal-locked]{display:none!important}
+#millIntroHelp .mill-level-frame,#trainingSettingHint .settings-frame{border-width:3px!important;border-color:#ffe097!important;box-shadow:0 0 0 1px #84551d,0 0 8px #f4bc4c88!important}
+#list>.source-card[data-mobile-mill] .mill-guide-outline:not([hidden]){border-width:3px!important}
 </style>
 
 
@@ -8887,7 +8891,7 @@ function introGuideSetText(node,value){
 }
 function guideUpdate(){
  const pref=introGuidePreference();firstJourneyProgress();const step=introGuideStep()
- const shown=pref==='active'&&step!=='done'&&s.c.world===0&&!(archive().millMapIntroDismissed&&step==='send')
+ const shown=pref==='active'&&step!=='done'&&s.c.world===0&&!(step==='send'&&(!expeditionSignalKnown()||archive().millMapIntroDismissed))
  firstGuide.hidden=!shown
  introGuideMain.classList.toggle('introVisible',shown)
  if(!shown)return
@@ -9061,6 +9065,7 @@ function encyclopediaAvailable(){
 }
 function paintProgressionUI(){
  const known=encyclopediaAvailable()
+ document.getElementById("expeditionBadge")?.toggleAttribute("data-signal-locked",!expeditionSignalKnown())
  for(const id of ['encyclopedia','pocketOverviewBook'])document.getElementById(id)?.toggleAttribute('data-progress-locked',!known)
  const a=progressionUser()
  if(!a.guided)return
@@ -9070,7 +9075,7 @@ function paintProgressionUI(){
  const definitions=[
   ['research',['research','pocketLab'],science,'Открытия','Здесь можно ускорять источники и покупать новые технологии.'],
   ['chronicle',['chronicle','mapFocusJournal'],sourceBuilt,'Цивилизация','Откройте сводку о долине, жителях и условиях развития.'],
-  ['expedition',['expeditionBadge'],expeditionBadge.dataset.state!=='locked','Экспедиции','Отправьте отряд в разведку. После таймера здесь можно забрать находку.'],
+  ['expedition',['expeditionBadge'],expeditionSignalKnown()&&expeditionBadge.dataset.state!=='locked','Экспедиции','Отправьте отряд в разведку. После таймера здесь можно забрать находку.'],
   ['tasks',['tasks'],!residentQuestsPaused&&Boolean(offer||story().quest>=0||story().saga),'Задания','Здесь хранятся поручения жителей и истории, начатые на поляне.'],
   ['events',['eventTrayToggle'],Boolean(sourceBuilt||hudUnread||activeFirstIce()),'События','Здесь остаются сообщения, цели и сведения о временных эффектах.'],
   ['chronites',['walletBadge','timeline'],Boolean(epoch>0||timeline().earned||s.c.trip?.end<=clockNow()),'Хрониты','В кошельке виден ваш запас. Нажмите, чтобы открыть обмен хронитов.'],
@@ -26823,7 +26828,7 @@ function updateFirstTapExplanation(){
  // Adjust the energy lesson's vertical placement to match the price lesson.
  const pointFromHint=(kind,x,tip,edge,len)=>{
   const sign=edge>=tip?1:-1
-  const yy=tip+sign*len,thickness=Math.min(short?.32:.42,len/100)
+  const yy=tip+sign*len,thickness=len/100
   box.querySelector('[data-arrow='+kind+']').setAttribute('transform','translate('+x+' '+yy+') rotate('+(sign>0?-90:90)+') scale('+(len/100)+' '+thickness+')')
  }
  const buy=row.querySelector('.purchase'),buyRect=!left&&buy&&!buy.disabled?buy.getBoundingClientRect():null
@@ -26837,7 +26842,7 @@ function updateFirstTapExplanation(){
  const my=clamp(preferred,4,innerHeight-mh-4)
  mill.style.left=mx+'px';mill.style.top=my+'px';mill.dataset.edge=below?'top':'bottom'
  const millTip=below?target.bottom+3:target.top-3,millEdge=below?my:my+mh,energyTip=e.bottom+3
- const len=Math.max(6,Math.min((Math.abs(millEdge-millTip)-3)/1.22,(innerHeight-bh-4-energyTip-3)/1.22))
+ const len=Math.max(6,Math.min(short?42:54,(Math.abs(millEdge-millTip)-3)/1.22,(innerHeight-bh-4-energyTip-3)/1.22))
  const by=clamp(energyTip+len*1.22+3,4,innerHeight-bh-4)
  balance.style.left=bx+'px';balance.style.top=by+'px'
  pointFromHint('balance',ex,energyTip,by,len)
@@ -26901,9 +26906,9 @@ function layoutMillMap(){
   const gx=clamp(tx,rect.left,rect.right),gy=clamp(ty,rect.top,rect.bottom)
   const vx=tx-gx,vy=ty-gy,gap=Math.hypot(vx,vy),node=b.querySelector('[data-arrow='+kind+']')
   if(gap<8){node.style.display='none';return}node.style.display=''
-  const ux=vx/gap,uy=vy/gap,len=Math.min(small?89:120,(gap-4)/1.22)
+  const ux=vx/gap,uy=vy/gap,len=Math.min(small?42:54,(gap-4)/1.22)
   const angle=Math.atan2(uy,ux)*180/Math.PI
-  node.setAttribute('transform','translate('+(tx-ux*len)+' '+(ty-uy*len)+') rotate('+angle+') scale('+(len/100)+' '+Math.min(small?.32:.43,len/100)+')')
+  node.setAttribute('transform','translate('+(tx-ux*len)+' '+(ty-uy*len)+') rotate('+angle+') scale('+(len/100)+' '+(len/100)+')')
  }
  // The active card alone is visible, the matching golden pointer alone animates.
  const selected=millMapConfirm?'confirm':['mill','weather','farm','levels','goal','seasons','news','encyclopedia'][millMapStep()],levels=b.querySelector('[data-text=levels]'),confirmation=b.querySelector('[data-text=confirm]'),goalCard=b.querySelector('[data-text=goal]'),seasonsCard=b.querySelector('[data-text=seasons]'),newsCard=b.querySelector('[data-text=news]'),encyclopediaCard=b.querySelector('[data-text=encyclopedia]')
@@ -27025,10 +27030,10 @@ function pointToFirstEnergy(gain=1){
 function firstHearthArrowLayout(ms){
  const [x,y,,h]=targets[0],z=meadowView[2],foot=y-Math.max(13,Math.min(26,h*.39*z))/z
  const motion=calamityReduced()?0:-2.2*(1+Math.cos(ms/334))
- const pocket=(pocketLayout.matches||landscapeUILayout.matches&&map.clientWidth<650)&&map.clientWidth>0&&map.clientHeight>0
+ const pocket=map.clientWidth>0&&map.clientHeight>0
  const pixelX=pocket?W/map.clientWidth:1,pixelY=pocket?H/map.clientHeight:1
  // ISKRA_HEARTH_ARROW_LIFT_V1: scale and lift use the same swept dirty bounds.
- const sx=pixelX/z*(pocket?1.28:1.84),sy=pixelY/z*(pocket?1.36:2.02)
+ const artScale=map.clientWidth<650?1.30:1.55,sx=pixelX/z*artScale,sy=pixelY/z*artScale
  const origin=foot-(pocket?7.5:6.5)*pixelY/z,travel=(pocket?.74:1)*pixelY/z
  const top=pocket?-33:-18
  return {x,y:origin+motion*travel,sx,sy,pocket,sweepTop:origin-4.4*travel+top*sy-2/z,sweepBottom:origin+4*sy+2/z}
@@ -28417,7 +28422,7 @@ function newCommand(act,i){
  }
 }
 function book(tab){
- if(residentQuestsPaused&&tab===12||tab===11&&!encyclopediaAvailable())return
+ if(residentQuestsPaused&&tab===12||tab===11&&!encyclopediaAvailable()||tab===2&&!expeditionSignalKnown())return
  if(atlas.open&&pane!==tab)soundFX('ui_tab',2)
  const group=sets.findIndex(a=>a.includes(tab));if(group>=0&&group!==3){addUnique(archive().chronicleSeenGroups??=[],group);save()}
  pane=tab;notice='';panel();if(!atlas.open)atlas.showModal();atlasBody.scrollTop=0
@@ -28560,25 +28565,27 @@ function skyAirTick(dt){
  if(!booted||skyAirBlocked())return
  const a=archive().airFlybys,festive=skyHolidaySync(a),ms=Math.round(dt>=0&&dt<.9?dt*1000:0)
  a.wait=Math.max(0,a.wait-ms);a.news=Math.max(0,a.news-ms)
+ const signalReady=epoch<=1&&!s.c.world&&s.l[1]>0&&!millMapLearning()&&((archive().introSafeMS??0)>=60000||s.c.runs>0||epoch>0)
+ const pendingSignal=signalReady&&!archive().smokeSignalUnlocked
+ if(!airFlybyLive&&pendingSignal&&a.wait>12000)a.wait=12000
  if(a.wait<48000)skyAirImage()
  if(airFlybyLive){
   const v=airFlybyLive,r=airFlybys[v.id]
-  if(v.world!==s.c.world||!airFlybyEraEligible(r,epoch,s.c.world)||skyAirBadWeather()){airFlybyLive=null;return}
+  if(v.world!==s.c.world||!airFlybyEraEligible(r,epoch,s.c.world)||(v.id!==1||!pendingSignal)&&skyAirBadWeather()){airFlybyLive=null;return}
   v.elapsed+=ms;v.frame=performance.now()
   if(v.elapsed>=r[6]*1000){airFlybyLive=null;return}
   airFlybyUi=skyAirViewport()
   return
  }
  if(a.wait)return
- if(skyAirBadWeather()||!airFlybyAtlas?.complete||airFlybyAtlas.naturalWidth!==1280||airFlybyAtlas.naturalHeight!==768){a.wait=14000;return}
+ if(!pendingSignal&&(skyAirBadWeather()||!airFlybyAtlas?.complete||airFlybyAtlas.naturalWidth!==1280||airFlybyAtlas.naturalHeight!==768)){a.wait=14000;return}
  const festivalPick=festive&&!s.c.world&&Math.random()<.77?holidayFlyby(epoch,night(),a.last):-1
  let id=festivalPick>=0?festivalPick:airFlybySelect(epoch,s.c.world,night(),a.last)
- const signalReady=epoch<=1&&!s.c.world&&s.l[1]>0&&(!millMapLearning())&&((archive().introSafeMS??0)>=60000||s.c.runs>0||epoch>0)
- if(signalReady&&!archive().smokeSignalUnlocked)id=1
- if(id===1&&epoch<=1&&!signalReady){a.wait=15000;return}
+ if(pendingSignal)id=1
+ else if(id===1&&epoch<=1){a.wait=15000;return}
  if(id<0){a.wait=9000;return}
  const r=airFlybys[id]
- a.last=id;a.wait=Math.round((festive?82000:115000)+Math.random()*(festive?90000:100000))
+ a.last=id;a.wait=pendingSignal?36000:Math.round((festive?82000:115000)+Math.random()*(festive?90000:100000))
  airFlybyLive={id,world:s.c.world,festival:festivalPick>=0,civilHoliday:festivalPick>=0&&iskraFestiveArtActive(),elapsed:0,frame:performance.now(),dir:Math.random()<.30?-1:1,seed:Math.random()}
  airFlybyUi=skyAirViewport()
  if(festivalPick<0&&(r[9]||Math.random()<.30)&&a.news===0&&![2,20].includes(story().news[0]?.[0])){report(19,id);a.news=420000}
@@ -32197,7 +32204,7 @@ function terrainIcon(i){
 const card=(title,body,action='')=>'<article><div><strong>'+title+'</strong><div>'+body+'</div></div>'+action+'</article>'
 const timer=a=>'<small data-end="'+a.end+'">'+(a.end<=clockNow()?'Готово':waitTime(a.end-clockNow()))+'</small>'
 function command(act,i){
- if(act==='tab'&&(i===11&&!encyclopediaAvailable()||!chronicleGroupKnown(sets.findIndex(a=>a.includes(i)))))return
+ if(act==='tab'&&(i===2&&!expeditionSignalKnown()||i===11&&!encyclopediaAvailable()||!chronicleGroupKnown(sets.findIndex(a=>a.includes(i)))))return
  if(residentQuestsPaused&&(act==='tab'&&i===12||['take','skip','reward','replaceTask','lunarTake','taleStart','taleStop','taleA','taleB','taleEnd'].includes(act)))return
  if(act==='open-time-trip'&&(epoch>=11||timeline().trip)){atlas.close();return openTimeline('trip')}
  if(act==='open-time-offer'&&timeTravelOffer()){atlas.close();return timeTravelReadOffer()}
@@ -32288,6 +32295,7 @@ function command(act,i){
 function panel(){
  if(EARTH_ONLY&&pane===5)pane=4
  if(pane===11&&!encyclopediaAvailable())pane=0
+ if(pane===2&&!expeditionSignalKnown())pane=encyclopediaAvailable()?11:0
  let c=s.c,b=s.b,n=chapter(),a=b.answers.length,html='',now=clockNow()
  navigation()
  atlasStatus.textContent=worlds[c.world]+'  ·  '+unisCount(popCount)+'  ·  '+joy+'% счастья  ·  '+c.xp+' ◎'
@@ -32476,6 +32484,7 @@ function monuments(t,city=false){
 const expeditionBadge=document.getElementById('expeditionBadge')
 const expeditionBadgeValue=expeditionBadge.lastElementChild
 expeditionBadge.onclick=()=>{
+ if(!expeditionSignalKnown())return
  const trip=s.c.trip
  if(!trip||trip.end>clockNow())return book(2)
  command('claim',0)
@@ -32606,12 +32615,13 @@ if(!tabs[lastPane]||(EARTH_ONLY&&lastPane===5)||(residentQuestsPaused&&lastPane=
 // ISKRA_CHRONICLE_REVEAL_V1
 function chronicleGroupKnown(i){
  const a=archive(),c=s.c
+ if(i===2&&!expeditionSignalKnown())return false
  if(i===3)return encyclopediaAvailable()
  if(a.chronicleSeenGroups?.includes(i))return true
  switch(i){
   case 0:return epoch>0||s.l[15]>0||a.levels[15]>0
   case 1:return encyclopediaKnown(1)
-  case 2:return c.trips>0||!!c.trip
+  case 2:return expeditionSignalKnown()
   case 4:return encyclopediaKnown(7)||encyclopediaArtifactKnown()
   case 5:return encyclopediaKnown(4)||a.past.length>0
   case 6:return c.runs>0||c.world>0||epoch>=11
@@ -32667,7 +32677,8 @@ function edition(){
 }
 press.onclick=()=>book(13)
 const knows=label=>discoveries.some(d=>d.label===label&&has(d.id))
-function tripOK(i){return epoch>=[0,1,2,6,8,8,9,9,9][i]&&(![3,4,5,6].includes(i)||knows(['','','','Глубинный насос','Стартовый стол','Навигация','Дальний перелёт'][i]))}
+function expeditionSignalKnown(){return archive().smokeSignalUnlocked===true||s.c.trips>0||!!s.c.trip||s.c.world>0||epoch>1}
+function tripOK(i){return expeditionSignalKnown()&&epoch>=[0,1,2,6,8,8,9,9,9][i]&&(![3,4,5,6].includes(i)||knows(['','','','Глубинный насос','Стартовый стол','Навигация','Дальний перелёт'][i]))}
 const lightSnowCode=13,heavySnowCode=14,wetSnowCode=15,snowShowerCode=16,freezingRainCode=17
 const snowWeatherCodes=[lightSnowCode,8,heavySnowCode,9,wetSnowCode,snowShowerCode]
 const coldLiquidWeather=[3,4,5,10],seasonClimateDegrees=[11,24,10,-7]
@@ -37055,9 +37066,9 @@ function layoutTrainingSettingsHint(){
  const w=c.offsetWidth,h=c.offsetHeight,up=r.bottom<m.top+m.height/2
  const x=clamp(cx-w/2,m.left+5,m.right-w-5),y=up?clamp(Math.max(r.bottom+32,m.top+8),m.top+5,m.bottom-h-5):clamp(r.top-h-35,m.top+5,m.bottom-h-5)
  c.style.left=x+'px';c.style.top=y+'px'
- const tx=clamp(cx,x+4,x+w-4),ty=up?r.bottom+3:r.top-3,gx=clamp(cx,x,x+w),gy=up?y:y+h,vx=cx-gx,vy=ty-gy,gap=Math.max(1,Math.hypot(vx,vy)),ux=vx/gap,uy=vy/gap,len=Math.min(110,(gap-3)/1.22)
+ const tx=clamp(cx,x+4,x+w-4),ty=up?r.bottom+3:r.top-3,gx=clamp(cx,x,x+w),gy=up?y:y+h,vx=cx-gx,vy=ty-gy,gap=Math.max(1,Math.hypot(vx,vy)),ux=vx/gap,uy=vy/gap,len=Math.min(innerHeight<=500?42:54,(gap-3)/1.22)
  const a=b.querySelector('[data-arrow=setting]')
- a.setAttribute('transform','translate('+(cx-ux*len)+' '+(ty-uy*len)+') rotate('+(Math.atan2(uy,ux)*180/Math.PI)+') scale('+(len/100)+' '+Math.min(.4,len/100)+')')
+ a.setAttribute('transform','translate('+(cx-ux*len)+' '+(ty-uy*len)+') rotate('+(Math.atan2(uy,ux)*180/Math.PI)+') scale('+(len/100)+' '+(len/100)+')')
 }
 function showTrainingSettingsHint(){
  if(!trainingSettingsHint){
@@ -37201,7 +37212,7 @@ function showHearthSignalGuide(answered=false,multiplier=0){
   document.body.append(el);signalGuideNode=el
  }
  signalGuideNode.querySelector('b').textContent=answered?'Сигнал отправлен':'Дымовой знак'
- signalGuideNode.querySelector('p').textContent=answered?'Вы ответили дымовым кольцом и получили усиленную энергию ×'+Number(multiplier.toFixed(1)).toLocaleString('ru-RU')+'. Теперь удерживайте костёр, чтобы сделать более мощное нажатие.':iskraInputText('За горой появился дымовой знак. Ответьте: удерживайте костёр 0,7–1,2 секунды, затем отпустите. Сильный клик принесёт до ×3 энергии и выпустит дымовое кольцо.')
+ signalGuideNode.querySelector('p').textContent=answered?'Вы ответили дымовым кольцом и получили усиленную энергию ×'+Number(multiplier.toFixed(1)).toLocaleString('ru-RU')+'. Теперь удерживайте костёр, чтобы сделать более мощное нажатие.':iskraInputText('За горой дымовой знак: кто-то ещё живёт в долине! Открыты экспедиции. Отправьте отряд в разведку. Ответьте дымом: удерживайте костёр 0,7–1,2 с, затем отпустите. Сильный клик принесёт до ×3 энергии.')
  signalGuideNode.querySelector('[data-signal-next]').disabled=!answered
  signalGuideNode.hidden=false;document.body.classList.add('signal-guide-active');layoutSignalGuide()
 }
@@ -37209,7 +37220,7 @@ window.addEventListener('resize',layoutSignalGuide,{passive:true})
 function openSmokeSignal(a){
  if(epoch>1||s.c.world){show(a.title,'<p>'+a.story+'</p>');return}
  if(archive().smokeSignalAnswered){show(a.title,'<p>За горой появился дымовой знак. Вы уже научились отвечать: удерживайте костёр и отпускайте, чтобы отправить своё кольцо.</p>');return}
- archive().smokeSignalUnlocked=true;save();showHearthSignalGuide()
+ archive().smokeSignalUnlocked=true;airFlybyLive=null;save();render();showHearthSignalGuide()
 }
 function consumeChargedClick(e){
  if(!hearthChargeConsumed||!e?.isTrusted)return false
