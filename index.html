@@ -3211,6 +3211,52 @@ body #reset,body #mapFocusToggle,body #mapFocusZoom,body #mapFocusJournal,body #
 body #expeditionBadge[data-signal-locked]{display:none!important}
 #millIntroHelp .mill-level-frame,#trainingSettingHint .settings-frame{border-width:3px!important;border-color:#ffe097!important;box-shadow:0 0 0 1px #84551d,0 0 8px #f4bc4c88!important}
 #list>.source-card[data-mobile-mill] .mill-guide-outline:not([hidden]){border-width:3px!important}
+</style><style>
+/* ISKRA_GUEST_COMPACT_V1: consistent left portrait and right text; small screens retain the entire ordinary guest card. */
+#modal[open]:has(.guest-compact-card){width:min(600px,96vw)!important;padding:12px 15px!important;max-height:92dvh;overflow:auto}
+#modal:has(.guest-compact-card) .menu-dismiss-head{padding:0 0 5px!important;margin:0 0 6px!important}
+#modal:has(.guest-compact-card) #info{margin:0!important;line-height:1.22}
+.guest-compact-card{display:grid;grid-template-columns:clamp(68px,19%,106px) minmax(0,1fr);gap:12px;align-items:start}
+.guest-compact-media{display:grid;gap:3px;min-width:0}
+.guest-compact-media :is(.guestPbrLarge,.guestPortrait){width:100%!important;max-width:100%!important;height:auto!important;aspect-ratio:1/1.05;margin:0!important;box-shadow:none!important;border-radius:8px!important;animation:none!important}
+.guest-compact-body{min-width:0;overflow-wrap:anywhere;line-height:1.25}
+.guest-compact-body p{margin:0 0 5px!important}
+.guest-compact-body button{margin:2px 3px 0 0;min-height:28px;max-width:100%;padding:5px 8px;white-space:normal}
+.guest-compact-body select{max-width:100%;min-width:0}
+.guest-compact-body .ark-card{margin:2px 0;padding:4px;font-size:inherit}
+.guest-compact-body :is(#timeTravelStatus,#timeTradeWarning):empty{display:none}
+@media(max-height:360px) {
+ #modal[open]:has(.guest-compact-card){padding:7px 10px!important}
+ #modal:has(.guest-compact-card) .menu-dismiss-head h2{font-size:15px!important}
+ #modal:has(.guest-compact-card) .menu-close{width:26px;height:26px;min-height:26px}
+ #modal:has(.guest-compact-card) #info{font-size:11.5px!important}
+ .guest-compact-card{grid-template-columns:clamp(53px,18%,82px) minmax(0,1fr);gap:8px}
+ .guest-compact-body p{margin-bottom:3px!important}
+ .guest-compact-body button{min-height:25px;padding:3px 6px;font-size:11px}
+}
+@media(max-height:245px){
+ #modal[open]:has(.guest-compact-card){padding:5px 7px!important}
+ #modal:has(.guest-compact-card) #info{font-size:10px!important}
+ #modal:has(.guest-compact-card) .menu-dismiss-head{margin-bottom:3px!important;padding-bottom:3px!important}
+ .guest-compact-card{grid-template-columns:clamp(48px,16%,65px) minmax(0,1fr);gap:6px}
+ .guest-compact-body p{margin-bottom:2px!important}
+ .guest-compact-body button{min-height:22px;font-size:10px;padding:2px 5px}
+}
+
+#modal .guest-compact-body :is(p,label,small){font-size:inherit!important;line-height:1.2!important}
+#modal .guest-compact-body .ark-card{font-size:inherit!important}
+#modal .guest-compact-body .ark-icon{width:26px;height:26px}
+
+#modal .guest-compact-body :is(b,strong){font:700 inherit!important;letter-spacing:normal!important;text-transform:none!important;font-size:inherit!important}
+#modal .guest-compact-body .timeTradeAction{display:inline-block!important;width:auto!important;margin:2px 3px 0 0!important}
+
+@media(max-width:430px) and (max-height:270px){
+ #modal[open]:has(.guest-compact-card){width:96vw!important;max-width:96vw!important;padding:5px 7px!important}
+ #modal:has(.guest-compact-card) #info{font-size:10.5px!important}
+ #modal:has(.guest-compact-card) .menu-dismiss-head{margin-bottom:3px!important;padding-bottom:3px!important}
+ .guest-compact-card{grid-template-columns:52px minmax(0,1fr);gap:6px}
+ .guest-compact-body button{min-height:22px;font-size:10px;padding:2px 5px}
+}
 </style>
 
 
@@ -27515,6 +27561,7 @@ function migrate(c,b,raw,local){
  if(a.bonusLessonSeen===true)h.bonusLessonSeen=true
  if(a.smokeSignalUnlocked===true||a.smokeSignalAnswered===true)h.smokeSignalUnlocked=true
  if(a.smokeSignalAnswered===true)h.smokeSignalAnswered=true
+ if(a.smokeNeighbourReply===true)h.smokeNeighbourReply=true
  if(Number.isFinite(a.millMapIntroStep))h.millMapIntroStep=Math.max(0,Math.min(7,Math.floor(a.millMapIntroStep)))
  h.firstJourney=normalizeFirstJourney(a.firstJourney)
  h.past=table(a.past,9,60)
@@ -28566,27 +28613,28 @@ function skyAirTick(dt){
  const a=archive().airFlybys,festive=skyHolidaySync(a),ms=Math.round(dt>=0&&dt<.9?dt*1000:0)
  a.wait=Math.max(0,a.wait-ms);a.news=Math.max(0,a.news-ms)
  const signalReady=epoch<=1&&!s.c.world&&s.l[1]>0&&!millMapLearning()&&((archive().introSafeMS??0)>=60000||s.c.runs>0||epoch>0)
- const pendingSignal=signalReady&&!archive().smokeSignalUnlocked
- if(!airFlybyLive&&pendingSignal&&a.wait>12000)a.wait=12000
+ const pendingSignal=signalReady&&!archive().smokeSignalUnlocked,pendingReply=signalReady&&archive().smokeSignalAnswered===true&&!archive().smokeNeighbourReply,mandatorySmoke=pendingSignal||pendingReply
+ if(!airFlybyLive&&mandatorySmoke&&a.wait>(pendingReply?6000:12000))a.wait=pendingReply?6000:12000
  if(a.wait<48000)skyAirImage()
  if(airFlybyLive){
   const v=airFlybyLive,r=airFlybys[v.id]
-  if(v.world!==s.c.world||!airFlybyEraEligible(r,epoch,s.c.world)||(v.id!==1||!pendingSignal)&&skyAirBadWeather()){airFlybyLive=null;return}
+  if(v.world!==s.c.world||!airFlybyEraEligible(r,epoch,s.c.world)||(!v.reply&&(v.id!==1||!mandatorySmoke))&&skyAirBadWeather()){airFlybyLive=null;return}
   v.elapsed+=ms;v.frame=performance.now()
+  if(v.reply&&v.elapsed>=2800&&!archive().smokeNeighbourReply)receiveNeighbourSmoke()
   if(v.elapsed>=r[6]*1000){airFlybyLive=null;return}
   airFlybyUi=skyAirViewport()
   return
  }
  if(a.wait)return
- if(!pendingSignal&&(skyAirBadWeather()||!airFlybyAtlas?.complete||airFlybyAtlas.naturalWidth!==1280||airFlybyAtlas.naturalHeight!==768)){a.wait=14000;return}
+ if(!mandatorySmoke&&(skyAirBadWeather()||!airFlybyAtlas?.complete||airFlybyAtlas.naturalWidth!==1280||airFlybyAtlas.naturalHeight!==768)){a.wait=14000;return}
  const festivalPick=festive&&!s.c.world&&Math.random()<.77?holidayFlyby(epoch,night(),a.last):-1
  let id=festivalPick>=0?festivalPick:airFlybySelect(epoch,s.c.world,night(),a.last)
- if(pendingSignal)id=1
+ if(mandatorySmoke)id=1
  else if(id===1&&epoch<=1){a.wait=15000;return}
  if(id<0){a.wait=9000;return}
  const r=airFlybys[id]
- a.last=id;a.wait=pendingSignal?36000:Math.round((festive?82000:115000)+Math.random()*(festive?90000:100000))
- airFlybyLive={id,world:s.c.world,festival:festivalPick>=0,civilHoliday:festivalPick>=0&&iskraFestiveArtActive(),elapsed:0,frame:performance.now(),dir:Math.random()<.30?-1:1,seed:Math.random()}
+ a.last=id;a.wait=mandatorySmoke?36000:Math.round((festive?82000:115000)+Math.random()*(festive?90000:100000))
+ airFlybyLive={id,world:s.c.world,reply:pendingReply,festival:festivalPick>=0,civilHoliday:festivalPick>=0&&iskraFestiveArtActive(),elapsed:0,frame:performance.now(),dir:Math.random()<.30?-1:1,seed:Math.random()}
  airFlybyUi=skyAirViewport()
  if(festivalPick<0&&(r[9]||Math.random()<.30)&&a.news===0&&![2,20].includes(story().news[0]?.[0])){report(19,id);a.news=420000}
  save()
@@ -30806,20 +30854,21 @@ function timeTravelQuote(offer,option=null){
 function timeTravelReadOffer(first=false){
  const offer=timeTravelOffer();if(!offer||modal.open)return
  const p=timeTravelers[offer.profile],def=offer.kind===1?artById.get(offer.product):null
- const lead=(first?'<p><b>Вы впервые поймали путешественника.</b> Одни дарят энергию, другие торгуют. Не каждый гость предлагает одно и то же. Если уйти, предложение можно открыть заново в разделе «Экспедиции», пока оно действует.</p>':'')+
-  '<p>Этот гость чаще задерживается '+p.when+'. Цена зафиксирована по устойчивой выработке поселения на момент встречи.</p>'
- let html=(p.duo?p.duo.map(i=>guestArtHTML(i,true)).join(''):'')+lead
+ const lead=(first?'<p><b>Первая встреча.</b> Сделка доступна в «Экспедициях».</p>':'')+
+  '<p>Появляется '+p.when+'.</p>'
+ const art=p.duo?p.duo.map(i=>guestArtHTML(i,true)).join(''):guestArtHTML(p.id,true)
+ let html=lead
  if(offer.kind===0){
   html+='<p>Путешественник оставил запас энергии: <b>+'+fmt(timeTravelQuote(offer))+' ϟ</b>.</p><button type="button" class="timeTradeAction" data-tt="accept">Принять энергию</button>'
  }else if(offer.kind===1&&def){
-  html+='<article class="ark-card">'+artDetails({def,source:null})+'<p>Цена: <b>'+fmt(timeTravelQuote(offer,def))+' ϟ</b></p></article>'+
-   '<button type="button" class="timeTradeAction" data-tt="buy"'+(s.e<timeTravelQuote(offer,def)?' disabled':'')+'>Купить артефакт</button>'+(s.e<timeTravelQuote(offer,def)?'<p>Пока не хватает энергии.</p>':'')
+  html+='<p><b style="color:'+artColors[def.rank]+'">'+artShownName(def)+'</b> · '+artRanks[def.rank]+'. '+'</p><p>'+artShownFX(def)+' · '+(def.source===null?'Любой источник':'Для '+nameOf(def.source))+'. <b>Цена: '+fmt(timeTravelQuote(offer,def))+' ϟ</b>.</p>'+
+   '<button type="button" class="timeTradeAction" data-tt="buy"'+(s.e<timeTravelQuote(offer,def)?' disabled':'')+'>Купить артефакт</button>'+(s.e<timeTravelQuote(offer,def)?'<small> Не хватает энергии.</small>':'')
  }else if(offer.kind===2){
   const items=artOwned().filter(o=>o.def.era<=epoch).sort((a,b)=>timeTravelQuote(offer,b.def)-timeTravelQuote(offer,a.def))
-  html+=items.length?'<p>Выберите артефакт, который готовы отдать.</p><label>Артефакт <select id="timeTradeItem" style="max-width:100%">'+items.map(o=>'<option value="'+esc(o.uid)+'">'+esc(o.def.name)+' · '+fmt(timeTravelQuote(offer,o.def))+' ϟ</option>').join('')+'</select></label><p id="timeTradeWarning" role="status"></p><button type="button" class="timeTradeAction" data-tt="sell">Продать артефакт</button>':'<p>Путешественник ищет древний артефакт, но у вас нет подходящего предмета.</p>'
+  html+=items.length?'<p>Выберите артефакт.</p><label>Артефакт <select id="timeTradeItem" style="max-width:100%">'+items.map(o=>'<option value="'+esc(o.uid)+'">'+esc(o.def.name)+' · '+fmt(timeTravelQuote(offer,o.def))+' ϟ</option>').join('')+'</select></label><p id="timeTradeWarning" role="status"></p><button type="button" class="timeTradeAction" data-tt="sell">Продать артефакт</button>':'<p>Путешественник ищет древний артефакт, но у вас нет подходящего предмета.</p>'
  }else html+='<p>Предмет больше не доступен.</p>'
- html+='<p role="status" id="timeTravelStatus"></p><button type="button" class="timeTradeAction" data-tt="decline">Отказаться от предложения</button>'
- show(p.name,html)
+ html+='<p role="status" id="timeTravelStatus"></p><button type="button" class="timeTradeAction" data-tt="decline">Отказаться</button>'
+ show(p.name,guestCompactCard(art,html))
  const root=document.getElementById('info')||info
  const select=root.querySelector('#timeTradeItem')
  const selected=()=>artOwned().find(o=>String(o.uid)===select?.value&&o.def.era<=epoch)
@@ -30861,7 +30910,7 @@ function timeTravelEncounter(id,at=clockNow(),rng=Math.random){
   const diary=heritage().visitorOrder
   const actor=timeTravelers[arrival?.profile],duo=actor?.duo,art=duo?duo.map(i=>guestArtHTML(i,true)).join(''):guestArtHTML(id,true)
   if(addUnique(diary.glimpsed,id))rememberHudEvent((actor?.name??guests[id])+(duo?' · ускользнули в разлом времени.':' · ускользнул в разлом времени.'))
-  save();show(actor?.name??guests[id],art+'<p class="found"><b>'+(duo?'Ускользнули':'Ускользнул')+'</b></p><p>'+(duo?'Молния на миг осветила двух путников. Они переглянулись и исчезли, прежде чем вы успели подойти.':timeGuestEscapeText(id))+'</p>');return false
+  save();show(actor?.name??guests[id],guestCompactCard(art,'<p class="found"><b>'+(duo?'Ускользнули':'Ускользнул')+'</b></p><p>'+(duo?'Молния на миг осветила двух путников. Они переглянулись и исчезли, прежде чем вы успели подойти.':timeGuestEscapeText(id))+'</p>'));return false
  }
  const first=!state.caught,p=timeTravelers[arrival.profile],v=rng()
  let kind=v<.29?0:v<.74?1:2,def=null
@@ -31177,8 +31226,7 @@ function captureGuest(reward=guestWelcome(life().guest)){
  if(first&&d?.[3])report(21,i)
  add(reward);soundFX('guest_gift',7);visitorEffects[i][2](!!first);if(doubleIncomeGuests.includes(i)){const from=clockNow();s.c.doubleGuest={from,until:from+doubleIncomeGuestMs,world:s.c.world,run:s.c.runs}}explain((d?d[0]+' · ':'')+visitorEffects[i][1]+' · +'+fmt(reward)+' ϟ')
  pop(guests[i],at?.[0]??145,at?.[1]??135);save();render()
- if(!modal.open)show(guests[i],guestArtHTML(i,true)+visitorEffects[i][1]+'<p>Гость подарил '+fmt(reward)+' ϟ.'+(first?' Первое знакомство записано в книгу гостей.':'')+'</p>'+
-   (first&&d?.[9]?'<p>На память: <b>'+d[9]+'.</b></p>':''))
+ if(!modal.open)show(guests[i],guestCompactCard(guestArtHTML(i,true),'<p><b>Дар получен:</b> '+visitorEffects[i][1]+'</p><p>+'+fmt(reward)+' ϟ.'+(first?' Первое знакомство записано в книгу гостей.':'')+'</p>'+(first&&d?.[9]?'<p>На память: <b>'+d[9]+'.</b></p>':'')))
  return true
 }
 function automation(){
@@ -32677,7 +32725,7 @@ function edition(){
 }
 press.onclick=()=>book(13)
 const knows=label=>discoveries.some(d=>d.label===label&&has(d.id))
-function expeditionSignalKnown(){return archive().smokeSignalUnlocked===true||s.c.trips>0||!!s.c.trip||s.c.world>0||epoch>1}
+function expeditionSignalKnown(){return archive().smokeNeighbourReply===true||s.c.trips>0||!!s.c.trip||s.c.world>0||epoch>1}
 function tripOK(i){return expeditionSignalKnown()&&epoch>=[0,1,2,6,8,8,9,9,9][i]&&(![3,4,5,6].includes(i)||knows(['','','','Глубинный насос','Стартовый стол','Навигация','Дальний перелёт'][i]))}
 const lightSnowCode=13,heavySnowCode=14,wetSnowCode=15,snowShowerCode=16,freezingRainCode=17
 const snowWeatherCodes=[lightSnowCode,8,heavySnowCode,9,wetSnowCode,snowShowerCode]
@@ -33000,13 +33048,14 @@ function eraDecision(i){
  if(epoch<11+i)return ''
  return '<p>'+[0,1].map(n=>timedButton((chosen===n?'✓ ':'')+v[n]+' · '+branches[v[2+n]]+' +30%','policy',i*2+n,chosen===n)).join(' ')+'</p>'
 }
+function guestCompactCard(art,body){return '<div class="guest-compact-card"><div class="guest-compact-media">'+art+'</div><div class="guest-compact-body">'+body+'</div></div>'}
 function guestDialog(){
  let id=life().guest
  if(id<0||modal.open||!guestEligible(id,epoch,s.c.world))return
  if(isTimeGuest(id)){timeTravelEncounter(id);return}
  let reward=guestWelcome(id),first=!heritage().visitors.includes(id),d=guestNew(id)
  const extra=({2:'Ещё '+fmt(steady()*90)+' ϟ за 90 с базовой выработки и +8 п. п. к шансу двойной выплаты на 90 секунд.'})[id]||visitorEffects[id][1]
- show(guests[id],guestArtHTML(id,true)+'<p>Гость эпохи: «'+epochs[epoch]+'».</p>'+(d?'<p>'+d[6]+'</p>':'')+extra+'<p>Сразу получите '+fmt(reward)+' ϟ.</p>'+(first?'Первая встреча · навсегда '+guestFirstBonus(id)+' к бонусу наследия и 1 ◎.':'Бонус первой встречи уже получен.')+([3,6].includes(id)&&!timeline().finds.includes(id===3?1:5)?'<p>Новая находка · +3 хронита.</p>':'')+'<p><button id="acceptGuest">Принять дар</button></p>')
+ show(guests[id],guestCompactCard(guestArtHTML(id,true),(d?'<p>'+d[6]+'</p>':'')+'<p><b>Дар:</b> '+extra+'</p><p><b>+'+fmt(reward)+' ϟ</b> · '+(first?'Впервые: '+guestFirstBonus(id)+' к наследию навсегда и 1 ◎.':'Первый дар уже учтён.')+([3,6].includes(id)&&!timeline().finds.includes(id===3?1:5)?' Новая находка: +3 хронита.':'')+'</p><button id="acceptGuest">Принять дар</button>'))
  document.getElementById('acceptGuest').onclick=()=>{modal.close();if(life().guest===id)captureGuest(reward)}
 }
 function preserve(data){
@@ -36776,8 +36825,7 @@ function mammothDialog(o){
  const lore=adult?'Густая шерсть защищает его от ветра и снега. Мамонты приходят на дальнюю поляну за травой, а потом уходят обратно за лес.':
  'Мамонтёнок держится рядом со взрослыми. Взрослые прокладывают тропу и защищают его, пока стадо пасётся.'
  const reward=Math.max(3,Math.min(800,Math.round(civilOutput*5))),claimed=mammothRewardClaimed(o.stamp)
- show(title,'<canvas id="mammothPortrait" class="guestPortrait" width="112" height="112" aria-hidden="true"></canvas><p class="found"><b>Встреча на поляне</b> · Доисторическая эпоха</p><p>'+lore+'</p>'+
- (claimed?'<p>Награда за этот визит стада уже получена.</p>':'<p>Награда за наблюдение: <b>+'+fmt(reward)+' ϟ</b>. Один раз за визит стада.</p><p><button id="acceptMammoth">Забрать награду</button></p>'))
+ show(title,guestCompactCard('<canvas id="mammothPortrait" class="guestPortrait" width="112" height="112" aria-hidden="true"></canvas>','<p>'+lore+'</p>'+(claimed?'<p>Награда за этот визит стада уже получена.</p>':'<p>Награда за наблюдение: <b>+'+fmt(reward)+' ϟ</b>. Один раз за визит стада.</p><button id="acceptMammoth">Забрать награду</button>')))
  const portrait=document.getElementById('mammothPortrait'),art=mammothAtlas(adult?'adult':'juvenile')
  if(art)portrait.getContext('2d').drawImage(art,112,0,112,112,0,0,112,112)
  const accept=document.getElementById('acceptMammoth')
@@ -37203,7 +37251,7 @@ function layoutSignalGuide(){
  el.style.left=Math.max(mr.left+5,Math.min(mr.right-el.offsetWidth-5,x-el.offsetWidth/2))+'px'
  el.style.top=Math.max(mr.top+5,Math.min(mr.bottom-el.offsetHeight-5,y-el.offsetHeight-24))+'px'
 }
-function showHearthSignalGuide(answered=false,multiplier=0){
+function showHearthSignalGuide(answered=false,multiplier=0,neighbour=false){
  if(!signalGuideNode){
   const el=document.createElement('section');el.id='signalGuide';el.setAttribute('role','region');el.setAttribute('aria-label','Обучение: дымовой знак')
   el.innerHTML='<b></b><p></p><div class="signal-guide-actions"><button type="button" data-signal-close aria-label="Закрыть подсказку">×</button><button type="button" data-signal-next>Продолжить</button></div>'
@@ -37211,13 +37259,18 @@ function showHearthSignalGuide(answered=false,multiplier=0){
   el.querySelector('[data-signal-next]').onclick=()=>{el.hidden=true;document.body.classList.remove('signal-guide-active')}
   document.body.append(el);signalGuideNode=el
  }
- signalGuideNode.querySelector('b').textContent=answered?'Сигнал отправлен':'Дымовой знак'
- signalGuideNode.querySelector('p').textContent=answered?'Вы ответили дымовым кольцом и получили усиленную энергию ×'+Number(multiplier.toFixed(1)).toLocaleString('ru-RU')+'. Теперь удерживайте костёр, чтобы сделать более мощное нажатие.':iskraInputText('За горой дымовой знак: кто-то ещё живёт в долине! Открыты экспедиции. Отправьте отряд в разведку. Ответьте дымом: удерживайте костёр 0,7–1,2 с, затем отпустите. Сильный клик принесёт до ×3 энергии.')
+ signalGuideNode.querySelector('b').textContent=neighbour?'Соседи ответили!':answered?'Сигнал отправлен':'Дымовой знак'
+ signalGuideNode.querySelector('p').textContent=neighbour?'За хребтом ответили на ваше кольцо! Теперь можно отправить разведчиков. Откройте «Долина» → «Экспедиции».':answered?'Вы отправили дымовое кольцо и получили энергию ×'+Number(multiplier.toFixed(1)).toLocaleString('ru-RU')+'. Дождитесь ответа из-за гор. После него откроются экспедиции.':iskraInputText('За горой дымовой знак: здесь есть соседи! Ответьте: удерживайте костёр 0,7–1,2 с, затем отпустите. Сильный клик принесёт до ×3 энергии и выпустит кольцо. Дождитесь ответа соседей.')
  signalGuideNode.querySelector('[data-signal-next]').disabled=!answered
  signalGuideNode.hidden=false;document.body.classList.add('signal-guide-active');layoutSignalGuide()
 }
 window.addEventListener('resize',layoutSignalGuide,{passive:true})
+function receiveNeighbourSmoke(){
+ if(archive().smokeNeighbourReply)return
+ archive().smokeNeighbourReply=true;rememberHudEvent('Соседи ответили дымовым кольцом · открыты экспедиции');save();render();showHearthSignalGuide(true,0,true)
+}
 function openSmokeSignal(a){
+ if(airFlybyLive?.reply&&archive().smokeSignalAnswered){receiveNeighbourSmoke();return}
  if(epoch>1||s.c.world){show(a.title,'<p>'+a.story+'</p>');return}
  if(archive().smokeSignalAnswered){show(a.title,'<p>За горой появился дымовой знак. Вы уже научились отвечать: удерживайте костёр и отпускайте, чтобы отправить своё кольцо.</p>');return}
  archive().smokeSignalUnlocked=true;airFlybyLive=null;save();render();showHearthSignalGuide()
@@ -37251,7 +37304,7 @@ function finishHearthCharge(e){
  const multiplier=hearthChargeMultiplier(elapsed);hearthTapWave();spawnHearthSmokeRing(multiplier)
  hit(q[0],q[1],pocketLayout.matches||mobileRailLayout.matches,multiplier)
  if(!archive().smokeSignalAnswered){
-  archive().smokeSignalAnswered=true
+  archive().smokeSignalAnswered=true;archive().airFlybys.wait=6000;airFlybyLive=null
   if(signalGuideNode)signalGuideNode.hidden=true
   document.body.classList.add('signal-guide-active')
   const owner=s.c
