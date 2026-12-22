@@ -20718,8 +20718,8 @@ function bakedTreeShadowPose(root,dst){
  const pose={clip:r.clip,frame:bakedTreeFrame(r)};bakedTreeShadowLeases.set(key,pose);return pose
 }
 let bakedTreeSerial=0,bakedTreePhase=0,bakedTreePhaseAt=null
-const bakedTreeBank={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),last:new Map(),bytes:0,flight:null,timer:0}
-const bakedTreeInfo={hits:0,misses:0,clips:0,bytes:0,maxBytes:0,draws:0,workerErrors:0}
+const bakedTreeBank={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),last:new Map(),required:new Set(),bytes:0,flight:null,timer:0}
+const bakedTreeInfo={hits:0,misses:0,clips:0,bytes:0,maxBytes:0,draws:0,workerErrors:0,discarded:0}
 function bakedTreeId(im){if(!im)return 0;if(!bakedTreeIds.has(im))bakedTreeIds.set(im,++bakedTreeSerial);return bakedTreeIds.get(im)}
 function bakedTreeColor(day,night,day2,night2,mix,level){
  // Plateaus retain the exact authored daylight/moonlight ratios.
@@ -20740,7 +20740,7 @@ function bakedTreeReset(){
  const b=bakedTreeBank
  b.worker?.terminate();b.worker=null
  for(const c of b.ready.values()){c.closed=true;c.atlas.close();for(const m of c.shadow)m.close()}
- b.ready.clear();b.last.clear();b.pending.clear();bakedTreeShadowRoots.clear();bakedTreeShadowLeases.clear();b.flight=null;b.bytes=0;b.owner=null;bakedTreeInfo.bytes=0
+ b.ready.clear();b.last.clear();b.pending.clear();b.required.clear();bakedTreeShadowRoots.clear();bakedTreeShadowLeases.clear();b.flight=null;b.bytes=0;b.owner=null;bakedTreeInfo.bytes=0
  if(b.timer){clearTimeout(b.timer);b.timer=0}
 }
 function bakeTreeAtlas(m){
@@ -20818,6 +20818,7 @@ function bakedTreeWorker(){
    const job=b.flight;b.flight=null
    if(b.worker!==worker||!job||data.key!==job.key){data.atlas?.close();for(const m of data.shadow??[])m.close();return}
    if(data.error){bakedTreeInfo.error=data.error;bakedTreeInfo.workerErrors++;bakedTreeReset();b.failed=true;return}
+   if(!b.required.has(job.family)){data.atlas.close();for(const m of data.shadow)m.close();bakedTreeInfo.discarded++;bakedTreePump();return}
    const cost=(data.atlas.width*data.atlas.height+data.shadow.reduce((sum,m)=>sum+m.width*m.height,0))*4,max=mobileMeadow.matches?80*1024*1024:144*1024*1024
    while(b.bytes+cost>max&&b.ready.size){
     const [k,v]=b.ready.entries().next().value
@@ -20838,6 +20839,8 @@ function bakedTreePump(){
  if(!w||b.flight||!b.pending.size||b.timer||document.hidden||mobileSettingsOpen())return
  b.timer=setTimeout(()=>{
   b.timer=0;if(!b.worker||b.worker!==w||b.flight)return
+  // Retire jobs whose source sprite is no longer present in the last rendered frame.
+  for(const [family] of b.pending)if(!b.required.has(family)){b.pending.delete(family);bakedTreeInfo.discarded++}
   const next=b.pending.entries().next().value;if(!next)return
   const [family,job]=next;b.pending.delete(family);b.flight=job
   createImageBitmap(job.im).catch(()=>{
@@ -20872,6 +20875,7 @@ function drawBakedTree(q,owner,im,dst,rx,ry,lean,leafless,point){
  const scale=Math.min(1,Math.max(.125,Math.ceil(Math.max(dw/im.width,dh/im.height)*1.15*8)/8))
  const family=[bakedTreeId(owner),x,y,+fir,+broad,flip,scale].join('/')
  const key=[family,bakedTreeId(im),pat,dir].join('/')
+ b.required.add(family)
  let clip=b.ready.get(key)
  if(clip){b.ready.delete(key);b.ready.set(key,clip);b.last.set(family,clip);b.pending.delete(family);bakedTreeInfo.hits++}
  else{
@@ -24786,7 +24790,7 @@ function draw(ms,animate=true,deferredWorld=false){
  }
 }
 function drawWorldFrame(ms,animate){
- bakedTreeShadowLeases.clear()
+ bakedTreeShadowLeases.clear();bakedTreeBank.required.clear()
  if(animate&&stepFirstIce(ms))return
  last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2)
