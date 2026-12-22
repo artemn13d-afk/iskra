@@ -3014,7 +3014,37 @@ body #firstGuide #guide,body #landscapeFooter #collect,body main footer #collect
  #transfer>button,#transfer>p>select{min-height:26px;padding:4px 8px!important}
 }
 @media(prefers-reduced-motion:reduce){#transfer .audio-switch .switch-track::before{transition:none}}
+</style><style>
+/* ISKRA_MILL_LESSON_FIT_V1: preserve actions even on the shortest phone. */
+#millIntroHelp .mill-map-copy:not([hidden]):not([data-text=confirm]){
+ display:grid;grid-template-columns:minmax(0,1fr) max-content;
+ grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"heading counter" "body body" "actions actions";
+ column-gap:4px;overflow:hidden;min-height:0;
+ background:#242824f8;background-image:var(--iskra-stone);background-size:128px;border-color:#b99a61
+}
+#millIntroHelp .mill-map-copy:not([data-text=confirm])>b{grid-area:heading;min-width:0;margin:0 0 3px}
+#millIntroHelp .mill-map-copy:not([data-text=confirm])>.mill-map-index{grid-area:counter;float:none;margin:0;align-self:start}
+#millIntroHelp .mill-map-copy:not([data-text=confirm])>p{grid-area:body;min-height:0;margin:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;pointer-events:auto;scrollbar-width:thin}
+#millIntroHelp .mill-map-copy:not([data-text=confirm])>.mill-map-actions{grid-area:actions;min-height:0;margin-top:5px}
+#millIntroHelp .mill-map-actions [data-next]{background:linear-gradient(#ddbe80,#ba9857);color:#242017;box-shadow:inset 0 1px #fff3c488,inset 0 -2px #5a41193d}
+#millIntroHelp .mill-map-actions [data-close]{background:linear-gradient(#3c4134,#25291f);color:#f2e7d2;border-color:#a48b5f;box-shadow:inset 0 1px #ffe4ab30,inset 0 -2px #0005}
+</style><style>
+/* ISKRA_CONTEXTUAL_BONUS_LESSON_V1 */
+#bonusLesson{position:fixed;z-index:91;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:5px;box-sizing:border-box;padding:8px 9px;border:1px solid #d5b776;border-radius:6px;background:#242824f8;background-image:var(--iskra-stone);background-size:128px;color:#f5ead5;box-shadow:0 2px 6px #0007;font:500 clamp(11px,1vw,15px)/1.23 Arial,sans-serif;overflow:hidden}
+#bonusLesson[hidden]{display:none!important}
+#bonusLesson b{color:#ffe0a2;font-size:1.04em}
+#bonusLesson p{min-height:0;margin:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
+#bonusLesson .bonus-lesson-actions{display:flex;gap:4px;align-items:stretch}
+#bonusLesson button{min-height:30px;border:1px solid #a48b5f;border-radius:4px;background:linear-gradient(#3c4134,#25291f);color:#f2e7d2;box-shadow:inset 0 1px #ffe4ab30,inset 0 -2px #0005;font:600 11px/1.1 Arial,sans-serif}
+#bonusLesson [data-bonus-close]{flex:0 0 34px;font-size:20px}
+#bonusLesson [data-bonus-next]{flex:1;background:linear-gradient(#ddbe80,#ba9857);color:#242017;border-color:#ffe0a2}
+#bonusLesson [data-bonus-confirm],#bonusLesson [data-bonus-cancel]{flex:1;font-size:20px}
+#bonusLesson [data-bonus-confirm]{background:#25804e;color:#edfff0;border-color:#76d49d}
+#bonusLesson [data-bonus-cancel]{background:#8c3035;color:#fff0eb;border-color:#fa8982}
+#bonusLesson button[hidden]{display:none!important}
 </style>
+
+
 
 
 
@@ -5263,6 +5293,53 @@ function centerPrize(q,id){
  q.drawImage(...prizeCache.get(id))
  return true
 }
+// ISKRA_CONTEXTUAL_BONUS_LESSON_V1: first manual ordinary reward.
+let bonusLessonNode=null,bonusLessonCopy='',bonusLessonConfirm=false
+function positionBonusLesson(){
+ const el=bonusLessonNode;if(!el||el.hidden)return
+ const r=map.getBoundingClientRect(),vv=window.visualViewport,bottom=vv&&Math.abs(vv.scale-1)<.01?Math.min(r.bottom,innerHeight,vv.height+vv.offsetTop):Math.min(r.bottom,innerHeight)
+ if(r.width<100||bottom-r.top<70){el.hidden=true;return}
+ el.style.width=Math.floor(Math.min(290,r.width-12))+'px'
+ el.style.maxHeight=Math.floor(bottom-r.top-10)+'px'
+ el.style.left=Math.round(r.left+(r.width-el.offsetWidth)/2)+'px'
+ el.style.top=Math.round(r.top+Math.max(5,(bottom-r.top-el.offsetHeight)/2))+'px'
+}
+function hideBonusLesson(seen=true){
+ if(!bonusLessonNode)return
+ bonusLessonNode.hidden=true;bonusLessonConfirm=false
+ if(seen){archive().bonusLessonSeen=true;save()}
+}
+function paintBonusLesson(){
+ const el=bonusLessonNode
+ el.querySelector('b').textContent=bonusLessonConfirm?'Пропустить обучение?':'Бонус получен'
+ el.querySelector('p').textContent=bonusLessonConfirm?'Вы уверены, что хотите пропустить обучение?':bonusLessonCopy
+ for(const btn of el.querySelectorAll('button'))btn.hidden=bonusLessonConfirm?!btn.matches('[data-bonus-confirm],[data-bonus-cancel]'):!btn.matches('[data-bonus-close],[data-bonus-next]')
+ positionBonusLesson()
+}
+function showBonusLesson(reward){
+ const a=archive();if(a.bonusLessonSeen||introGuidePreference()==='skipped'||(bonusLessonNode&&!bonusLessonNode.hidden))return
+ if(!bonusLessonNode){
+  const el=document.createElement('section');el.id='bonusLesson';el.setAttribute('role','region');el.setAttribute('aria-label','Обучение: бонусы')
+  el.innerHTML='<b></b><p></p><div class="bonus-lesson-actions"><button type="button" data-bonus-close aria-label="Закрыть обучение">×</button><button type="button" data-bonus-next>Продолжить</button><button type="button" data-bonus-confirm aria-label="Да, пропустить обучение" hidden>✓</button><button type="button" data-bonus-cancel aria-label="Нет, продолжить обучение" hidden>×</button></div>'
+  el.addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.closest('button'))e.stopPropagation()})
+  el.addEventListener('click',e=>{
+   const b=e.target.closest('button');if(!b)return
+   if(b.hasAttribute('data-bonus-close')){bonusLessonConfirm=true;paintBonusLesson()}
+   else if(b.hasAttribute('data-bonus-cancel')){bonusLessonConfirm=false;paintBonusLesson()}
+   else if(b.hasAttribute('data-bonus-confirm')){archive().introGuide='skipped';hideBonusLesson();showTrainingSettingsHint()}
+   else if(b.hasAttribute('data-bonus-next'))hideBonusLesson()
+  })
+  document.body.append(el);bonusLessonNode=el
+ }
+ bonusLessonCopy=reward.amount?'Вы получили +'+fmt(reward.amount)+' энергии. ':reward.effect===1?iskraInputText('На 30 секунд клики дают в 4 раза больше энергии. '):'На 30 секунд выработка удваивается, шанс двойного дохода выше на 6 п. п. '
+ bonusLessonCopy+='Бонусы появляются на поляне случайно. Нажмите на бонус, пока он не исчез, чтобы получить энергию или временное усиление.'
+ bonusLessonConfirm=false;bonusLessonNode.hidden=false;paintBonusLesson()
+}
+window.addEventListener('resize',positionBonusLesson,{passive:true})
+function firstBonusProtected(){
+ return s.c.world===0&&s.c.runs===0&&epoch===0&&(!s.l[1]||(archive().introSafeMS??0)<60000||millMapLearning())
+}
+
 // The bonus counter still updates every clock tick. The fixed jewel,
 // placement and label do not need an additional drawing/layout update.
 let renderedStarGem=-1,renderedStarX,renderedStarY
@@ -5270,6 +5347,11 @@ function checkStar(){
  let now=clockNow()
  paintStarAd(now)
  if(starRewardBlocked()){if(!star.hidden)star.hidden=true;return}
+ if(firstBonusProtected()){
+  const had=!!s.appear;s.appear=0;star.hidden=true
+  if(had||!(s.next>now)){s.next=now+Math.max(15000,60000-(archive().introSafeMS||0));save()}
+  return
+ }
  if(now>=s.next){
   s.appear=now;s.x=24+Math.random()*52;s.y=37+Math.random()*8;s.prize=pickStarPrize();schedule(now);save()
  }
@@ -5378,12 +5460,12 @@ star.onclick=ev=>{
  if(s.prize===0){
   const amount=Math.ceil(Math.max(60*income(),30*tap())),label='+'+fmt(amount)+' ϟ'
   add(amount)
-  if(manual){bonusBurst(x,y,'energy',label);offerStarAd({amount},now)}else pop(label,W*.36,H*.44)
+  if(manual){bonusBurst(x,y,'energy',label);offerStarAd({amount},now);showBonusLesson({amount})}else pop(label,W*.36,H*.44)
  }else{
   s.effect=s.prize;s.until=now+30000
   if(manual){
    bonusBurst(x,y,s.effect===1?'click':'production',s.effect===1?iskraInputText('Клики ×4'):'Выработка ×2')
-   offerStarAd({effect:s.effect,originalUntil:s.until},now)
+   offerStarAd({effect:s.effect,originalUntil:s.until},now);showBonusLesson({effect:s.effect})
   }
  }
  save();checkStar();render()
@@ -8847,7 +8929,7 @@ help.onclick=function(e){
   modal.close()
   if(firstJourneyHere()&&timeline().origin){firstJourneyData().closed=false}
   else if(timeline().origin||s.c.world){introGuideOverview();return}
-  archive().introGuide='active';if(!s.l[15]){delete archive().millMapIntroDismissed;archive().millMapIntroStep=0}guideUpdate();save();render()
+  archive().introGuide='active';delete archive().bonusLessonSeen;if(!s.l[15]){delete archive().millMapIntroDismissed;archive().millMapIntroStep=0}guideUpdate();save();render()
   if(!firstGuide.hidden)trail.focus({preventScroll:true})
  }
  p.append(b);info.prepend(p)
@@ -26578,9 +26660,9 @@ function queueFirstTapExplanation(){
 let millMapQueued=false,millMapLast=0,millMapConfirm=false
 function millMapLearning(){
  const pref=introGuidePreference()
- return firstSparkEconomy()&&!s.c.runs&&s.l[1]>0&&!s.l[15]&&!archive().millMapIntroDismissed&&pref!=='skipped'&&pref!=='done'
+ return firstSparkEconomy()&&!s.c.runs&&s.l[1]>0&&(!s.l[15]||Number.isFinite(archive().millMapIntroStep))&&!archive().millMapIntroDismissed&&pref!=='skipped'&&pref!=='done'
 }
-function millMapStep(){return Math.max(0,Math.min(4,Math.floor(Number(archive().millMapIntroStep)||0)))}
+function millMapStep(){return Math.max(0,Math.min(6,Math.floor(Number(archive().millMapIntroStep)||0)))}
 function millMapNode(){
  if(millIntroHelp)return millIntroHelp
  const b=document.createElement('section');b.id='millIntroHelp';b.hidden=true;b.setAttribute('aria-label','Мельница, погода и ферма')
@@ -26588,11 +26670,11 @@ function millMapNode(){
  svg.innerHTML=svg.innerHTML.replaceAll('tapGold','millTeachGold')
  const farmArrow=svg.querySelector('[data-arrow=mill]').cloneNode(true)
  farmArrow.dataset.arrow='farm';svg.append(farmArrow)
- for(const kind of ['hearth-level','mill-level']){const g=farmArrow.cloneNode(true);g.dataset.arrow=kind;svg.append(g)}
+ for(const kind of ['hearth-level','mill-level','seasons','news']){const g=farmArrow.cloneNode(true);g.dataset.arrow=kind;svg.append(g)}
  svg.querySelector('[data-arrow=balance]').dataset.arrow='weather';b.append(svg)
- const controls=n=>'<span class="mill-map-index">'+n+'/5</span>'
- const buttons='<div class="mill-map-actions"><button type="button" data-next>Дальше</button><button type="button" data-close aria-label="Закрыть обучение" title="Закрыть обучение">×</button></div>'
- b.insertAdjacentHTML('beforeend','<div class="mill-map-copy" data-text="mill">'+controls(1)+'<b>Мельница</b><p>Мельница сама даёт энергию (цикл 4 с). «Улучшить»: новый уровень, больше дохода и новые источники.</p>'+buttons+'</div><div class="mill-map-copy" data-text="weather" hidden>'+controls(2)+'<b>Погода и мельница</b><p>Ветер усиливает мельницу, штиль и шторм мешают. Наледь от 30% останавливает лопасти. У всех источников свои погодные эффекты.</p>'+buttons+'</div><div class="mill-map-copy" data-text="farm" hidden>'+controls(3)+'<b>Следующая цель: ферма</b><p>Каждый уровень фермы повышает доход мельницы на 1%.</p>'+buttons+'</div><div class="mill-map-copy" data-text="levels" hidden>'+controls(4)+'<b>Уровни для фермы</b><p data-farm-text></p>'+buttons+'</div><div class="mill-map-copy" data-text="goal" hidden>'+controls(5)+'<b>Цель игры</b><p>Игра не торопит: главное — наблюдать за развитием цивилизации в своём темпе. Каждая эпоха сильно отличается: меняются долина, люди, постройки и механики. Стройте источники, делайте открытия и пройдите путь от костра до III типа по шкале Кардашёва.</p>'+buttons+'</div><div class="mill-map-copy" data-text="confirm" role="dialog" aria-label="Пропустить обучение?" hidden><b>Вы уверены, что хотите пропустить обучение?</b><div class="mill-map-actions"><button type="button" data-confirm aria-label="Да, пропустить обучение" title="Пропустить">✓</button><button type="button" data-cancel aria-label="Нет, продолжить обучение" title="Продолжить">×</button></div></div><div class="mill-level-frame" data-level-frame="hearth-level" hidden></div><div class="mill-level-frame" data-level-frame="mill-level" hidden></div><div class="mill-level-frame" data-level-frame="weather" hidden></div><div class="mill-level-frame" data-level-frame="farm" hidden></div>')
+ const controls=n=>'<span class="mill-map-index">'+n+'/7</span>'
+ const buttons='<div class="mill-map-actions"><button type="button" data-close aria-label="Закрыть обучение" title="Закрыть обучение">×</button><button type="button" data-next>Продолжить</button></div>'
+ b.insertAdjacentHTML('beforeend','<div class="mill-map-copy" data-text="mill">'+controls(1)+'<b>Мельница</b><p>Мельница сама даёт энергию (цикл 4 с). «Улучшить»: новый уровень, больше дохода и новые источники.</p>'+buttons+'</div><div class="mill-map-copy" data-text="weather" hidden>'+controls(2)+'<b>Погода и мельница</b><p>Ветер усиливает мельницу, штиль и шторм мешают. Наледь от 30% останавливает лопасти. У всех источников свои погодные эффекты.</p>'+buttons+'</div><div class="mill-map-copy" data-text="farm" hidden>'+controls(3)+'<b>Следующая цель: ферма</b><p>Каждый уровень фермы повышает доход мельницы на 1%.</p>'+buttons+'</div><div class="mill-map-copy" data-text="levels" hidden>'+controls(4)+'<b>Уровни для фермы</b><p data-farm-text></p>'+buttons+'</div><div class="mill-map-copy" data-text="goal" hidden>'+controls(5)+'<b>Цель игры</b><p>Игра не торопит: главное — наблюдать за развитием цивилизации в своём темпе. Каждая эпоха сильно отличается: меняются долина, люди, постройки и механики. Стройте источники, делайте открытия и пройдите путь от костра до III типа по шкале Кардашёва.</p>'+buttons+'</div><div class="mill-map-copy" data-text="seasons" hidden>'+controls(6)+'<b>Сезоны, время и Луна</b><p>Здесь видны сезон, время суток и фаза Луны. Сезоны меняют погоду и работу источников, а длина дня зависит от времени года. Нажмите на время, чтобы узнать точные часы, на Луну — для фазы.</p>'+buttons+'</div><div class="mill-map-copy" data-text="news" hidden>'+controls(7)+'<b>Новости долины</b><p>Внизу появляются вести о постройках, находках, погоде и событиях цивилизации. Нажмите на ленту, чтобы открыть летопись и прочитать новости подробнее.</p>'+buttons+'</div><div class="mill-map-copy" data-text="confirm" role="dialog" aria-label="Пропустить обучение?" hidden><b>Вы уверены, что хотите пропустить обучение?</b><div class="mill-map-actions"><button type="button" data-confirm aria-label="Да, пропустить обучение" title="Пропустить">✓</button><button type="button" data-cancel aria-label="Нет, продолжить обучение" title="Продолжить">×</button></div></div><div class="mill-level-frame" data-level-frame="hearth-level" hidden></div><div class="mill-level-frame" data-level-frame="mill-level" hidden></div><div class="mill-level-frame" data-level-frame="weather" hidden></div><div class="mill-level-frame" data-level-frame="farm" hidden></div><div class="mill-level-frame" data-level-frame="seasons" hidden></div><div class="mill-level-frame" data-level-frame="news" hidden></div>')
  b.addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.closest('button'))e.stopPropagation()})
  b.addEventListener('click',e=>{
   const action=e.target.closest('button');if(!action)return
@@ -26602,7 +26684,7 @@ function millMapNode(){
   else if(action.hasAttribute('data-confirm')){millMapConfirm=false;a.millMapIntroDismissed=true;a.introGuide='skipped'}
   else if(action.hasAttribute('data-next')){
    const step=millMapStep()
-   if(step>=4)a.millMapIntroDismissed=true
+   if(step>=6)a.millMapIntroDismissed=true
    else{a.millMapIntroStep=step+1;if(step===1&&!rows[15].hidden&&!list.hidden)rows[15].scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});if(step===2&&!rows[0].hidden&&!list.hidden)rows[0].scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})}
   }else return
   if(a.millMapIntroDismissed){b.hidden=true;document.body.classList.remove('mill-intro-active')}
@@ -26633,8 +26715,17 @@ function layoutMillMap(){
   node.setAttribute('transform','translate('+(tx-ux*len)+' '+(ty-uy*len)+') rotate('+angle+') scale('+(len/100)+' '+Math.min(small?.32:.43,len/100)+')')
  }
  // The active card alone is visible, the matching golden pointer alone animates.
- const selected=millMapConfirm?'confirm':['mill','weather','farm','levels','goal'][millMapStep()],levels=b.querySelector('[data-text=levels]'),confirmation=b.querySelector('[data-text=confirm]'),goalCard=b.querySelector('[data-text=goal]')
- for(const card of [mill,weather,farm,levels,goalCard,confirmation])card.hidden=card.dataset.text!==selected
+ const selected=millMapConfirm?'confirm':['mill','weather','farm','levels','goal','seasons','news'][millMapStep()],levels=b.querySelector('[data-text=levels]'),confirmation=b.querySelector('[data-text=confirm]'),goalCard=b.querySelector('[data-text=goal]'),seasonsCard=b.querySelector('[data-text=seasons]'),newsCard=b.querySelector('[data-text=news]')
+ for(const card of [mill,weather,farm,levels,goalCard,seasonsCard,newsCard,confirmation]){
+  card.hidden=card.dataset.text!==selected
+  // Bound against both the actual meadow and the visible browser viewport.
+  if(!card.hidden){
+   const vv=window.visualViewport,visibleBottom=vv&&Math.abs(vv.scale-1)<.01?Math.min(innerHeight,vv.height+vv.offsetTop):innerHeight
+   card.style.maxWidth=Math.max(80,Math.floor(mr.width-10))+'px'
+   card.style.maxHeight=Math.max(54,Math.floor(Math.min(B,visibleBottom)-Math.max(T,0)-10))+'px'
+   if(card===goalCard||card===seasonsCard||card===newsCard)card.style.width=Math.min(mr.width-10,small?290:340)+'px'
+  }
+ }
  for(const node of b.querySelectorAll('[data-arrow]'))node.style.display='none'
  for(const node of b.querySelectorAll('[data-level-frame]'))node.hidden=true
  const frameTarget=(kind,left,top,right,bottom)=>{
@@ -26644,6 +26735,17 @@ function layoutMillMap(){
  }
  /* ISKRA_MILL_TUTORIAL_GOAL_V1: the closing lesson introduces the overall objective. */
  if(selected==='goal'){place(goalCard,L+(mr.width-goalCard.offsetWidth)/2,T+(mr.height-goalCard.offsetHeight)/2)}
+ else if(selected==='seasons'){
+  const boxes=['hudSeason','hudDayPart','hudMoon'].map(id=>document.getElementById(id).getBoundingClientRect()).filter(r=>r.width>0&&r.height>0)
+  const l=Math.min(...boxes.map(r=>r.left)),t=Math.min(...boxes.map(r=>r.top)),r=Math.max(...boxes.map(r=>r.right)),bot=Math.max(...boxes.map(r=>r.bottom))
+  const box=place(seasonsCard,L+(mr.width-seasonsCard.offsetWidth)/2,T+(mr.height-seasonsCard.offsetHeight)/2)
+  if(boxes.length){frameTarget('seasons',l,t,r,bot);arrow('seasons',box,(l+r)/2,bot+3)}
+ }
+ else if(selected==='news'){
+  const tr=document.getElementById('ticker').getBoundingClientRect()
+  const box=place(newsCard,L+(mr.width-newsCard.offsetWidth)/2,T+(mr.height-newsCard.offsetHeight)/2)
+  if(tr.width&&tr.height){frameTarget('news',tr.left,tr.top,tr.right,tr.bottom);arrow('news',box,(tr.left+tr.right)/2,tr.top-3)}
+ }
  else if(selected==='confirm'){place(confirmation,L+(mr.width-confirmation.offsetWidth)/2,T+(mr.height-confirmation.offsetHeight)/2)}
  else if(selected==='mill'){
   const ms=place(mill,small?L+5:mx-mill.offsetWidth-90,my-mill.offsetHeight/2-(small?8:0))
@@ -27205,7 +27307,8 @@ function migrate(c,b,raw,local){
  if(introGuidePrefs.includes(a.introGuide))h.introGuide=a.introGuide
  if(a.millIntroDismissed===true)h.millIntroDismissed=true
  if(a.millMapIntroDismissed===true)h.millMapIntroDismissed=true
- if(Number.isFinite(a.millMapIntroStep))h.millMapIntroStep=Math.max(0,Math.min(4,Math.floor(a.millMapIntroStep)))
+ if(a.bonusLessonSeen===true)h.bonusLessonSeen=true
+ if(Number.isFinite(a.millMapIntroStep))h.millMapIntroStep=Math.max(0,Math.min(6,Math.floor(a.millMapIntroStep)))
  h.firstJourney=normalizeFirstJourney(a.firstJourney)
  h.past=table(a.past,9,60)
  for(let [k,n] of Object.entries({known:discoveries.length,ages:21,mountains:12,events:19})){
