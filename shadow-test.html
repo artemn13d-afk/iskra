@@ -32659,11 +32659,26 @@ const seasonalDates=[
 const solarMonthOffsets=[0,31,59,90,120,151,181,212,243,273,304,334]
 const solarMonthNames=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря']
 const solarYearMarks=[80,172,264,355,445] // March 22, June 22, September 22, December 22, March 22
+// ISKRA_VARIED_YEAR_DATES_V1 — sample nearby dates without repeating last
+// year's day. The season clock and the marked equinox/solstice stay fixed.
+const calendarMonthDays=[31,28,31,30,31,30,31,31,30,31,30,31]
+function variedSeasonalDate(season,day,year){
+ const [month,base]=seasonalDates[season][day]
+ if(day===1||year===0)return [month,base]
+ const even=year%2===1
+ const pool=day===0?(even?[2,4,6,8]:[1,3,5,7]):(even?[-6,-4,-2,2,4,6]:[-5,-3,-1,1,3,5])
+ const allowed=pool.filter(n=>base+n>=1&&base+n<=calendarMonthDays[month-1])
+ let hash=(Math.imul(year+1,0x9e3779b1)^Math.imul(season+1,0x85ebca6b)^Math.imul(day+1,0xc2b2ae35))>>>0
+ hash=Math.imul(hash^(hash>>>16),0x7feb352d)>>>0
+ hash=Math.imul(hash^(hash>>>15),0x846ca68b)>>>0
+ hash=(hash^(hash>>>16))>>>0
+ return [month,base+allowed[hash%allowed.length]]
+}
 const solarDayCache=new Map()
 function seasonalSolarDay(at=clockNow()){
- const seasonAt=calendarSeasonTime(at),tick=Math.max(0,Math.floor(seasonAt*seasonGameDays+1e-8))%(4*seasonGameDays)
- if(solarDayCache.has(tick))return solarDayCache.get(tick)
- const [month,date]=seasonalDates[Math.floor(tick/seasonGameDays)%4][tick%seasonGameDays]
+ const seasonAt=calendarSeasonTime(at),absolute=Math.max(0,Math.floor(seasonAt*seasonGameDays+1e-8)),tick=absolute%(4*seasonGameDays),year=Math.floor(absolute/(4*seasonGameDays))
+ const [month,date]=variedSeasonalDate(Math.floor(tick/seasonGameDays)%4,tick%seasonGameDays,year),key=month*32+date
+ if(solarDayCache.has(key))return solarDayCache.get(key)
  let yearDay=solarMonthOffsets[month-1]+date-1
  if(yearDay<solarYearMarks[0])yearDay+=365
  let part=0;while(part<3&&yearDay>=solarYearMarks[part+1])part++
@@ -32673,7 +32688,7 @@ function seasonalSolarDay(at=clockNow()){
  const light=Math.acos(-Math.tan(delta))/Math.PI
  const rise=(1-light)/2,set=(1+light)/2
  const result={tick,month,date,delta,light,rise,set,label:date+' '+solarMonthNames[month-1]}
- solarDayCache.set(tick,result);return result
+ solarDayCache.set(key,result);return result
 }
 function winterShadowWeight(day){
  return seasonEase(clamp01((-day.delta-.10)/.295))
@@ -32691,15 +32706,12 @@ function gameSolarHour(f){
 }
 // The displayed dates vary from year to year but the 5-day seasons and
 // the solar clock remain unchanged. The saved season anchor makes dates repeatable on reload.
-const calendarDateShifts=[2,3,4,2]
 function calendarDisplayDateParts(at=clockNow()){
  const tick=Math.max(0,Math.floor(calendarSeasonTime(at)*seasonGameDays+1e-8))
  const day=tick%seasonGameDays,year=Math.floor(tick/(4*seasonGameDays))
  const season=Math.floor(seasonTime(at))%4
- const [month,base]=seasonalDates[season][day]
- // Keep the solstices and equinoxes on the dates used by the solar model.
- const shift=day===1?0:(year*calendarDateShifts[season])%5
- return {month,date:base+shift}
+ const [month,date]=variedSeasonalDate(season,day,year)
+ return {month,date}
 }
 function calendarDisplayDate(at=clockNow()){const d=calendarDisplayDateParts(at);return d.date+' '+solarMonthNames[d.month-1]}
 function solarCalendarLabel(at=clockNow()){
@@ -38719,7 +38731,8 @@ function exactGameClock(at=clockNow()){
 // opening within a short midnight window follows that same continuity.
 // Reopening later in the day resumes the ordinary accelerated date.
 const clockDateGraceMS=10000,clockDateDayMS=86400000
-let observedClockNode=null,observedClockDay=null,observedClockDate=null
+let observedClockNode=null,observedClockDay=null,observedClockDate=null,gameClockOpenedAt=0
+const gameClockAutoCloseMS=60000,gameClockMidnightHoldMS=3000
 function normalClockDateSerial(at){
  const d=calendarDisplayDateParts(at)
  return Math.floor(Date.UTC(2001,d.month-1,d.date)/clockDateDayMS)
@@ -38752,11 +38765,15 @@ function tickOpenGameClock(at=clockNow()){
  if(clock.textContent!==label){clock.textContent=label;clock.dateTime=label}
  const details=clock.nextElementSibling,value=s.c.world===0?part+' · '+observedSolarCalendarLabel(at,clock):part
  if(details.textContent!==value)details.textContent=value
+ if(performance.now()-gameClockOpenedAt>=gameClockAutoCloseMS){
+  const phase=skyModulo(at,celestialDayMS)
+  if(phase>=gameClockMidnightHoldMS&&phase<celestialDayMS-gameClockMidnightHoldMS)modal.close()
+ }
 }
 dayPartHud.addEventListener('click',e=>{
  e.stopPropagation()
  show('Игровое время','<div class="game-clock"><time id="exactGameClock"></time><small></small></div><p>Это время внутри игры, а не время на устройстве.</p>')
- tickOpenGameClock()
+ gameClockOpenedAt=performance.now();tickOpenGameClock()
 })
 const weatherHudCell=fixedHudParts[2]
 const weatherHudMetaParts=[...weatherHudCell.children]
