@@ -37742,35 +37742,42 @@ startIskra().catch(e=>{
  window.iskraLoading.fail(message)
 })
 </script><script>
-(()=>{ // ISKRA_UI_PRESS_SWEEP_V2
+(()=>{ // ISKRA_UI_PRESS_SWEEP_V3
  const reduced=matchMedia('(prefers-reduced-motion:reduce)')
- const nextSelector='#millIntroHelp button[data-next],#signalGuide button[data-signal-next],#bonusLesson button[data-bonus-next]'
+ const panelSelector='#millIntroHelp .mill-map-copy,#signalGuide,#bonusLesson,#firstGuide,#iskraMobileWelcome,#iskraRotate,#unlockCoach'
  const pending=new WeakSet()
- let overlay=null,beam=null,active=null
+ let overlay=null,beam=null,active=null,lastPress=null
  function visible(target){return target?.isConnected&&target.getClientRects().length>0&&!target.closest('[hidden]')}
+ function panelFor(button){
+  if(!button?.matches('button'))return null
+  return button.closest(panelSelector)||(button.matches('.menu-close')?button.closest('dialog[open]'):null)
+ }
  function clear(record){
   if(active!==record)return
   active=null
-  if(overlay?.parentElement===record.target)overlay.remove()
-  if(record.anchorAdded)record.target.classList.remove('iskra-sweep-anchor')
+  if(overlay?.parentElement===record.surface)overlay.remove()
+  if(record.anchorAdded)record.surface.classList.remove('iskra-sweep-anchor')
  }
  function cancel(){
   const record=active;if(!record)return
   clear(record);record.animation.cancel()
  }
- function start(target,short){
-  if(reduced.matches||!visible(target))return null
-  const r=target.getBoundingClientRect()
+ function start(surface,button,fast){
+  if(reduced.matches||!visible(surface))return null
+  const r=surface.getBoundingClientRect()
   if(r.width<6||r.height<6||r.bottom<=0||r.right<=0)return null
+  if(active?.panel&&pending.has(active.button))return null
   cancel()
   if(!overlay){overlay=document.createElement('span');overlay.id='iskraUiSweep';overlay.setAttribute('aria-hidden','true');beam=document.createElement('i');overlay.append(beam)}
-  const anchorAdded=getComputedStyle(target).position==='static'
-  if(anchorAdded)target.classList.add('iskra-sweep-anchor')
-  target.append(overlay)
-  const animation=beam.animate([{transform:'translateX(-110%)',opacity:0},{opacity:0.72,offset:0.18},{opacity:0.72,offset:0.7},{transform:'translateX(110%)',opacity:0}],{duration:short?260:560,easing:'ease-in-out',fill:'none'})
-  const record={target,anchorAdded,animation}
+  const anchorAdded=getComputedStyle(surface).position==='static'
+  if(anchorAdded)surface.classList.add('iskra-sweep-anchor')
+  surface.append(overlay)
+  // If a compact mobile card is scrolled, the sweep tracks its visible viewport.
+  Object.assign(overlay.style,{top:surface.scrollTop+'px',left:surface.scrollLeft+'px',right:'auto',bottom:'auto',width:surface.clientWidth+'px',height:surface.clientHeight+'px'})
+  const animation=beam.animate([{transform:'translateX(-110%)',opacity:0},{opacity:0.80,offset:0.14},{opacity:0.80,offset:0.76},{transform:'translateX(110%)',opacity:0}],{duration:fast?180:560,easing:'ease-in-out',fill:'none'})
+  const record={surface,button,anchorAdded,animation,panel:fast,finished:false}
   active=record
-  animation.finished.then(()=>clear(record),()=>clear(record))
+  animation.finished.then(()=>{record.finished=true;clear(record)},()=>clear(record))
   return record
  }
  function flash(event){
@@ -37779,22 +37786,27 @@ startIskra().catch(e=>{
   if(!origin||origin.closest('#map,#iskraUiSweep'))return
   const target=origin.closest('button:not(:disabled),.source-card:not([hidden]),#calendar,#hud,#firstGuide,#pocketOverview')
   if(!target||target.closest('#iskraLoading')||pending.has(target))return
-  start(target,target.matches(nextSelector))
+  const panel=panelFor(target)
+  lastPress=start(panel||target,target,!!panel)
  }
  document.addEventListener('pointerdown',flash,{capture:true,passive:true})
- document.addEventListener('pointercancel',()=>{if(active&&!pending.has(active.target))cancel()},{capture:true,passive:true})
- // A held press finishes the illumination while the panel stays visible. A normal
- // tap only waits for the remaining fraction of the short sweep, then advances once.
+ document.addEventListener('pointercancel',()=>{lastPress=null;if(active&&!pending.has(active.button))cancel()},{capture:true,passive:true})
+ // Closing/advancing a lesson waits for its own whole-card sweep. A long hold
+ // already completed the light; a fast tap waits only for the short remainder.
+ // Never delay repeated gameplay taps or source purchases outside lesson cards.
  document.addEventListener('click',event=>{
   if(!event.isTrusted||reduced.matches)return
-  const target=event.target instanceof Element?event.target.closest(nextSelector):null
-  if(!target||target.disabled||!visible(target))return
-  if(pending.has(target)){event.preventDefault();event.stopImmediatePropagation();return}
-  let record=active?.target===target?active:null
-  if(!record&&event.detail===0)record=start(target,true)
-  if(!record||record.animation.playState==='finished')return
-  event.preventDefault();event.stopImmediatePropagation();pending.add(target)
-  const proceed=()=>{pending.delete(target);if(visible(target)&&!target.disabled)target.click()}
+  const button=event.target instanceof Element?event.target.closest('button:not(:disabled)'):null
+  const panel=panelFor(button)
+  if(!panel||!visible(panel)||!visible(button))return
+  if(pending.has(button)||(active?.surface===panel&&active.panel&&pending.has(active.button))){event.preventDefault();event.stopImmediatePropagation();return}
+  let record=lastPress?.button===button&&lastPress.surface===panel?lastPress:null
+  lastPress=null
+  if(record?.finished||record?.animation.playState==='finished')return
+  if(!record||record.animation.playState==='idle')record=start(panel,button,true)
+  if(!record)return
+  event.preventDefault();event.stopImmediatePropagation();pending.add(button)
+  const proceed=()=>{pending.delete(button);if(visible(panel)&&visible(button)&&!button.disabled)button.click()}
   record.animation.finished.then(proceed,proceed)
  },true)
 })()
