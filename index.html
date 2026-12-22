@@ -4697,19 +4697,25 @@ function bonusBurst(x,y,tone,label){
  bonusBurstCleanup=setTimeout(()=>{if(activeBonusBurst===root)activeBonusBurst=null;root.remove()},reduce?1000:1300)
 }
 // ISKRA_HEARTH_GROUND_TAP_V2: fixed ring slots; no DOM overlays/timers.
-let hearthTapWaveAnchor=null,lastHearthTapWave=-Infinity,hearthTapOwner=null,hearthTapEra=-1,hearthTapCursor=0
+let hearthTapWaveAnchor=null,lastHearthTapWave=-Infinity,hearthTapOwner=null,hearthTapEra=-1,hearthTapCursor=0,hearthFlareFrom=0
 const hearthTapWaves=new Float64Array(4);hearthTapWaves.fill(-Infinity)
 function hearthTapWave(){
  if(s.c.world!==0||epoch>1||!sourceOnField(0))return
  const now=performance.now()
- if(hearthTapOwner!==s.c||hearthTapEra!==epoch){hearthTapOwner=s.c;hearthTapEra=epoch;hearthTapWaves.fill(-Infinity);hearthTapCursor=0}
+ if(hearthTapOwner!==s.c||hearthTapEra!==epoch){hearthTapOwner=s.c;hearthTapEra=epoch;hearthTapWaves.fill(-Infinity);hearthTapCursor=0;lastHearthTapWave=-Infinity;hearthFlareFrom=0}
+ hearthFlareFrom=hearthTapFlash(now)
  lastHearthTapWave=now
  hearthTapWaves[hearthTapCursor]=now;hearthTapCursor=(hearthTapCursor+1)%hearthTapWaves.length
 }
 function hearthTapFlash(ms){
  if(hearthTapOwner!==s.c||hearthTapEra!==epoch)return 0
  const age=Math.max(0,ms-lastHearthTapWave)
- return age<310?Math.pow(1-age/310,1.65):0
+ // Continuous raised-cosine envelope: even consecutive taps blend from
+ // the current flame strength rather than resetting it to full brightness.
+ if(age<140){const p=.5-.5*Math.cos(Math.PI*age/140);return hearthFlareFrom+(1-hearthFlareFrom)*p}
+ if(age<=390)return 1
+ if(age>=1320)return 0
+ return .5+.5*Math.cos(Math.PI*(age-390)/930)
 }
 function paintGroundHearthTapRings(ms,flood,historic){
  if(!historic||s.c.world||epoch>1||hearthTapOwner!==s.c||hearthTapEra!==epoch||!sourceOnField(0))return
@@ -24606,7 +24612,7 @@ function hearthFuelAtHeat(im,heat){
  q.putImageData(frame,0,0);c.cityGeneratorFoot=im.cityGeneratorFoot
  bank.set(band,c);return c
 }
-// ISKRA_PARTICLE_HEARTH_V2: 32 precomposed particle phases, seamless
+// ISKRA_PARTICLE_HEARTH_V3: 32 precomposed particle phases, seamless
 // deterministic trajectories; only one small flame texture sampled per pass.
 let particleHearthAtlas=null
 const particleHearthNight={valid:false,matrix:null,x:0,y:0,w:0,h:0,t:0,heat:0,wet:0,wind:0,flare:0}
@@ -24621,21 +24627,21 @@ function particleHearthFrames(){
   q.save();q.translate(k%8*96,Math.floor(k/8)*128)
   q.beginPath();q.rect(1,1,94,126);q.clip()
   q.globalCompositeOperation='lighter'
-  for(let j=0;j<33;j++){
+  for(let j=0;j<57;j++){
    const speed=1+(j%3),u=(phase*speed+rand(j,1))%1
    const life=Math.min(1,u*7)*Math.pow(1-u,1.55)
-   const lift=63+rand(j,2)*19
+   const lift=65+rand(j,2)*20
    const side=rand(j,3)*2-1,wave=Math.sin(tau*(u*1.6+rand(j,4)))*.65+Math.sin(tau*(phase*2+rand(j,5)))*.35
    const px=48+side*(11*(1-u)+3)+wave*(2+u*5)
    const py=106-u*lift
    const span=(7+10*(1-u))*(.7+rand(j,6)*.55),rise=(14+18*(1-u))*(.8+rand(j,7)*.4)
    const color=u>.56?1:j%3===0?2:0
-   q.globalAlpha=life*(u>.62?.58:.70)
+   q.globalAlpha=life*(u>.62?.44:.51)
    q.drawImage(tex[color],px-span*.5,py-rise*.55,span,rise)
   }
   // Individually flying embers are baked into the same phase atlas.
   q.globalCompositeOperation='source-over'
-  for(let j=0;j<11;j++){
+  for(let j=0;j<24;j++){
    const u=(phase*(1+j%2)+rand(j+40,1))%1
    const px=48+(rand(j+40,2)*2-1)*(5+u*18)+Math.sin(tau*(u+rand(j+40,3)))*3
    const py=101-u*(67+rand(j+40,4)*30)
@@ -24650,10 +24656,10 @@ function particleHearthFrames(){
 function drawParticleHearthFrame(x,y,w,h,t,heat,wet,wind,flare,late=false){
  if(heat<=.00001||wet<=.002)return
  const atlas=particleHearthFrames(),quiet=calamityReduced(),frame=quiet?8:(Math.floor(t*20)%32+32)%32
- const grow=1+.44*flare
- const span=w*.87*(1+.11*flare),rise=h*.95*(.26+.74*heat)*grow
+ const grow=1+.82*flare
+ const span=w*.90*(1+.24*flare),rise=h*1.07*(.26+.74*heat)*grow
  ctx.save();ctx.translate(x,y);ctx.transform(1,0,-wind*.74,1,0,0)
- ctx.globalAlpha*=wet*heat*(late?clamp01(darkness*.88):1)
+ ctx.globalAlpha*=wet*heat*(late?clamp01(darkness*(.88+.12*flare)):1)
  ctx.globalCompositeOperation=late?'screen':'source-over'
  ctx.drawImage(atlas,frame%8*96,Math.floor(frame/8)*128,96,128,-span*.5,-rise*103/128,span,rise)
  ctx.restore()
@@ -24665,8 +24671,8 @@ function drawParticleHearth(t,x,base,w,h,flood,worldX,worldY){
  const flare=hearthTapFlash(t*1000),damp=(lastEvent===0||lastEvent===1)?.76:1
  const wind=Math.max(-.22,Math.min(.22,(smokeWindState.drift||0)*.14+(lastEvent===NORDOST?.12:.025)))
  // Very soft and low heat on the fuel; never a bright round orb.
- ctx.save();ctx.globalAlpha*=wet*heat*(.22+.14*darkness+.16*flare)
- ctx.globalCompositeOperation='screen';drawWarmLight(x,base+h*.015,w*.17,h*.075);ctx.restore()
+ ctx.save();ctx.globalAlpha*=wet*heat*(.22+.14*darkness+.32*flare)
+ ctx.globalCompositeOperation='screen';drawWarmLight(x,base+h*.015,w*.17*(1+.38*flare),h*.075*(1+.3*flare));ctx.restore()
  if(!calamityReduced()){
   const tex=campfireTextures();ctx.save()
   for(let j=0;j<3;j++){
