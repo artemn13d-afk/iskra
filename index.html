@@ -4950,6 +4950,15 @@ function iceProductionTarget(attempt,era){return attempt===1?firstEraPace.debut.
 const firstIceGoal=p=>p.workTarget??legacyIceProductionTarget(p.attempt,p.era)
 const firstIceShare=p=>Math.max(0,Math.min(1,p.produced/firstIceGoal(p)))
 const firstIcePercent=p=>Math.min(100,Math.floor(firstIceShare(p)*100))
+// A continuous, separate cold-front modifier. Retain at least 20% yield
+// at the endpoint so earned progress can never stall just below 100%.
+const firstIceYieldFactor=(p=activeFirstIce())=>p?1-.80*firstIceShare(p):1
+const firstIceYieldLabel=(p=activeFirstIce())=>'Штраф за обледенение: −'+ru.format(Math.round((1-firstIceYieldFactor(p))*100))+'% к выработке.'
+function firstIcePowerFactor(era,permanent){
+ if(permanent||offlineTick)return 1
+ const p=activeFirstIce()
+ return p&&p.era===era?firstIceYieldFactor(p):1
+}
 // ISKRA_ICE_PROGRESS_COPY_V1: an inevitable freeze is not a rescue meter.
 // ISKRA_FIRST_ICE_RESCUE_V2. Stored energy and the advancing cold front
 // are independent; players can prepare a reserve before reaching 1500/sec.
@@ -5400,7 +5409,7 @@ function weatherTick(){
   const progress=firstIcePercent(ice),target=firstIceGoal(ice)
   weatherPanel.hidden=false;lastEvent=-1;paintDisasterBadge(null,now,null,progress)
   const reserve=(ice.attempt===2?'Запас для обогрева: ':'Запас для запуска установки: ')+iceBudgetLabel(Math.min(s.e,ice.goal))+' / '+iceBudgetLabel(ice.goal)+'.'
-  const copy=document.getElementById('weatherCopy'),text=firstIceHeadlines[ice.phase]+' · '+(ice.attempt===1?firstIceProgressCopy(ice):'Выработано за событие: '+iceBudgetLabel(ice.produced)+' / '+iceBudgetLabel(target)+'. '+reserve)
+  const copy=document.getElementById('weatherCopy'),text=firstIceHeadlines[ice.phase]+' · '+(ice.attempt===1?firstIceProgressCopy(ice):'Выработано за событие: '+iceBudgetLabel(ice.produced)+' / '+iceBudgetLabel(target)+'. '+reserve)+' '+firstIceYieldLabel(ice)
   if(copy.textContent!==text)copy.textContent=text
   updateIceSummary(ice)
   return
@@ -6862,7 +6871,7 @@ function productionNightEdges(start,end){
  return edges
 }
 function power(i,at=clockNow(),permanent=false,f=factors,era=epoch,weatherAt=at,rest=true){
- return sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)
+ return sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)*firstIcePowerFactor(era,permanent)
 }
 function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  if(!sourceEraOpen(i,era))return 0
@@ -7058,7 +7067,7 @@ function firstWeatherInfoContents(i){
  const d=firstWeatherDescription(i)
  if(!d)return ''
  const factor='<p><b data-trend="'+d.trend+'">Погода и сезон: '+d.text+'</b></p>'
- const current='<p>Текущий доход: <b>+'+(i?fmt(sparkCycleEnergy(i))+' ϟ за цикл ('+fmt(firstSparkPeriod(i))+' с)':clickLabel(tap())+' ϟ за клик')+'</b>.</p>'
+ const current='<p>Текущий доход: <b>+'+(i?fmt(sparkCycleEnergy(i))+' ϟ за цикл ('+fmt(firstSparkPeriod(i))+' с)':clickLabel(tap())+' ϟ за клик')+'</b>.</p>'+(activeFirstIce()?'<p data-trend="down">'+firstIceYieldLabel()+'</p>':'')
  const notes=d.notes.length?'<ul>'+d.notes.map(t=>'<li>'+firstWeatherEscape(t)+'</li>').join('')+'</ul>':
   ''
  const reference=firstWeatherReference[i]?'<p>'+firstWeatherReference[i]+'</p>':''
@@ -34746,7 +34755,7 @@ function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
  iceSummary.dataset.ice=iceSummaryShown.kind
  iceSummaryText('iceSummaryKind',ice?'Ледниковый период · предупреждение':'Ледниковый период · принудительный сброс')
  iceSummaryText('iceSummaryTitle',ice?'Холодный фронт над долиной':'Долина замёрзла')
- iceSummaryText('iceSummaryCopy',ice?'С гор идёт холодный фронт. Река и тропы постепенно замерзают. Шкала обледенения растёт по мере выработки энергии, а не по таймеру.':'Обледенение достигло 100%. Энергии на обогрев не хватило, и поселение пришлось начать заново.')
+ iceSummaryText('iceSummaryCopy',ice?'С гор идёт холодный фронт. Река и тропы постепенно замерзают. Шкала обледенения растёт по мере выработки энергии, а не по таймеру. По мере замерзания выработка снижается до −80% дополнительно к погодным штрафам.':'Обледенение достигло 100%. Энергии на обогрев не хватило, и поселение пришлось начать заново.')
  if(ice){
   paintIceSummaryReserve(ice)
   iceSummaryText('iceSummaryNext',ice.attempt===1?'Соберите нужный запас до полного замерзания. Обогрев включится автоматически. После спасения можно перейти в Древний Китай без сброса, когда выполнены условия эпохи.':'Держите нужный запас к концу обледенения. '+(ice.attempt===3?'Эта энергия запустит установку, которая позволит использовать холод.':'Эта энергия сохранит тепло и откроет путь к следующей эпохе.'))
@@ -34759,7 +34768,7 @@ function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
  return true
 }
 function paintIceSummaryReserve(ice){
- iceSummaryText('iceSummaryStats','Обледенение: '+firstIcePercent(ice)+'%. Запас: '+exactIceEnergy(Math.min(s.e,ice.goal))+' из '+exactIceEnergy(ice.goal)+'.')
+ iceSummaryText('iceSummaryStats','Обледенение: '+firstIcePercent(ice)+'%. '+firstIceYieldLabel(ice)+' Запас: '+exactIceEnergy(Math.min(s.e,ice.goal))+' из '+exactIceEnergy(ice.goal)+'.')
 }
 function acknowledgeIceSummary(){
  const shown=iceSummaryShown
