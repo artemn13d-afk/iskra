@@ -5156,6 +5156,12 @@ const events=[
  ['Северное сияние','Выработка и клики ×2 · +5 п. п. к шансу двойной выплаты',2,2]]
 // ISKRA_WEATHER_CALAMITIES_V1
 const NORDOST=17, RIDGE_WALKER=18
+// ISKRA_INTRO_CALAMITY_GRACE_V1. Three minutes of actual foreground play
+// before random disasters or a new scripted catastrophe; no calendar change.
+const introCalamityGraceMS=180000
+function introCalamityProtected(){
+ return s.c.world===0&&s.c.runs===0&&epoch===0&&(archive().introSafeMS??0)<introCalamityGraceMS
+}
 const eventSeconds=id=>id===RIDGE_WALKER?30:22
 let lastEvent=-1
 // A reward follows the animated solid rock, not the surrounding atmospheric glow.
@@ -5463,7 +5469,7 @@ function firstIceNews(id){
  report(FIRST_ICE_NEWS,id,archive().firstIce.attempt||1);rememberHudEvent(firstIceHeadlines[id])
 }
 function startFirstIce(attempt){
- if(!attempt||attempt!==pendingIceAttempt()||!iceIncomeReady(attempt,epoch))return false
+ if(introCalamityProtected()||!attempt||attempt!==pendingIceAttempt()||!iceIncomeReady(attempt,epoch))return false
  tick()
  const season=Math.floor(seasonTime())%4
  archive().firstIce={...normalizeFirstIce(archive().firstIce),started:true,active:true,attempt,era:epoch,
@@ -5616,6 +5622,7 @@ function meteorStoryTick(now,ms=performance.now()){
   Object.assign(p,{attempt:Math.min(999,p.attempt+1),firstDone:true,stage:0,goal:0,prep:0,watch:0,radio:0})
  }
  if(p.stage===0){
+  if(introCalamityProtected())return
   const cueStart=meteorReserveMS-meteorOmenLeadMS
   // Only preserve legacy preparation once the omen could already be seen.
   if((!p.goal||p.prep<=cueStart)&&s.sum<storyMeteorEnergy[Number(p.firstDone)])return
@@ -5824,7 +5831,8 @@ function weatherTick(){
  maybeShowIceVictory()
  meteorStoryTick(now)
  syncMeteorUrgent()
- if(s.weatherEnd>now){
+ const introProtected=introCalamityProtected()
+ if(!introProtected&&s.weatherEnd>now){
   const winter=climate()===3
   if(s.weather===0&&winter){
    tick();s.weather=NORDOST
@@ -5833,8 +5841,16 @@ function weatherTick(){
    tick();s.weatherEnd=0
   }
  }
+ // Preserve ordinary rainfall, cloud, wind and seasons; suppress only the
+ // random special-event scheduler during the first protected play window.
+ if(introProtected){
+  if(s.weatherEnd>now){s.weatherEnd=0;s.weather=-1;lastEvent=-1}
+  // The due event will roll normally after the player has actually played
+  // the remaining grace time rather than while a tab was closed.
+  s.nextWeather=Math.max(s.nextWeather||0,now+Math.max(250,introCalamityGraceMS-(archive().introSafeMS||0)))
+ }
  if(!s.nextWeather)s.nextWeather=now+45000+Math.random()*45000
- if(!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&!(s.c.world===0&&epoch>=4&&archive().meteorImpact?.stage===2)&&now>=s.nextWeather){
+ if(!introProtected&&!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&!(s.c.world===0&&epoch>=4&&archive().meteorImpact?.stage===2)&&now>=s.nextWeather){
   tick();s.weather=rollEvent()
 
   report(2,s.weather,s.weather===0&&hanFloodEpoch()?1:0);addUnique(archive().events,s.weather);s.weatherEnd=now+eventSeconds(s.weather)*1000;s.nextWeather=now+95000+Math.random()*85000;save()
@@ -7620,6 +7636,9 @@ function tick(){
  settleFarmHay(now)
  if(!overlayPause){
   let dtStudy=Math.max(0,now-s.time)
+  if(!offlineTick&&!document.hidden&&!vkHidden&&introCalamityProtected()){
+   const a=archive();a.introSafeMS=Math.min(introCalamityGraceMS,(a.introSafeMS||0)+Math.min(1500,dtStudy))
+  }
   if(offlineTick)t.age+=Math.min(8*HOUR,dtStudy)/32
   else{
    t.age+=dtStudy
@@ -8456,7 +8475,14 @@ function addIskraFullscreenSetting(){
    if(iskraFullscreenElement()&&modal.open)modal.close()
   }catch{unavailable()}
  }
- sync();row.append(button,status);info.prepend(row)
+ sync();row.append(button,status)
+ if(window.top===window.self&&matchMedia('(pointer:fine)').matches){
+  const preview=document.createElement('button');preview.type='button';preview.id='mobileLandscapePreview'
+  preview.textContent='Мобильный вид на ПК (альбомный)'
+  preview.onclick=()=>{save();location.assign(new URL('./mobile.html',document.baseURI).href)}
+  row.append(preview)
+ }
+ info.prepend(row)
 }
 for(const type of ['fullscreenchange','webkitfullscreenchange']){
  document.addEventListener(type,()=>{
@@ -26713,7 +26739,7 @@ function folkloreStep(f,dt,c,spot){
 function newStory(seed=Math.floor(Math.random()*1e8)){
  return {seed,serial:0,ends:Array(30).fill(0),active:Array(30).fill(0),uses:Array(30).fill(0),quest:-1,seen:[],sagaSeen:[],done:0,count:0,harvest:0,pieces:[],news:[],used:0}
 }
-function newArchive(){return {longjiDiscovered:false,firstIce:normalizeFirstIce(),iceResetReceipt:null,meteorImpact:normalizeMeteorImpact(),ridgeReward:normalizeRidgeReward(),airFlybys:airFlybySaved(),skyCivilLedger:[],folklore:normalizeFolklore(),festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:12},()=>[0,0]),epic:[],highTech:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
+function newArchive(){return {introSafeMS:0,longjiDiscovered:false,firstIce:normalizeFirstIce(),iceResetReceipt:null,meteorImpact:normalizeMeteorImpact(),ridgeReward:normalizeRidgeReward(),airFlybys:airFlybySaved(),skyCivilLedger:[],folklore:normalizeFolklore(),festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:12},()=>[0,0]),epic:[],highTech:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
 const story=()=>s.b.story,archive=()=>s.c.library
 const lineage=x=>peoples[x.seed%12]+' · '+region[x.seed%5]+' №'+(x.serial+1)
 const civilization=x=>x.seed%5
@@ -31179,6 +31205,8 @@ function safeChronicle(raw={},local={},inside=false){
  if(validCityRoute(local.cityRoute))b.cityRoute=local.cityRoute
  if(ok(local.eraGoal,20)&&local.eraGoal>0)b.eraGoal=local.eraGoal
  migrate(c,b,raw,local);restoreLegacy(c,b,raw,local);c.timeline=newTimeline(raw.timeline)
+ const savedIntro=raw.library?.introSafeMS
+ c.library.introSafeMS=Math.max(0,Math.min(introCalamityGraceMS,Number.isFinite(savedIntro)?savedIntro:c.timeline.age||0))
  c.timeline.buildRecord=Math.max(c.timeline.buildRecord,highestParkedBuildRecord(c),...c.library.past.map(p=>Math.max(0,Math.min(ISKRA_MAX_BUILD_RECORD,Math.floor(p[4])))))
  const storedCycle=raw.library?.questCycle
  const normalize=(v,n)=>[...new Set((Array.isArray(v)?v:[]).filter(i=>ok(i,n-1)))]
