@@ -19443,7 +19443,7 @@ function resetValleyPlateScreen(){
  p.plate=p.matrix=null;p.valid=false
 }
 function paintValleyPlate(plate,next,t){
- if(!firstSparkEconomy()||!plate?.width||next||quakeView[2]!==1||lastEvent===2||
+ if(!(firstSparkEconomy()||epoch===1&&historicalEarth())||!plate?.width||next||quakeView[2]!==1||lastEvent===2||
   introCameraPullback?.owner===s.c&&last<introCameraPullback.at+1050||
   ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'){
   return paintOpaqueSeason(ctx,plate,next,t)
@@ -20709,8 +20709,9 @@ const bakedTreeMix=new WeakMap(),bakedTreeIds=new WeakMap()
 const bakedTreeShadowRoots=new Map(),bakedTreeShadowLeases=new Map()
 function bakedTreeRootKey(x,y){return Math.round(x*10)+'/'+Math.round(y*10)}
 function bakedTreeFrame(rec){return (Math.floor(bakedTreePhase/(rec.fir?coniferSwayRate:1)+rec.offset+(rec.impulse>.02?rec.impulse*3:0))%13+13)%13}
+const bakedTreeStaticLease=Object.freeze({static:true})
 function bakedTreeShadowPose(root,dst){
- const key=bakedTreeRootKey(...root);bakedTreeShadowLeases.set(key,{static:true})
+ const key=bakedTreeRootKey(...root);bakedTreeShadowLeases.set(key,bakedTreeStaticLease)
  if(treeWindFrame.quiet||Math.max(treeWindFrame.power,coniferWindFrame.power,treeQuakeImpulse.energy||0)<.0625)return null
  const r=bakedTreeShadowRoots.get(key)
  if(!r||r.era!==epoch||last-r.last>250||r.clip.closed)return null
@@ -23196,11 +23197,10 @@ function queueGardenTrees(p,add,flood,shadow=null){
   const x=p.x+dx*aspect,y=p.y+dy
   if(shadow){
    const eye=straight&&suffix===0,k=Math.min(3,Math.floor(variant*4)),i=eye?0:k,season=workAlpineSeason()
-   const p=workAlpineTile(season==='winter'?'autumn':season,i,96,112,48,107)??(eye?(workTreePine(0,0)||atelierTile(2,0)):atelierTile(2,k))
-   const q=workAlpineTile('winter',i,96,112,48,107)??atelierTile(2,eye?4:k+4)
    const w=z*[.8,.87,.48,.76][k]*aspect,h=z
-   const f=clamp01(winterBlend()),dest=[x-w/2,y-h,w,h]
-   shadow(p,dest,[x,y-h*.04],false,1-f);shadow(q,dest,[x,y-h*.04],false,f)
+   const f=clamp01(winterBlend()),dest=[x-w/2,y-h,w,h],root=[x,y-h*.04]
+   if(1-f>.01){const p=workAlpineTile(season==='winter'?'autumn':season,i,96,112,48,107)??(eye?(workTreePine(0,0)||atelierTile(2,0)):atelierTile(2,k));shadow(p,dest,root,false,1-f)}
+   if(f>.01){const q=workAlpineTile('winter',i,96,112,48,107)??atelierTile(2,eye?4:k+4);shadow(q,dest,root,false,f)}
    return
   }
   add(y,'garden-'+p.x+'-'+p.y+'-'+suffix,()=>{
@@ -23620,7 +23620,13 @@ function queueHanMarket(v,flood,add){
 
 function paintValleyDecorShadows(){
  if(s.c.world!==0)return
- const v=earthVisual(),lights=valleyKeyLights().filter(a=>a.alpha>.008),snow=shadowSnowStrength()
+ const v=earthVisual(),skyLights=valleyKeyLights(),lights=skyLights.filter(a=>a.alpha>.008),snow=shadowSnowStrength()
+ // Trees keep a single diffuse caster even when the sun and moon are
+ // obscured. Other buildings still use their original direct lights.
+ const primary=lights.reduce((best,l)=>!best||l.alpha>best.alpha?l:best,null)
+ const diffuse=primary??{x:W*.5,y:H*.06,reach:.27,lunar:darkness>.5,soft:1,alpha:.33}
+ const treeLights=primary?lights:[diffuse]
+ const treeNightSoft=seasonEase(clamp01(darkness/.70))*.95
  if(epoch===1)hanHutReuseRearLights(lights)
  if(epoch>=1&&epoch<7)for(const [x,y] of historicTrailLamps())paintHistoricTorchShadow(x,y,historicTorchHeight(y),lights)
  if(epoch===0&&darkness>.47)for(const i of [4,16]){
@@ -23631,12 +23637,17 @@ function paintValleyDecorShadows(){
   if(!im||weight<=.01)return
   const [u,j,w,h]=dst,[x,y]=root
   if(x < -w || x > W+w || y<0 || y>H+h)return
-  const ux=(x-u)/w,uy=(y-j)/h,cover=lights.length?solarCloudCoverAt(x,y):0
+  const ux=(x-u)/w,uy=(y-j)/h,cover=solarCloudCoverAt(x,y)
   ctx.save();ctx.translate(x,y)
   let strongest=0
   const pose=bakedTreeShadowPose(root,dst)
-  for(const light of lights){
-   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*weight*.78)
+  for(const light of treeLights){
+   const cloudSoft=seasonEase(clamp01((light.soft-.08)/.25))*.92
+   const soft=Math.max(lightShadowCover(light.soft,cover),treeNightSoft,cloudSoft)
+   const cast=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*weight*1.02)
+   // Floor only the dominant shadow; do not stack two dark casters or
+   // turn a weak secondary twilight light into a second opaque silhouette.
+   const a=light===diffuse?Math.max(cast,weight*(.27+.035*darkness)):cast
    if(a<.009)continue
    const m=pose?null:decorTreeShadeMask(im,ux,uy,soft);if(!pose&&!m)continue
    const wx=pose?0:w/m.w,hy=pose?0:h/m.h
@@ -23653,7 +23664,7 @@ function paintValleyDecorShadows(){
    ctx.restore()
    strongest=Math.max(strongest,a)
   }
-  ctx.globalAlpha=opacity*valleyContactFill(strongest*.35,weight*(.17+.075*snow)*(1-.28*darkness))
+  ctx.globalAlpha=opacity*valleyContactFill(strongest*.35,weight*(.23+.065*snow))
   const rootWidth=Math.max(.36,Math.min(w*(.061+.026*snow),2.8))
   ctx.drawImage(valleyRootStamp(),-rootWidth,-rootWidth*.50,rootWidth*2,rootWidth)
   ctx.restore()
@@ -23719,7 +23730,7 @@ function paintValleyDecorShadows(){
   const [x,y,w,h,fx,fy]=i===5?foregroundWindCrowns[5]:detachedForegroundSurvey.slots[i]
   const tile=detachedLayers(v.a,i)
   if(tile){
-   let c=detachedShadowAlbedo.get(tile)
+   let c=tile.stem.width===w&&tile.stem.height===h?combinedDetachedTree(tile):detachedShadowAlbedo.get(tile)
    if(!c){
     c=document.createElement('canvas');c.width=w;c.height=h
     const q=c.getContext('2d');q.drawImage(tile.stem,0,0)
@@ -23731,6 +23742,31 @@ function paintValleyDecorShadows(){
  }
 }
 const detachedShadowAlbedo=new WeakMap()
+// The current Han farm is a long, low plot with a house behind its crops.
+// Its old roof-only cutout ends hundreds of source pixels before the
+// surveyed foot, so the common contact extractor finds no usable front edge.
+// Derive the caster from the actual farm base (no summer shrub, no snow,
+// no actors), retaining the house silhouette and the low front boundary.
+const hanFarmCastBodies=new WeakMap()
+function hanFarmCastBody(original){
+ if(!original?.width||!original?.height)return null
+ if(hanFarmCastBodies.has(original))return hanFarmCastBodies.get(original)
+ const c=Object.assign(document.createElement('canvas'),{width:original.width,height:original.height}),q=c.getContext('2d')
+ q.save();q.scale(c.width/320,c.height/352)
+ // The low crop plot receives a lighter continuous cast. It bridges the
+ // house footprint to the original front boundary without a separate stripe.
+ q.globalAlpha=.62;q.drawImage(original,0,0,320,352);q.globalAlpha=1
+ // Exact photograph of the roof, walls and lean-to.
+ q.beginPath()
+ q.moveTo(64,78);q.lineTo(272,78);q.lineTo(300,152);q.lineTo(300,207)
+ q.lineTo(78,207);q.lineTo(64,177);q.closePath()
+ // Continuous, shallow ground-contact contour at the actual front of the
+ // field. No tall grass or foliage is copied into the caster.
+ q.rect(0,272,320,43)
+ q.clip();q.drawImage(original,0,0,320,352);q.restore()
+ c.cityGeneratorFoot=buildingContact(original);c.hanSolidCaster=true
+ hanFarmCastBodies.set(original,c);return c
+}
 function sourceSolarGround(flood,historic,cityQueue=null,t=0){
  if(s.c.world!==0||flood)return
  // Every built Earth source is a caster automatically. Use the same
@@ -23747,7 +23783,7 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
  for(const i of order){
   if(!sourceOnField(i))continue
   const a=stage(i),[x,y]=worldSourceFoot(i)
-  const han=hanEra2.shadowBody(i)
+  const han=i===15&&epoch===1?hanFarmCastBody(hanEra2.poster(i)):hanEra2.shadowBody(i)
   let art=han||buildingArt(i)
   if(i===0&&!han&&buildingSlot(i,a,true).id===0){
    if(activeCount===1)continue // keep the introductory campfire's existing contact
@@ -24831,7 +24867,7 @@ function drawWorldFrame(ms,animate){
  tickBlizzardStreets(ms)
  updateCivilianStreetDensity(ms)
  if(sparkLevelVfx.size)for(const [i,at] of sparkLevelVfx)if(ms-at>=650||!s.l[i])sparkLevelVfx.delete(i)
- if(valleyPlateScreen.plate&&!firstSparkEconomy())resetValleyPlateScreen()
+ if(valleyPlateScreen.plate&&!(firstSparkEconomy()||epoch===1&&historicalEarth()))resetValleyPlateScreen()
  if(pocketTrees.worker&&!historicalEarth())resetPocketTrees()
  if(bakedTreeBank.worker&&!historicalEarth()&&!urbanEnabled())bakedTreeReset()
  if(pocketGround.owner&&!mobileGroundAsync())resetPocketGround()
