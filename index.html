@@ -3439,10 +3439,12 @@ function appearanceEpoch(i,slot){return (appearanceStartEras[i]??0)+appearanceDe
 function appearanceRoadmap(i){
  const current=stage(i),next=appearanceEpoch(i,current+1)
  const items=names[i].map((n,k)=>{
-  const e=appearanceEpoch(i,k)
-  return (k===current?'✓ ':'')+(k===current?nameOf(i):n)+' · '+epochs[k===current&&+i===4&&firstSparkEconomy()?0:e]
- })
- return '<p><b>Облик меняется только при смене эпохи.</b> Уровни усиливают источник.<br>'+(current<4?'Следующий облик: '+names[i][current+1]+' · '+epochs[next]+'.':'Последний облик этой линии.')+'</p><details><summary>Облики по эпохам</summary>'+items.join('<br>')+'</details>'
+  const e=k===current&&+i===4&&firstSparkEconomy()?0:appearanceEpoch(i,k)
+  if(k!==current&&!eraReached(e))return ''
+  return (k===current?'✓ ':'')+(k===current?nameOf(i):n)+' · '+discoveredEraName(e)
+ }).filter(Boolean)
+ const preview=current<4&&eraReached(next)?'<br>Следующий изученный облик: '+names[i][current+1]+' · '+epochs[next]+'.':''
+ return '<p><b>Облик меняется только при смене эпохи.</b> Уровни усиливают источник.'+preview+'</p>'+(items.length>1?'<details><summary>Открытые облики</summary>'+items.join('<br>')+'</details>':'')
 }
 const nameOf=i=>+i===4&&sourceAppearanceEpoch===0&&s.c.world===0?"Хижина дровосека":names[i][stage(i)],base=i=>[0,12,65,320,1600,9000,5e4,3e5,2e6,15e6,1e8,8e8,7e9,6e10,6e11,16,19,21,24,28,420,520,650,800,1000,1.3e8,1.6e8,2e8,2.4e8,3e8][i]
 const marks=[10,25,50,75,100,125,150,200,250,300]
@@ -3607,12 +3609,12 @@ function cityInfo(){
  '<p><b>'+eraPositionText()+'</b> · '+esc(epochs[epoch])+'</p>'+
  '<p><b>Стратегия цикла:</b> '+(route.chosen?route.name:'пока автоматически: '+branches[route.group])+' <button type="button" onclick="openCityRoutes()">15 стратегий</button></p>'+
  '<p><b>Исторические развилки</b> · После выбора они следуют стратегии. Без стратегии решает выработка ведущей отрасли.</p>'+
- '<p>Первые десять эпох идут в историческом порядке, от «Первой искры» до «Современности». Стратегия меняет бонусы к источникам и оформление города, но не название и порядок эпох.</p>'+
- modelPanel()+hyperloopCityInfo()+'<p>Эпохи определяются устойчивой выработкой энергии в секунду, без временных усилений. С Космопорта также нужен любой один путь: экспедиции, инженерные связки или редкие находки. Следующая эпоха начинается только после подтверждения перерождения. На каждой ступени открывается новый основной источник. Обычное перерождение без выполненных условий сохраняет текущую эпоху. Глубокое перерождение начинает путь заново. Выбранная стратегия меняет направление архитектуры и усиливает два источника. Лидер по выработке считается отдельно.</p>'+
- groups.map((group,g)=>'<label style="color:'+tones[g]+'">'+(leader===g?'▸ ':'')+branches[g]+' · '+cityTitle(Math.max(1,epoch),g)+'<b>'+eraOutputLabel(branchScores[g])+'</b></label><progress max="'+Math.max(1,...branchScores)+'" value="'+branchScores[g]+'"></progress>').join('')+
+ '<p>Эпохи открываются последовательно. Стратегия меняет бонусы к источникам и оформление города, но не порядок открытия эпох.</p>'+
+ modelPanel()+hyperloopCityInfo()+'<p>Эпохи определяются устойчивой выработкой энергии в секунду, без временных усилений. При появлении дополнительных условий перехода они будут указаны в окне развития. Следующая эпоха начинается только после подтверждения перерождения. На каждой ступени открывается новый основной источник. Обычное перерождение без выполненных условий сохраняет текущую эпоху. Глубокое перерождение начинает путь заново. Выбранная стратегия меняет направление архитектуры и усиливает два источника. Лидер по выработке считается отдельно.</p>'+
+ groups.map((group,g)=>'<label style="color:'+tones[g]+'">'+(leader===g?'▸ ':'')+branches[g]+' · '+cityTitle(epoch,g)+'<b>'+eraOutputLabel(branchScores[g])+'</b></label><progress max="'+Math.max(1,...branchScores)+'" value="'+branchScores[g]+'"></progress>').join('')+
  '<p>Связи работают в обе стороны. Каждый уровень соседнего объекта даёт +1% выработки, для костра — +1% к силе клика. Бонусы двух соседей складываются.</p>'+
  groups.map((group,g)=>'<details><summary style="cursor:pointer;color:'+tones[g]+';padding:6px 0">'+branches[g]+' · цепочка</summary>'+group.filter(nearby).map((i,k)=>'<label style="font-size:13px">'+nameOf(i)+' · '+s.l[i]+' ур.<b>+'+(s.l[links[i][0]]+s.l[links[i][1]])+'%</b></label>').join('')+'<p>Первый и последний объекты тоже связаны.</p></details>').join('')+
- '<br>'+epochs.map((v,i)=>'<label style="padding:3px 0;color:'+(i===epoch?'#ffcf83':i<epoch?'#e7eafa':'#939db3')+'">'+(i<epoch?'✓ ':i===epoch?'▸ ':'')+cityTitle(i,route.group)+'<span>'+text(i)+'</span></label>').join(''))
+ '<br>'+epochs.map((v,i)=>eraReached(i)?'<label style="padding:3px 0;color:'+(i===epoch?'#ffcf83':i<epoch?'#e7eafa':'#939db3')+'">'+(i<epoch?'✓ ':i===epoch?'▸ ':'')+cityTitle(i,route.group)+'<span>'+text(i)+'</span></label>':'').join(''))
 }
 
 const researchLines=[
@@ -5203,10 +5205,10 @@ const firstIceHeadlines=[
  'Ледниковый период · Река затихает, снег заметает тропы. Нужно сохранить тепло.',
  'Ледниковый период · Мороз почти сковал долину. Последние угли укрыли от ветра.',
  'Холод пережил поселение. Люди разожгли новый костёр: начинается ещё одна «Первая искра».',
- 'Долина пережила Ледниковый период. Запаса энергии хватило на обогрев. Теперь можно перейти в Древний Китай.',
+ 'Долина пережила Ледниковый период. Запаса энергии хватило на обогрев. Теперь можно перейти в следующую эпоху.',
  'Люди научились использовать холод. Зимой водные источники вырабатывают на 20% больше энергии.',
  'Поселение не успело накопить запас. Начинается новый цикл; знания о холоде сохранились.',
- 'Люди сохранили огонь в первую стужу. В леднике нашли «Уголёк в вечном льду». Путь в Древний Китай открыт без сброса.'
+ 'Люди сохранили огонь в первую стужу. В леднике нашли «Уголёк в вечном льду». Путь в следующую эпоху открыт без сброса.'
 ]
 const firstIcePanel=['Ледниковый период','Холод нарастает. Подробности и запас энергии указаны в событиях.',1,1]
 const firstIceGlyph='M8 1v14M2 4l12 8M2 12l12-8M6 3l2 2 2-2m-4 10 2-2 2 2M2 7l3-1-1-3m8 10-1-3 3-1M2 9l3 1-1 3m8-10-1 3 3 1'
@@ -7648,7 +7650,7 @@ wipe.onclick=()=>{
 }
 onstorage=e=>{if(e.key==='iskraReset'){s={...fresh(),c:blankChronicle(),b:blankLocal()};onpagehide=null;location.reload()}}
 function show(t,p,y=false){yes.textContent='Переродиться';modal.scrollTop=0;transfer.hidden=t!=='От искры до звёзд';title.textContent=t;info.innerHTML=p;yes.hidden=!y;modal.showModal()}
-help.onclick=()=>show('От искры до звёзд','<b>В начале пути</b> У первых людей есть поляна, один костёр и большие планы на Вселенную. Помогите им добыть первые 12 единиц энергии. Нажимайте на костёр, кнопку «Собрать» или пробел.<p><b>Первый путь</b><br>Постройте мельницу и отправьте отряд в лес. Через минуту заберите находку и решите, что важнее для поселения — сильнее разжечь огонь или научиться ловить ветер.</p><p><b>Истории жителей</b><br>Обычные прохожие не интерактивны. Если на поляне появился особый гость или знак события, его можно осмотреть. В «Заданиях» можно взять поручение, продолжить историю и перечитать её финалы. При повторном прохождении попробуйте выбрать другой путь.</p><p><b>На поляне</b><br>Костёр даёт энергию за клик. С 10-го уровня хранитель поддерживает огонь сам. Нажимайте на здания, чтобы включать их способности. Каждые 1–3 минуты на поляне появляется бонус. За 7 секунд успейте нажать на него, чтобы получить энергию или на 30 секунд усилить клики вчетверо либо выработку вдвое.</p><p><b>Развитие</b><br>Эпохи открывает устойчивая выработка в секунду: '+eraOutputLabel(eraGoalTarget(1))+' для Древнего Китая и '+eraOutputLabel(eraOutputTargets[2])+' для Древнего Рима. Нажмите на номер эпохи, чтобы проверить условия. Когда они выполнены, нажмите «Перейти в следующую эпоху». Переход не сбрасывает постройки. Перерождение запускает отдельный новый цикл с костром в первой эпохе. В каждой новой эпохе открывается свой основной источник; у некоторых есть требования к другим постройкам. Например, водяной мельнице нужны мельница 4-го и костёр 3-го уровней. Временные усиления не считаются. Источники иногда платят вдвое: базовый шанс 4%, активный шанс повышают отмеченные артефакты, гости, события и бонусы (до 30%). Двойная выплата выделяется красным числом с «!». Офлайн и в требованиях эпох случайные выплаты не учитываются. Каждый уровень связанного объекта добавляет 1% к выработке его партнёра. Нажмите на название города, чтобы увидеть связи и выбрать модель развития. Постройки меняют облик только при переходе в новую эпоху. Уровни повышают мощность, но не меняют спрайт. Расписание обликов есть в карточке. Условия можно закрепить в окне эпохи; цель будет видна в «Событиях».</p><p><b>Открытия</b><br>Первое открытие доступно на 10-м уровне источника. Изучите его за энергию, чтобы узнать название. Обычные открытия действуют до перерождения. Доступный предел уровней и условия его повышения смотрите в разделе «Время».</p><p><b>Хроника цивилизации</b><br>Откройте «Цивилизацию» над поляной. В обзоре видно, что нужно жителям и как их счастье влияет на выработку. В «Долине» вас ждут соседи, раскопки и эволюция. В «Автоматике» настройте расходы. Знак ✶ подскажет, когда пора принять решение или забрать награду.</p><p><b>Будущее человечества</b><br>Нажмите на шкалу Кардашёва, чтобы увидеть цели и мегапроекты. За цикл нужно накопить 10 000 энергии для обычного перерождения. Переход на следующую эпоху доступен по её собственным условиям, даже без этой суммы.</p>'+(saveOK?'Игра сохраняется в этом браузере. Энергия за время отсутствия начисляется только при подтверждённом времени.':'Сохранение недоступно в этом браузере.'))
+help.onclick=()=>show('От искры до звёзд','<b>В начале пути</b> У первых людей есть поляна, один костёр и большие планы на Вселенную. Помогите им добыть первые 12 единиц энергии. Нажимайте на костёр, кнопку «Собрать» или пробел.<p><b>Первый путь</b><br>Постройте мельницу и отправьте отряд в лес. Через минуту заберите находку и решите, что важнее для поселения — сильнее разжечь огонь или научиться ловить ветер.</p><p><b>Истории жителей</b><br>Обычные прохожие не интерактивны. Если на поляне появился особый гость или знак события, его можно осмотреть. В «Заданиях» можно взять поручение, продолжить историю и перечитать её финалы. При повторном прохождении попробуйте выбрать другой путь.</p><p><b>На поляне</b><br>Костёр даёт энергию за клик. С 10-го уровня хранитель поддерживает огонь сам. Нажимайте на здания, чтобы включать их способности. Каждые 1–3 минуты на поляне появляется бонус. За 7 секунд успейте нажать на него, чтобы получить энергию или на 30 секунд усилить клики вчетверо либо выработку вдвое.</p><p><b>Развитие</b><br>Эпохи открывает устойчивая выработка в секунду. Требования следующего перехода показаны в окне эпохи; её название и источники станут известны после открытия. Нажмите на номер эпохи, чтобы проверить условия. Когда они выполнены, нажмите «Перейти в следующую эпоху». Переход не сбрасывает постройки. Перерождение запускает отдельный новый цикл с костром в первой эпохе. В каждой новой эпохе открывается свой основной источник; у некоторых есть требования к другим постройкам. Например, водяной мельнице нужны мельница 4-го и костёр 3-го уровней. Временные усиления не считаются. Источники иногда платят вдвое: базовый шанс 4%, активный шанс повышают отмеченные артефакты, гости, события и бонусы (до 30%). Двойная выплата выделяется красным числом с «!». Офлайн и в требованиях эпох случайные выплаты не учитываются. Каждый уровень связанного объекта добавляет 1% к выработке его партнёра. Нажмите на название города, чтобы увидеть связи и выбрать модель развития. Постройки меняют облик только при переходе в новую эпоху. Уровни повышают мощность, но не меняют спрайт. Открытые облики показаны в карточке источника. Условия можно закрепить в окне эпохи; цель будет видна в «Событиях».</p><p><b>Открытия</b><br>Первое открытие доступно на 10-м уровне источника. Изучите его за энергию, чтобы узнать название. Обычные открытия действуют до перерождения. Доступный предел уровней и условия его повышения смотрите в разделе «Время».</p><p><b>Хроника цивилизации</b><br>Откройте «Цивилизацию» над поляной. В обзоре видно, что нужно жителям и как их счастье влияет на выработку. В «Долине» вас ждут соседи, раскопки и эволюция. В «Автоматике» настройте расходы. Знак ✶ подскажет, когда пора принять решение или забрать награду.</p><p><b>Будущее человечества</b><br>Нажмите на шкалу Кардашёва, чтобы увидеть цели и мегапроекты. За цикл нужно накопить 10 000 энергии для обычного перерождения. Переход на следующую эпоху доступен по её собственным условиям, даже без этой суммы.</p>'+(saveOK?'Игра сохраняется в этом браузере. Энергия за время отсутствия начисляется только при подтверждённом времени.':'Сохранение недоступно в этом браузере.'))
 const bonus=()=>Math.max(0,Math.floor(Math.log10(s.sum/1000)))
 const firstIcePrestigeBonus=()=>Math.max(1,bonus())
 function latePrestigePreview(depth,n=bonus()){
@@ -8038,8 +8040,8 @@ function introMilestone(){
  if(s.l[0]<10)return {hint:'Костёр ур. '+s.l[0]+'/10: дальше откроется Ночной дозор.',action:'К источникам',target:'sources'}
  if(!sparkFlow().auto)return {hint:'Ночной дозор можно включить в информации о костре.',action:'К дозору',target:'tempo'}
  const g=eraGate(1)
- if(!g.wonder.ready)return {hint:'Выберите и постройте одно чудо первой эпохи: это условие перехода в Древний Китай.',action:'К чудесам',target:'wonders'}
- return {hint:'Проверьте, что ещё нужно, чтобы пройти ледниковый период и открыть Древний Китай.',action:'Условия эпохи',target:'era'}
+ if(!g.wonder.ready)return {hint:'Выберите и постройте одно чудо первой эпохи: это условие перехода в следующую эпоху.',action:'К чудесам',target:'wonders'}
+ return {hint:'Проверьте, что ещё нужно, чтобы пройти ледниковый период и открыть следующую эпоху.',action:'Условия эпохи',target:'era'}
 }
 function showIntroMilestone(){
  const target=introMilestone().target
@@ -8058,7 +8060,7 @@ function introEraDock(to,title){
  }
  return [title,g.ready?'Условия выполнены. Подтвердите перерождение.':'Устойчивая выработка: '+introOutputText(to)+'.',
   g.ready?'К перерождению':'Условия эпохи',
-  'Улучшайте постоянные источники энергии. Для эпохи «'+epochs[to]+'» нужно '+eraOutputLabel(g.target)+'. Временные усиления не считаются. Проверьте условия и при желании закрепите цель в «Событиях». Следующая эпоха начнётся после подтверждения перерождения.']
+  'Улучшайте постоянные источники энергии. Для следующей эпохи нужно '+eraOutputLabel(g.target)+'. Временные усиления не считаются. Проверьте условия и при желании закрепите цель в «Событиях». Следующая эпоха начнётся после подтверждения перерождения.']
 }
 function openIntroEraStep(to){
  if(epoch+1!==to)return
@@ -8074,7 +8076,7 @@ function firstJourneyDock(step){
   const body=['Постройте ферму и водяную мельницу. Улучшайте источники Костёр на 10-м уровне включает Ночной дозор.',
    'Доведите устойчивую выработку до '+target+'. Временные усиления не считаются. Постройте одно чудо первой эпохи.',
    'Оставьте '+reserve+' в запасе, чтобы пережить ледниковый период без сброса. Ледниковый период начнётся после достижения '+iceCycleIncomeLabel(iceStartIncome(requiredIceAttempt()||1,0))+' общего дохода за цикл; покупки не уменьшают этот доход. Запас энергии и условия перехода считаются отдельно.']
-  return ['Доисторическая эпоха · Путь к Китаю',hint,active||g.ready?'Условия перехода':m.action,body.join('<br><br>')]
+  return ['Доисторическая эпоха · Путь к следующей эпохе',hint,active||g.ready?'Условия перехода':m.action,body.join('<br><br>')]
  }
  if(step==='journey-wind')return [
   'Маршрут 1/4 · Запустите мельницу',
@@ -8082,21 +8084,21 @@ function firstJourneyDock(step){
   'Запустить мельницу',
   'Запустите мельницу нажатием на саму постройку или кнопкой в обучении. «Попутный ветер» временно усиливает производство. Первое выполнение маршрута откроет уже существующую технологию «Колесо», если она ещё не изучена. Бонус действует в этом мире.',
   !s.l[1]||story().ends[1]>clockNow()]
- if(step==='journey-council'&&epoch<1)return introEraDock(1,'Маршрут 2/4 · Откройте Древний Китай')
- if(step==='journey-council'&&epoch<1)return introEraDock(1,'Маршрут 2/4 · Откройте Древний Китай')
+ if(step==='journey-council'&&epoch<1)return introEraDock(1,'Маршрут 2/4 · Откройте следующую эпоху')
+ if(step==='journey-council'&&epoch<1)return introEraDock(1,'Маршрут 2/4 · Откройте следующую эпоху')
  if(step==='journey-council')return [
   'Маршрут 2/4 · Соберите Совет',
   (j.wheel?'Колесо открыто. ':'')+(!issue()?'Для первого Совета нужно 5 уровней источников суммарно: '+Math.min(score,5)+'/5.':'Выберите, что люди сделают с рощей.'),
   !issue()?'К источникам':'К Совету',
   'Для первого Совета нужны эпоха «Древний Китай» и 5 общих уровней источников, а не одного здания. Затем откройте «Цивилизация → Совет» и выберите судьбу рощи. У каждого решения свой бонус.']
- if(step==='journey-cave'&&epoch<1)return introEraDock(1,'Маршрут 3/4 · Откройте Древний Китай')
+ if(step==='journey-cave'&&epoch<1)return introEraDock(1,'Маршрут 3/4 · Откройте следующую эпоху')
  if(step==='journey-cave')return [
   'Маршрут 3/4 · Разведайте пещеру',
   score<gates[1]?'Для пещеры нужно '+gates[1]+' уровней суммарно: '+score+'/'+gates[1]+'.':
    s.c.trip?'Сначала завершите текущую экспедицию или откройте список маршрутов.':'Отправьте отряд в Горную пещеру; возвращения ждать не нужно.',
   score<gates[1]?'К источникам':s.c.trip?'К экспедициям':'Отправить отряд',
   'После открытия Древнего Китая и 10 общих уровней можно отправить отряд в Горную пещеру. Это обычная экспедиция, не покупка. Она принесёт артефакты и откроет технологию. Следующая цель доступна сразу после отправления.']
- if(step==='journey-village')return introEraDock(Math.min(2,epoch+1),'Маршрут 4/4 · Откройте Древний Рим')
+ if(step==='journey-village')return introEraDock(Math.min(2,epoch+1),'Маршрут 4/4 · Откройте следующую эпоху')
  const [action,hint]=firstJourneyHook()
  return ['Готово · Долина выросла',hint,action,
   'Все четыре цели пройдены. Заберите находку в «Цивилизация → Экспедиции». Отряд сохраняется после закрытия игры. Забрать награду можно позже.']
@@ -20238,7 +20240,7 @@ function paintHyperloop(t,flood){
  ctx.restore()
 }
 function hyperloopPanel(){
- if(s.c.world!==0||epoch<hyperloopEpoch-1)return ''
+ if(s.c.world!==0||epoch<hyperloopEpoch-1||!eraReached(hyperloopEpoch))return ''
  const name='Гиперлуп · Земля'
  const gains='Новые экспедиции с Земли: время −20%. Выработка: '+hyperloopSources.map(nameOf).join(' и ')+' +15%.'
  if(hyperloopReady())return card(name+' · работает',gains+'<br>Терминалы на эстакаде за железнодорожным вокзалом. Бонус к выработке складывается с бонусом железной дороги там, где он уже действует.')
@@ -20247,7 +20249,7 @@ function hyperloopPanel(){
 }
 
 function hyperloopCityInfo(){
- if(s.c.world!==0||epoch<hyperloopEpoch-1)return ''
+ if(s.c.world!==0||epoch<hyperloopEpoch-1||!eraReached(hyperloopEpoch))return ''
  return '<p><b>Гиперлуп · Земля</b><br>'+(hyperloopReady()?'Терминалы работают. Новые экспедиции короче на 20%; '+hyperloopSources.map(nameOf).join(' и ')+' производят на 15% больше.':epoch<hyperloopEpoch?'Откроется в эпохе «Электрический век», если у Земли уже есть железная дорога.':'Для запуска проложите железную дорогу. Отдельная покупка не требуется.')+'</p>'
 }
 
@@ -24384,6 +24386,9 @@ function outputProduction(atEra=Math.max(0,epoch)){
 }
 const expansion=['Эпоха автономных колоний','Пояс астероидов','Солнечный союз','Эпоха живых планет','Квантовое содружество','Эпоха двойных звёзд','Архив цивилизаций','Перекрёсток времени','Эпоха созвездий','Хранители галактики']
 epochs.push(...expansion)
+// ISKRA_DISCOVERED_EPOCH_NAMES_V1. Reveal an era and its content only after arrival.
+function eraReached(e){return Number.isInteger(e)&&e>=0&&(e<=epoch||Boolean(archive()?.ages?.some(n=>n>=e)))}
+function discoveredEraName(e){return eraReached(e)?epochs[e]:'Неизвестная эпоха'}
 paths.forEach(path=>path.push(...expansion.map(v=>path[10]+' · '+v)))
 const views=['ancient','modern','orbit','paths','history'].map(file=>{let im=new Image();im.src=file+'.webp';return im})
 let epoch=-1,previous=-1,changedAt=0,score=0
@@ -27095,12 +27100,12 @@ function indexPanel(){
  let cats=splitWords('Источники|Открытия|Эпохи|Миры|События|Горы|Перерождения|Коллекции|Легенды')
  h+=cats.map((v,i)=>EARTH_ONLY&&i===3?"":button(v,'cat',i,pageType===i)).join(' ')+'</p>'
  if(inspect>=0&&discoveries[inspect]&&remembered(discoveries[inspect])){let d=discoveries[inspect];h+=card(d.label,names[d.i][0]+' · '+d.level+' ур. · '+infoEffect(d))}
- if(pageType===0)h+=viewOrder.filter(nearby).map(i=>card((a.levels[i]?names[i][0]:'◈ ?')+' · '+a.levels[i]+'/'+ISKRA_MAX_SOURCE_LEVEL,names[i].map((v,n)=>a.levels[i]>=Math.max(1,n*25)?v:'? '+Math.max(1,n*25)+' ур.').join(' → ')+'<br>'+details(i)+(s.l[i]>100?'<br>'+variants.slice(1).map((v,n)=>a.levels[i]>=(n+5)*25?v:'?').join(' · '):''),button('ⓘ','item',i)+(s.l[i]?button('Применить','cast',i):''))).join('')
+ if(pageType===0)h+=viewOrder.filter(nearby).map(i=>card((a.levels[i]?names[i][0]:'◈ ?')+' · '+a.levels[i]+'/'+ISKRA_MAX_SOURCE_LEVEL,names[i].filter((v,n)=>appearanceEpoch(i,n)<=sourceAppearanceEpoch||eraReached(appearanceEpoch(i,n))).join(' → ')+'<br>'+details(i)+(s.l[i]>100?'<br>'+variants.slice(1).map((v,n)=>a.levels[i]>=(n+5)*25?v:'?').join(' · '):''),button('ⓘ','item',i)+(s.l[i]?button('Применить','cast',i):''))).join('')
  if(pageType===1)h+=discoveries.filter(glimpse).map(d=>card(remembered(d)?d.label:techShadow(d),names[d.i][0]+' · '+d.level+' ур.'+(remembered(d)?' · '+infoEffect(d):''),button('ⓘ','study',discoveries.indexOf(d)))).join('')
- if(pageType===2)h+=epochs.map((v,i)=>card(a.ages.includes(i)?v:'◈ ?',eraOutputLabel(eraGoalTarget(i))+' · '+(a.ages.includes(i)?paths.map(row=>row[i]).join(' · '):'Достигните эпохи'))).join('')+pathsHidden.map((v,i)=>card(s.c.secrets.includes(i)?v:'◈ ?',hints[i])).join('')
+ if(pageType===2)h+=epochs.map((v,i)=>eraReached(i)?card(v,eraOutputLabel(eraGoalTarget(i))+' · '+paths.map(row=>row[i]).join(' · ')):'').join('')+pathsHidden.map((v,i)=>card(s.c.secrets.includes(i)?v:'◈ ?',hints[i])).join('')
  if(pageType===3)h+=worlds.map((v,i)=>card(canVisit(i)||s.c.world===i?terrainIcon(i)+v:'◈ ?',minerals[i]+' · '+fmt(planetReq(i))+' ϟ/с')).join('')
  if(pageType===4)h+=events.map((v,i)=>card(a.events.includes(i)?v[0]:'◈ ?',i===0&&hanFloodEpoch()?hanFloodEvent[1]:v[1])).join('')+hazards.map((v,i)=>card(heritage().solved.includes(i)?v:'◈ ?',hazardTech[i])).join('')
- if(pageType===5)h+=peaks.map((v,i)=>card(a.mountains.includes(i)?v:'◈ ?',i<7?'С начала игры':['Средневековье','Электричество','Наука','Будущее','Космос'][i-7])).join('')
+ if(pageType===5)h+=peaks.map((v,i)=>card(a.mountains.includes(i)?v:'◈ ?',i<7?'С начала игры':a.mountains.includes(i)?'Открыто':'Откроется по мере развития')).join('')
  if(pageType===6)h+=a.past.slice().reverse().map(([seed,serial,world,age,n,energy,depth,achievements,look])=>card(landmarkIcon(look)+lineage({seed,serial}),worlds[world]+' · '+age+' лет · '+n+' ур. · '+fmt(energy)+' ϟ · достижений '+achievements+' · '+(depth?strata[depth-1]:'Перерождение'))).join('')+(a.past.length?'':'После первого перерождения здесь появится история мира.')
  if(pageType===8)h+=folklorePanel()
  if(pageType===7)h+=['Личности','Артефакты','Чудеса','Достижения','Концовки'].map((v,i)=>button(v,'museum',i)).join(' ')+guestGallery()
@@ -28049,7 +28054,7 @@ function rareParadoxClue(){
   if(!built)return 'Постройте мельницу, затем откройте «Задания» → «Истории жителей». Там появится первая история.'
   if(choices.length){
    const next=choices.reduce((a,b)=>a.d[0]<=b.d[0]?a:b)
-   return '«'+next.d[2]+'» откроется в эпохе «'+(epochs[next.d[0]]||next.d[0])+'». После перехода ищите её в разделе «Задания».'
+   return eraReached(next.d[0])?'«'+next.d[2]+'» откроется в эпохе «'+epochs[next.d[0]]+'». После перехода ищите её в разделе «Задания».':'Новая история откроется по мере развития. После перехода ищите её в разделе «Задания».'
   }
   return 'В этом цикле новых историй нет. После престижа откройте «Задания» → «Истории жителей», чтобы исследовать другой финал.'
  }
@@ -30195,7 +30200,7 @@ function legacyPanel(){
  if(pane===7){
   out='<h3>Год '+Math.floor(p.year)+' · '+worlds[s.c.world]+'</h3>'
   if(p.hazard>=0)out+=card(crisisName(),'На подготовку осталось '+Math.ceil(p.limit)+' с игрового времени. Без помощи −25% на 90 с. '+hazardTech[p.hazard]+' даёт постоянные +5%.<br>'+button(fmt(costOfPeace())+' ϟ','rescue',0,s.e<costOfPeace())+button('1 ◎','rescue',1,!s.c.xp)+button('Помощь соседей','rescue',2,p.friend<2))
-  else out+=card('Глобальные кризисы',p.loss>0?'Восстановление · −25% ещё '+Math.ceil(p.loss)+' с':'С эпохи «'+epochs[3]+'» · '+m.solved.length+'/8 технологий · '+m.solved.map(i=>hazardTech[i]).join(' · '))
+  else out+=card('Глобальные кризисы',p.loss>0?'Восстановление · −25% ещё '+Math.ceil(p.loss)+' с':'Откроется по мере развития · '+m.solved.length+'/8 технологий · '+m.solved.map(i=>hazardTech[i]).join(' · '))
   out+=card('Долина · '+(ecology()>.2?'смог':ecology()<-.2?'восстановление':'равновесие'),'Шахты, литейные, лесопилки и нефть загрязняют долину. Ветер, солнце, купола и оранжереи возвращают лес.')
   out+=card('Соседи · '+Math.floor(p.rival)+' ур. · '+branches[([0,2,3,4][Math.min(3,Math.floor(p.rival/200))]+c.world)%5],(score<25?'Откроется на 25 уровне':p.friend===3?'Союз · ×1,35':p.friend===2?'Сотрудничество · наука ×1,6':'Самостоятельное поселение')+'<br>'+(p.race===1?'Вы выиграли гонку · космос ×1,5':p.race===2?'Соседи первыми вышли в космос · без договора космос −10%':'Космическая гонка до 800 ур.')+(p.rival>score&&p.friend!==3?' · догоняющий бонус +8%':'')+
   (score>=25&&p.friend!==3?'<br>'+button('1 ресурс → '+fmt(costOfPeace()*4)+' ϟ','deal',1,!s.c.ore[s.c.world])+button('Научный договор · '+fmt(costOfPeace())+' ϟ','deal',2,p.friend===2||s.e<costOfPeace())+button('Открытие · 1 ◎','deal',4,p.friend<2||!s.c.xp||!discoveries.some(d=>!d.high&&unlocked(d)&&!has(d.id)))+button('Объединиться, догнав соседа','deal',3,p.friend<2||p.rival>score):''))
@@ -31074,7 +31079,7 @@ function inspectWonder(i){
  const state=active?'Построено · бонус действует':a?'Строится · осталось '+waitTime(a.end-clockNow()):'Выбрано · строительство ещё не завершено'
  const combos=wondersByEra.flat().map(j=>({j,target:wonderCombination(i,j)})).filter(({j,target})=>{
   const selected=wonderSelection(s.c,wonderEra(j))
-  return target&&(selected==null||selected===j)
+  return eraReached(wonderEra(j))&&target&&(selected==null||selected===j)
  })
  const built=combos.filter(({j})=>activeWonderId(j))
  const possible=combos.filter(({j})=>!activeWonderId(j))
@@ -31335,6 +31340,7 @@ function panel(){
   if(museumTab===2){
    const activeSet=new Set(completedEraWonders()),old=list.filter(i=>!activeSet.has(i))
    html+='<h3>Выбранные чудеса по эпохам</h3>'+wondersByEra.map((_,era)=>{
+    if(!eraReached(era))return ''
     const g=eraWonderGate(era),i=g.selected
     return card((era+1)+'. '+epochs[era],g.ready?landmarkIcon(i)+feats[i]+' · '+wonderBonusLabel(i):i==null?'Ещё не выбрано':feats[i]+' · строительство не завершено')
    }).join('')
@@ -33676,7 +33682,7 @@ const eraSignatureName=(e)=>names[eraSignatureSources[e]][stage(eraSignatureSour
 function sourceWait(i){
  if(s.l[i]&&sourceEraOpen(i))return ''
  const era=sourceEraGates[i]??0
- const parts=epoch<era?['Эпоха '+(era+1)+' · '+epochs[era]]:[]
+ const parts=epoch<era?[eraReached(era)?'Эпоха '+(era+1)+' · '+epochs[era]:'Откроется по мере развития']:[]
  if(s.c.world===0)parts.push(...earthSourceGraph[i].filter(([id,n])=>s.l[id]<n).map(([id,n])=>nameOf(id)+' '+s.l[id]+'/'+n+' ур.'))
  return parts.join(' · ')
 }
@@ -34252,9 +34258,9 @@ function paintTimeline(){
  if(timelineMode==='map'){
   h='<p>Рекорд строительства: <b>'+ru.format(m.buildRecord)+'</b> суммарных ур. · Эффективность производства ×'+ru.format(industryGain())+' · Находки: '+m.finds.length+'/7</p><p>Освоение: '+formatStudyAge(m.age)+'. Влияет на выработку, но не ограничивает покупки.</p>'+card('Предел покупок',capHint())+card(['Первый путь','Хранители огня','Ловцы ветра'][m.origin],['Вернитесь на поляну, чтобы выбрать путь','Костёр +60%','Мельница +60%'][m.origin])+
     card('Мастерство','Награды однократно · 1 / 2 / 3 / 5 / 25 хронитов. 100 / 200 / 300 / 400 ур.: +10 / +15 / +25 / +35 п.п. к выработке объекта. Уровень 500: полное мастерство ×3, ещё +1,5% всем объектам за каждый источник, достигший 500-го уровня, 25 хронитов и облик площади. На уровнях 550 / 600 / 700 / 800 / 900 / 975 / 1000 растёт мощность отдельного источника, без повторных выплат.')+
-    lateAges.map((v,i)=>card((epoch>=11+i?'✓ ':'')+v,eraOutputLabel(eraOutputTargets[11+i])+' устойчивой выработки · один путь: экспедиции, инженерные связки или редкие находки'+eraDecision(i))).join('')
+    lateAges.map((v,i)=>eraReached(11+i)?card((epoch>=11+i?'✓ ':'')+v,eraOutputLabel(eraOutputTargets[11+i])+' устойчивой выработки · один путь: экспедиции, инженерные связки или редкие находки'+eraDecision(i)):'').join('')
  }else if(timelineMode==='trip'){
-  if(epoch<11&&!m.trip)h=card('Экспедиции во времени','Доступны с XII эпохи. Торговля с пойманным гостем не заменяет экспедицию.');
+  if(epoch<11&&!m.trip)h=card('Экспедиции во времени','Откроются по мере развития. Торговля с пойманным гостем не заменяет экспедицию.');
   else{
    const [name,body,verb]=periods[route]
    const tripMS=timeTravelTripDuration(route,m.shortcut),rankLabel=['обычная','необычная','раритетная','легендарная','мифическая'][timeTravelArtifactRank(route)]
@@ -35281,7 +35287,7 @@ function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
  iceSummaryText('iceSummaryCopy',ice?'С гор идёт холодный фронт. Река и тропы постепенно замерзают. Шкала обледенения растёт по мере выработки энергии, а не по таймеру. По мере замерзания выработка снижается до −80% дополнительно к погодным штрафам.':'Обледенение достигло 100%. Энергии на обогрев не хватило, и поселение пришлось начать заново.')
  if(ice){
   paintIceSummaryReserve(ice)
-  iceSummaryText('iceSummaryNext',ice.attempt===1?'Соберите нужный запас до полного замерзания. Обогрев включится автоматически. После спасения можно перейти в Древний Китай без сброса, когда выполнены условия эпохи.':'Держите нужный запас к концу обледенения. '+(ice.attempt===3?'Эта энергия запустит установку, которая позволит использовать холод.':'Эта энергия сохранит тепло и откроет путь к следующей эпохе.'))
+  iceSummaryText('iceSummaryNext',ice.attempt===1?'Соберите нужный запас до полного замерзания. Обогрев включится автоматически. После спасения можно перейти в следующую эпоху без сброса, когда выполнены условия эпохи.':'Держите нужный запас к концу обледенения. '+(ice.attempt===3?'Эта энергия запустит установку, которая позволит использовать холод.':'Эта энергия сохранит тепло и откроет путь к следующей эпохе.'))
  }else{
   iceSummaryText('iceSummaryStats','В запасе было '+exactIceEnergy(r.reserve)+' из '+exactIceEnergy(r.need)+'. Не хватило '+exactIceEnergy(r.need-r.reserve)+'.')
   iceSummaryText('iceSummaryNext','Начался новый цикл с костра. Энергия, постройки и открытия этого цикла сброшены. Артефакты и постоянные улучшения сохранены. Множитель престижа: ×'+ru.format(r.multiplier)+'.')
@@ -35334,7 +35340,7 @@ function showIceVictory(){
  next.hidden=!pending
  if(pending){
   const g=eraGate()
-  set('iceVictoryPrestige','При переходе в Древний Китай: множитель престижа ×'+ru.format(prestigeMultiplier(s.m+firstIcePrestigeBonus(),1))+'. Постройки, открытия и остаток энергии сохранятся.')
+  set('iceVictoryPrestige','При переходе в следующую эпоху: множитель престижа ×'+ru.format(prestigeMultiplier(s.m+firstIcePrestigeBonus(),1))+'. Постройки, открытия и остаток энергии сохранятся.')
   const missing=[]
   if(!g.wonder.ready)missing.push(g.wonder.selected==null?'выбрать и построить чудо первой эпохи':'завершить «'+feats[g.wonder.selected]+'»')
   if(!g.powerReady)missing.push('достичь '+eraOutputLabel(g.target)+' устойчивой выработки')
@@ -35379,7 +35385,7 @@ function updateEraChoice(){
  const justCompleted=Boolean(pinned&&pinned===g.next&&transitionReady)
  if(pinned&&(pinned!==g.next||transitionReady||!open)){
   delete s.b.eraGoal;save()
-  if(justCompleted)rememberHudEvent('Цель выполнена: '+epochs[g.next]+(safe?'. Можно перейти без сброса.':'. Можно перейти в новую эпоху.'))
+  if(justCompleted)rememberHudEvent('Цель следующей эпохи выполнена'+(eraReached(g.next)?': '+epochs[g.next]:'')+(safe?'. Можно перейти без сброса.':'. Можно перейти в новую эпоху.'))
  }
  eraStageButton.hidden=false
  const set=(el,text)=>{if(el.textContent!==text)el.textContent=text}
@@ -35391,17 +35397,17 @@ function updateEraChoice(){
  set(eraSteadyHud,ice?.attempt===1?'Запас: '+(Math.floor(Math.min(s.e,firstIceRescueReserve)/10000)/100)+'/3млн':!open?'Последняя эпоха':shortRate.length<=17?shortRate:'Выработка: '+Math.floor(clamp01(g.rate/g.target)*100)+'%')
  const steadyTitle=ice?.attempt===1?firstIceProgressCopy(ice):open?'Устойчивая выработка: '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target):''
  if(eraSteadyHud.title!==steadyTitle)eraSteadyHud.title=steadyTitle
- const label=active+(open?(transitionReady?(safe?'. Перейти без сброса: ':'. Перейти в эпоху: '):'. Условия следующей эпохи: ')+epochs[g.next]:'. Посмотреть прогресс')
+ const label=active+(open?(transitionReady?(safe?'. Перейти без сброса':'. Перейти в следующую эпоху'):'. Условия следующей эпохи')+(eraReached(g.next)?': '+epochs[g.next]:''):'. Посмотреть прогресс')
  if(eraStageButton.getAttribute('aria-label')!==label){eraStageButton.setAttribute('aria-label',label);eraStageButton.title=label}
  eraPinTile.hidden=!s.b.eraGoal||!open
- if(!eraPinTile.hidden)set(eraPinTile,'Закреплено: '+epochs[g.next]+' · '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target)+(g.wonder.ready?'':' · нужно чудо'))
+ if(!eraPinTile.hidden)set(eraPinTile,'Закреплено: '+(eraReached(g.next)?epochs[g.next]:'следующая эпоха')+' · '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target)+(g.wonder.ready?'':' · нужно чудо'))
  if(!eraReq.open)return
  recapIceButton.hidden=!safe
  set(eraReqCurrent.firstElementChild,position)
  set(eraReqCurrent.lastElementChild,'· '+epochs[epoch])
- set(eraReqTitle,open?'Следующая эпоха: '+epochs[g.next]:'Развитие цивилизации')
+ set(eraReqTitle,open?'Следующая эпоха'+(eraReached(g.next)?': '+epochs[g.next]:''):'Развитие цивилизации')
  eraReqOutput.hidden=eraReqProgress.hidden=eraReqNote.hidden=!open
- if(open)set(eraReqNote,'Временные бонусы к выработке не считаются. '+'Переход без сброса.'+' Новый основной источник: '+eraSignatureName(g.next)+'.')
+ if(open)set(eraReqNote,'Временные бонусы к выработке не считаются. '+'Переход без сброса.'+(eraReached(g.next)?' Новый основной источник: '+eraSignatureName(g.next)+'.':' Новый источник станет известен после перехода.'))
  const iceTry=document.getElementById('eraReqTryIce')
  iceTry.hidden=true
  eraReqPrestige.hidden=!open||(!g.ready&&!cold&&!ice&&!nextIce&&!safe)
@@ -35495,7 +35501,7 @@ function cityRouteSource(i){return names[i][0]+(names[i][0]!==nameOf(i)?' ('+nam
 function cityRoutePerks(d){return cityRouteSource(d[2])+' +12% · '+cityRouteSource(d[3])+' +8%'}
 function paintCityRoutes(){
  const route=cityDevelopmentRoute(),chosenId=s.b.cityRoute,active=validCityRoute(chosenId),allowed=epoch>=1&&!active
- cityRoutesState.textContent=active?'Выбрано до престижа: '+route.name+'.':epoch<1?'Стратегии станут доступны после перехода в эпоху «Древний Китай».':'Выберите один путь на текущий цикл. Стратегия меняет облик города и постоянно усиливает два источника.'
+ cityRoutesState.textContent=active?'Выбрано до престижа: '+route.name+'.':epoch<1?'Стратегии станут доступны после перехода в следующую эпоху.':'Выберите один путь на текущий цикл. Стратегия меняет облик города и постоянно усиливает два источника.'
  cityRouteSectorButtons.forEach((b,g)=>b.setAttribute('aria-pressed',String(g===cityRouteSector)))
  const confirm=allowed&&validCityRoute(cityRouteDraft)
  cityRouteConfirm.hidden=!confirm;cityRoutesList.hidden=confirm;cityRoutesSectors.hidden=confirm
