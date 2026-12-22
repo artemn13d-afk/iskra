@@ -35442,12 +35442,14 @@ function resolveColdPrecipitation(code,at,slot=null,festive){
 }
 const seasonWords=['Весна','Лето','Осень','Зима'],clouds=['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Засуха','Снег','Метель','Град','Радуга','Норд-ост','Небольшой снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь']
 const skyCycle=(at=clockNow())=>Math.max(0,Math.floor((at-seasonClockAnchor())/weatherSlotMS))
-const RAINBOW_WEATHER=11,AFTER_RAIN_CLOUDS=1
+const RAINBOW_WEATHER=11,AFTER_RAIN_CLOUDS=0
 function rainbowDaylight(at=clockNow()){
  if(s.c.world===5)return 0
- const f=solar(at),{rise,set}=seasonalSolarDay(at)
- // Fade in after sunrise and finish fading before the night HUD can appear.
- return seasonEase(clamp01((f-rise-.025)/.064))*seasonEase(clamp01((set-.025-f)/.064))
+ const f=solar(at),{rise,set}=seasonalSolarDay(at),p=(f-rise)/(set-rise)
+ const x=23+354*p
+ // The two marks on the valley are 19% and 75% of the meadow width.
+ const low=W*.185,high=W*.753
+ return seasonEase(clamp01((x-low)/12))*seasonEase(clamp01((high-x)/12))
 }
 // ISKRA_SEASONAL_PRECIPITATION_V1: deterministic per saved calendar slot.
  // A wet slot is chosen first, then its strength; no save or PRNG side effects.
@@ -35473,10 +35475,10 @@ function earthSeasonalWetKind(slot){
 function earthSeasonalAir(slot,season){
  const wet=earthSeasonalWetKind(slot)
  if(wet!==null)return wet
- if(earthSeasonalWetKind(slot-1)!==null&&seasonalPrecipitationRoll(slot,3)<.24)return RAINBOW_WEATHER
  const pick=seasonalPrecipitationRoll(slot,4)
- if(season===1)return pick<.57?0:pick<.80?1:pick<.94?6:7
- return pick<.30?0:pick<.60?1:pick<.82?6:2
+ const dry=season===1?(pick<.57?0:pick<.80?1:pick<.94?6:7):(pick<.30?0:pick<.60?1:pick<.82?6:2)
+ // A bow can only belong to the immediate dry clear slot after a downpour.
+ return dry===0&&[4,5].includes(earthSeasonalWetKind(slot-1))?RAINBOW_WEATHER:dry
 }
 function air(n=skyCycle(),at=clockNow(),festive=holidayWinterActive(),resolvePhase=true){
  const p=festive?3:Math.floor(n/weatherSlotsPerSeason)%4
@@ -35491,7 +35493,12 @@ function air(n=skyCycle(),at=clockNow(),festive=holidayWinterActive(),resolvePha
  // Live weather uses the current temperature; forecasts use their slot midpoint.
  const when=n===skyCycle(at)?at:seasonClockAnchor(at)+(n+.5)*weatherSlotMS
  if(raw!==RAINBOW_WEATHER)return resolvePhase?resolveColdPrecipitation(raw,when,n,festive):raw
- return rainbowDaylight(when)>.001?RAINBOW_WEATHER:AFTER_RAIN_CLOUDS
+ // A downpour which actually turned into sleet, hail or snow cannot
+ // qualify. Evaluate the final moment of the previous weather slot.
+ const before=seasonClockAnchor(at)+n*weatherSlotMS-1
+ const prev=s.c.world===0?earthSeasonalWetKind(n-1):[4,5].includes(set[(n+11)%12])?set[(n+11)%12]:null
+ const liquid=[4,5].includes(prev)&&[4,5].includes(resolveColdPrecipitation(prev,before,n-1,festive))
+ return liquid&&rainbowDaylight(when)>.001?RAINBOW_WEATHER:AFTER_RAIN_CLOUDS
 }
 // ISKRA_PRECIPITATION_DENSITY_V1: a rare stronger pulse inside an already wet slot.
 const extremePrecipitationNames={4:'Экстремальный ливень',5:'Экстремальный ливень с грозой',9:'Очень сильная метель',10:'Очень сильный град',[heavySnowCode]:'Очень сильный снегопад'}
@@ -35990,23 +35997,27 @@ function earthSkyPath(key=earthSkySceneKey){
  return earthSkyPaths.get(key)
 }
 function rainbowSkyPath(){return s.c.world===0?earthSkyPath():starfallSkyPath()}
+// A single baked spectral arc, larger and smoother than seven hard strokes.
+let distantRainbowArt=null
+function distantRainbowSprite(){
+ if(distantRainbowArt)return distantRainbowArt
+ const c=document.createElement('canvas');c.width=W*2;c.height=H*2
+ const q=c.getContext('2d');q.scale(2,2);q.translate(W*.51,151);q.scale(176,143)
+ const g=q.createRadialGradient(0,0,0,0,0,1)
+ for(const [x,color] of [[0,'#a385ee00'],[.875,'#a385ee00'],[.89,'#a78cf04d'],[.909,'#717fea8c'],[.93,'#5cc6e3a8'],[.946,'#8bd994b5'],[.96,'#f3e078bb'],[.973,'#fbb46ab0'],[.986,'#ea786e99'],[1,'#ea786e00']])g.addColorStop(x,color)
+ q.fillStyle=g;q.fillRect(-1,-1,2,2);return distantRainbowArt=c
+}
 function paintDistantRainbow(){
- const light=rainbowDaylight()
- if(light<=.001)return
+ const light=rainbowDaylight(),w=weatherVisual.weights
+ // Let the strong rain and thick clouds clear first. Do not retain the bow
+ // as a residual blend once the weather has changed again.
+ if(light<=.001||weatherVisual.target!==RAINBOW_WEATHER||w[3]+w[4]+w[5]+w[10]+w[15]+w[16]+w[17]>.10)return
  const sky=rainbowSkyPath()
  if(!sky)return
- const colors=['#ff7352','#ffad61','#f7e275','#98dc8e','#68c6e7','#9ea9ed','#c1a0e8']
- ctx.save()
- ctx.clip(sky)
- ctx.globalAlpha*=.60*light
- for(let j=0;j<colors.length;j++){
-  const radius=131-j*1.35
-  ctx.beginPath()
-  // Keep the entire bow behind the mountains; there are no visible end caps.
-  ctx.arc(W*.51,151,radius,0,Math.PI*2)
-  ctx.strokeStyle=colors[j];ctx.lineWidth=1.65;ctx.stroke()
- }
- ctx.restore()
+ const show=light*seasonEase(clamp01((w[RAINBOW_WEATHER]-.70)/.25))
+ if(show<=.001)return
+ ctx.save();ctx.clip(sky);ctx.globalAlpha*=show
+ ctx.drawImage(distantRainbowSprite(),0,0,W,H);ctx.restore()
 }
 /* ISKRA_CLOUD_GENERA_V3. One seamless, pre-shaded field per genus;
    positive horizontal drift in fixed high and low depth planes. */
@@ -36545,6 +36556,51 @@ function paintCloudSunshafts(t,weights,night,q=ctx,sun=skyObjectPose(clockNow())
  }
  q.restore();return visible
 }
+// Lens ghosts are baked once; a short pulse is tied to a new visible
+// opening, not a continuous glow or a per-frame image filter.
+const cloudLensState={armed:true,closedAt:null,start:-Infinity,openSmooth:0,last:null}
+const cloudLensArt=[]
+function cloudLensPulseStep(st,t,opening){
+ const dt=st.last===null||t<st.last?.08:Math.min(.10,t-st.last);st.last=t
+ st.openSmooth+=(opening-st.openSmooth)*Math.min(1,dt*9)
+ if(opening<.10){
+  st.closedAt??=t
+  if(t-st.closedAt>=.65)st.armed=true
+ }else st.closedAt=null
+ if(st.armed&&opening>=.28){st.armed=false;st.start=t}
+ const age=t-st.start
+ if(age<0||age>1.5)return 0
+ return seasonEase(clamp01(age/.30))*(1-seasonEase(clamp01((age-.56)/.94)))*st.openSmooth
+}
+function cloudLensSprite(i){
+ if(cloudLensArt[i])return cloudLensArt[i]
+ const c=document.createElement('canvas');c.width=c.height=96
+ const q=c.getContext('2d'),g=q.createRadialGradient(48,48,0,48,48,48)
+ const stops=i===0?[[0,'#fff8dbee'],[.18,'#fff0bfab'],[.43,'#ffd9a448'],[1,'#ffe9bd00']]:
+  [[0,'#e1fff712'],[.48,'#d7f1dc18'],[.67,'#a9d8c566'],[.79,'#e9c69e48'],[1,'#e9c69e00']]
+ for(const [at,color] of stops)g.addColorStop(at,color)
+ q.fillStyle=g;q.fillRect(0,0,96,96);return cloudLensArt[i]=c
+}
+function paintCloudLensFlare(t,weights,night,q,sun){
+ let opening=0
+ const broken=weights[1]+.75*weights[6]+.75*weights[11]+.15*weights[3]
+ const dense=weights[2]+weights[4]+weights[5]+weights[9]+weights[10]+weights[14]+weights[16]+weights[17]
+ if(skyRaster&&sun.alpha>.02&&night<.48&&broken>.10&&dense<.46&&ridgeTransmission(sun,4)>.58){
+  const center=(skyAlphaForRay(sun.x,sun.y)+skyAlphaForRay(sun.x-3*aspect,sun.y)+skyAlphaForRay(sun.x+3*aspect,sun.y)+skyAlphaForRay(sun.x,sun.y-3)+skyAlphaForRay(sun.x,sun.y+3))*.20
+  opening=sun.alpha*(1-night)*valleyCloudFraming(sun)*(1-sunshaftUnit((center-.10)/.48))*sunshaftUnit(broken/.34)
+ }
+ const intensity=cloudLensPulseStep(cloudLensState,t,opening)
+ if(intensity<.004||sun.alpha<.01)return
+ const a=q.globalAlpha,dx=W*.5-sun.x,dy=H*.49-sun.y
+ q.save();q.globalCompositeOperation='screen';q.globalAlpha=a*.18*intensity
+ const draw=(sprite,x,y,r)=>q.drawImage(sprite,x-r*aspect,y-r,2*r*aspect,2*r)
+ draw(cloudLensSprite(0),sun.x,sun.y,29)
+ q.globalAlpha=a*.27*intensity
+ draw(cloudLensSprite(1),sun.x+dx*.74,sun.y+dy*.74,7.5)
+ q.globalAlpha=a*.15*intensity
+ draw(cloudLensSprite(1),sun.x+dx*1.28,sun.y+dy*1.28,13)
+ q.restore()
+}
 function paintMovingClouds(t,weights,night,q=ctx){
  const onEarth=s.c.world===0,sky=onEarth?earthSkyPath():starfallSkyPath()
  if(!sky)return
@@ -36573,7 +36629,7 @@ function paintMovingClouds(t,weights,night,q=ctx){
   const wash=photos?1-.94*sunshaftUnit(valleySunshaftLanes[1].light/.115):1
   paintAmbientSunshaft(sun,night,q,null,wash)
   paintAmbientSunshaft(moon,night,q,phase)
-  if(photos)paintCloudSunshafts(t,weights,night,q,sun)
+  if(photos){paintCloudSunshafts(t,weights,night,q,sun);paintCloudLensFlare(t,weights,night,q,sun)}
  }
 }
 
