@@ -24795,6 +24795,7 @@ function draw(ms,animate=true,deferredWorld=false){
 }
 function drawWorldFrame(ms,animate){
  bakedTreeShadowLeases.clear();bakedTreeBank.required.clear()
+ if((epoch!==1||s.c.world!==0)&&hanRearPool.size){hanRearPool.clear();hanRearPoolBytes=0}
  if(animate&&stepFirstIce(ms))return
  last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2)
@@ -24955,7 +24956,27 @@ const dawnDecorHutLots=[
 ]
 // ISKRA_HAN_REAR_LIGHT_V2. Existing art, geometry and emitters are not changed.
 const hanRearMasks=new WeakMap()
-let hanRearBuffer=null
+// Keep independent, size-stable surfaces for positioned Han source/hut
+// instances. Overwriting one shared texture after drawImage can force the
+// canvas renderer to flush pending draws (and resize its backing store).
+const hanRearPool=new Map(),hanRearIds=new WeakMap()
+let hanRearSerial=0,hanRearPoolBytes=0
+function hanRearSurface(body,x,y,w,h,authored){
+ let id=hanRearIds.get(body)
+ if(id===undefined){id=++hanRearSerial;hanRearIds.set(body,id)}
+ const key=id+'/'+x+'/'+y+'/'+w+'/'+h+'/' +Number(authored)
+ let item=hanRearPool.get(key)
+ if(item){hanRearPool.delete(key);hanRearPool.set(key,item);return item}
+ const bytes=w*h*4
+ // Keep active native-resolution frames; bound RAM and never downscale art.
+ while((hanRearPoolBytes+bytes>8*1024*1024||hanRearPool.size>=28)&&hanRearPool.size){
+  const [k,v]=hanRearPool.entries().next().value
+  hanRearPool.delete(k);hanRearPoolBytes-=v.bytes
+ }
+ const c=Object.assign(document.createElement('canvas'),{width:w,height:h})
+ item={c,q:c.getContext('2d'),bytes}
+ hanRearPool.set(key,item);hanRearPoolBytes+=bytes;return item
+}
 function hanRearMask(body){
  const hit=hanRearMasks.get(body);if(hit)return hit
  const w=104,h=Math.round(w*body.height/body.width),read=detachedTreeCanvas(w,h)
@@ -25013,11 +25034,7 @@ function hanRelightBody(frame,body,x,y,authoredRim=false){
  const bounce=hanMeadowDayFill(y,authoredRim)
  if(face<.008&&bounce<.008&&(authoredRim||!rim))return frame
  const masks=hanRearMask(body)
- hanRearBuffer??=document.createElement('canvas')
- const c=hanRearBuffer,w=frame.width,h=frame.height
- if(c.width!==w)c.width=w
- if(c.height!==h)c.height=h
- const q=c.getContext('2d')
+ const w=frame.width,h=frame.height,{c,q}=hanRearSurface(body,x,y,w,h,authoredRim)
  q.clearRect(0,0,w,h);q.drawImage(frame,0,0,w,h);q.save()
  q.globalCompositeOperation='source-atop'
  q.globalAlpha=Math.min(.23,face)*(authoredRim?1-.29*bounce/.22:1)
