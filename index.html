@@ -16646,7 +16646,7 @@ function workTreePine(i,level){
 // day/night art off the UI thread. Only transfer finished images. Keep the
 // last finished crown while seasons advance; do not lower resolution or
 // alter wind, depth, contact, lighting, or hit detection.
-const pocketTrees={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),sent:new Set(),flight:null}
+const pocketTrees={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),sent:new Set(),flight:null,queued:new Map(),baked:new Map(),bakedBytes:0,lead:new Map()}
 const nativeTreePrepFns=()=>[leafCycleTileNative,leafCycleField,leafSheddingField,leafBareWood,workTreeFit,workTreeFitCanopy,workTreeSpecies,mainTrailLeafReadability,cleanAlpineAtlasCell,workAlpineTile,workAlpineLeaf,workTreeLeaves,seasonalSprite,cleanTreeMatteNative,sculptTreeVolume,gradeTreeMoonPixel,treeLight]
 function pocketTreeWorker(){
  const j=pocketTrees
@@ -16673,39 +16673,89 @@ function pocketTreeWorker(){
    const im=data.raw
    treeMatteClean.add(im)
    treeCrops.set(im,new Map([[('0,0,'+im.width+','+im.height+',1'),[data.day,data.night]]]))
-   j.ready.set(job.a.id,{key:job.key,im})
+   const frame={key:job.key,im,day:data.day,night:data.night,bytes:im.width*im.height*12}
+   if(job.ahead){
+    if(j.bakedBytes+frame.bytes>leafBakeBudget){
+     while(j.baked.size&&j.bakedBytes+frame.bytes>leafBakeBudget)discardLeafBake(j,j.baked.keys().next().value)
+    }
+    if(frame.bytes<=leafBakeBudget){j.baked.set(job.key,frame);j.bakedBytes+=frame.bytes}
+    else for(const asset of [im,data.day,data.night])asset.close()
+   }else j.ready.set(job.a.id,frame)
    pumpPocketTrees()
   }
   j.worker=worker;return worker
  }catch{j.failed=true;return null}
 }
+// Keep a rolling native-resolution sprite strip for upcoming phenology
+// keys. The original plant art and leaf-cluster masks produce every cell.
+const leafBakeBudget=20*1024*1024
+function discardLeafBake(j,key){
+ const frame=j.baked.get(key);if(!frame)return
+ j.baked.delete(key);j.bakedBytes-=frame.bytes
+ for(const im of [frame.im,frame.day,frame.night])im.close()
+}
+function seasonLeafBakeKey(a,p){
+ const art=workAlpineReady()?8:p.s===2?Number(!!workTreePhoto('summer'))*2:p.s<=1?Number(!!workTreePhoto(p.s===0?'spring':'summer')):0
+ return [a.id,p.s,Math.round(p.green*112),Math.round(p.gold*112),Math.round(p.snow*112),art].join('/')
+}
+function queueLeafBake(j,a,p,key,info){
+ const last=j.lead.get(a.id)
+ if(last?.key===key)return
+ for(const k of last?.keys??[]){
+  j.queued.delete(k)
+ }
+ const now=p.s+p.k,next=[]
+ const candidates=[...Array.from({length:24},(_,i)=>(i+1)/1008),10/336,12/336,16/336,21/336,28/336,40/336,56/336]
+ // Skip stable parts of the season, but prepare the first frame across
+ // the boundary early (summer otherwise has no changing crown key).
+ if(p.s===1||p.s===3&&p.k>.4||p.s===0&&p.k>.6)candidates.push(1-p.k,1-p.k+2/336,1-p.k+.035,1-p.k+.07)
+ for(const delta of candidates){
+  const q=leafCycleProfile(now+delta,a.index),k=seasonLeafBakeKey(a,q)
+  if(k===key||next.includes(k))continue
+  next.push(k)
+  if(!j.baked.has(k)&&j.flight?.key!==k&&j.queued.size<72)j.queued.set(k,{a:info,p:q,key:k,ahead:true})
+  if(next.length===2)break
+ }
+ j.lead.set(a.id,{key,keys:next})
+}
 function resetPocketTrees(){
  const j=pocketTrees
- j.worker?.terminate();j.worker=null;j.pending.clear();j.ready.clear();j.sent.clear();j.flight=null;j.owner=null
+ j.worker?.terminate();j.worker=null;j.pending.clear();j.queued.clear();j.lead.clear();for(const key of j.baked.keys())discardLeafBake(j,key);j.ready.clear();j.sent.clear();j.flight=null;j.owner=null
 }
 function pumpPocketTrees(){
  const j=pocketTrees,w=j.worker
- if(!w||j.flight||!j.pending.size||document.hidden||mobileSettingsOpen())return
- const [id,job]=j.pending.entries().next().value
- j.pending.delete(id);j.flight=job
+ if(!w||j.flight||(!j.pending.size&&!j.queued.size)||document.hidden||mobileSettingsOpen())return
+ const queue=j.pending.size?j.pending:j.queued
+ const [id,job]=queue.entries().next().value
+ queue.delete(id);j.flight=job
  const images=[['leaf',leafCycleImage],['alpine',workAlpineReady()?workAlpineForest:null]]
  if(!workAlpineReady())for(const k of ['spring','summer','autumn'])images.push([k,workTreePhotos.get(k)])
- Promise.all(images.filter(([k,im])=>!j.sent.has(k)&&im?.naturalWidth).map(async([k,im])=>[k,await createImageBitmap(im)])).then(sources=>{
+ Promise.all(images.filter(([k,im])=>!j.sent.has(k)&&im?.naturalWidth).map(async([k,im])=>{
+  await im.decode?.().catch(()=>{})
+  let bitmap
+  try{bitmap=await createImageBitmap(im)}catch{
+   const c=new OffscreenCanvas(im.naturalWidth,im.naturalHeight),q=c.getContext('2d')
+   q.drawImage(im,0,0);bitmap=c.transferToImageBitmap()
+  }
+  return [k,bitmap]
+ })).then(sources=>{
   if(j.worker!==w||j.flight!==job){for(const [,im] of sources)im.close();return}
   for(const [asset,im] of sources){w.postMessage({asset,im},[im]);j.sent.add(asset)}
   w.postMessage({a:job.a,p:job.p,key:job.key})
  }).catch(e=>{if(j.worker===w){window.iskraTreeWorkerFailure=String(e);resetPocketTrees();j.failed=true}})
 }
 function leafCycleTile(a,p){
- if(!mobileMeadow.matches||!historicalEarth()||!leafCycleImage.naturalWidth)return leafCycleTileNative(a,p)
+ if(!historicalEarth()||!leafCycleImage.naturalWidth)return leafCycleTileNative(a,p)
  const j=pocketTrees
  if(j.owner!==s.c||j.era!==epoch){resetPocketTrees();j.owner=s.c;j.era=epoch}
  const w=pocketTreeWorker();if(!w)return leafCycleTileNative(a,p)
- const fallback=workAlpineReady()?8:p.s===2?Number(!!workTreePhoto('summer'))*2:p.s<=1?Number(!!workTreePhoto(p.s===0?'spring':'summer')):0
- const key=[a.id,p.s,Math.round(p.green*112),Math.round(p.gold*112),Math.round(p.snow*112),fallback].join('/')
+ const key=seasonLeafBakeKey(a,p),info={id:a.id,index:a.index,source:a.source,foot:a.foot,tiles:a.tiles}
+ const ready=j.baked.get(key)
+ if(ready){j.baked.delete(key);j.bakedBytes-=ready.bytes;j.ready.set(a.id,ready)}
  const done=j.ready.get(a.id)
- if(done?.key===key){j.pending.delete(a.id);return done.im}
- if(j.flight?.key!==key)j.pending.set(a.id,{a:{id:a.id,index:a.index,source:a.source,foot:a.foot,tiles:a.tiles},p,key})
+ if(done?.key===key)j.pending.delete(a.id)
+ else if(j.flight?.key!==key){j.queued.delete(key);j.pending.set(a.id,{a:info,p,key})}
+ queueLeafBake(j,a,p,key,info)
  pumpPocketTrees()
  if(done)return done.im
  // During the first decode use the art from the same registered source
@@ -19216,6 +19266,8 @@ function coniferLean(x){
 }
 function updateTreeWindFrame(t){
  const b=treeWindFrame,s=smokeWindState
+ const bakeDt=bakedTreePhaseAt===null?0:Math.min(.2,Math.max(0,t-bakedTreePhaseAt))
+ bakedTreePhaseAt=t;bakedTreePhase+=bakeDt*(5+5*b.power)
  b.t=t;b.quiet=calamityReduced()
  b.power=clamp01((Math.abs(s.strength)-.17)/.99)
  b.foliage=Math.sign(s.strength)*(.025+b.power*.102)*(.83+.17*Math.sin(t*2.9))
@@ -20627,7 +20679,205 @@ function paintConiferSprite(q,image,[x,y,w,h],rx,ry,lean,point){
  }
  q.setTransform(m)
 }
+// ISKRA_BAKED_TREE_CLIPS_V1. Precompose the grade once, then prepare whole
+// native-art animation sprites off the main thread. The world draws ONE cell.
+const bakedTreeMix=new WeakMap(),bakedTreeIds=new WeakMap()
+const bakedTreeShadowRoots=new Map(),bakedTreeShadowLeases=new Map()
+function bakedTreeRootKey(x,y){return Math.round(x*10)+'/'+Math.round(y*10)}
+function bakedTreeFrame(rec){return (Math.floor(bakedTreePhase/(rec.fir?coniferSwayRate:1)+rec.offset+(rec.impulse>.02?rec.impulse*3:0))%13+13)%13}
+function bakedTreeShadowPose(root,dst){
+ const key=bakedTreeRootKey(...root);bakedTreeShadowLeases.set(key,{static:true})
+ if(treeWindFrame.quiet||Math.max(treeWindFrame.power,coniferWindFrame.power,treeQuakeImpulse.energy||0)<.0625)return null
+ const r=bakedTreeShadowRoots.get(key)
+ if(!r||r.era!==epoch||last-r.last>250||r.clip.closed)return null
+ if(Math.abs(r.w-dst[2])>Math.max(3,r.w*.15)||Math.abs(r.h-dst[3])>Math.max(3,r.h*.15))return null
+ const pose={clip:r.clip,frame:bakedTreeFrame(r)};bakedTreeShadowLeases.set(key,pose);return pose
+}
+let bakedTreeSerial=0,bakedTreePhase=0,bakedTreePhaseAt=null
+const bakedTreeBank={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),last:new Map(),bytes:0,flight:null,timer:0}
+const bakedTreeInfo={hits:0,misses:0,clips:0,bytes:0,maxBytes:0,draws:0,workerErrors:0}
+function bakedTreeId(im){if(!im)return 0;if(!bakedTreeIds.has(im))bakedTreeIds.set(im,++bakedTreeSerial);return bakedTreeIds.get(im)}
+function bakedTreeColor(day,night,day2,night2,mix,level){
+ // Plateaus retain the exact authored daylight/moonlight ratios.
+ const l=darkness<=.00001||darkness>=.99999?clamp01(level):Math.round(clamp01(level)*32)/32
+ const f=day2?Math.round(clamp01(mix)*32)/32:0
+ if(!f&&!l)return day
+ if(!f&&l===1)return night
+ const key=[bakedTreeId(night),f&&bakedTreeId(day2),f&&bakedTreeId(night2),l,f].join('/')
+ let bank=bakedTreeMix.get(day);if(!bank){bank=new Map();bakedTreeMix.set(day,bank)}
+ if(bank.has(key))return bank.get(key)
+ const c=document.createElement('canvas'),w=c.width=day.width,h=c.height=day.height,q=c.getContext('2d')
+ q.globalCompositeOperation='lighter'
+ for(const [im,a] of [[day,(1-f)*(1-l)],[night,(1-f)*l],[day2,f*(1-l)],[night2,f*l]])if(im&&a>0){q.globalAlpha=a;q.drawImage(im,0,0,w,h)}
+ if(bank.size>=3)bank.delete(bank.keys().next().value)
+ bank.set(key,c);return c
+}
+function bakedTreeReset(){
+ const b=bakedTreeBank
+ b.worker?.terminate();b.worker=null
+ for(const c of b.ready.values()){c.closed=true;c.atlas.close();for(const m of c.shadow)m.close()}
+ b.ready.clear();b.last.clear();b.pending.clear();bakedTreeShadowRoots.clear();bakedTreeShadowLeases.clear();b.flight=null;b.bytes=0;b.owner=null;bakedTreeInfo.bytes=0
+ if(b.timer){clearTimeout(b.timer);b.timer=0}
+}
+function bakeTreeAtlas(m){
+ const {im,rx,ry,broad,fir,pat,dir,flip,scale}=m,w=im.width,h=im.height
+ const pad=Math.ceil(h*.23)+2,padY=broad?Math.ceil(w*.16)+2:0
+ const sw=w+2*pad,sh=h+2*padY,cw=Math.ceil(sw*scale),ch=Math.ceil(sh*scale)
+ const canvas=new OffscreenCanvas(sw,sh),q=canvas.getContext('2d')
+ const atlas=new OffscreenCanvas(cw*4,ch*4),a=atlas.getContext('2d'),parts=fir?coniferLayers(im,rx,ry):treeBranchLayers(im,rx,ry)
+ const rootX=w*rx,root=h*ry,grid=fir?240:120
+ const maskScale=Math.min(1,72/Math.max(w,h),scale*.85),mw=Math.ceil(sw*maskScale),mh=Math.ceil(sh*maskScale),margin=10
+ const smw=mw+2*margin,smh=mh+2*margin
+ const shadowCanvases=[0,2,4].map(()=>new OffscreenCanvas(smw*4,smh*4))
+ const shadowCell=new OffscreenCanvas(smw,smh),sq=shadowCell.getContext('2d')
+ const rX=margin+(pad+rootX)*mw/sw,rY=margin+(padY+root)*mh/sh
+ const g=sq.createLinearGradient(0,margin+padY*mh/sh,0,Math.max(1,rY))
+ g.addColorStop(0,'#0008');g.addColorStop(.60,'#000b');g.addColorStop(.88,'#000e');g.addColorStop(1,'#000')
+ a.imageSmoothingQuality='high';q.imageSmoothingQuality='high'
+ for(let frame=0;frame<13;frame++){
+  q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,sw,sh)
+  const phase=frame*Math.PI*2/13
+  if(fir){
+   const lean=dir*(.025+pat*.103)*(.83+.17*Math.sin(phase))
+   const foot=lean*.64*seasonEase(clamp01((pat-.28)/.57)),tip=(.011+pat*.023)*flip
+   const lower=lean*.52+tip*Math.sin(phase),top=lean*.68+tip*Math.sin(phase-.57),ratio=w/h
+   for(let i=0;i<parts.length;i++){
+    const p=parts[i];if(!p)continue
+    const speed=i===1?lower:i===2?top:0,hinge=root*(i===1?.71:.48)
+    q.setTransform(1,0,(foot+speed)*ratio,1,pad-(foot*root+speed*hinge)*ratio,padY)
+    q.drawImage(p.tile,0,p.lo*h,w,p.height*h)
+   }
+  }else{
+   const drift=pat?dir*(.025+pat*.103)*(.84+.16*Math.sin(phase)):0
+   const ticks=[Math.round(drift*seasonEase(clamp01((pat-.30)/.54))*.82*grid),0]
+   for(let j=0;j<6;j++)ticks.push(Math.round((drift*(.92-(j>>1)*.16)+(.010+pat*.042)*Math.sin(phase+j*1.41)*flip)*grid))
+   if(broad)drawBroadleafFlex(q,parts,ticks,grid,pad,padY,rootX,root)
+   else{
+    const woody=ticks[0]/grid
+    for(const layer of parts){
+     q.setTransform(1,0,woody,1,pad-woody*root,padY)
+     if(layer.side){const ordinal=layer.level*2+Number(layer.side>0),move=ticks[ordinal+2]/grid,support=root*(.31+layer.level*.24)
+      q.translate(rootX,support);q.transform(1,move*.24*layer.side,move,1,0,0);q.translate(-rootX,-support)}
+     q.drawImage(layer.tile,layer.x,layer.y)
+    }
+   }
+  }
+  a.drawImage(canvas,frame%4*cw,Math.floor(frame/4)*ch,cw,ch)
+  for(let k=0;k<shadowCanvases.length;k++){
+   sq.setTransform(1,0,0,1,0,0);sq.globalCompositeOperation='source-over';sq.clearRect(0,0,smw,smh)
+   sq.filter='blur('+(.8+1.64*k)+'px)';sq.drawImage(canvas,margin,margin,mw,mh);sq.filter='none'
+   sq.strokeStyle='#000';sq.lineCap='round';sq.lineWidth=Math.max(2,w*maskScale*.027)
+   sq.beginPath();sq.moveTo(rX,rY+1);sq.lineTo(rX,rY-h*maskScale*.095);sq.stroke()
+   sq.globalCompositeOperation='source-in';sq.fillStyle='#252830';sq.fillRect(0,0,smw,smh)
+   sq.globalCompositeOperation='destination-in';sq.fillStyle=g;sq.fillRect(0,0,smw,smh)
+   shadowCanvases[k].getContext('2d').drawImage(shadowCell,frame%4*smw,Math.floor(frame/4)*smh)
+  }
+ }
+ im.close()
+ return {atlas:atlas.transferToImageBitmap(),shadow:shadowCanvases.map(v=>v.transferToImageBitmap()),smw,smh,mw,mh,margin,sw,sh,cw,ch,pad,padY,w,h}
+}
+function bakedTreeWorker(){
+ const b=bakedTreeBank
+ if(b.failed||typeof Worker!=='function'||typeof OffscreenCanvas!=='function'||typeof createImageBitmap!=='function')return null
+ if(b.worker)return b.worker
+ try{
+  const program=[
+   "const document={createElement:()=>new OffscreenCanvas(1,1)},treeBranchSheets=new WeakMap(),coniferLayerAtlases=new WeakMap(),treeBranchTopRoot=.15;",
+   'const clamp01='+clamp01.toString()+',seasonEase='+seasonEase.toString()+';',
+   ...[treeBranchLayers,broadleafBranchPieces,drawBroadleafFlex,coniferLayers,bakeTreeAtlas].map(x=>x.toString()),
+   "onmessage=e=>{const m=e.data;try{const x=bakeTreeAtlas(m);postMessage({key:m.key,...x},[x.atlas,...x.shadow])}catch(e){postMessage({key:m.key,error:String(e)})}}"
+  ].join('\n')
+  const url=URL.createObjectURL(new Blob([program],{type:'text/javascript'}))
+  let worker;try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+  worker.onerror=e=>{if(b.worker===worker){bakedTreeInfo.error=e.message;bakedTreeInfo.workerErrors++;bakedTreeReset();b.failed=true}}
+  worker.onmessage=({data})=>{
+   const job=b.flight;b.flight=null
+   if(b.worker!==worker||!job||data.key!==job.key){data.atlas?.close();for(const m of data.shadow??[])m.close();return}
+   if(data.error){bakedTreeInfo.error=data.error;bakedTreeInfo.workerErrors++;bakedTreeReset();b.failed=true;return}
+   const cost=(data.atlas.width*data.atlas.height+data.shadow.reduce((sum,m)=>sum+m.width*m.height,0))*4,max=mobileMeadow.matches?80*1024*1024:144*1024*1024
+   while(b.bytes+cost>max&&b.ready.size){
+    const [k,v]=b.ready.entries().next().value
+    b.ready.delete(k);b.bytes-=v.cost;v.closed=true;v.atlas.close();for(const m of v.shadow)m.close();if(b.last.get(v.family)===v)b.last.delete(v.family)
+   }
+   if(cost<=max){
+    const clip={...data,family:job.family,cost,closed:false,pat:job.pat,dir:job.dir}
+    b.ready.set(job.key,clip);b.last.set(job.family,clip);b.bytes+=cost
+    bakedTreeInfo.clips++;bakedTreeInfo.bytes=b.bytes;bakedTreeInfo.maxBytes=Math.max(bakedTreeInfo.maxBytes,b.bytes)
+   }else{data.atlas.close();for(const m of data.shadow)m.close()}
+   bakedTreePump()
+  }
+  b.worker=worker;return worker
+ }catch{b.failed=true;bakedTreeInfo.workerErrors++;return null}
+}
+function bakedTreePump(){
+ const b=bakedTreeBank,w=b.worker
+ if(!w||b.flight||!b.pending.size||b.timer||document.hidden||mobileSettingsOpen())return
+ b.timer=setTimeout(()=>{
+  b.timer=0;if(!b.worker||b.worker!==w||b.flight)return
+  const next=b.pending.entries().next().value;if(!next)return
+  const [family,job]=next;b.pending.delete(family);b.flight=job
+  createImageBitmap(job.im).catch(()=>{
+   const c=new OffscreenCanvas(job.im.width,job.im.height);c.getContext('2d').drawImage(job.im,0,0);return c.transferToImageBitmap()
+  }).then(im=>{
+   if(b.worker!==w||b.flight!==job){im.close();return}
+   const {im:ignored,family:unused,...options}=job
+   w.postMessage({...options,im},[im])
+  }).catch(e=>{if(b.worker===w){bakedTreeInfo.error=String(e);bakedTreeInfo.workerErrors++;bakedTreeReset();b.failed=true}})
+ },0)
+}
+function drawBakedTree(q,owner,im,dst,rx,ry,lean,leafless,point){
+ const b=bakedTreeBank
+ if(b.owner!==s.c||b.era!==epoch){bakedTreeReset();b.owner=s.c;b.era=epoch}
+ const worker=bakedTreeWorker()
+ if(!worker)return false
+ bakedTreeInfo.draws++
+ const base=treeWindFrame,fir=!!point?.conifer,wind=fir?coniferWindFrame:base,
+       x=Math.round(clamp01(rx)*64)/64,y=Math.round(clamp01(ry)*64)/64
+ const [u,v,w,h]=dst
+ if(base.quiet){if(point)bakedTreeShadowRoots.delete(bakedTreeRootKey(point.x,point.y));q.drawImage(im,...dst);return true}
+ const flip=point?.flip?-1:1,contact=point?treeBranchPointerImpulse(point.x,point.y-point.h*.50,base.t,point.w*.55,point.h*.39):null
+ const impulse=Math.max(contact?.energy??0,treeQuakeImpulse.energy||0)
+ const pat=clamp01(Math.round(Math.max(wind.power,impulse*.85)*8)/8)
+ if(!pat){if(point)bakedTreeShadowRoots.delete(bakedTreeRootKey(point.x,point.y));q.drawImage(im,...dst);return true}
+ const push=(contact?.x??0)*flip||treeQuakeImpulse.x*flip
+ const dir=impulse>.22&&Math.abs(push)>.03?Math.sign(push):Math.sign(lean||-base.foliage||-wind.direction||-1)
+ const broad=!!point&&!fir&&point.h>=20&&point.w>=10
+ const m=q.getTransform(),dw=Math.hypot(m.a,m.b)*w,dh=Math.hypot(m.c,m.d)*h
+ // Native pixels where visible, otherwise enough source texels for the
+ // actual backing raster plus a 25% sampling guard. No device pixel loss.
+ const scale=Math.min(1,Math.max(.125,Math.ceil(Math.max(dw/im.width,dh/im.height)*1.15*8)/8))
+ const family=[bakedTreeId(owner),x,y,+fir,+broad,flip,scale].join('/')
+ const key=[family,bakedTreeId(im),pat,dir].join('/')
+ let clip=b.ready.get(key)
+ if(clip){b.ready.delete(key);b.ready.set(key,clip);b.last.set(family,clip);b.pending.delete(family);bakedTreeInfo.hits++}
+ else{
+  bakedTreeInfo.misses++
+  if(b.flight?.key!==key){
+   b.pending.set(family,{family,key,im,rx:x,ry:y,pat,dir,flip,broad,fir,scale})
+   if(b.pending.size>48)b.pending.delete(b.pending.keys().next().value)
+  }
+  bakedTreePump()
+  clip=b.last.get(family)
+ }
+ const rootKey=point?bakedTreeRootKey(point.x,point.y):null
+ const leased=rootKey?bakedTreeShadowLeases.get(rootKey):null
+ if((!clip||clip.closed)&&leased?.clip&&!leased.clip.closed)clip=leased.clip
+ if(!clip||clip.closed){q.drawImage(im,...dst);return true}
+ // Same wind loop, different starting phase for adjacent trees. Speed
+ // follows the force envelope; cursor/quake select a stronger ready pose.
+ const offset=point?(Math.abs(Math.round(point.x*.091+point.y*.059))%2)*4:0
+ const record={clip,fir,offset,impulse,era:epoch,last,w:point?.w??w,h:point?.h??h}
+ if(rootKey){bakedTreeShadowRoots.set(rootKey,record);if(bakedTreeShadowRoots.size>112)for(const [k,v] of bakedTreeShadowRoots)if(last-v.last>750)bakedTreeShadowRoots.delete(k)}
+ if(leased?.static){q.drawImage(im,...dst);return true}
+ const frame=leased?.clip&&!leased.clip.closed?leased.frame:bakedTreeFrame(record)
+ if(leased?.clip&&!leased.clip.closed){clip=leased.clip;bakedTreeInfo.shadowMatch=(bakedTreeInfo.shadowMatch||0)+1}
+ const pw=clip.pad*w/clip.w,ph=clip.padY*h/clip.h
+ q.drawImage(clip.atlas,frame%4*clip.cw,Math.floor(frame/4)*clip.ch,clip.cw,clip.ch,u-pw,v-ph,w+2*pw,h+2*ph)
+ return true
+}
+
 function paintAtlasTreeLayers(q,day,image,dest,rootXRatio,rootYRatio,lean,leafless=false,point=null){
+ if(drawBakedTree(q,day,image,dest,rootXRatio,rootYRatio,lean,leafless,point))return
  if(point?.conifer)return paintConiferSprite(q,image,dest,rootXRatio,rootYRatio,lean,point)
  const {im,pad,padY=0}=atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless,point)
  const [x,y,w,h]=dest,s=pad*w/image.width,v=padY*h/image.height
@@ -20812,36 +21062,10 @@ function coniferMixedLight(day,night,altDay,altNight,mix,level){
  coniferLightCache.set(key,out);return out
 }
 function drawTreeLight(frame,alt,mix,dest,level=darkness,rig=null){
- if(rig?.[4]?.conifer){
-  const [rx,ry,lean,,point]=rig
-  const [day,night]=treeLight(frame),[day2,night2]=alt&&mix>0?treeLight(alt):[null,null]
-  const image=coniferMixedLight(day,night,day2,night2,mix,level)
-  return paintConiferSprite(ctx,image,dest,rx,ry,lean,point)
- }
- let [a,b]=treeLight(frame)
- const width=a.width,height=a.height
- const pose=(day,night)=>rig?atlasTreePosed(day,night,...rig):{im:night,pad:0}
- let pad=0
- if(rig){
-  const daylight=pose(a,a),moonlight=level>0?pose(a,b):daylight
-  a=daylight.im;b=moonlight.im;pad=daylight.pad
-  if(pad){const [x,y,w,h]=dest,k=pad*w/width,v=(daylight.padY||0)*h/height;dest=[x-k,y-v,w+2*k,h+2*v]}
- }
- const w=a.width,h=a.height
- if(!alt||mix<=.00001){
-  seasonalSprite(ctx,wholeSeasonSprite(a),wholeSeasonSprite(b),level,dest);return
- }
- let [c,d]=treeLight(alt)
- if(rig){const daylight=pose(c,c),moonlight=level>0?pose(c,d):daylight;c=daylight.im;d=moonlight.im}
- if(!treeMixer)treeMixer=document.createElement('canvas')
- if(treeMixer.width<w)treeMixer.width=w
- if(treeMixer.height<h)treeMixer.height=h
- const q=treeMixer.getContext('2d')
- q.clearRect(0,0,w,h);q.globalCompositeOperation='lighter'
- for(const [im,f] of [[a,(1-level)*(1-mix)],[b,level*(1-mix)],[c,(1-level)*mix],[d,level*mix]]){
-  q.globalAlpha=f;q.drawImage(im,0,0,w,h)
- }
- ctx.drawImage(treeMixer,0,0,w,h,...dest)
+ const [day,night]=treeLight(frame),[day2,night2]=alt&&mix>0?treeLight(alt):[null,null]
+ const im=bakedTreeColor(day,night,day2,night2,mix,level)
+ if(rig)paintAtlasTreeLayers(ctx,day,im,dest,...rig)
+ else ctx.drawImage(im,...dest)
 }
 function paintCityDepthProp(pack,prop,visual,flood){
  if(!pack.im.naturalWidth)return
@@ -23378,15 +23602,22 @@ function paintValleyDecorShadows(){
   const ux=(x-u)/w,uy=(y-j)/h,cover=lights.length?solarCloudCoverAt(x,y):0
   ctx.save();ctx.translate(x,y)
   let strongest=0
+  const pose=bakedTreeShadowPose(root,dst)
   for(const light of lights){
    const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*weight*.78)
    if(a<.009)continue
-   const m=decorTreeShadeMask(im,ux,uy,soft);if(!m)continue
-   const wx=w/m.w,hy=h/m.h
+   const m=pose?null:decorTreeShadeMask(im,ux,uy,soft);if(!pose&&!m)continue
+   const wx=pose?0:w/m.w,hy=pose?0:h/m.h
    const ray=dawnShadowDirection(light,x,y,1,1)
    ctx.save();ctx.globalAlpha=opacity*a
    ctx.transform(flip?-1:1,0,-ray.x*.82,-ray.y*.78,0,.13)
-   ctx.drawImage(m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy)
+   if(pose){
+    const c=pose.clip,k=pose.frame,pw=c.pad*w/c.w,ph=c.padY*h/c.h
+    const scaleX=(w+2*pw)/c.mw,scaleY=(h+2*ph)/c.mh
+    const mask=c.shadow[Math.min(2,Math.max(0,Math.round(soft*2)))]
+    ctx.drawImage(mask,k%4*c.smw,Math.floor(k/4)*c.smh,c.smw,c.smh,
+     u-x-pw-c.margin*scaleX,j-y-ph-c.margin*scaleY,c.smw*scaleX,c.smh*scaleY)
+   }else ctx.drawImage(m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy)
    ctx.restore()
    strongest=Math.max(strongest,a)
   }
@@ -24511,6 +24742,7 @@ function draw(ms,animate=true,deferredWorld=false){
  }
 }
 function drawWorldFrame(ms,animate){
+ bakedTreeShadowLeases.clear()
  if(animate&&stepFirstIce(ms))return
  last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2)
@@ -24548,6 +24780,7 @@ function drawWorldFrame(ms,animate){
  if(sparkLevelVfx.size)for(const [i,at] of sparkLevelVfx)if(ms-at>=650||!s.l[i])sparkLevelVfx.delete(i)
  if(valleyPlateScreen.plate&&!firstSparkEconomy())resetValleyPlateScreen()
  if(pocketTrees.worker&&!historicalEarth())resetPocketTrees()
+ if(bakedTreeBank.worker&&!historicalEarth()&&!urbanEnabled())bakedTreeReset()
  if(pocketGround.owner&&!mobileGroundAsync())resetPocketGround()
  if(pocketRoad.family!==null&&!pocketRoadEnabled())resetPocketRoad()
  if(urbanEnabled()){arrange();drawUrban(t,ms);paintVolcanoNight();weatherVeil(t);publishWorldHud(ms,2);paintGameMeteor();ctx.restore();return true}
