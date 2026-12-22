@@ -12377,7 +12377,7 @@ const hanEra2=(()=>{
     workMills.water.then(data=>{
      if(data)installWorkHanMill('river',makeWorkHanRiver(Object.fromEntries(workMills.seasons.map((k,i)=>[k,data[i]])),data[4],workMills.cell,canvas))
     }).catch(e=>console.warn('Han river Work art unavailable',e))
-    asset.image('forge-base.webp');asset.image('forge-0.webp')
+    loadForgeSmooth()
     if(asset.has('forge-snow.webp'))asset.image('forge-snow.webp')
     if(epoch===1&&s.c.world===0)for(const c of document.querySelectorAll('canvas[data-building-art]')){
      const [i,a,b]=c.dataset.buildingArt.split(':').map(Number)
@@ -12389,37 +12389,55 @@ const hanEra2=(()=>{
   document.head.append(tag)
  }
  function poster(i){return active(i)?art[ids[i]]??null:null}
- function forge(t,d,night,snow){
-  // The original Work atlas contains a clean hammer strike (with drawn
-  // sparks) at frames 17–35. Loop that take only; no turn, heating or quench.
-  const m=asset.meta,k=17+(t%19+19)%19,j=k
-  const im=asset.image('forge-0.webp'),base=asset.image('forge-base.webp')
-  const ready=im.complete&&im.naturalWidth&&base.complete&&base.naturalWidth
-  if(!forgeOut)forgeOut=Object.assign(document.createElement('canvas'),{width:base.width||320,height:base.height||352})
+  // ISKRA_FORGE_THREE_STRIKES_V1: authored Work motion, precomputed
+ // optical-flow intermediate frames, two short strokes + one full swing.
+ const forgeSmoothMeta=Object.freeze({"x": 77, "y": 176, "w": 140, "h": 139, "sx": 128, "sy": 3, "sw": 72, "sh": 86, "columns": 8, "strideX": 142, "strideY": 227, "sequence": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 38, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 38], "frames": 39, "fps": 40})
+ let forgeSmoothAssets=null
+ function loadForgeSmooth(){
+  if(!forgeSmoothAssets){
+   const base=new Image(),motion=new Image()
+   forgeSmoothAssets={base,motion,failed:false}
+   base.onerror=motion.onerror=()=>{forgeSmoothAssets.failed=true}
+   base.src='han-forge-static-v1.webp';motion.src='han-forge-smooth-v1.webp'
+  }
+  return forgeSmoothAssets
+ }
+function forge(t,d,night,snow){
+  const m=asset.meta,p=forgeSmoothMeta,pack=loadForgeSmooth()
+  const smooth=pack.base.naturalWidth===320&&pack.motion.naturalWidth===p.columns*p.strideX
+  const sequence=p.sequence,k=sequence[(t%sequence.length+sequence.length)%sequence.length]
+  // Use the existing Work take as a fallback only, instead of decoding its
+  // 1440 × 2760 atlas together with the smaller new motion atlas.
+  let im=null,base=null
+  if(!smooth&&pack.failed){im=asset.image('forge-0.webp');base=asset.image('forge-base.webp')}
+  const ready=smooth||!!(im?.naturalWidth&&base?.naturalWidth)
+  if(!forgeOut)forgeOut=Object.assign(document.createElement('canvas'),{width:320,height:352})
   const q=forgeOut.getContext('2d')
   if(!ready&&forgeIndex>=0)return forgeOut
-  forgeIndex=ready?j:-1
-  q.clearRect(0,0,forgeOut.width,forgeOut.height)
-  q.drawImage(ready?base:d,0,0)
-  if(ready){
-   const sx=k%m.columns*m.strideX+m.inset,sy=Math.floor(k/m.columns)*m.strideY+m.inset
-   q.clearRect(m.x,m.y,m.w,m.h)
-   q.drawImage(im,sx,sy,m.w,m.h,m.x,m.y,m.w,m.h)
-  }
+  forgeIndex=ready?t:-1
+  q.clearRect(0,0,320,352)
+  if(smooth){
+   q.drawImage(pack.base,0,0)
+   const x=k%p.columns*p.strideX+1,y=Math.floor(k/p.columns)*p.strideY+1
+   q.drawImage(pack.motion,x,y,p.w,p.h,p.x,p.y,p.w,p.h)
+   q.clearRect(p.sx,p.sy,p.sw,p.sh)
+   q.drawImage(pack.motion,x,y+p.h,p.sw,p.sh,p.sx,p.sy,p.sw,p.sh)
+  }else if(ready){
+   const old=17+(Math.floor(t/2)%19+19)%19
+   q.drawImage(base,0,0)
+   const sx=old%m.columns*m.strideX+m.inset,sy=Math.floor(old/m.columns)*m.strideY+m.inset
+   q.clearRect(m.x,m.y,m.w,m.h);q.drawImage(im,sx,sy,m.w,m.h,m.x,m.y,m.w,m.h)
+  }else q.drawImage(d,0,0)
   if(snow>0&&asset.has('forge-snow.webp')){
    const snowArt=asset.image('forge-snow.webp')
    if(snowArt.complete&&snowArt.naturalWidth){q.globalAlpha=snow;q.drawImage(snowArt,0,0);q.globalAlpha=1}
   }
-  if(night>.004){
-   // The meadow applies the same moonlight grade as the first epoch.
-   // Keep the forge's local hearth light, not another full-sprite night wash.
-   if(ready&&m.hearth){
-    const [x,y,w,h]=m.hearth
-    const g=q.createRadialGradient(x,y,0,x,y,Math.max(w,h))
-    g.addColorStop(0,'rgba(255,132,35,'+night*.53+')');g.addColorStop(1,'rgba(255,132,35,0)')
-    q.globalCompositeOperation='source-atop';q.fillStyle=g;q.fillRect(x-w,y-h,w*2,h*2)
-    q.globalCompositeOperation='source-over'
-   }
+  if(night>.004&&ready&&m.hearth){
+   const [x,y,w,h]=m.hearth
+   const g=q.createRadialGradient(x,y,0,x,y,Math.max(w,h))
+   g.addColorStop(0,'rgba(255,132,35,'+night*.53+')');g.addColorStop(1,'rgba(255,132,35,0)')
+   q.globalCompositeOperation='source-atop';q.fillStyle=g;q.fillRect(x-w,y-h,w*2,h*2)
+   q.globalCompositeOperation='source-over'
   }
   if(ready&&forgeEdgeErase){
    q.globalCompositeOperation='destination-out';q.drawImage(forgeEdgeErase,0,0)
@@ -12467,13 +12485,13 @@ const hanEra2=(()=>{
   if(part==='ground'&&(!snow||id==='river'))return false
   const rec=sourceSlot(id,d,x,y,side),g=rec.geometry
   if(id==='camp'&&(part==='full'||(snow?part==='ground':part==='body')))paintHanCampContact(g)
-  const frameTick=id==='mill'&&miller.workHanMill&&!calamityReduced()?mechanicalMs:tick
+  const frameTick=id==='forge'&&!calamityReduced()?Math.floor(ms/25):id==='mill'&&miller.workHanMill&&!calamityReduced()?mechanicalMs:tick
   if(rec.tick!==frameTick||rec.season!==season||Math.abs(rec.night-night)>.05){
    const sample=tick+i*19,options=rec.options
    if(hanSunFrame!==ms){hanSunFrame=ms;hanSunX=clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75}
    options.season=season;options.night=night;options.snow=snow;options.green=season!=='winter';options.wellMs=((sample%100)+100)%100*50;options.sunX=hanSunX
    if(id==='mill'){options.millerHeight=hanMillerHeight(y,g.h);options.millMs=frameTick===mechanicalMs?mechanicalMs+i*950:sample*50}
-   rec.frame=id==='river'?river.draw(sample/20,options):id==='forge'?forge(sample,d,night,snow):id==='mill'?
+   rec.frame=id==='river'?river.draw(sample/20,options):id==='forge'?forge(frameTick+i*38,d,night,snow):id==='mill'?
     miller(sample/20,options):(id==='farm'&&farming?farming:renderer)(id,sample/20,options)
    rec.tick=frameTick;rec.season=season;rec.night=night
   }
