@@ -2977,8 +2977,9 @@ body #readouts button:active,body #firstGuide button:active{
  box-shadow:inset 0 2px 4px #00000077,inset 0 -1px 0 #ffffff1e!important;
 }
 
-/* ISKRA_UI_PRESS_SWEEP_V1: one pooled overlay, only during a UI press. */
-#iskraUiSweep{position:fixed;z-index:199;overflow:hidden;pointer-events:none;contain:strict;display:none}
+/* ISKRA_UI_PRESS_SWEEP_V2: the reusable light is clipped to the pressed element itself. */
+.iskra-sweep-anchor{position:relative}
+#iskraUiSweep{position:absolute;inset:0;z-index:20;overflow:hidden;pointer-events:none;contain:strict;display:block;border-radius:inherit}
 #iskraUiSweep>i{position:absolute;inset:0;display:block;background:linear-gradient(112deg,transparent 28%,#fff5cd23 41%,#fff4d476 49%,#fffbeab8 50%,#fff4d46b 51%,transparent 68%);transform:translateX(-110%);pointer-events:none}
 @media(prefers-reduced-motion:reduce){#iskraUiSweep{display:none!important}}
 
@@ -37691,25 +37692,60 @@ startIskra().catch(e=>{
  window.iskraLoading.fail(message)
 })
 </script><script>
-(()=>{ // ISKRA_UI_PRESS_SWEEP_V1
+(()=>{ // ISKRA_UI_PRESS_SWEEP_V2
  const reduced=matchMedia('(prefers-reduced-motion:reduce)')
- let overlay=null,beam=null,animation=null
+ const nextSelector='#millIntroHelp button[data-next],#signalGuide button[data-signal-next],#bonusLesson button[data-bonus-next]'
+ const pending=new WeakSet()
+ let overlay=null,beam=null,active=null
+ function visible(target){return target?.isConnected&&target.getClientRects().length>0&&!target.closest('[hidden]')}
+ function clear(record){
+  if(active!==record)return
+  active=null
+  if(overlay?.parentElement===record.target)overlay.remove()
+  if(record.anchorAdded)record.target.classList.remove('iskra-sweep-anchor')
+ }
+ function cancel(){
+  const record=active;if(!record)return
+  clear(record);record.animation.cancel()
+ }
+ function start(target,short){
+  if(reduced.matches||!visible(target))return null
+  const r=target.getBoundingClientRect()
+  if(r.width<6||r.height<6||r.bottom<=0||r.right<=0)return null
+  cancel()
+  if(!overlay){overlay=document.createElement('span');overlay.id='iskraUiSweep';overlay.setAttribute('aria-hidden','true');beam=document.createElement('i');overlay.append(beam)}
+  const anchorAdded=getComputedStyle(target).position==='static'
+  if(anchorAdded)target.classList.add('iskra-sweep-anchor')
+  target.append(overlay)
+  const animation=beam.animate([{transform:'translateX(-110%)',opacity:0},{opacity:0.72,offset:0.18},{opacity:0.72,offset:0.7},{transform:'translateX(110%)',opacity:0}],{duration:short?260:560,easing:'ease-in-out',fill:'none'})
+  const record={target,anchorAdded,animation}
+  active=record
+  animation.finished.then(()=>clear(record),()=>clear(record))
+  return record
+ }
  function flash(event){
   if(reduced.matches||event.button>0||event.isPrimary===false)return
   const origin=event.target instanceof Element?event.target:null
   if(!origin||origin.closest('#map,#iskraUiSweep'))return
   const target=origin.closest('button:not(:disabled),.source-card:not([hidden]),#calendar,#hud,#firstGuide,#pocketOverview')
-  if(!target||target.closest('#iskraLoading'))return
-  const r=target.getBoundingClientRect()
-  if(r.width<6||r.height<6||r.bottom<=0||r.right<=0)return
-  if(!overlay){overlay=document.createElement('div');overlay.id='iskraUiSweep';overlay.setAttribute('aria-hidden','true');beam=document.createElement('i');overlay.append(beam);document.body.append(overlay)}
-  if(animation){animation.cancel();animation=null}
-  const radius=getComputedStyle(target).borderRadius
-  Object.assign(overlay.style,{display:'block',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px',borderRadius:radius})
-  animation=beam.animate([{transform:'translateX(-110%)',opacity:0},{opacity:0.72,offset:0.18},{opacity:0.72,offset:0.7},{transform:'translateX(110%)',opacity:0}],{duration:560,easing:'ease-in-out',fill:'none'})
-  const current=animation
-  current.onfinish=()=>{if(animation===current){overlay.style.display='none';animation=null}}
+  if(!target||target.closest('#iskraLoading')||pending.has(target))return
+  start(target,target.matches(nextSelector))
  }
  document.addEventListener('pointerdown',flash,{capture:true,passive:true})
+ document.addEventListener('pointercancel',()=>{if(active&&!pending.has(active.target))cancel()},{capture:true,passive:true})
+ // A held press finishes the illumination while the panel stays visible. A normal
+ // tap only waits for the remaining fraction of the short sweep, then advances once.
+ document.addEventListener('click',event=>{
+  if(!event.isTrusted||reduced.matches)return
+  const target=event.target instanceof Element?event.target.closest(nextSelector):null
+  if(!target||target.disabled||!visible(target))return
+  if(pending.has(target)){event.preventDefault();event.stopImmediatePropagation();return}
+  let record=active?.target===target?active:null
+  if(!record&&event.detail===0)record=start(target,true)
+  if(!record||record.animation.playState==='finished')return
+  event.preventDefault();event.stopImmediatePropagation();pending.add(target)
+  const proceed=()=>{pending.delete(target);if(visible(target)&&!target.disabled)target.click()}
+  record.animation.finished.then(proceed,proceed)
+ },true)
 })()
 </script></html>
