@@ -10591,10 +10591,17 @@ function sourceSurfaceArt(im,emissiveDay=null){
  }
  sourceSurfaceTiles.set(im,c);sourceSurfacePixels+=w*h;return c
 }
+const dawnFinishGrade=new WeakMap()
+function dawnFinishedArt(im){
+ if(!im?.width||!im?.height)return im
+ if(dawnFinishGrade.has(im))return dawnFinishGrade.get(im)
+ const c=document.createElement('canvas');c.width=im.width;c.height=im.height;const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,0,0)
+ const d=q.getImageData(0,0,c.width,c.height),p=d.data;for(let j=0;j<p.length;j+=4){if(p[j+3]<24)continue;const r=p[j],g=p[j+1],b=p[j+2],Y=.26*r+.63*g+.11*b;if(sourcePaintEmission(r,g,b))continue;const neutral=clamp01((218-Y)/45),boost=(5+7*clamp01((Y-45)/130))*neutral;for(let k=0;k<3;k++)p[j+k]=Y+(p[j+k]-Y)*(1+.045*neutral)+boost*(k===0?1:k===1?1.17:.66)}q.putImageData(d,0,0);dawnFinishGrade.set(im,c);return c
+}
 function drawFinishedSource(q,im,x,y,w,h,tone='none'){
  if(!im)return
  // Grade the source identity once; weather/solar tone can still vary every frame.
- drawTonedSprite(q,sourceSurfaceArt(im),x,y,w,h,tone)
+ const art=sourceSurfaceArt(im);drawTonedSprite(q,epoch===0&&s.c.world===0?dawnFinishedArt(art):art,x,y,w,h,tone)
 }
 function houseLightSpec(im,i,nightOverride=null){
  const v=earthVisual(),first=s.c.world===0&&epoch===0,cycle=first?null:mapDayCycle()
@@ -10802,11 +10809,12 @@ function* buildHouseLight(spec,cache,keep=true){
    const finish=protect?0:(1-emission)*(1-cover)
    const localAO=1-.132*finish*materialRecess[j/4]/255
    for(let k=0;k<3;k++){
-    const base=Y+(p[j+k]-Y)*sat*(1+.10*finish)
+    const base=Y+(p[j+k]-Y)*sat*(1+(naturalValleyNight?.16:.10)*finish)
     let a=(base*.84+12)*light*(1-lamp*(hot?.11:.32))
     a+=tint[k]*soil*(.38+ground*.77)*(1-Y/300)+warm[k]*Math.abs(sun)
     if(painted)a+=painted*(relief+south[k+1])
     a*=localAO
+    if(naturalValleyNight){const bounce=(5+7*clamp01((Y-45)/130))*finish*(1-night*.65)*(1-.55*snow);a+=bounce*(k===0?1.00:k===1?1.17:.66)}
     a+=(sky[k]-a)*cover
     let reflected=ambient[k]+moon[k]*(a*.57+Y*.43)+.12*(base-Y)
     if(painted&&night)reflected+=painted*(.30*relief+south[k+1]*.15)
@@ -12802,8 +12810,16 @@ function firstTradeFrame(ms,flood,add){
 }
 // One shared lighting calculation for the settlement. The sun is beyond
 // the mountains. Its projection runs from the disk through each ground anchor.
-const dawnLightTile=document.createElement('canvas'),dawnEdgeTile=document.createElement('canvas')
-for(const c of [dawnLightTile,dawnEdgeTile])c.width=c.height=320
+const dawnLightPool=[];let dawnLightCursor=0
+function getDawnLightSlot(g){
+ const index=dawnLightCursor++;let slot=dawnLightPool[index%32]
+ const m=ctx.getTransform(),pixels=Math.max(Math.hypot(m.a,m.b)*g.w,Math.hypot(m.c,m.d)*g.h)
+ const side=mobileMeadow.matches?Math.min(320,Math.max(160,Math.ceil(pixels*1.6/32)*32)):320
+ if(!slot){const c=document.createElement('canvas');slot={q:c.getContext('2d'),edge:null};dawnLightPool[index%32]=slot}
+ if(slot.q.canvas.width!==side||slot.q.canvas.height!==side){slot.q.canvas.width=slot.q.canvas.height=side}
+ slot.side=side;slot.q.setTransform(side/320,0,0,side/320,0,0);slot.q.imageSmoothingQuality='high'
+ return slot
+}
 function firstSun(){
  const at=clockNow(),sun=skyObjectPose(at).sun,weights=weatherMixAt()
  const direct=weights.reduce((sum,k,i)=>sum+k*(i===1?.93:solarDirectByWeather[i]??.22),0)
@@ -12811,7 +12827,7 @@ function firstSun(){
  return {sun,snow:shadowSnowStrength(),power:direct*sun.alpha*open*(1-clamp01(darkness))}
 }
 function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86){
- const q=dawnLightTile.getContext('2d'),edge=dawnEdgeTile.getContext('2d')
+ const slot=getDawnLightSlot(g),q=slot.q
  const {sun,snow,power}=dawnSun||firstSun()
  const direct=power*(1-clamp01(solarCloudCoverAt(wx,wy)))
  const slope=Math.max(-1.3,Math.min(1.3,(wx-sun.x)*2.1/Math.max(16,wy-sun.y)))
@@ -12821,6 +12837,7 @@ function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86){
  const rear=id===1&&epoch===0&&s.c.world===0?Math.max(direct,.32*day*day):direct
  q.clearRect(0,0,320,320);q.save()
  paint(q)
+ if(day===0&&rear<=.001){q.restore();ctx.drawImage(q.canvas,g.x,g.y,g.w,g.h);return}
  q.globalCompositeOperation='source-atop'
  const roof=({0:188,1:135,2:136,3:142,4:142,15:126,16:145,17:104,20:160})[id]??138
  const shade=q.createLinearGradient(-slope*34,roof-80,0,roof+96)
@@ -12836,10 +12853,11 @@ function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86){
   const sunward=q.createLinearGradient(160-slope*59,roof-119,160,roof+9)
   sunward.addColorStop(0,'rgb(255,'+Math.round(240-31*low)+','+Math.round(204-63*low)+')');sunward.addColorStop(1,'rgba(255,215,154,0)')
   q.globalAlpha=rear*(.20+.12*low)*(1-.57*snow);q.fillStyle=sunward;q.fillRect(0,0,320,320)
-  edge.clearRect(0,0,320,320);edge.save();edge.drawImage(q.canvas,0,0)
-  edge.globalCompositeOperation='destination-out';edge.drawImage(q.canvas,slope*3,3+low*2)
+  if(!slot.edge){const c=document.createElement('canvas');slot.edge=c.getContext('2d')}
+  const edge=slot.edge;if(edge.canvas.width!==slot.side||edge.canvas.height!==slot.side)edge.canvas.width=edge.canvas.height=slot.side;edge.setTransform(slot.side/320,0,0,slot.side/320,0,0);edge.imageSmoothingQuality='high';edge.clearRect(0,0,320,320);edge.save();edge.drawImage(q.canvas,0,0,320,320)
+  edge.globalCompositeOperation='destination-out';edge.drawImage(q.canvas,slope*3,3+low*2,320,320)
   edge.globalCompositeOperation='source-in';edge.fillStyle='rgb('+Math.round(255-19*snow)+','+Math.round(230+16*snow)+','+Math.round(185+70*snow)+')';edge.fillRect(0,0,320,320)
-  edge.restore();q.globalAlpha=rear*(.36+.19*low);q.drawImage(edge.canvas,0,0)
+  edge.restore();q.globalAlpha=rear*(.36+.19*low);q.drawImage(edge.canvas,0,0,320,320)
  }
  q.restore();ctx.drawImage(q.canvas,g.x,g.y,g.w,g.h)
 }
@@ -12850,6 +12868,7 @@ function firstHouse(i,im,g,t){
   i===1&&Number.isInteger(im.windmillLightPose)&&im.groundShadowBody===leftWindmillArt?.body?
    pocketMillLights(im,k/8,high):pocketHouseLights(im,i,k/8,high)
  ):[litHouse(im,i,k/8),high==null?null:litHouse(im,i,high)]
+ if(darkness===1&&!(i===2&&im.atelier===120)&&!(i===15&&(im.atelier===375||im.atelier===376))&&!(i===16&&im.atelier===111)&&!(i===20&&im.atelier===130&&firstSparkEconomy())){seasonalSprite(ctx,wholeSeasonSprite(lo),hi&&wholeSeasonSprite(hi),f,[g.x,g.y,g.w,g.h]);return}
  firstBacklight(g,i,q=>{
   seasonalSprite(q,wholeSeasonSprite(lo),hi&&wholeSeasonSprite(hi),f,[0,0,320,320])
   const tile={x:0,y:0,w:320,h:320}
@@ -12862,7 +12881,7 @@ function firstHouse(i,im,g,t){
 }
 function firstHut(dst,left,right,f){
  const [x,y,w,h]=dst
- firstBacklight({x,y,w,h},-1,q=>seasonalSprite(q,left,right,f,[0,0,320,320]))
+ if(darkness===1)seasonalSprite(ctx,left,right,f,[x,y,w,h]);else firstBacklight({x,y,w,h},-1,q=>seasonalSprite(q,left,right,f,[0,0,320,320]))
 }
 const firstSoil=new Image()
 firstSoil.onload=()=>{roadKey=null}
@@ -13219,7 +13238,7 @@ const hanEra2=(()=>{
    g.clearRect(0,0,320,352);g.drawImage(small,...destination)
    return result
   }
-  return {draw,solid}
+  return {draw,solid,worker:{cleanBase,tiles,ends,changed,destination,period,l,top:t,w,h}}
  }
  function makeWorkHanRiver(images,atlas,cell,canvas){
   const size=cell
@@ -13246,7 +13265,7 @@ const hanEra2=(()=>{
    }
    return out
   }
-  return {draw,solid}
+  return {draw,solid,worker:{images,atlas,size}}
  }
  function queueWorkHanMills(){
   const m='han-mill75-v1-',r='han-river-cascade-v1-'
@@ -13266,13 +13285,154 @@ const hanEra2=(()=>{
   workMillBodies[id]=compiled.solid;delete shadowBodies[id]
   if(frames[id])frames[id].tick=-Infinity
   art[id]=c
-  if(id==='mill'){miller=compiled.draw;miller.workHanMill=true}
-  else river=compiled
+  if(id==='mill'){miller=compiled.draw;miller.workHanMill=true;hanWorkerMill=compiled.worker??null}
+  else{river=compiled;hanWorkerRiver=compiled.worker??null}
   if(epoch===1&&s.c.world===0)for(const view of document.querySelectorAll('canvas[data-building-art]')){
    const [i,a,b]=view.dataset.buildingArt.split(':').map(Number)
    if(ids[i]===id)buildingThumb(view,i,a,!!b)
   }
  }
+ // ISKRA_HAN_SPRITE_WORKER_V1: identical native source recipes off the UI thread.
+ // Only the most recent request per source is retained; no animation step can
+ // enqueue an unbounded queue or block a touch. The synchronous path remains
+ // available before the worker is ready or when OffscreenCanvas is unsupported.
+ let hanWorkerImages=null,hanWorkerFarm=null,hanWorkerMill=null,hanWorkerRiver=null,hanWorker=null,hanWorkerFailed=false
+ const hanWorkerState=()=>({owner:s.c,worker:null,ready:false,pending:new Map(),results:new Map(),sent:new Map(),busy:false,scheduled:false,forge:false,forgeLoading:false,mill:false,millLoading:false,river:false,riverLoading:false})
+ function releaseHanWorker(){
+  const z=hanWorker;if(!z)return
+  z.worker.terminate();for(const r of z.results.values())r.bitmap.close()
+  hanWorker=null
+  for(const rec of Object.values(frames)){rec.tick=-Infinity;rec.frame=null}
+ }
+ function hanWorkerStart(){
+  if(!mobileMeadow.matches||!hanWorkerImages||hanWorkerFailed||typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined'||typeof createImageBitmap!=='function')return null
+  if(hanWorker&&hanWorker.owner!==s.c)releaseHanWorker()
+  if(hanWorker)return hanWorker
+  const math='const {min,max,sin,cos,PI,abs,floor}=Math,TAU=PI*2,cl=x=>max(0,min(1,x)),sm=x=>cl(x)**2*(3-2*cl(x)),rand=i=>(sin(817.4*i+8.77)*43758.55%1+1)%1;'
+  const code=math+'const mainCreate='+globalThis.Han.create.toString()+';const farmCreate='+(hanWorkerFarm?hanWorkerFarm.create.toString():'null')+';'+String.raw`
+const canvas=(w,h)=>{const c=new OffscreenCanvas(w,h);c.getContext('2d',{willReadFrequently:true});return c};
+let render=null,farm=null,forge=null,mill=null,river=null;
+function forgeDraw(t,opt){
+ const {base,motion,snow:ice,erase,meta:m,shape:p,output:c}=forge,q=c.getContext('2d');
+ const k=p.sequence[(t%p.sequence.length+p.sequence.length)%p.sequence.length],x=k%p.columns*p.strideX+1,y=Math.floor(k/p.columns)*p.strideY+1;
+ q.clearRect(0,0,320,352);q.drawImage(base,0,0);q.drawImage(motion,x,y,p.w,p.h,p.x,p.y,p.w,p.h);
+ q.clearRect(p.sx,p.sy,p.sw,p.sh);q.drawImage(motion,x,y+p.h,p.sw,p.sh,p.sx,p.sy,p.sw,p.sh);
+ if(opt.snow>0&&ice){q.globalAlpha=opt.snow;q.drawImage(ice,0,0);q.globalAlpha=1}
+ if(opt.night>.004&&m.hearth){const [x,y,w,h]=m.hearth,g=q.createRadialGradient(x,y,0,x,y,Math.max(w,h));g.addColorStop(0,'rgba(255,132,35,'+opt.night*.53+')');g.addColorStop(1,'rgba(255,132,35,0)');q.globalCompositeOperation='source-atop';q.fillStyle=g;q.fillRect(x-w,y-h,w*2,h*2);q.globalCompositeOperation='source-over'}
+ if(erase){q.globalCompositeOperation='destination-out';q.drawImage(erase,0,0);q.globalCompositeOperation='source-over'}
+ return c
+}
+function millDraw(t,opt){
+ const {small,q,result,g,tiles,ends,changed,destination,period,patch,l,top}=mill,ms=opt.millMs??t*1000,pos=(ms%period+period)%period,i=ends.findIndex(x=>pos<x);
+ if(pos!==mill.last){const from=ends[i-1]??0,u=(pos-from)/(ends[i]-from),n=tiles.length,a=tiles[(i+n-1)%n],b=tiles[i],c=tiles[(i+1)%n],d=tiles[(i+2)%n],wa=(1-u)**3/6,wd=u**3/6,wc=(1+3*u+3*u*u-3*u**3)/6,wb=1-wa-wc-wd;
+  for(const k of changed)patch.data[k]=wa*a[k]+wb*b[k]+wc*c[k]+wd*d[k];
+  q.putImageData(patch,l,top);mill.last=pos
+ }
+ g.clearRect(0,0,320,352);g.drawImage(small,...destination);return result
+}
+function riverDraw(time,opt){
+ const {size,atlas,images,out,q,tile,g,glow}=river,index=(Math.floor(time*20+1e-6)%160+160)%160;
+ q.clearRect(0,0,320,352);q.drawImage(images[opt.season]??images.summer,22,31);
+ if(index!==river.prev){g.clearRect(0,0,size,size);g.drawImage(atlas,index%16*size,Math.floor(index/16)*size,size,size,0,0,size,size);river.prev=index}
+ q.drawImage(tile,59,113,171,172.5);
+ if(opt.night>.004){q.save();q.globalCompositeOperation='screen';q.globalAlpha=opt.night;q.fillStyle=glow;q.fillRect(213,126,42,45);q.restore()}
+ return out
+}
+self.onmessage=e=>{const d=e.data;
+ try{
+  if(d.kind==='init'){render=mainCreate(d.images,canvas);farm=farmCreate?farmCreate(d.images,canvas):null;self.postMessage({kind:'ready'});return}
+  if(d.kind==='forge'){forge={...d.data,output:canvas(320,352)};self.postMessage({kind:'forgeReady'});return}
+  if(d.kind==='mill'){const p=d.data,small=canvas(75,67),q=small.getContext('2d',{willReadFrequently:true}),result=canvas(320,352),g=result.getContext('2d');g.imageSmoothingQuality='high';q.putImageData(p.cleanBase,0,0);const patch=q.createImageData(p.w,p.h);patch.data.set(p.tiles[0]);mill={...p,small,q,result,g,patch,last:-1};self.postMessage({kind:'millReady'});return}
+  if(d.kind==='river'){const p=d.data,out=canvas(320,352),q=out.getContext('2d'),tile=canvas(p.size,p.size),g=tile.getContext('2d');g.imageSmoothingEnabled=false;q.imageSmoothingQuality='low';const glow=q.createRadialGradient(233,148,1,233,148,27);glow.addColorStop(0,'rgba(255,157,62,.28)');glow.addColorStop(1,'rgba(255,150,60,0)');river={...p,out,q,tile,g,glow,prev:-1};self.postMessage({kind:'riverReady'});return}
+  if(d.kind==='draw'){
+   const answers=[],transfers=[];
+   for(const r of d.batch){
+    const c=r.id==='forge'&&forge?forgeDraw(r.time,r.options):r.id==='mill'&&mill?millDraw(r.time,r.options):r.id==='river'&&river?riverDraw(r.time,r.options):(r.id==='farm'&&farm?farm:render)(r.id,r.time,r.options);
+    if(!c)continue;const bitmap=c.transferToImageBitmap();
+    answers.push({id:r.id,time:r.time,serial:r.serial,options:r.options,bitmap});transfers.push(bitmap)
+   }
+   self.postMessage({kind:'frames',answers},transfers);
+  }
+ }catch(err){self.postMessage({kind:'error',error:String(err)})}
+};
+`
+  const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}))
+  let worker;try{worker=new Worker(url)}catch{URL.revokeObjectURL(url);hanWorkerFailed=true;return null}URL.revokeObjectURL(url)
+  const z=hanWorker=hanWorkerState();z.worker=worker
+  function fail(){if(hanWorker===z){hanWorkerFailed=true;releaseHanWorker()}}
+  worker.onerror=fail
+  worker.onmessage=e=>{
+   const d=e.data
+   if(hanWorker!==z){for(const r of d.answers??[])r.bitmap.close();return}
+   if(d.kind==='error'){fail();return}
+   if(d.kind==='ready'){z.ready=true;return}
+   if(d.kind==='forgeReady'){z.forge=true;return}
+   if(d.kind==='millReady'){z.mill=true;return}
+   if(d.kind==='riverReady'){z.river=true;return}
+   if(d.kind!=='frames')return
+   z.busy=false
+   for(const r of d.answers){
+    const old=z.results.get(r.id);if(old&&old.serial>r.serial){r.bitmap.close();continue}
+    z.results.set(r.id,r);if(frames[r.id])frames[r.id].tick=-Infinity
+    if(old)old.bitmap.close()
+   }
+   hanWorkerFlush(z)
+  }
+  const wants=Object.entries(hanWorkerImages).filter(([name])=>/^(saw|mine|farm|well)(?:[.-])/.test(name)||name==='Iskra-Well-Stream.png')
+  Promise.all(wants.map(async([name,im])=>[name,await createImageBitmap(im)])).then(entries=>{
+   if(hanWorker!==z){for(const [,im] of entries)im.close();return}
+   worker.postMessage({kind:'init',images:Object.fromEntries(entries)},entries.map(e=>e[1]))
+  }).catch(fail)
+  return z
+ }
+ let hanRequestSerial=0
+ function hanWorkerFlush(z){
+  if(hanWorker!==z||z.busy||!z.pending.size||!z.ready)return
+  const batch=[...z.pending.values()];z.pending.clear();z.busy=true
+  z.worker.postMessage({kind:'draw',batch})
+ }
+ function hanWorkerFrame(id,time,options){
+  const z=hanWorkerStart();if(!z?.ready)return null
+  if(id==='forge'){
+   if(!z.forge&&!z.forgeLoading){
+    const pack=loadForgeSmooth()
+    if(pack.base.naturalWidth===320&&pack.motion.naturalWidth===forgeSmoothMeta.columns*forgeSmoothMeta.strideX){
+     const ice=asset.has('forge-snow.webp')?asset.image('forge-snow.webp'):null
+     if(ice&&!ice.naturalWidth)return null
+     z.forgeLoading=true
+     Promise.all([createImageBitmap(pack.base),createImageBitmap(pack.motion),ice?.naturalWidth?createImageBitmap(ice):null,forgeEdgeErase?createImageBitmap(forgeEdgeErase):null]).then(([base,motion,snow,erase])=>{
+      const list=[base,motion,snow,erase].filter(Boolean)
+      if(hanWorker!==z){list.forEach(v=>v.close());return}
+      z.worker.postMessage({kind:'forge',data:{base,motion,snow,erase,meta:asset.meta,shape:forgeSmoothMeta}},list)
+     }).catch(()=>{z.forgeLoading=false})
+    }
+   }
+   if(!z.forge||options.snow>0&&asset.has('forge-snow.webp')&&!asset.image('forge-snow.webp').naturalWidth)return null
+  }else if(id==='mill'){
+   if(!hanWorkerMill)return null
+   if(!z.mill&&!z.millLoading){z.millLoading=true;z.worker.postMessage({kind:'mill',data:hanWorkerMill})}
+   if(!z.mill)return null
+  }else if(id==='river'){
+   if(!hanWorkerRiver)return null
+   if(!z.river&&!z.riverLoading){
+    z.riverLoading=true;const {images,atlas,size}=hanWorkerRiver
+    Promise.all([Promise.all(Object.entries(images).map(async([k,v])=>[k,await createImageBitmap(v)])),createImageBitmap(atlas)]).then(([entries,atlas])=>{
+     const list=[...entries.map(e=>e[1]),atlas];if(hanWorker!==z){list.forEach(v=>v.close());return}
+     z.worker.postMessage({kind:'river',data:{images:Object.fromEntries(entries),atlas,size}},list)
+    }).catch(()=>{z.riverLoading=false})
+   }
+   if(!z.river)return null
+  }else if(!['saw','mine','farm','well'].includes(id))return null
+  const last=z.sent.get(id),key=[time,options.season,options.night,options.snow,options.millMs,options.sunX,options.wellMs].join('/')
+  if(last!==key){
+   z.sent.set(id,key);z.pending.set(id,{id,time,options:{...options},serial:++hanRequestSerial})
+   if(!z.scheduled){z.scheduled=true;queueMicrotask(()=>{z.scheduled=false;hanWorkerFlush(z)})}
+  }
+  const rec=z.results.get(id)
+  // Never reuse the previous season or a stale day/night raster after a jump.
+  return rec&&rec.options.season===options.season&&Math.abs(rec.options.night-options.night)<=.05&&Math.abs(rec.options.snow-options.snow)<=.05?rec.bitmap:null
+ }
+
  const art=Object.create(null),frames=Object.create(null),shadowBodies=Object.create(null)
  // One reusable scene slot per source. Keep expensive Canvas geometry and
  // frame metadata alive across body, snow and night-emission passes.
@@ -13654,6 +13814,7 @@ function hanCampBody(season,snow){
     const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h})
     renderer=globalThis.Han.create(images,canvas)
     if(farm)farming=farm.create(images,canvas)
+    hanWorkerImages=images;hanWorkerFarm=farm;hanWorkerStart()
     miller=hanMillPack.create(images,canvas)
     river=makeHanRiver(images,canvas)
     for(const id of Object.values(ids)){
@@ -13786,8 +13947,8 @@ function forge(t,d,night,snow){
    if(hanSunFrame!==ms){hanSunFrame=ms;hanSunX=clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75}
    options.season=season;options.night=night;options.snow=snow;options.green=season!=='winter';options.wellMs=((sample%100)+100)%100*50;options.sunX=hanSunX
    if(id==='mill'){options.millerHeight=hanMillerHeight(y,g.h);options.millMs=frameTick===mechanicalMs?mechanicalMs+i*950:sample*50}
-   rec.frame=id==='camp'?hearthFuelAtHeat(hanCampBody(season,snow),firstIceHearthStrength()):id==='river'?river.draw(sample/20,options):id==='forge'?forge(frameTick+i*38,d,night,snow):id==='mill'?
-    miller(sample/20,options):(id==='farm'&&farming?farming:renderer)(id,sample/20,options)
+   rec.frame=hanWorkerFrame(id,id==='forge'?frameTick+i*38:sample/20,options)??(id==='camp'?hearthFuelAtHeat(hanCampBody(season,snow),firstIceHearthStrength()):id==='river'?river.draw(sample/20,options):id==='forge'?forge(frameTick+i*38,d,night,snow):id==='mill'?
+    miller(sample/20,options):(id==='farm'&&farming?farming:renderer)(id,sample/20,options))
    rec.tick=frameTick;rec.season=season;rec.night=night
   }
   const frame=part==='ground'?rec.frame:hanRelightBody(rec.frame,shadowBody(i),x,y)
@@ -13830,7 +13991,7 @@ function forge(t,d,night,snow){
   ctx.restore()
  }
 
- return {active,start,poster,paint,paintNight,shadowBody,winterNow:()=>displaySeason()==='winter'}
+ return {active,start,poster,paint,paintNight,shadowBody,releaseWorker:releaseHanWorker,workerStats:()=>({ready:!!hanWorker?.ready,failed:hanWorkerFailed,forge:!!hanWorker?.forge,mill:!!hanWorker?.mill,river:!!hanWorker?.river,frames:[...(hanWorker?.results.keys()??[])],pending:hanWorker?.pending.size??0}),winterNow:()=>displaySeason()==='winter'}
 })()
 
 function buildingArt(i,a=stage(i),ground=true){
@@ -25700,7 +25861,7 @@ const dawnFX=(()=>{
  function chop(t,x,y,w){
   const im=wood();if(!im)return false
   const g=seatGeometry(im,x,y,w,w)
-  firstBacklight(g,4,q=>drawFinishedSource(q,im,0,0,320,320,sceneBrightness(1-darkness*.38)),x,y)
+  if(darkness===1)drawFinishedSource(ctx,im,g.x,g.y,g.w,g.h,sceneBrightness(1-darkness*.38));else firstBacklight(g,4,q=>drawFinishedSource(q,im,0,0,320,320,sceneBrightness(1-darkness*.38)),x,y)
   const stump=image('stump')
   const src=firstStrip('chop',0)?null:image('chopping')
   if(src&&!axeSheet){
@@ -25963,7 +26124,7 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
  if(im){
   const fuel=hearthFuelAtHeat(hearthWoodTile(im),heat),g=seatGeometry(fuel,x,y,w,h),light=sceneNightBand()
   // Stone silhouette alone seats the campfire; no synthetic oval.
-  if(!epoch&&!s.c.world)firstBacklight(g,0,q=>drawFinishedSource(q,fuel,0,0,320,320,sceneBrightness(1-.48*light)),x,y)
+  if(!epoch&&!s.c.world&&darkness!==1)firstBacklight(g,0,q=>drawFinishedSource(q,fuel,0,0,320,320,sceneBrightness(1-.48*light)),x,y)
   else drawFinishedSource(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-.48*light))
   base=g.y+g.h*(im.atelier===300?.65:.74)
  }
@@ -26203,7 +26364,9 @@ function draw(ms,animate=true,deferredWorld=false){
  }
 }
 function drawWorldFrame(ms,animate){
- bakedTreeShadowLeases.clear();bakedTreeBank.required.clear();hanHutEmissionCount=0
+ bakedTreeShadowLeases.clear();bakedTreeBank.required.clear();hanHutEmissionCount=0;dawnLightCursor=0
+ if(epoch!==1||s.c.world!==0||!mobileMeadow.matches)hanEra2.releaseWorker()
+ if(epoch!==0&&dawnLightPool.length)dawnLightPool.length=0
  if((epoch!==1||s.c.world!==0)&&hanRearPool.size){hanRearPool.clear();hanRearPoolBytes=0}
  if(animate&&stepFirstIce(ms))return
  last=ms
