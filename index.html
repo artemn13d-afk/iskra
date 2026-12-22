@@ -11854,6 +11854,47 @@ const hanEra2=(()=>{
  function loadWorkMillImage(file){
   const im=new Image();im.src=file;return im.decode().then(()=>im)
  }
+ // Remove the pale matte in the outer antialiased ring of the Work mill.
+ // The grade is limited to this mill and reused in every animation frame.
+ function workHanMillEdge(small){
+  const q=small.getContext('2d',{willReadFrequently:true}),w=small.width,h=small.height
+  const p=q.getImageData(0,0,w,h).data,seen=new Uint8Array(w*h),queue=[]
+  const visit=(x,y)=>{if(x<0||y<0||x>=w||y>=h)return;const j=y*w+x
+   if(!seen[j]&&p[j*4+3]<48){seen[j]=1;queue.push(j)}
+  }
+  for(let x=0;x<w;x++){visit(x,0);visit(x,h-1)}
+  for(let y=0;y<h;y++){visit(0,y);visit(w-1,y)}
+  for(let a=0;a<queue.length;a++){const i=queue[a],x=i%w,y=Math.floor(i/w)
+   visit(x-1,y);visit(x+1,y);visit(x,y-1);visit(x,y+1)
+  }
+  const weights=new Float32Array(w*h)
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const j=y*w+x,k=j*4,a=p[k+3];if(!a||a>=252)continue
+   let outside=x===0||y===0||x===w-1||y===h-1||seen[j]
+   for(let v=-1;v<=1&&!outside;v++)for(let u=-1;u<=1&&!outside;u++)
+    if(x+u>=0&&y+v>=0&&x+u<w&&y+v<h&&seen[(y+v)*w+x+u])outside=true
+   if(!outside)continue
+   const pale=clamp01((p[k+2]-53)/100),soft=clamp01((255-a)/70)
+   weights[j]=(.28+.62*pale)*soft
+  }
+  return (im,dx=0,dy=0)=>{
+   const p=im.data
+   for(let y=0;y<im.height;y++)for(let x=0;x<im.width;x++){
+    const j=(y*im.width+x)*4,v=weights[(y+dy)*w+x+dx]
+    const a=p[j+3];if(!a)continue
+    const r=p[j],g=p[j+1],b=p[j+2],Y=.26*r+.61*g+.13*b
+    const warm=clamp01((r-g)/100),stone=clamp01(1-(r-g)/46)
+    const hearth=clamp01((r-g-32)/38)*clamp01((r-160)/65)
+    const roots=clamp01((y+dy-55)/9)*clamp01((g-b-12)/32)
+    const soft=1-hearth,edge=a<252?v:0
+    p[j]=(r+(Y-r)*.18*soft-(4+warm*5+roots*10)*soft)*(1-.30*edge)
+    p[j+1]=(g+(Y-g)*.08*soft+(stone*1+roots*6)*soft)*(1-.30*edge)
+    p[j+2]=(b+(Y-b)*.07*soft+stone*2*soft-roots*5)*(1-.30*edge)
+    p[j+3]=a*(1-.64*edge)
+   }
+   return im
+  }
+ }
  function makeWorkHanMill(base,atlas,foot,canvas){
   // Exact native samples of the Work archive, without resampling the actor
   // separately from the wall. Only the 30x33 moving rectangle is interpolated.
@@ -11863,13 +11904,15 @@ const hanEra2=(()=>{
   const result=canvas(320,352),g=result.getContext('2d'),solid=canvas(320,352)
   const scale=3.84,dx=foot.x-37.5*scale,dy=foot.y-66*scale
   const destination=[dx,dy,75*scale,67*scale]
-  g.imageSmoothingQuality='high';solid.getContext('2d').drawImage(base,...destination)
-  q.drawImage(base,0,0)
+  g.imageSmoothingQuality='high';q.drawImage(base,0,0)
+  const clean=workHanMillEdge(small),cleanBase=clean(q.getImageData(0,0,75,67))
+  q.putImageData(cleanBase,0,0);solid.getContext('2d').drawImage(small,...destination)
   const tiles=ends.map((_,i)=>{
    q.clearRect(l,t,w,h);q.drawImage(base,l,t,w,h,l,t,w,h)
    q.drawImage(atlas,i%8*w,Math.floor(i/8)*h,w,h,l,t,w,h)
-   return q.getImageData(l,t,w,h).data
+   return clean(q.getImageData(l,t,w,h),l,t).data
   })
+  q.putImageData(cleanBase,0,0)
   const patch=q.createImageData(w,h),pixels=patch.data,changed=[]
   for(let k=0;k<pixels.length;k++){pixels[k]=tiles[0][k];if(tiles.some(tile=>tile[k]!==pixels[k]))changed.push(k)}
   let last=-1
