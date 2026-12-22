@@ -32692,15 +32692,16 @@ function gameSolarHour(f){
 // The displayed dates vary from year to year but the 5-day seasons and
 // the solar clock remain unchanged. The saved season anchor makes dates repeatable on reload.
 const calendarDateShifts=[2,3,4,2]
-function calendarDisplayDate(at=clockNow()){
+function calendarDisplayDateParts(at=clockNow()){
  const tick=Math.max(0,Math.floor(calendarSeasonTime(at)*seasonGameDays+1e-8))
  const day=tick%seasonGameDays,year=Math.floor(tick/(4*seasonGameDays))
  const season=Math.floor(seasonTime(at))%4
  const [month,base]=seasonalDates[season][day]
  // Keep the solstices and equinoxes on the dates used by the solar model.
  const shift=day===1?0:(year*calendarDateShifts[season])%5
- return base+shift+' '+solarMonthNames[month-1]
+ return {month,date:base+shift}
 }
+function calendarDisplayDate(at=clockNow()){const d=calendarDisplayDateParts(at);return d.date+' '+solarMonthNames[d.month-1]}
 function solarCalendarLabel(at=clockNow()){
  const d=seasonalSolarDay(at)
  return calendarDisplayDate(at)+' · восход '+gameSolarHour(d.rise)+' · закат '+gameSolarHour(d.set)
@@ -38713,13 +38714,43 @@ function exactGameClock(at=clockNow()){
  const sec=Math.floor(solar(at)*86400),fmt=x=>String(x).padStart(2,'0')
  return fmt(Math.floor(sec/3600))+':'+fmt(Math.floor(sec/60)%60)+':'+fmt(sec%60)
 }
+// ISKRA_OBSERVED_MIDNIGHT_V1 — the accelerated calendar stays unchanged.
+// While a clock is being watched, a midnight is always one calendar day;
+// opening within a short midnight window follows that same continuity.
+// Reopening later in the day resumes the ordinary accelerated date.
+const clockDateGraceMS=10000,clockDateDayMS=86400000
+let observedClockNode=null,observedClockDay=null,observedClockDate=null
+function normalClockDateSerial(at){
+ const d=calendarDisplayDateParts(at)
+ return Math.floor(Date.UTC(2001,d.month-1,d.date)/clockDateDayMS)
+}
+function observedCalendarDate(at,clock){
+ const day=Math.floor(at/celestialDayMS),phase=skyModulo(at,celestialDayMS)
+ if(clock!==observedClockNode){
+  if(phase<=clockDateGraceMS){
+   if(observedClockDay===day-1&&observedClockDate!=null)observedClockDate++
+   else if(observedClockDay!==day||observedClockDate==null)observedClockDate=normalClockDateSerial(day*celestialDayMS-1)+1
+  }else observedClockDate=normalClockDateSerial(at)
+  observedClockDay=day;observedClockNode=clock
+ }else if(observedClockDay!==day){
+  if(day>observedClockDay&&observedClockDate!=null)observedClockDate+=day-observedClockDay
+  else observedClockDate=normalClockDateSerial(at)
+  observedClockDay=day
+ }
+ const d=new Date(observedClockDate*clockDateDayMS)
+ return d.getUTCDate()+' '+solarMonthNames[d.getUTCMonth()]
+}
+function observedSolarCalendarLabel(at,clock){
+ const d=seasonalSolarDay(at)
+ return observedCalendarDate(at,clock)+' · восход '+gameSolarHour(d.rise)+' · закат '+gameSolarHour(d.set)
+}
 function tickOpenGameClock(at=clockNow()){
  if(!modal.open)return
  const clock=info.querySelector('#exactGameClock')
  if(!clock)return
  const label=exactGameClock(at),part=dayPartNames[mapDayCycle(at).part]
  if(clock.textContent!==label){clock.textContent=label;clock.dateTime=label}
- const details=clock.nextElementSibling,value=s.c.world===0?part+' · '+solarCalendarLabel(at):part
+ const details=clock.nextElementSibling,value=s.c.world===0?part+' · '+observedSolarCalendarLabel(at,clock):part
  if(details.textContent!==value)details.textContent=value
 }
 dayPartHud.addEventListener('click',e=>{
