@@ -3153,6 +3153,18 @@ body #transfer .audio-switch[aria-checked=true]{background-color:#514125!importa
  body.landscape-one #mobileDevelopment:has(#firstGuide:not([hidden]):is([data-step="collect"],[data-step="build"])) #list>.source-card{padding-top:2px!important;padding-bottom:2px!important;row-gap:2px!important}
  body.landscape-one #mobileDevelopment:has(#firstGuide:not([hidden]):is([data-step="collect"],[data-step="build"])) #list .purchase{height:25px!important;min-height:25px!important}
 }
+</style><style>
+#atlas #atlasTabs .chronicle-unknown:disabled{background:#35383e!important;color:#898c92!important;border-color:#54565d!important;opacity:.72!important;box-shadow:none!important;text-align:center;justify-content:center;cursor:default}
+@media(max-width:780px),(max-height:525px){
+ #atlas #atlasTabs{display:flex!important;flex-flow:row wrap!important;overflow:hidden!important;max-height:none!important;align-content:start;gap:3px;padding:4px}
+ #atlas #atlasTabs button{flex:1 1 auto;min-width:28px;max-width:100%;padding:4px 5px!important;font:600 10px/1.1 Arial,sans-serif!important;white-space:nowrap;justify-content:center;gap:3px}
+ #atlas #atlasTabs .art{width:18px;height:18px;flex:0 0 18px}
+ #atlas #atlasTabs .chronicle-unknown{flex:1 1 32px}
+}
+@media(max-height:260px) and (orientation:landscape){
+ #atlas #atlasTabs button{padding:3px!important;font-size:9px!important}
+ #atlas #atlasTabs .art{width:15px;height:15px;flex-basis:15px}
+}
 </style>
 
 
@@ -27434,6 +27446,7 @@ function migrate(c,b,raw,local){
  if(introGuidePrefs.includes(a.introGuide))h.introGuide=a.introGuide
  if(a.millIntroDismissed===true)h.millIntroDismissed=true
  if(a.millMapIntroDismissed===true)h.millMapIntroDismissed=true
+ if(Array.isArray(a.chronicleSeenGroups))h.chronicleSeenGroups=[...new Set(a.chronicleSeenGroups.filter(i=>Number.isInteger(i)&&i>=0&&i<7))]
  if(a.bonusLessonSeen===true)h.bonusLessonSeen=true
  if(a.smokeSignalUnlocked===true||a.smokeSignalAnswered===true)h.smokeSignalUnlocked=true
  if(a.smokeSignalAnswered===true)h.smokeSignalAnswered=true
@@ -28343,6 +28356,7 @@ function newCommand(act,i){
 function book(tab){
  if(residentQuestsPaused&&tab===12||tab===11&&!encyclopediaAvailable())return
  if(atlas.open&&pane!==tab)soundFX('ui_tab',2)
+ const group=sets.findIndex(a=>a.includes(tab));if(group>=0&&group!==3){addUnique(archive().chronicleSeenGroups??=[],group);save()}
  pane=tab;notice='';panel();if(!atlas.open)atlas.showModal();atlasBody.scrollTop=0
 }
 function townUpdate(){
@@ -32120,7 +32134,7 @@ function terrainIcon(i){
 const card=(title,body,action='')=>'<article><div><strong>'+title+'</strong><div>'+body+'</div></div>'+action+'</article>'
 const timer=a=>'<small data-end="'+a.end+'">'+(a.end<=clockNow()?'Готово':waitTime(a.end-clockNow()))+'</small>'
 function command(act,i){
- if(act==='tab'&&i===11&&!encyclopediaAvailable())return
+ if(act==='tab'&&(i===11&&!encyclopediaAvailable()||!chronicleGroupKnown(sets.findIndex(a=>a.includes(i)))))return
  if(residentQuestsPaused&&(act==='tab'&&i===12||['take','skip','reward','replaceTask','lunarTake','taleStart','taleStop','taleA','taleB','taleEnd'].includes(act)))return
  if(act==='open-time-trip'&&(epoch>=11||timeline().trip)){atlas.close();return openTimeline('trip')}
  if(act==='open-time-offer'&&timeTravelOffer()){atlas.close();return timeTravelReadOffer()}
@@ -32307,7 +32321,7 @@ function panel(){
 }
 atlas.onclick=e=>{let d=e.target.closest('button')?.dataset;if(d?.action)command(d.action,Number(d.id))}
 atlas.addEventListener('close',()=>{wonderDraft=null})
-chronicle.onclick=()=>{notice='';pane=life().hazard>=0?7:s.c.trip?.end<=clockNow()?2:s.c.build?.end<=clockNow()?3:issue()?1:lastPane;panel();atlas.showModal();atlasBody.scrollTop=0}
+chronicle.onclick=()=>{notice='';const next=life().hazard>=0?7:s.c.trip?.end<=clockNow()?2:s.c.build?.end<=clockNow()?3:issue()?1:lastPane;pane=chronicleGroupKnown(sets.findIndex(a=>a.includes(next)))?next:encyclopediaAvailable()?11:0;panel();atlas.showModal();atlasBody.scrollTop=0}
 setInterval(()=>{
  if(!atlas.open)return
  if(pane===3)for(let btn of atlasBody.querySelectorAll('button[data-action="wonder-choose"],button[data-action="wonder-confirm"]'))btn.disabled=!canStartWonder(Number(btn.dataset.id))
@@ -32526,12 +32540,27 @@ function badge(i,file='symbols',n=6){return '<i class="art" style="background-im
 const menus=['Цивилизация','Развитие','Приключения','Энциклопедия','Музей','История','Вселенная'],sets=[[0,1,7],[8,3,14],residentQuestsPaused?[2]:[2,12],[11],[6],[13,10],EARTH_ONLY?[4,9]:[5,4,9]]
 let lastPane=0;try{lastPane=Number(localStorage.iskraPane)||0}catch{}
 if(!tabs[lastPane]||(EARTH_ONLY&&lastPane===5)||(residentQuestsPaused&&lastPane===12))lastPane=0
+// ISKRA_CHRONICLE_REVEAL_V1
+function chronicleGroupKnown(i){
+ const a=archive(),c=s.c
+ if(i===3)return encyclopediaAvailable()
+ if(a.chronicleSeenGroups?.includes(i))return true
+ switch(i){
+  case 0:return epoch>0||s.l[15]>0||a.levels[15]>0
+  case 1:return encyclopediaKnown(1)
+  case 2:return c.trips>0||!!c.trip
+  case 4:return encyclopediaKnown(7)||encyclopediaArtifactKnown()
+  case 5:return encyclopediaKnown(4)||a.past.length>0
+  case 6:return c.runs>0||c.world>0||epoch>=11
+  default:return false
+ }
+}
 function navigation(){
  let group=sets.findIndex(a=>a.includes(pane))
  if(lastPane!==pane)searchBox.value=''
  lastPane=pane;try{localStorage.iskraPane=pane}catch{}
  let dot=i=>i===1&&issue()||i===2&&s.c.trip?.end<=clockNow()||i===3&&s.c.build?.end<=clockNow()||i===12&&(offer||completed())
- atlasTabs.innerHTML=menus.map((v,i)=>i===3&&!encyclopediaAvailable()?'':button(badge(i)+v+(sets[i].some(dot)?' ●':''),'tab',sets[i][0],i===group)).join('')
+ atlasTabs.innerHTML=menus.map((v,i)=>chronicleGroupKnown(i)||i===group?button(badge(i)+v+(sets[i].some(dot)?' ●':''),'tab',sets[i][0],i===group):'<button type="button" class="chronicle-unknown" disabled aria-label="Неизвестный раздел">?</button>').join('')
  subnav.innerHTML=sets[group].map(i=>button((i===13?iskraNewsSprite(epoch===0?'cavePainting':iskraNewsMediaKey(),'news-tab-art'):badge(i+7))+tabs[i]+(dot(i)?' ●':''),'tab',i,i===pane)).join('')
 }
 function filterItems(){
