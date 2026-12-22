@@ -25215,8 +25215,10 @@ function worldHudBounds(m,ms,mode){
   }
  }
  if(mode===1&&shouldShowFirstHearthArrow()&&targets[0]){
-  const [,y,,h]=targets[0],foot=y-Math.max(13,Math.min(26,h*.39*z))/z
-  mark(foot-16/z,foot+7/z)
+  // ISKRA_HEARTH_ARROW_DIRTY_V2: clear the complete swept footprint,
+  // including the longer golden arrow, stroke, highlight and portrait text.
+  const a=firstHearthArrowLayout(ms)
+  mark(a.sweepTop,a.sweepBottom)
  }
  if(!Number.isFinite(top))return null
  const y=Math.max(0,Math.floor(m.d*top+m.f)-2),end=Math.min(map.height,Math.ceil(m.d*bottom+m.f)+2)
@@ -26302,14 +26304,20 @@ function clearFirstEnergyGuide(){
 function pointToFirstEnergy(gain=1){
  firstTapGain=gain;queueFirstTapExplanation()
 }
+function firstHearthArrowLayout(ms){
+ const [x,y,,h]=targets[0],z=meadowView[2],foot=y-Math.max(13,Math.min(26,h*.39*z))/z
+ const motion=calamityReduced()?0:-2.2*(1+Math.cos(ms/334))
+ const pocket=pocketLayout.matches&&map.clientWidth>0&&map.clientHeight>0
+ const pixelX=pocket?W/map.clientWidth:1,pixelY=pocket?H/map.clientHeight:1
+ const sx=pixelX/z*(pocket?1:1.30),sy=pixelY/z*(pocket?1:1.45)
+ const origin=foot-(pocket?3.8:0)*pixelY/z,travel=(pocket?.74:1)*pixelY/z
+ const text=pocket&&archive().introGuide==='active',top=text?-53:pocket?-33:-18
+ return {x,y:origin+motion*travel,sx,sy,pocket,sweepTop:origin-4.4*travel+top*sy-2/z,sweepBottom:origin+4*sy+2/z}
+}
 function paintFirstHearthArrow(ms,pen=ctx){
  if(!shouldShowFirstHearthArrow()||!targets[0])return
- const [x,y,,h]=targets[0],foot=y-Math.max(13,Math.min(26,h*.39*meadowView[2]))/meadowView[2]
- const motion=calamityReduced()?0:-2.2*(1+Math.cos(ms/334))
- const z=meadowView[2],pocket=pocketLayout.matches&&map.clientWidth>0&&map.clientHeight>0
- const pixelX=pocket?W/map.clientWidth:1,pixelY=pocket?H/map.clientHeight:1
- pen.save();pen.translate(x,foot+((pocket?motion*.74-3.8:motion)*pixelY)/z)
- pen.scale(pixelX/z*(pocket?1:1.30),pixelY/z*(pocket?1:1.45))
+ const {x,y,sx,sy,pocket}=firstHearthArrowLayout(ms)
+ pen.save();pen.translate(x,y);pen.scale(sx,sy)
  const gold=pen.createLinearGradient(0,pocket?-30:-15,0,1)
  gold.addColorStop(0,pocket?'#fff4c2':'#fff2b5');gold.addColorStop(.55,'#ffd174');gold.addColorStop(1,pocket?'#efa64b':'#e5903c')
  pen.fillStyle=gold;pen.strokeStyle='#352b21';pen.lineWidth=pocket?1:1.2;pen.lineJoin='round'
