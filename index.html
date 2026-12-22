@@ -291,14 +291,8 @@ header button,footer button,#settlement{padding:9px 10px;font-size:12px;border-r
 #map{touch-action:none;position:absolute;inset:0}
 #worldHudCanvas{width:100%;height:100%;position:absolute;inset:0;display:block;pointer-events:none}
 #worldHudCanvas[hidden]{display:none}
-/* Composited only during the opening shot; scene HUD is painted above it. */
-#introHearthFocus:not([hidden]){
- position:absolute;inset:0;pointer-events:none;
- -webkit-backdrop-filter:blur(clamp(2.4px,.48vw,5px));
- backdrop-filter:blur(clamp(2.4px,.48vw,5px));
- -webkit-mask-image:radial-gradient(ellipse 16% 23% at var(--focus-x,50%) var(--focus-y,61%),transparent 61%,#000 100%);
- mask-image:radial-gradient(ellipse 16% 23% at var(--focus-x,50%) var(--focus-y,61%),transparent 61%,#000 100%);
-}
+/* ISKRA_INTRO_CLEAR_GROUND_V1: preserve original scene sharpness. */
+#introHearthFocus{display:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 #hud{top:3%;pointer-events:none}
 #total{font-size:clamp(28px,4vw,55px);margin:0;line-height:1.12}
 #hint{top:auto;bottom:2%;left:50%;font-size:11px;padding:4px 10px}
@@ -16737,7 +16731,7 @@ function workTreePine(i,level){
 // last finished crown while seasons advance; do not lower resolution or
 // alter wind, depth, contact, lighting, or hit detection.
 const pocketTrees={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),sent:new Set(),flight:null,queued:new Map(),baked:new Map(),bakedBytes:0,lead:new Map()}
-const nativeTreePrepFns=()=>[leafCycleTileNative,leafCycleField,leafSheddingField,leafBareWood,workTreeFit,workTreeFitCanopy,workTreeSpecies,mainTrailLeafReadability,cleanAlpineAtlasCell,workAlpineTile,workAlpineLeaf,workTreeLeaves,seasonalSprite,cleanTreeMatteNative,sculptTreeVolume,gradeTreeMoonPixel,treeLight]
+const nativeTreePrepFns=()=>[stripTreeGroundScraps,leafCycleTileNative,leafCycleField,leafSheddingField,leafBareWood,workTreeFit,workTreeFitCanopy,workTreeSpecies,mainTrailLeafReadability,cleanAlpineAtlasCell,workAlpineTile,workAlpineLeaf,workTreeLeaves,seasonalSprite,cleanTreeMatteNative,sculptTreeVolume,gradeTreeMoonPixel,treeLight]
 function pocketTreeWorker(){
  const j=pocketTrees
  if(j.failed||typeof Worker!=='function'||typeof OffscreenCanvas!=='function'||typeof createImageBitmap!=='function')return null
@@ -16855,12 +16849,36 @@ function leafCycleTile(a,p){
  const q=c.getContext('2d')
  const kind=p.snow>.54?'snow':p.green<.12?'dry':p.gold>.5?'gold':'green'
  q.drawImage(leafCycleImage,...a.tiles[kind],width,height,0,0,width,height)
+ stripTreeGroundScraps(q,a)
  treeMatteClean.add(c)
  treeCrops.set(c,new Map([[('0,0,'+width+','+height+',1'),[c,c]]]))
  j.ready.set(a.id,{key:null,im:c})
  return c
 }
 
+function stripTreeGroundScraps(q,a){
+ // Authored atlas cells sometimes include the old terrain/scattered rocks
+ // beside a surveyed trunk (particularly the leafless near-copper tree).
+ // Keep its canopy and stem untouched. Erase only the ground fringe
+ // around the foot, with a smooth taper before the contact point.
+ const w=q.canvas.width,h=q.canvas.height
+ const rx=(a.foot[0]-a.source[0])*w/a.source[2],ry=(a.foot[1]-a.source[1])*h/a.source[3]
+ const start=Math.max(0,Math.floor(ry-h*.14))
+ const n=h-start;if(n<=0||rx<0||rx>w||ry<0||ry>h)return
+ const pixels=q.getImageData(0,start,w,n),p=pixels.data
+ for(let y=start;y<h;y++){
+  const t=clamp01((y-(ry-h*.14))/(h*.105))
+  const narrow=a.id==='near-copper-tree'?.031:.065
+  const width=w*(narrow+.48*(1-t)**2)
+  const keepY=1-clamp01((y-ry-h*.012)/(h*.029))
+  for(let x=0;x<w;x++){
+   const k=((y-start)*w+x)*4+3
+   const keepX=1-clamp01((Math.abs(x-rx)-width)/(w*(a.id==='near-copper-tree'?.014:.025)))
+   p[k]=Math.round(p[k]*keepX*keepY)
+  }
+ }
+ q.putImageData(pixels,0,start)
+}
 function leafCycleTileNative(a,p){
  if(p.s===0&&a.id==='main-junction-orange-canopy'&&p.green>0&&p.green<1){
   const thaw=1-leafRamp(p.snow,.08,.54)
@@ -16951,6 +16969,7 @@ function leafCycleTileNative(a,p){
   q.globalCompositeOperation='source-over';q.globalAlpha=1
  }
  }
+ stripTreeGroundScraps(q,a)
  cleanTreeMatte(q,false,'color');leafCycleTileCache.set(a.id,{key,im});return im
 }
 function paintPhenologyTree(a,flood,city=false){
@@ -16970,13 +16989,8 @@ function paintPhenologyTree(a,flood,city=false){
  const state=!!flood||tint||festive||meadowView[2]!==1
  if(state)ctx.save()
  if(flood)clipFloodBuilding(flood,anchor)
- // A few patches of leftover snow at the roots; keep them off the curb/rail.
- if(!flood&&p.s===0&&p.snow>.012&&a.kind!=='rail'&&a.id!=='main-junction-orange-canopy'){
-  ctx.save();ctx.globalAlpha*=p.snow*(city&&darkness>.4?.29:.53)
-  oval(f[0]-1.9*aspect,f[1]+.45,3.8*aspect,1.05,city&&darkness>.4?'#768ba8':'#e7edf0')
-  oval(f[0]+2.9*aspect,f[1]+.91,2.1*aspect,.57,city&&darkness>.4?'#8697ae':'#f1f3eb')
-  ctx.restore()
- }
+ // The seasonal sprite and natural root snowbank already render snow.
+ // Do not paint separate flat ellipses which look like scraps under the trunk.
  if(tint)ctx.filter='brightness(.88) saturate(.86)'
  const lean=treeWindLean(f[0])
  drawTreeLight(wholeSeasonSprite(tile),null,0,dest,darkness*(city?1:.53),atlasTreeFoot(a.foot,rect,lean,p.green<=.004))
@@ -23853,7 +23867,7 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
   const han=i===15&&epoch===1?hanFarmCastBody(hanEra2.poster(i)):hanEra2.shadowBody(i)
   let art=han||buildingArt(i)
   if(i===0&&!han&&buildingSlot(i,a,true).id===0){
-   if(activeCount===1)continue // keep the introductory campfire's existing contact
+   // Even the opening campfire casts from its actual wood and stone body.
    const camp=buildingArt(0,0)||tile(0)
    art=camp&&hearthWoodTile(camp) // the material casts a shadow; flames and sparks do not
   }else if(i===1&&art)art=art.groundShadowBody||art.fieldBody||(study&&art.atelier!=null?windmillPose(art,a,t):art)
@@ -24269,25 +24283,8 @@ let last=-100
 let quakeView=[0,0,1]
 let meadowView=[0,0,1],introCameraPullback=null
 const introHearthFocus=document.getElementById('introHearthFocus')
-const introFocusSupported=CSS.supports('backdrop-filter','blur(1px)')||CSS.supports('-webkit-backdrop-filter','blur(1px)')
-let introFocusFrame=''
-function syncIntroHearthFocus(scale){
- if(!introFocusSupported||scale<=1.004||pocketLayout.matches){
-  if(!introHearthFocus.hidden)introHearthFocus.hidden=true
-  return
- }
- const [x,y]=hearthPlace(),[tx,ty,z]=meadowView
- const strength=Math.min(1,(scale-1)/1.5).toFixed(2)
- const px=((tx+x*z)/W*100).toFixed(2)+'%'
- const py=((ty+y*z)/H*100-3.1).toFixed(2)+'%'
- const frame=px+'|'+py+'|'+strength
- if(frame!==introFocusFrame){
-  introFocusFrame=frame
-  introHearthFocus.style.setProperty('--focus-x',px)
-  introHearthFocus.style.setProperty('--focus-y',py)
-  introHearthFocus.style.opacity=strength
- }
- if(introHearthFocus.hidden)introHearthFocus.hidden=false
+function syncIntroHearthFocus(){
+ if(!introHearthFocus.hidden)introHearthFocus.hidden=true
 }
 function firstHearthCamera(worldWidth,x,y,alone,elapsed,quiet){
  const progress=quiet?1:alone?0:Math.min(1,Math.max(0,elapsed/1050))
@@ -24671,8 +24668,8 @@ function drawParticleHearth(t,x,base,w,h,flood,worldX,worldY){
  const flare=hearthTapFlash(t*1000),damp=(lastEvent===0||lastEvent===1)?.76:1
  const wind=Math.max(-.22,Math.min(.22,(smokeWindState.drift||0)*.14+(lastEvent===NORDOST?.12:.025)))
  // Very soft and low heat on the fuel; never a bright round orb.
- ctx.save();ctx.globalAlpha*=wet*heat*(.22+.14*darkness+.32*flare)
- ctx.globalCompositeOperation='screen';drawWarmLight(x,base+h*.015,w*.17*(1+.38*flare),h*.075*(1+.3*flare));ctx.restore()
+ ctx.save();ctx.globalAlpha*=wet*heat*(.16+.10*darkness+.20*flare)
+ ctx.globalCompositeOperation='screen';drawWarmLight(x,base-h*.03,w*.12*(1+.38*flare),h*.10*(1+.3*flare));ctx.restore()
  if(!calamityReduced()){
   const tex=campfireTextures();ctx.save()
   for(let j=0;j<3;j++){
@@ -24698,8 +24695,7 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
  let base=y-h*.25
  if(im){
   const fuel=hearthFuelAtHeat(hearthWoodTile(im),heat),g=seatGeometry(fuel,x,y,w,h),light=sceneNightBand()
-  // Tight contact shadow directly underneath the foreground stones; no floating disk.
-  oval(x,y-h*.017,w*.31,h*.027,'#231b1384')
+  // Stone silhouette alone seats the campfire; no synthetic oval.
   if(!epoch&&!s.c.world)firstBacklight(g,0,q=>drawFinishedSource(q,fuel,0,0,320,320,sceneBrightness(1-.48*light)),x,y)
   else drawFinishedSource(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-.48*light))
   base=g.y+g.h*(im.atelier===300?.65:.74)
@@ -29176,7 +29172,7 @@ function lighting(t,flood=null){
    if(i!==0&&i!==3&&i!==17)continue
    const f=calamityReduced()?1:.95+.05*Math.sin(t*5+i)
    ctx.globalAlpha=darkness*f
-   if(i===0){const heat=firstIceHearthStrength();if(heat>0){ctx.globalAlpha*=heat;ctx.globalAlpha*=.50;drawWarmLight(x,y-h*.07,w*.51,h*.12);drawWarmLight(x,y-h*.14,w*.23,h*.17)}}
+   if(i===0){const heat=firstIceHearthStrength();if(heat>0){ctx.globalAlpha*=heat;ctx.globalAlpha*=.34;drawWarmLight(x,y-h*.22,w*.18,h*.16)}}
    else{ctx.globalAlpha*=.48;drawWarmLight(x+w*.07,y-h*.05,w*.42,h*.17)}
   }
   if(epoch===0)paintValleyIndoorLight(flood,t*1000)
