@@ -2778,8 +2778,14 @@ body:not(.iskra-map-focus) main>#mobileDevelopment #list>.source-card[data-mobil
 #millIntroHelp .mill-map-copy{position:absolute;box-sizing:border-box;width:clamp(170px,20vw,265px);padding:7px 9px;border:1px solid #e8ba6e;border-radius:6px;background:#172534f2;color:#fff4d8;font:500 clamp(11px,1vw,15px)/1.22 Arial,sans-serif;box-shadow:0 2px 6px #0005}
 #millIntroHelp .mill-map-copy b{color:#ffdc91;display:block;margin-bottom:3px}
 #millIntroHelp .mill-map-copy p{margin:0!important;font:inherit!important;line-height:inherit!important;color:inherit!important;letter-spacing:normal!important}
-#millIntroHelp .mill-map-copy button{pointer-events:auto;position:absolute;top:2px;right:3px;min-width:24px;min-height:24px;padding:0;border:0;background:transparent;color:#ffe1a3;font-size:19px}
-#millIntroHelp [data-text=weather] b{padding-right:22px}
+/* ISKRA_MILL_MAP_STEPS_V2 */
+#millIntroHelp .mill-map-copy[hidden]{display:none!important}
+#millIntroHelp .mill-map-actions{display:flex;align-items:stretch;gap:4px;margin-top:6px}
+#millIntroHelp .mill-map-actions button{pointer-events:auto;position:static;flex:0 1 auto;min-width:0;min-height:28px;padding:4px 7px;border:1px solid #a48b5f;border-radius:4px;background:#23374c;color:#fff4d8;font:600 11px/1.15 Arial,sans-serif;white-space:normal;touch-action:manipulation}
+#millIntroHelp .mill-map-actions [data-next]{flex:1;background:#cda04a;color:#142332;border-color:#ffe0a2}
+#millIntroHelp .mill-map-actions [data-close]{flex:1.55}
+#millIntroHelp .mill-map-index{float:right;color:#c5b88d;font:600 .85em/1.2 Arial,sans-serif;margin-left:4px}
+@media (max-height:500px),(max-width:540px){#millIntroHelp .mill-map-actions button{min-height:31px;font-size:10px;padding:3px 4px}#millIntroHelp .mill-map-copy{width:clamp(170px,26vw,205px)}}
 @media (max-height:500px),(max-width:540px){
  #millIntroHelp .mill-map-copy{width:clamp(145px,23vw,182px);font-size:11px;padding:5px 6px;line-height:1.16}
  #millIntroHelp .mill-map-copy b{margin-bottom:2px}
@@ -26341,6 +26347,7 @@ function millMapLearning(){
  const pref=introGuidePreference()
  return firstSparkEconomy()&&!s.c.runs&&s.l[1]>0&&!s.l[15]&&!archive().millMapIntroDismissed&&pref!=='skipped'&&pref!=='done'
 }
+function millMapStep(){return Math.max(0,Math.min(2,Math.floor(Number(archive().millMapIntroStep)||0)))}
 function millMapNode(){
  if(millIntroHelp)return millIntroHelp
  const b=document.createElement('section');b.id='millIntroHelp';b.hidden=true;b.setAttribute('aria-label','Мельница, погода и ферма')
@@ -26349,8 +26356,23 @@ function millMapNode(){
  const farmArrow=svg.querySelector('[data-arrow=mill]').cloneNode(true)
  farmArrow.dataset.arrow='farm';svg.append(farmArrow)
  svg.querySelector('[data-arrow=balance]').dataset.arrow='weather';b.append(svg)
- b.insertAdjacentHTML('beforeend','<div class="mill-map-copy" data-text="weather"><button type="button" aria-label="Закрыть подсказки">×</button><b>Погода и мельница</b><p>Ветер усиливает мельницу, штиль и шторм мешают. Наледь от 30% останавливает лопасти. У всех источников свои погодные эффекты.</p></div><div class="mill-map-copy" data-text="farm"><b>Следующая цель: ферма</b><p data-farm-text></p></div><div class="mill-map-copy" data-text="mill"><b>Мельница</b><p>Мельница сама даёт энергию (цикл 4 с). «Улучшить»: новый уровень, больше дохода и новые источники.</p></div>')
- b.querySelector('button').onclick=()=>{archive().millMapIntroDismissed=true;b.hidden=true;document.body.classList.remove('mill-intro-active');save();render()}
+ const controls=n=>'<span class="mill-map-index">'+n+'/3</span>'
+ const buttons='<div class="mill-map-actions"><button type="button" data-next>Дальше</button><button type="button" data-close>Закрыть обучение</button></div>'
+ b.insertAdjacentHTML('beforeend','<div class="mill-map-copy" data-text="mill">'+controls(1)+'<b>Мельница</b><p>Мельница сама даёт энергию (цикл 4 с). «Улучшить»: новый уровень, больше дохода и новые источники.</p>'+buttons+'</div><div class="mill-map-copy" data-text="weather" hidden>'+controls(2)+'<b>Погода и мельница</b><p>Ветер усиливает мельницу, штиль и шторм мешают. Наледь от 30% останавливает лопасти. У всех источников свои погодные эффекты.</p>'+buttons+'</div><div class="mill-map-copy" data-text="farm" hidden>'+controls(3)+'<b>Следующая цель: ферма</b><p data-farm-text></p>'+buttons+'</div>')
+ b.addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.closest('button'))e.stopPropagation()})
+ b.addEventListener('click',e=>{
+  const action=e.target.closest('button');if(!action)return
+  const a=archive()
+  if(action.hasAttribute('data-close')){
+   a.millMapIntroDismissed=true;a.introGuide='skipped'
+  }else if(action.hasAttribute('data-next')){
+   const step=millMapStep()
+   if(step>=2)a.millMapIntroDismissed=true
+   else{a.millMapIntroStep=step+1;if(step===1&&!rows[15].hidden&&!list.hidden)rows[15].scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})}
+  }else return
+  if(a.millMapIntroDismissed){b.hidden=true;document.body.classList.remove('mill-intro-active')}
+  save();render();if(!a.millMapIntroDismissed)queueMillMap()
+ })
  document.body.append(b);return millIntroHelp=b
 }
 function layoutMillMap(){
@@ -26375,23 +26397,25 @@ function layoutMillMap(){
   const angle=Math.atan2(uy,ux)*180/Math.PI
   node.setAttribute('transform','translate('+(tx-ux*len)+' '+(ty-uy*len)+') rotate('+angle+') scale('+(len/100)+' '+Math.min(small?.32:.43,len/100)+')')
  }
- // Weather is above the meadow, farm to the right, and the mill on the lower field.
- let wrx=clamp((wr.left+wr.right)/2,L+20,R-20)
- const ww=place(weather,wrx-weather.offsetWidth/2,T+7)
- arrow('weather',ww,wrx,wr.bottom+3)
- const ms=place(mill,small?L+5:mx-mill.offsetWidth-90,my-mill.offsetHeight/2-(small?8:0))
- arrow('mill',ms,mx-4,my)
- const farmTarget=farmShown?{x:fr.left-3,y:clamp((farmTop+farmBottom)/2,4,innerHeight-4)}:null
- farm.hidden=!farmTarget
- if(farmTarget){
-  // Stay between the upper weather lesson and the lower mill lesson when possible.
-  const minY=ww.bottom+6,maxY=ms.top-farm.offsetHeight-6
-  const desired=farmTarget.y-farm.offsetHeight/2
-  const fy=minY<=maxY?clamp(desired,minY,maxY):clamp(desired,T+5,B-farm.offsetHeight-5)
-  const fx=R-farm.offsetWidth-(small?35:65)
+ // The active card alone is visible, the matching golden pointer alone animates.
+ const selected=['mill','weather','farm'][millMapStep()]
+ for(const card of [mill,weather,farm])card.hidden=card.dataset.text!==selected
+ for(const node of b.querySelectorAll('[data-arrow]'))node.style.display='none'
+ if(selected==='mill'){
+  const ms=place(mill,small?L+5:mx-mill.offsetWidth-90,my-mill.offsetHeight/2-(small?8:0))
+  arrow('mill',ms,mx-4,my)
+ }else if(selected==='weather'){
+  const wrx=clamp((wr.left+wr.right)/2,L+20,R-20)
+  const ww=place(weather,wrx-weather.offsetWidth/2,T+7)
+  arrow('weather',ww,wrx,wr.bottom+3)
+ }else{
+  const side=farmShown&&fr.left>=R-8
+  const farmTarget=farmShown?{x:side?fr.left-3:clamp((fr.left+fr.right)/2,4,innerWidth-4),y:side?clamp((farmTop+farmBottom)/2,4,innerHeight-4):farmTop-3}:null
+  const fx=side?R-farm.offsetWidth-(small?35:65):L+(mr.width-farm.offsetWidth)/2,fy=farmTarget?(side?farmTarget.y-farm.offsetHeight/2:B-farm.offsetHeight-25):T+(mr.height-farm.offsetHeight)/2
   const fs=place(farm,fx,fy)
-  arrow('farm',fs,farmTarget.x,farmTarget.y)
- }else b.querySelector('[data-arrow=farm]').style.display='none'
+  if(farmTarget)arrow('farm',fs,farmTarget.x,farmTarget.y)
+ }
+
 }
 function queueMillMap(){
  if(millMapQueued)return;millMapQueued=true;requestAnimationFrame(layoutMillMap)
@@ -26421,8 +26445,9 @@ function firstHearthArrowLayout(ms){
  const motion=calamityReduced()?0:-2.2*(1+Math.cos(ms/334))
  const pocket=pocketLayout.matches&&map.clientWidth>0&&map.clientHeight>0
  const pixelX=pocket?W/map.clientWidth:1,pixelY=pocket?H/map.clientHeight:1
- const sx=pixelX/z*(pocket?1:1.30),sy=pixelY/z*(pocket?1:1.45)
- const origin=foot-(pocket?3.8:0)*pixelY/z,travel=(pocket?.74:1)*pixelY/z
+ // ISKRA_HEARTH_ARROW_LIFT_V1: scale and lift use the same swept dirty bounds.
+ const sx=pixelX/z*(pocket?1.32:1.65),sy=pixelY/z*(pocket?1.28:1.82)
+ const origin=foot-(pocket?11.8:5.5)*pixelY/z,travel=(pocket?.74:1)*pixelY/z
  const text=pocket&&archive().introGuide==='active',top=text?-53:pocket?-33:-18
  return {x,y:origin+motion*travel,sx,sy,pocket,sweepTop:origin-4.4*travel+top*sy-2/z,sweepBottom:origin+4*sy+2/z}
 }
@@ -26903,6 +26928,7 @@ function migrate(c,b,raw,local){
  if(introGuidePrefs.includes(a.introGuide))h.introGuide=a.introGuide
  if(a.millIntroDismissed===true)h.millIntroDismissed=true
  if(a.millMapIntroDismissed===true)h.millMapIntroDismissed=true
+ if(Number.isFinite(a.millMapIntroStep))h.millMapIntroStep=Math.max(0,Math.min(2,Math.floor(a.millMapIntroStep)))
  h.firstJourney=normalizeFirstJourney(a.firstJourney)
  h.past=table(a.past,9,60)
  for(let [k,n] of Object.entries({known:discoveries.length,ages:21,mountains:12,events:19})){
