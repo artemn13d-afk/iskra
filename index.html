@@ -22439,11 +22439,11 @@ function bakedTreeShadowPose(root,dst){
  const key=bakedTreeRootKey(...root);bakedTreeShadowLeases.set(key,bakedTreeStaticLease)
  if(treeWindFrame.quiet||Math.max(treeWindFrame.power,coniferWindFrame.power,treeQuakeImpulse.energy||0)<.0625)return null
  const r=bakedTreeShadowRoots.get(key)
- if(!r||r.era!==epoch||last-r.last>250||r.clip.closed)return null
+ if(!r||r.era!==epoch||r.renderFrame!==bakedTreeRenderFrame-1||r.clip.closed)return null
  if(Math.abs(r.w-dst[2])>Math.max(3,r.w*.15)||Math.abs(r.h-dst[3])>Math.max(3,r.h*.15))return null
  const pose={clip:r.clip,frame:bakedTreeFrame(r)};bakedTreeShadowLeases.set(key,pose);return pose
 }
-let bakedTreeSerial=0,bakedTreePhase=0,bakedTreePhaseAt=null
+let bakedTreeRenderFrame=0,bakedTreeSerial=0,bakedTreePhase=0,bakedTreePhaseAt=null
 const bakedTreeBank={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),last:new Map(),lastColor:new Map(),required:new Set(),families:new Set(),shadows:new Map(),bytes:0,flight:null,timer:0}
 const bakedTreeInfo={hits:0,misses:0,clips:0,bytes:0,maxBytes:0,draws:0,workerErrors:0,discarded:0,shadowReuse:0,shadowBakes:0,evictions:0,requests:0}
 function bakedTreeId(im){if(!im)return 0;if(!bakedTreeIds.has(im))bakedTreeIds.set(im,++bakedTreeSerial);return bakedTreeIds.get(im)}
@@ -22485,6 +22485,31 @@ function bakedTreeReset(){
  b.shadows.clear()
  b.ready.clear();b.last.clear();b.lastColor.clear();b.pending.clear();b.required.clear();b.families.clear();bakedTreeShadowRoots.clear();bakedTreeShadowLeases.clear();b.flight=null;b.bytes=0;b.owner=null;bakedTreeInfo.bytes=0
  if(b.timer){clearTimeout(b.timer);b.timer=0}
+}
+function bakedTreeCropAtlas(atlas,cw,ch){
+ const width=atlas.width,height=atlas.height
+ const pixels=atlas.getContext('2d').getImageData(0,0,width,height).data
+ let left=cw,right=-1,top=ch,bottom=-1
+ for(let f=0;f<bakedTreeFrameCount;f++){
+  const ox=f%bakedTreeColumns*cw,oy=Math.floor(f/bakedTreeColumns)*ch
+  for(let y=0;y<ch;y++){
+   let at=((oy+y)*width+ox)*4+3
+   for(let x=0;x<cw;x++,at+=4)if(pixels[at]){
+    if(x<left)left=x;if(x>right)right=x;if(y<top)top=y;if(y>bottom)bottom=y
+   }
+  }
+ }
+ if(right<left||bottom<top)return {canvas:atlas,cw,ch,fullCw:cw,fullCh:ch,cropX:0,cropY:0}
+ left=Math.max(0,left-4);top=Math.max(0,top-4);right=Math.min(cw-1,right+4);bottom=Math.min(ch-1,bottom+4)
+ const w=right-left+1,h=bottom-top+1
+ if(w*h>.94*cw*ch)return {canvas:atlas,cw,ch,fullCw:cw,fullCh:ch,cropX:0,cropY:0}
+ const c=new OffscreenCanvas(w*bakedTreeColumns,h*bakedTreeRows),q=c.getContext('2d')
+ q.imageSmoothingEnabled=false
+ for(let f=0;f<bakedTreeFrameCount;f++){
+  const col=f%bakedTreeColumns,row=Math.floor(f/bakedTreeColumns)
+  q.drawImage(atlas,col*cw+left,row*ch+top,w,h,col*w,row*h,w,h)
+ }
+ return {canvas:c,cw:w,ch:h,fullCw:cw,fullCh:ch,cropX:left,cropY:top}
 }
 function bakedTreeSameAlpha(a,b){
  if(a.width!==b.width||a.height!==b.height){b.close();return false}
@@ -22552,7 +22577,11 @@ function bakeTreeAtlas(m){
   }
  }
  im.close()
- return {atlas:atlas.transferToImageBitmap(),shadow:shadowCanvases.map(v=>v.transferToImageBitmap()),shadowVerified,smw,smh,mw,mh,margin,sw,sh,cw,ch,pad,padY,w,h}
+ const cropped=bakedTreeCropAtlas(atlas,cw,ch)
+ const bitmap=cropped.canvas.transferToImageBitmap(),{canvas:discarded,...cell}=cropped
+ const packedShadows=shadowCanvases.map(v=>bakedTreeCropAtlas(v,smw,smh))
+ const shadowCells=packedShadows.map(({canvas,...box})=>box)
+ return {atlas:bitmap,shadow:packedShadows.map(v=>v.canvas.transferToImageBitmap()),shadowCells,shadowVerified,smw,smh,mw,mh,margin,sw,sh,...cell,pad,padY,w,h}
 }
 function bakedTreeWorker(){
  const b=bakedTreeBank
@@ -22563,7 +22592,7 @@ function bakedTreeWorker(){
    'const bakedTreeFrameCount='+bakedTreeFrameCount+',bakedTreeColumns='+bakedTreeColumns+',bakedTreeRows='+bakedTreeRows+';',
    "const document={createElement:()=>new OffscreenCanvas(1,1)},treeBranchSheets=new WeakMap(),coniferLayerAtlases=new WeakMap(),treeBranchTopRoot=.15;",
    'const clamp01='+clamp01.toString()+',seasonEase='+seasonEase.toString()+';',
-   ...[treeBranchLayers,broadleafBranchPieces,drawBroadleafFlex,coniferLayers,bakedTreeSameAlpha,bakeTreeAtlas].map(x=>x.toString()),
+   ...[treeBranchLayers,broadleafBranchPieces,drawBroadleafFlex,coniferLayers,bakedTreeSameAlpha,bakedTreeCropAtlas,bakeTreeAtlas].map(x=>x.toString()),
    "onmessage=e=>{const m=e.data;try{const x=bakeTreeAtlas(m);postMessage({key:m.key,...x},[x.atlas,...x.shadow])}catch(e){postMessage({key:m.key,error:String(e)})}}"
   ].join('\n')
   const url=URL.createObjectURL(new Blob([program],{type:'text/javascript'}))
@@ -22597,10 +22626,10 @@ function bakedTreeWorker(){
    }
    if(b.bytes+cost+maskCost<=max){
     if(!ref){
-     ref={key:job.shadowKey,masks:data.shadow,cost:maskCost,refs:1,closed:false}
+     ref={key:job.shadowKey,masks:data.shadow,cells:data.shadowCells,cost:maskCost,refs:1,closed:false}
      b.shadows.set(ref.key,ref);b.bytes+=maskCost;bakedTreeInfo.shadowBakes++
     }else bakedTreeInfo.shadowReuse++
-    const clip={...data,shadow:ref.masks,shadowRef:ref,family:job.family,colorFamily:job.colorFamily,cost,closed:false,pat:job.pat,dir:job.dir}
+    const clip={...data,shadow:ref.masks,shadowCells:ref.cells,shadowRef:ref,family:job.family,colorFamily:job.colorFamily,cost,closed:false,pat:job.pat,dir:job.dir}
     b.ready.set(job.key,clip);b.bytes+=cost
     if(b.families.has(job.family)||!b.last.has(job.family)){b.last.set(job.family,clip)}
     b.lastColor.set(job.colorFamily,clip)
@@ -22697,13 +22726,14 @@ function drawBakedTree(q,owner,im,dst,rx,ry,lean,leafless,point){
  // Same wind loop, different starting phase for adjacent trees. Speed
  // follows the force envelope; cursor/quake select a stronger ready pose.
  const offset=point?(Math.abs(Math.round(point.x*.091+point.y*.059))%6)*4:0
- const record={clip,fir,offset,impulse,era:epoch,last,w:point?.w??w,h:point?.h??h}
+ const record={clip,fir,offset,impulse,era:epoch,last,renderFrame:bakedTreeRenderFrame,w:point?.w??w,h:point?.h??h}
  if(rootKey){bakedTreeShadowRoots.set(rootKey,record);if(bakedTreeShadowRoots.size>112)for(const [k,v] of bakedTreeShadowRoots)if(last-v.last>750)bakedTreeShadowRoots.delete(k)}
  if(leased?.static){q.drawImage(im,...dst);return true}
  const frame=leased?.clip&&!leased.clip.closed?leased.frame:bakedTreeFrame(record)
  if(leased?.clip&&!leased.clip.closed){clip=leased.clip;bakedTreeInfo.shadowMatch=(bakedTreeInfo.shadowMatch||0)+1}
  const pw=clip.pad*w/clip.w,ph=clip.padY*h/clip.h
- q.drawImage(clip.atlas,frame%bakedTreeColumns*clip.cw,Math.floor(frame/bakedTreeColumns)*clip.ch,clip.cw,clip.ch,u-pw,v-ph,w+2*pw,h+2*ph)
+ const cw=clip.fullCw??clip.cw,ch=clip.fullCh??clip.ch,dx=(w+2*pw)/cw,dy=(h+2*ph)/ch
+ q.drawImage(clip.atlas,frame%bakedTreeColumns*clip.cw,Math.floor(frame/bakedTreeColumns)*clip.ch,clip.cw,clip.ch,u-pw+(clip.cropX??0)*dx,v-ph+(clip.cropY??0)*dy,clip.cw*dx,clip.ch*dy)
  return true
 }
 
@@ -25644,10 +25674,11 @@ function paintValleyDecorShadows(){
    if(pose){
     const c=pose.clip,k=pose.frame,pw=c.pad*w/c.w,ph=c.padY*h/c.h
     const scaleX=(w+2*pw)/c.mw,scaleY=(h+2*ph)/c.mh
-    const mask=c.shadow[Math.min(2,Math.max(0,Math.round(soft*2)))]
-    {if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask,k%bakedTreeColumns*c.smw,Math.floor(k/bakedTreeColumns)*c.smh,c.smw,c.smh,
-     u-x-pw-c.margin*scaleX,j-y-ph-c.margin*scaleY,c.smw*scaleX,c.smh*scaleY);else ctx.drawImage(mask,k%bakedTreeColumns*c.smw,Math.floor(k/bakedTreeColumns)*c.smh,c.smw,c.smh,
-     u-x-pw-c.margin*scaleX,j-y-ph-c.margin*scaleY,c.smw*scaleX,c.smh*scaleY);}
+    const n=Math.min(2,Math.max(0,Math.round(soft*2))),mask=c.shadow[n],box=c.shadowCells?.[n]
+    const mw=box?.cw??c.smw,mh=box?.ch??c.smh,ox=box?.cropX??0,oy=box?.cropY??0
+    const sx=k%bakedTreeColumns*mw,sy=Math.floor(k/bakedTreeColumns)*mh,dx=u-x-pw+(ox-c.margin)*scaleX,dy=j-y-ph+(oy-c.margin)*scaleY
+    if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask,sx,sy,mw,mh,dx,dy,mw*scaleX,mh*scaleY)
+    else ctx.drawImage(mask,sx,sy,mw,mh,dx,dy,mw*scaleX,mh*scaleY)
    }else {if(decorGLShadowOptIn)decorGLShadowDraw(ctx,m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy);else ctx.drawImage(m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy);}
    ctx.restore()
    strongest=Math.max(strongest,a)
@@ -26830,7 +26861,7 @@ function draw(ms,animate=true,deferredWorld=false){
  }
 }
 function drawWorldFrame(ms,animate){
- bakedTreeShadowLeases.clear();bakedTreeBank.required.clear();bakedTreeBank.families.clear();hanHutEmissionCount=0;dawnLightCursor=0
+ bakedTreeRenderFrame++;bakedTreeShadowLeases.clear();bakedTreeBank.required.clear();bakedTreeBank.families.clear();hanHutEmissionCount=0;dawnLightCursor=0
  if(epoch!==1||s.c.world!==0||!mobileMeadow.matches)hanEra2.releaseWorker()
  if(epoch!==0&&dawnLightPool.length)dawnLightPool.length=0
  if(firstSparkEconomy()&&(s.l[1]>0||s.l[15]>0))warmFirstFarmBaked(darkness);else releaseFirstFarmBaked()
