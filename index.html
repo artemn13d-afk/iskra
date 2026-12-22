@@ -2786,6 +2786,13 @@ body:not(.iskra-map-focus) main>#mobileDevelopment #list>.source-card[data-mobil
 @media(prefers-reduced-motion:reduce){#firstTapExplain .guide-ray{display:none}}
 #firstTapExplain .tap-reason{position:absolute;box-sizing:border-box;max-width:min(235px,46vw);padding:6px 9px;border:1px solid #e8ba6e;border-radius:6px;background:#172534f2;color:#fff4d8;font:600 clamp(11px,1.05vw,15px)/1.28 Arial,sans-serif;box-shadow:0 2px 6px #0005;text-align:center}
 #firstTapExplain .tap-reason b{color:#ffdc91}
+/* ISKRA_HEARTH_PROMPT_V1: the first lesson floats above its existing canvas pointer. */
+#hearthGuidePrompt{position:fixed;z-index:90;pointer-events:none;box-sizing:border-box;width:max-content;max-width:min(235px,46vw);padding:8px 12px;border:1px solid #e8ba6e;border-radius:6px;background:#172534f2;color:#fff4d8;font:700 clamp(12px,1.1vw,16px)/1.2 Arial,sans-serif;box-shadow:0 2px 6px #0005;text-align:center;transform-origin:50% 100%;animation:iskraHearthPromptBreath 2.8s ease-in-out infinite}
+#hearthGuidePrompt[hidden]{display:none!important}
+@keyframes iskraHearthPromptBreath{0%,100%{transform:scale(1)}50%{transform:scale(1.055)}}
+@media (orientation:landscape) and (max-height:500px){#hearthGuidePrompt{font-size:12px;padding:7px 10px}}
+@media(prefers-reduced-motion:reduce){#hearthGuidePrompt{animation:none}}
+
 /* ISKRA_FIRST_TAP_ALTERNATING_PULSE_V1 — one lesson breathes at a time; no layout reflow. */
 #firstTapExplain:not([hidden]) .tap-reason{transform-origin:50% 0%;animation:iskraTapLessonBreath 3.6s ease-in-out infinite;will-change:transform}
 #firstTapExplain:not([hidden]) [data-text=mill]{animation-delay:-1.8s}
@@ -26356,17 +26363,14 @@ function updateFirstTapExplanation(){
  box.hidden=false
  const clamp=(v,l,h)=>Math.max(l,Math.min(h,v)),ex=(e.left+e.right)/2,px=(p.left+p.right)/2,py=(p.top+p.bottom)/2
  const bw=balance.offsetWidth,bh=balance.offsetHeight,mw=mill.offsetWidth,mh=mill.offsetHeight
- const short=innerHeight<=500,arrowLength=short?30:42
- const bx=clamp(ex-bw/2,12,innerWidth-bw-12),by=clamp(e.bottom+arrowLength+7,4,innerHeight-bh-4)
- balance.style.left=bx+'px';balance.style.top=by+'px'
- // ISKRA_HINT_ARROW_ORIGIN_V1. Both arrows point from a message toward
- // the real button/number and stay in the intervening gap while bobbing.
- const pointFromHint=(kind,x,tip,edge)=>{
-  const sign=edge>=tip?1:-1,gap=Math.abs(edge-tip),len=Math.max(6,(gap-3)/1.22)
+ const short=innerHeight<=500,bx=clamp(ex-bw/2,12,innerWidth-bw-12)
+ // ISKRA_EQUAL_GUIDE_ARROWS_V1: both pointers share the same dimensions.
+ // Adjust the energy lesson's vertical placement to match the price lesson.
+ const pointFromHint=(kind,x,tip,edge,len)=>{
+  const sign=edge>=tip?1:-1
   const yy=tip+sign*len,thickness=Math.min(short?.32:.42,len/100)
   box.querySelector('[data-arrow='+kind+']').setAttribute('transform','translate('+x+' '+yy+') rotate('+(sign>0?-90:90)+') scale('+(len/100)+' '+thickness+')')
  }
- pointFromHint('balance',ex,e.bottom+3,by)
  const buy=row.querySelector('.purchase'),buyRect=!left&&buy&&!buy.disabled?buy.getBoundingClientRect():null
  const target=buyRect&&buyRect.width>0?buyRect:p,tx=(target.left+target.right)/2
  const mx=clamp(tx-mw/2,Math.max(12,Math.min(card.left,innerWidth-mw-12)),innerWidth-mw-12)
@@ -26377,7 +26381,12 @@ function updateFirstTapExplanation(){
  const preferred=below?Math.min(card.bottom+desired,Math.max(card.bottom+12,maxBottom-mh)):card.top-mh-12
  const my=clamp(preferred,4,innerHeight-mh-4)
  mill.style.left=mx+'px';mill.style.top=my+'px';mill.dataset.edge=below?'top':'bottom'
- pointFromHint('mill',tx,below?target.bottom+3:target.top-3,below?my:my+mh)
+ const millTip=below?target.bottom+3:target.top-3,millEdge=below?my:my+mh,energyTip=e.bottom+3
+ const len=Math.max(6,Math.min((Math.abs(millEdge-millTip)-3)/1.22,(innerHeight-bh-4-energyTip-3)/1.22))
+ const by=clamp(energyTip+len*1.22+3,4,innerHeight-bh-4)
+ balance.style.left=bx+'px';balance.style.top=by+'px'
+ pointFromHint('balance',ex,energyTip,by,len)
+ pointFromHint('mill',tx,millTip,millEdge,len)
 }
 function queueFirstTapExplanation(){
  if(firstTapHintQueued)return
@@ -26490,7 +26499,28 @@ function layoutMillMap(){
 function queueMillMap(){
  if(millMapQueued)return;millMapQueued=true;requestAnimationFrame(layoutMillMap)
 }
+// ISKRA_HEARTH_PROMPT_V1 — anchor text to the full swept canvas pointer, not to the sprite's center.
+let hearthPrompt=null,hearthPromptPending=false,hearthPromptLast=0
+function hideHearthPrompt(){if(hearthPrompt)hearthPrompt.hidden=true}
+function layoutHearthPrompt(){
+ hearthPromptPending=false
+ if(!shouldShowFirstHearthArrow()||!targets[0]||document.hidden||navigatorOverlayOpen()){hideHearthPrompt();return}
+ const r=map.getBoundingClientRect(),[dx,dy,z]=meadowView
+ if(r.width<1||r.height<1)return
+ if(!hearthPrompt){hearthPrompt=document.createElement('div');hearthPrompt.id='hearthGuidePrompt';hearthPrompt.textContent='Нажмите на костёр';document.body.append(hearthPrompt)}
+ hearthPrompt.hidden=false
+ const a=firstHearthArrowLayout(performance.now()),hx=r.left+(dx+a.x*z)*r.width/W,hy=r.top+(dy+a.sweepTop*z)*r.height/H,w=hearthPrompt.offsetWidth,h=hearthPrompt.offsetHeight
+ const clamp=(v,l,u)=>Math.max(l,Math.min(u,v))
+ hearthPrompt.style.left=clamp(hx-w/2,r.left+7,r.right-w-7)+'px'
+ hearthPrompt.style.top=clamp(hy-h-5,r.top+5,r.bottom-h-5)+'px'
+}
+function queueHearthPrompt(){
+ if(hearthPromptPending)return
+ hearthPromptPending=true;requestAnimationFrame(layoutHearthPrompt)
+}
+window.addEventListener('resize',()=>{if(hearthPrompt&&!hearthPrompt.hidden)queueHearthPrompt()},{passive:true})
 function syncMillIntroHelp(){
+ if(!shouldShowFirstHearthArrow())hideHearthPrompt();else if(!hearthPrompt||hearthPrompt.hidden||performance.now()-hearthPromptLast>500){hearthPromptLast=performance.now();queueHearthPrompt()}
  const shown=millMapLearning()
  document.body.classList.toggle('mill-intro-active',shown)
  if(!shown){millMapConfirm=false;if(millIntroHelp)millIntroHelp.hidden=true}
@@ -26508,7 +26538,7 @@ function clearFirstEnergyGuide(){
  document.getElementById('total').removeAttribute('data-first-energy-guide');hideFirstTapExplanation()
 }
 function pointToFirstEnergy(gain=1){
- firstTapGain=gain;queueFirstTapExplanation()
+ hideHearthPrompt();firstTapGain=gain;queueFirstTapExplanation()
 }
 function firstHearthArrowLayout(ms){
  const [x,y,,h]=targets[0],z=meadowView[2],foot=y-Math.max(13,Math.min(26,h*.39*z))/z
@@ -26518,7 +26548,7 @@ function firstHearthArrowLayout(ms){
  // ISKRA_HEARTH_ARROW_LIFT_V1: scale and lift use the same swept dirty bounds.
  const sx=pixelX/z*(pocket?1.32:1.65),sy=pixelY/z*(pocket?1.28:1.82)
  const origin=foot-(pocket?11.8:5.5)*pixelY/z,travel=(pocket?.74:1)*pixelY/z
- const text=pocket&&archive().introGuide==='active',top=text?-53:pocket?-33:-18
+ const top=pocket?-33:-18
  return {x,y:origin+motion*travel,sx,sy,pocket,sweepTop:origin-4.4*travel+top*sy-2/z,sweepBottom:origin+4*sy+2/z}
 }
 function paintFirstHearthArrow(ms,pen=ctx){
@@ -26537,11 +26567,6 @@ function paintFirstHearthArrow(ms,pen=ctx){
   const glow=pen.createLinearGradient(0,pos-2,0,pos+2)
   glow.addColorStop(0,'#fff8d000');glow.addColorStop(.5,'#fffce7e6');glow.addColorStop(1,'#fff8d000')
   pen.strokeStyle=glow;pen.lineWidth=pocket?1.4:1.0;pen.stroke(pointer)
- }
- if(pocket&&archive().introGuide==='active'){
-  pen.font='700 11px Arial,sans-serif';pen.textAlign='center';pen.textBaseline='bottom'
-  pen.lineWidth=2.8;pen.strokeStyle='#111c29';pen.fillStyle='#ffecc2'
-  pen.strokeText('Нажмите на костёр',0,-34);pen.fillText('Нажмите на костёр',0,-34)
  }
  pen.restore()
 }
