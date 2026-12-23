@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds.js?v=19"></script>
+<script src="./approved-sounds.js?v=20"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -26808,6 +26808,83 @@ function dawnShadowFootEdge(rgba,w,h,foot){
 // Paint one feathered contact mask, sampled at the width of the original
 // sprite. It shares the sprite's seating transform and always touches its feet.
 const dawnShadowJoins=new WeakMap()
+// ISKRA_HAN_NIGHT_SOURCE_CONTACT_PLANE_V1
+// Full real night only: directional visibility is beneath the native cut-off.
+// Retain one pixel-exact physical transparent contact plate for the current
+// stable source/layout/weather state. Day, moon casts, twilight, flood and
+// transient states keep the original per-object renderer.
+let hanNightSourceContactCapture=null
+const hanNightSourcePlane={owner:null,seen:null,failed:null,key:null,bitmap:null,image:null,left:0,top:0,width:0,height:0}
+const hanNightSourcePlaneStats={eligible:0,hits:0,bakes:0,raw:0,transient:0,failures:0,contacts:0,avoidedDraws:0}
+function hanNightSourcePlaneRelease(){
+ const p=hanNightSourcePlane;p.bitmap?.close();p.bitmap=p.image=null;p.owner=null;p.seen=p.failed=p.key=null;p.width=p.height=0
+}
+function hanNightSourcePlaneEligible(study){
+ return !window.iskraNightSourcePlaneOptOut&&epoch===1&&s.c.world===0&&darkness>=.99&&
+  ctx.globalCompositeOperation==='source-over'&&ctx.filter==='none'&&ctx.shadowBlur===0&&ctx.shadowOffsetX===0&&ctx.shadowOffsetY===0&&
+  typeof OffscreenCanvas==='function'&&study.every(l=>valleyCastCover(l.alpha)<.002)
+}
+function hanNightSourcePlanePaint(){
+ const p=hanNightSourcePlane,m=ctx.getTransform(),alpha=ctx.globalAlpha
+ ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;
+ ctx.drawImage(p.image,p.left,p.top)
+ ctx.globalAlpha=alpha;ctx.setTransform(m)
+}
+function hanNightSourceContactRecord(q,mask,g,strength){
+ const m=q.getTransform();hanNightSourceContactCapture.push({mask,m,x:g.x,y:g.y,w:g.w,h:g.h*1.18,alpha:q.globalAlpha*strength,
+  smoothing:q.imageSmoothingEnabled,quality:q.imageSmoothingQuality})
+}
+function hanNightSourceContactReplay(records){
+ // Only the exceptional allocation-failure path. Draw recorded contacts
+ // at exactly their original native matrices and opacity, no lost shadows.
+ const m=ctx.getTransform(),alpha=ctx.globalAlpha,smoothing=ctx.imageSmoothingEnabled,quality=ctx.imageSmoothingQuality;
+ for(const r of records){ctx.setTransform(r.m);ctx.globalAlpha=r.alpha;ctx.imageSmoothingEnabled=r.smoothing;ctx.imageSmoothingQuality=r.quality;ctx.drawImage(r.mask,r.x,r.y,r.w,r.h)}
+ ctx.setTransform(m);ctx.globalAlpha=alpha;ctx.imageSmoothingEnabled=smoothing;ctx.imageSmoothingQuality=quality
+}
+function hanNightSourceContactBake(records,key){
+ const p=hanNightSourcePlane
+ if(!records.length){p.bitmap?.close();p.bitmap=p.image=null;p.key=key;p.width=p.height=0;hanNightSourcePlaneStats.contacts=0;hanNightSourcePlaneStats.bakes++;return true}
+ let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity
+ for(const a of records){
+  const m=a.m;if(m.b||m.c||m.a<=0||m.d<=0)return false
+  l=Math.min(l,m.a*a.x+m.e);t=Math.min(t,m.d*a.y+m.f)
+  r=Math.max(r,m.a*(a.x+a.w)+m.e);b=Math.max(b,m.d*(a.y+a.h)+m.f)
+ }
+ const left=Math.max(0,Math.floor(l)-1),top=Math.max(0,Math.floor(t)-1),
+  right=Math.min(map.width,Math.ceil(r)+1),bottom=Math.min(map.height,Math.ceil(b)+1),width=right-left,height=bottom-top
+ if(width<=0||height<=0){p.bitmap?.close();p.bitmap=p.image=null;p.key=key;p.width=p.height=0;hanNightSourcePlaneStats.contacts=0;hanNightSourcePlaneStats.bakes++;return true}
+ if(width*height>1000000)return false
+ try{
+  const c=new OffscreenCanvas(width,height),q=c.getContext('2d')
+  for(const a of records){
+   const m=a.m;q.setTransform(m.a,m.b,m.c,m.d,m.e-left,m.f-top);q.globalAlpha=a.alpha;q.imageSmoothingEnabled=a.smoothing;q.imageSmoothingQuality=a.quality
+   q.drawImage(a.mask,a.x,a.y,a.w,a.h)
+  }
+  const bitmap=typeof c.transferToImageBitmap==='function'?c.transferToImageBitmap():null
+  p.bitmap?.close();p.bitmap=bitmap;p.image=bitmap||c;p.left=left;p.top=top;p.width=width;p.height=height;p.key=key;
+  hanNightSourcePlaneStats.bakes++;hanNightSourcePlaneStats.contacts=records.length
+  hanNightSourcePlanePaint();return true
+ }catch(e){return false}
+}
+function hanNightSourceContactFrame(rows,study){
+ const p=hanNightSourcePlane,stats=hanNightSourcePlaneStats,m=ctx.getTransform()
+ if(m.b||m.c||m.a<=0||m.d<=0){for(const a of rows)paintDawnSourceShadow(a.i,a.art,a.x,a.y,a.side,study);stats.raw++;return}
+ if(p.owner!==s.c){hanNightSourcePlaneRelease();p.owner=s.c}
+ // Exact (not quantised) transform, source body identity, contact seat,
+ // darkness/snow opacity. A newly installed source sprite invalidates safely.
+ const k=[map.width,map.height,m.a,m.d,m.e,m.f,ctx.globalAlpha,+ctx.imageSmoothingEnabled,ctx.imageSmoothingQuality,darkness,shadowSnowStrength(),plotKey,
+  ...rows.map(a=>[a.i,a.art?dawnLightImageId(a.art):'none',a.art?.width??0,a.art?.height??0,a.x,a.y,a.side,a.stage].join(','))].join('|')
+ stats.eligible++
+ if(p.key===k){if(p.image)hanNightSourcePlanePaint();stats.hits++;stats.avoidedDraws+=Math.max(0,stats.contacts-1);return}
+ // A changing camera/snow/darkness key never builds a disposable full plane.
+ if(p.seen!==k||p.failed===k){p.seen=k;stats.transient++;stats.raw++;for(const a of rows)paintDawnSourceShadow(a.i,a.art,a.x,a.y,a.side,study);return}
+ const records=[];hanNightSourceContactCapture=records
+ try{for(const a of rows)paintDawnSourceShadow(a.i,a.art,a.x,a.y,a.side,study)}
+ finally{hanNightSourceContactCapture=null}
+ if(!hanNightSourceContactBake(records,k)){p.failed=k;stats.failures++;hanNightSourceContactReplay(records)}
+}
+window.iskraHanNightSourcePlaneStats=()=>({...hanNightSourcePlaneStats,pixels:hanNightSourcePlane.width*hanNightSourcePlane.height,ready:!!hanNightSourcePlane.image})
+
 function paintDawnShadowJoin(q,rim,g,ray,strength){
  if(rim.length<2||strength<=.007)return
  let mask=dawnShadowJoins.get(rim)
@@ -26835,6 +26912,7 @@ function paintDawnShadowJoin(q,rim,g,ray,strength){
   }
   p.putImageData(im,0,0);dawnShadowJoins.set(rim,mask=c)
  }
+ if(q===ctx&&hanNightSourceContactCapture){hanNightSourceContactRecord(q,mask,g,strength);return}
  q.save();q.globalAlpha*=strength
  {if(decorGLShadowOptIn)decorGLShadowDraw(q,mask,g.x,g.y,g.w,g.h*1.18);else if(q===ctx&&epoch===1&&hanStaticContactMasks.has(rim))hanStaticPhysical(mask,[g.x,g.y,g.w,g.h*1.18]);else q.drawImage(mask,g.x,g.y,g.w,g.h*1.18);};q.restore()
 }
@@ -27623,6 +27701,7 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
   }
   return
  }
+ const rows=hanNightSourcePlaneEligible(study)&&!decorGLShadowOptIn?[]:null
  for(const i of order){
   if(!sourceOnField(i))continue
   const a=stage(i),[x,y]=worldSourceFoot(i)
@@ -27635,8 +27714,9 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
   }else if(i===1&&art)art=art.groundShadowBody||art.fieldBody||(study&&art.atelier!=null?windmillPose(art,a,t):art)
   else if(i===4&&dawnFX.active())art=dawnFX.wood()||art
   const side=groundSourceSide(i,a,historic)
-  paintDawnSourceShadow(i,art,x,y,side,study)
+  if(rows)rows.push({i,art,x,y,side,stage:a});else paintDawnSourceShadow(i,art,x,y,side,study)
  }
+ if(rows)hanNightSourceContactFrame(rows,study)
 }
 
 function foundation(i,x,y,w){
@@ -28704,6 +28784,7 @@ function draw(ms,animate=true,deferredWorld=false){
  }
 }
 function drawWorldFrame(ms,animate){
+ if((epoch!==1||s.c.world!==0)&&hanNightSourcePlane.owner)hanNightSourcePlaneRelease()
  if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeDecorLRU.size||landscapeSourceLRU.size)landscapeDecorClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
  if((epoch>1||s.c.world!==0)&&cloudDensityWorker)cloudDensityDispose();
  if((epoch!==1||s.c.world!==0)&&marketPhysicalFrames.size)clearMarketPhysicalFrames()
@@ -28775,7 +28856,7 @@ function drawWorldFrame(ms,animate){
  paintGroundAbilityRings(ms,flood,historic)
  paintGroundHearthTapRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
- renderOccasion(t);weatherArt(t,true);lighting(t,flood);paintHanHutNightWindows(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
+ renderOccasion(t);weatherArt(t,true);lighting(t,flood);window.iskraQuakeGlowAfterLight?.();paintHanHutNightWindows(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers

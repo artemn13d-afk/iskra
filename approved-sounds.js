@@ -3405,14 +3405,76 @@ document.addEventListener('DOMContentLoaded',()=>{
  };
 },{once:true});
 ;document.addEventListener('DOMContentLoaded',()=>{
- // ISKRA_RICKSHAW_AUTHORED_CYCLE_V4
+ // ISKRA_RICKSHAW_AUTHORED_CYCLE_V5_VIRTUAL64
  // The two Work archives contain authentic eight bearings with four
  // keyframes each and one authored (right-facing) 40fps/40-frame cycle.
  // No mirrored/synthetic bearings, no crossfading entire characters.
  if(typeof hanRickshaw==='undefined'||window.iskraRickshawV2)return;
  const status=window.iskraRickshawV2={loaded:false,draws:0,heading:-1,phase:-1,load:null,maskHits:0};
  const nativeDraw=hanRickshaw.draw,nativeMask=hanRickshawBakedMask,nativeRelease=hanRickshaw.releaseMasks;
- let pack=null,boardShadow=null,motion=Array.from({length:3},()=>({heading:null,cycle:null,lastRoll:null,lastY:null}));
+ let pack=null,boardShadow=null,motion=Array.from({length:3},()=>({heading:null,fine:null,lastVirtual:null,cycle:null,lastRoll:null,lastY:null}));
+ // 8 actual authored camera views + 56 offline single-source projected
+ // intermediate angles (5.625° steps); these are *not* newly rendered 3D
+ // cameras. All original authored 20/4 motion phases remain. No crossfade,
+ // second silhouette, live warp/filter, or extra processing per draw.
+ const virtualInfo={"1":{"start":0,"split":306604,"end":356914,"source":0,"frames":20,"cols":8,"rows":5,"size":144},"2":{"start":356914,"split":664764,"end":714624,"source":0,"frames":20,"cols":8,"rows":5,"size":144},"3":{"start":714624,"split":1022062,"end":1071532,"source":0,"frames":20,"cols":8,"rows":5,"size":144},"4":{"start":1071532,"split":1148884,"end":1181892,"source":1,"frames":4,"cols":8,"rows":1,"size":144},"5":{"start":1181892,"split":1257726,"end":1290680,"source":1,"frames":4,"cols":8,"rows":1,"size":144},"6":{"start":1290680,"split":1365328,"end":1398086,"source":1,"frames":4,"cols":8,"rows":1,"size":144},"7":{"start":1398086,"split":1473550,"end":1505894,"source":1,"frames":4,"cols":8,"rows":1,"size":144},"9":{"start":1505894,"split":1578972,"end":1609898,"source":1,"frames":4,"cols":8,"rows":1,"size":144},"10":{"start":1609898,"split":1680206,"end":1710128,"source":1,"frames":4,"cols":8,"rows":1,"size":144},"11":{"start":1710128,"split":1777954,"end":1806548,"source":1,"frames":4,"cols":8,"rows":1,"size":144},"12":{"start":1806548,"split":1867122,"end":1893792,"source":2,"frames":4,"cols":8,"rows":1,"size":144},"13":{"start":1893792,"split":1952806,"end":1979104,"source":2,"frames":4,"cols":8,"rows":1,"size":144},"14":{"start":1979104,"split":2036310,"end":2062138,"source":2,"frames":4,"cols":8,"rows":1,"size":144},"15":{"start":2062138,"split":2120514,"end":2146690,"source":2,"frames":4,"cols":8,"rows":1,"size":144},"17":{"start":2146690,"split":2204792,"end":2230774,"source":2,"frames":4,"cols":8,"rows":1,"size":144},"18":{"start":2230774,"split":2287660,"end":2313504,"source":2,"frames":4,"cols":8,"rows":1,"size":144},"19":{"start":2313504,"split":2373402,"end":2399582,"source":2,"frames":4,"cols":8,"rows":1,"size":144},"20":{"start":2399582,"split":2468562,"end":2495100,"source":3,"frames":4,"cols":8,"rows":1,"size":144},"21":{"start":2495100,"split":2568950,"end":2596862,"source":3,"frames":4,"cols":8,"rows":1,"size":144},"22":{"start":2596862,"split":2671770,"end":2700822,"source":3,"frames":4,"cols":8,"rows":1,"size":144},"23":{"start":2700822,"split":2779198,"end":2809752,"source":3,"frames":4,"cols":8,"rows":1,"size":144},"25":{"start":2809752,"split":2892492,"end":2924080,"source":3,"frames":4,"cols":8,"rows":1,"size":144},"26":{"start":2924080,"split":3005706,"end":3037168,"source":3,"frames":4,"cols":8,"rows":1,"size":144},"27":{"start":3037168,"split":3118088,"end":3149624,"source":3,"frames":4,"cols":8,"rows":1,"size":144},"28":{"start":3149624,"split":3225000,"end":3257042,"source":4,"frames":4,"cols":8,"rows":1,"size":144},"29":{"start":3257042,"split":3332176,"end":3364178,"source":4,"frames":4,"cols":8,"rows":1,"size":144},"30":{"start":3364178,"split":3438762,"end":3470706,"source":4,"frames":4,"cols":8,"rows":1,"size":144},"31":{"start":3470706,"split":3546236,"end":3578094,"source":4,"frames":4,"cols":8,"rows":1,"size":144},"33":{"start":3578094,"split":3651366,"end":3683158,"source":4,"frames":4,"cols":8,"rows":1,"size":144},"34":{"start":3683158,"split":3759124,"end":3790722,"source":4,"frames":4,"cols":8,"rows":1,"size":144},"35":{"start":3790722,"split":3864102,"end":3895354,"source":4,"frames":4,"cols":8,"rows":1,"size":144},"36":{"start":3895354,"split":3971252,"end":4002870,"source":5,"frames":4,"cols":8,"rows":1,"size":144},"37":{"start":4002870,"split":4078718,"end":4109980,"source":5,"frames":4,"cols":8,"rows":1,"size":144},"38":{"start":4109980,"split":4185322,"end":4216322,"source":5,"frames":4,"cols":8,"rows":1,"size":144},"39":{"start":4216322,"split":4291088,"end":4322556,"source":5,"frames":4,"cols":8,"rows":1,"size":144},"41":{"start":4322556,"split":4395230,"end":4425254,"source":5,"frames":4,"cols":8,"rows":1,"size":144},"42":{"start":4425254,"split":4494308,"end":4523000,"source":5,"frames":4,"cols":8,"rows":1,"size":144},"43":{"start":4523000,"split":4588958,"end":4616746,"source":5,"frames":4,"cols":8,"rows":1,"size":144},"44":{"start":4616746,"split":4677940,"end":4705446,"source":6,"frames":4,"cols":8,"rows":1,"size":144},"45":{"start":4705446,"split":4763948,"end":4790516,"source":6,"frames":4,"cols":8,"rows":1,"size":144},"46":{"start":4790516,"split":4848234,"end":4874758,"source":6,"frames":4,"cols":8,"rows":1,"size":144},"47":{"start":4874758,"split":4932940,"end":4959604,"source":6,"frames":4,"cols":8,"rows":1,"size":144},"49":{"start":4959604,"split":5017696,"end":5044398,"source":6,"frames":4,"cols":8,"rows":1,"size":144},"50":{"start":5044398,"split":5103538,"end":5130442,"source":6,"frames":4,"cols":8,"rows":1,"size":144},"51":{"start":5130442,"split":5191408,"end":5219074,"source":6,"frames":4,"cols":8,"rows":1,"size":144},"52":{"start":5219074,"split":5290452,"end":5317630,"source":7,"frames":4,"cols":8,"rows":1,"size":144},"53":{"start":5317630,"split":5393208,"end":5421570,"source":7,"frames":4,"cols":8,"rows":1,"size":144},"54":{"start":5421570,"split":5499024,"end":5528694,"source":7,"frames":4,"cols":8,"rows":1,"size":144},"55":{"start":5528694,"split":5609808,"end":5640622,"source":7,"frames":4,"cols":8,"rows":1,"size":144},"57":{"start":5640622,"split":5724748,"end":5756846,"source":7,"frames":4,"cols":8,"rows":1,"size":144},"58":{"start":5756846,"split":5841128,"end":5873132,"source":7,"frames":4,"cols":8,"rows":1,"size":144},"59":{"start":5873132,"split":5957334,"end":5989394,"source":7,"frames":4,"cols":8,"rows":1,"size":144},"60":{"start":5989394,"split":6300936,"end":6351168,"source":0,"frames":20,"cols":8,"rows":5,"size":144},"61":{"start":6351168,"split":6662414,"end":6713056,"source":0,"frames":20,"cols":8,"rows":5,"size":144},"62":{"start":6713056,"split":7025792,"end":7076212,"source":0,"frames":20,"cols":8,"rows":5,"size":144},"63":{"start":7076212,"split":7384044,"end":7434746,"source":0,"frames":20,"cols":8,"rows":5,"size":144}},virtualURL='han-rickshaw-virtual64-v1.bin',viewPages=new Map(),viewBodies=new WeakMap();
+ let viewBytes=0,viewGeneration=0,viewFull=null,viewProbe=null,viewTested=false,viewRetry=0,viewPending=0;
+ const viewBudget=()=>mobileMeadow.matches?18*1048576:24*1048576;
+ const viewStats=status.virtual={ready:0,requests:0,hits:0,misses:0,evicted:0,range:0,full:0,authoredDirections:8,virtualDirections:56,totalDirections:64,decodedBytes:0};
+ function dropVirtual(){viewGeneration++;for(const p of viewPages.values()){p.body?.close?.();p.mask?.close?.()}viewPages.clear();viewBytes=0;viewFull=null;viewProbe=null;viewTested=false;viewRetry=0;viewPending=0;viewStats.decodedBytes=0}
+ function trimVirtual(keep){
+  while(viewBytes>viewBudget()&&viewPages.size>1){let found=false;for(const [k,p] of viewPages){if(k===keep||!p.body)continue;viewPages.delete(k);viewBytes-=p.bytes;p.body.close();p.mask.close();viewStats.evicted++;found=true;break}if(!found)break}
+  viewStats.decodedBytes=viewBytes;
+ }
+ async function viewBytesFor(v){
+  if(viewFull)return viewFull.slice(v.start,v.end);
+  if(viewRetry&&performance.now()<viewRetry)return null;
+  if(viewProbe){await viewProbe;if(viewFull)return viewFull.slice(v.start,v.end);if(viewRetry&&performance.now()<viewRetry)return null}
+  const token=viewGeneration;
+  const load=async()=>{try{const a=await fetch(virtualURL,{headers:{Range:'bytes='+v.start+'-'+(v.end-1)}});if(!a.ok)throw Error('rickshaw virtual '+a.status);const blob=await a.blob();if(token!==viewGeneration)return null;
+   if(a.status===206){if(blob.size!==v.end-v.start)throw Error('short virtual page');viewStats.range++;return blob}
+   if(blob.size<v.end)throw Error('short virtual pack');viewFull=blob;viewStats.full++;return blob.slice(v.start,v.end)
+  }catch{if(token===viewGeneration)viewRetry=performance.now()+4000;return null}};
+  if(viewTested)return load();viewProbe=load();const out=await viewProbe;if(token===viewGeneration){viewProbe=null;viewTested=true}return out
+ }
+ function requestVirtual(k){
+  if(k%8===0)return null;const v=virtualInfo[k];if(!v)return null;
+  let p=viewPages.get(k);if(p){viewPages.delete(k);viewPages.set(k,p);return p.body?p:null}
+  if(viewPending>=4)return null;
+  const token=viewGeneration;p={...v,heading:k,body:null,mask:null,bytes:0};viewPages.set(k,p);viewStats.requests++;viewPending++;
+  viewBytesFor(v).then(async blob=>{
+   if(!blob||token!==viewGeneration){if(viewPages.get(k)===p)viewPages.delete(k);return}
+   const split=v.split-v.start,[body,mask]=await Promise.all([createImageBitmap(blob.slice(0,split,'image/webp')),createImageBitmap(blob.slice(split,blob.size,'image/webp'))]);
+   if(token!==viewGeneration||viewPages.get(k)!==p){body.close();mask.close();return}
+   if(body.width!==v.cols*v.size||body.height!==v.rows*v.size||mask.width!==896||mask.height!==Math.ceil(v.frames*2*5/16)*56){body.close();mask.close();viewPages.delete(k);return}
+   p.body=body;p.mask=mask;p.bytes=(body.width*body.height+mask.width*mask.height)*4;viewBodies.set(body,p);viewBytes+=p.bytes;viewStats.ready++;trimVirtual(k)
+  }).catch(()=>{if(viewPages.get(k)===p)viewPages.delete(k)}).finally(()=>{if(token===viewGeneration)viewPending--});
+  return null
+ }
+ const angularDelta=(a,b)=>((a-b+96)%64)-32;
+ function fineHeading(p,m,real,stopped){
+  const raw=((p.angle/(Math.PI/32))%64+64)%64;
+  if(stopped||p.mode==='hold'){m.fine=real*8;m.lastVirtual=null;return m.fine}
+  // Real boarding poses keep their exact authored angle. As a cart slows
+  // at a door (or starts there), the visual direction eases to that same
+  // bearing. The actual trajectory, collision and passenger are unchanged.
+  const approach=p.trailMotion&&Math.min(p.trailMotion.d,p.trailMotion.lane.len-p.trailMotion.d)<12;
+  const amount=approach?clamp01(1-(p.pace??1)/.4):0;
+  const target=(raw+angularDelta(real*8,raw)*amount+64)%64;
+  if(m.fine===null||Math.abs(angularDelta(target,m.fine))>.56)m.fine=Math.round(target)%64;
+  return m.fine
+ }
+ function virtualPose(k,m){
+  if(k%8===0){m.lastVirtual=null;return null}
+  const p=requestVirtual(k);if(p){viewStats.hits++;m.lastVirtual=k;return p}
+  viewStats.misses++;
+  // While a nearby page decodes hold the last *single* projected view,
+  // never flash two sprites or disappear. Fall back directly to original
+  // 45° source only when no suitable neighboring virtual pose is ready.
+  const q=m.lastVirtual==null?null:viewPages.get(m.lastVirtual);
+  if(q?.body&&Math.abs(angularDelta(k,q.heading))<=2&&q.source===virtualInfo[k]?.source){viewPages.delete(q.heading);viewPages.set(q.heading,q);return q}
+  return null
+ }
  const offsets=[0,20,24,28,32,36,40,44],counts=[20,4,4,4,4,4,4,4];
  // Window-header calibrated visible driver body height. 240/336 is the
  // median original actor height across the authored directions. Preserve
@@ -3422,7 +3484,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  window.iskraRickshawMeasuredHeight=driverHeight;
  function clear(){
   if(pack){pack.boards.clear();pack.cells.fill(null)}
-  pack=null;for(const m of motion)Object.assign(m,{heading:null,cycle:null,lastRoll:null,lastY:null});status.loaded=false;status.heading=-1;status.phase=-1;
+  pack=null;dropVirtual();for(const m of motion)Object.assign(m,{heading:null,fine:null,lastVirtual:null,cycle:null,lastRoll:null,lastY:null});status.loaded=false;status.heading=-1;status.phase=-1;
  }
  function dropBoard(r,d){r?.boards.delete(d)}
  function acquireBoard(r,d){
@@ -3460,6 +3522,13 @@ document.addEventListener('DOMContentLoaded',()=>{
  // The existing actor shadow routine retains direction, projection, opacity,
  // contact, clouds, daylight and lunar model. No real-time filter.
  window.hanRickshawBakedMask=function(im,sx,sy,sw,sh,soft){
+  const v=viewBodies.get(im);
+  if(v&&sw===v.size&&sh===v.size&&soft>=0&&soft<=4&&sx%sw===0&&sy%sh===0){
+   const cell=sy/sh*v.cols+sx/sw,total=v.frames*2;if(cell>=0&&cell<total){
+    const i=soft*total+cell,pad=3+soft,w=38,h=38,side=w+2*pad;status.maskHits++;
+    return {c:v.mask,src:[i%16*56+2,Math.floor(i/16)*56+2,side,side],pad,w,h}
+   }
+  }
   const r=pack;
   if(boardShadow&&r&&im===r.im&&sw===r.size&&sh===r.size&&boardShadow.board?.masks.naturalWidth===896){
    const {phase,pose,d,board:b}=boardShadow,index=soft*counts[d]*8+phase*8+pose;
@@ -3482,7 +3551,8 @@ document.addEventListener('DOMContentLoaded',()=>{
  hanRickshaw.draw=function(p){
   if(epoch!==1||s.c.world!==0||!p)return nativeDraw.apply(this,arguments);
   const r=acquire();if(!r)return nativeDraw.apply(this,arguments);
-  const m=motion[p.rickshawId??0]||motion[0],d=stableHeading(p.angle,m),count=counts[d];
+  const m=motion[p.rickshawId??0]||motion[0],real=stableHeading(p.angle,m),stopped=p.mode==='board'||p.mode==='alight',fine=fineHeading(p,m,real,stopped),projected=stopped?null:virtualPose(fine,m);
+  const d=projected?.source??(stopped||p.mode==='hold'?real:virtualInfo[fine]?.source??Math.round(fine/8)%8),count=projected?.frames??counts[d];
   // The actual 40fps side cycle exports stridePx=286 on a 480×416
   // image scaled by 326/480, then by the original on-map seat transform.
   // This yields .874 × the runner height of the existing scene.
@@ -3505,9 +3575,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   // Generated 8 distinct passenger-only keyframes for the RIGHT camera.
   // Original empty cart and porter pixels remain unchanged; matching masks
   // are baked offline from this exact three-layer composition.
-  const stopped=p.mode==='board'||p.mode==='alight';
   const nearDoor=p.trailMotion&&p.trailMotion.lane?.len-p.trailMotion.d<35;
-  const board=(stopped||nearDoor)?acquireBoard(r,d):null;
+  const board=(stopped||nearDoor)?acquireBoard(r,stopped?d:real):null;
   if(!board&&!stopped)for(const [k,b] of r.boards)if(performance.now()-b.lastUse>45000)dropBoard(r,k);
   const showing=board&&stopped&&p.loaded<.999;
   let boardPhase=null,cell=48*load+offsets[d]+phase;
@@ -3520,12 +3589,17 @@ document.addEventListener('DOMContentLoaded',()=>{
    (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(r.im,sx,sy,S,S,dx,dy,w,h);
    (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(board.im,boardPhase*S,0,S,S,dx,dy,w,h);
    for(const [l,t,rr,bt] of [[[202,0,336,336]],[[182,0,336,336],[0,130,86,336]],[[120,58,224,336],[0,128,95,336],[243,128,336,336]],[[0,0,170,336],[253,130,336,336]],[[0,0,173,336],[216,134,336,336]],[[126,90,336,336]],[[69,123,268,336]],[[24,81,210,336]]][d]){const L=Math.round(l*S/336),T=Math.round(t*S/336),W=Math.round(rr*S/336)-L,H=Math.round(bt*S/336)-T;ctx.drawImage(r.im,sx+L,sy+T,W,H,dx+w*L/S,dy+h*T/S,w*W/S,h*H/S)}
+  }else if(projected){
+   // Matching offline alpha mask for precisely this single projected sprite.
+   const cell=load*projected.frames+phase,V=projected.size,sx=cell%projected.cols*V,sy=Math.floor(cell/projected.cols)*V;
+   paintMeadowActorShadow(projected.body,sx,sy,V,V,p.x,p.y,x,y,w,h,'mammoth');
+   ctx.drawImage(projected.body,sx,sy,V,V,p.x+x,p.y+y,w,h);
   }else{
    const sx=cell%12*S,sy=Math.floor(cell/12)*S;
    paintMeadowActorShadow(r.im,sx,sy,S,S,p.x,p.y,x,y,w,h,'mammoth');
    (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(r.im,sx,sy,S,S,p.x+x,p.y+y,w,h);
   }
-  const rec={loaded:true,heading:d,phase,load,draws:status.draws+1,mode:p.mode,quality:r.quality,frameCount:count,cell,roll:p.roll,moving:p.moving,cycle:m.cycle,boardPhase,boardReady:!!board,boardHeading:board?.d??null};Object.assign(status,rec);(status.fleet??={})[p.rickshawId??0]={...rec,x:p.x,y:p.y,stop:p.stop,target:p.target};status.sharedBoards=r.boards.size;
+  const rec={loaded:true,heading:d,heading64:fine,renderHeading64:projected?.heading??d*8,virtualProjected:!!projected,phase,load,draws:status.draws+1,mode:p.mode,quality:r.quality,frameCount:count,cell,roll:p.roll,moving:p.moving,cycle:m.cycle,boardPhase,boardReady:!!board,boardHeading:board?.d??null};Object.assign(status,rec);(status.fleet??={})[p.rickshawId??0]={...rec,x:p.x,y:p.y,stop:p.stop,target:p.target};status.sharedBoards=r.boards.size;
  };
  hanRickshaw.releaseMasks=function(){clear();return nativeRelease.apply(this,arguments)};
 },{once:true});
@@ -4704,6 +4778,18 @@ window.addEventListener('DOMContentLoaded',()=>{
  */
 (function(){
  const mask=new Image();mask.src='data:image/webp;base64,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';
+ // Build the brighter emissive atlas once, rather than blending two masks
+ // on every earthquake frame. Retain the registered fissure geometry.
+ let brightMask=null;
+ function prepareBrightMask(){
+  if(brightMask||!mask.complete||mask.naturalWidth!==1080||mask.naturalHeight!==340)return;
+  const c=document.createElement('canvas');c.width=1080;c.height=340;
+  const q=c.getContext('2d');q.drawImage(mask,0,0);
+  q.globalCompositeOperation='lighter';q.globalAlpha=.92;q.drawImage(mask,0,0);
+  brightMask=c;
+  if(typeof createImageBitmap==='function')createImageBitmap(c).then(im=>{brightMask=im}).catch(()=>{});
+ }
+ mask.addEventListener('load',prepareBrightMask,{once:true});prepareBrightMask();
  function install(){
   if(window.iskraQuakeCoreV1)return;
   if(typeof quakeArt!=='function'){setTimeout(install,100);return;}
@@ -4714,10 +4800,10 @@ window.addEventListener('DOMContentLoaded',()=>{
    if(front)return result;
    last={active:lastEvent===2,elapsed,darkness,strength:0,variant:null};
    const duration=eventSeconds(2);
-   if(lastEvent!==2||elapsed<=0||elapsed>=duration||darkness<=.52||
+   if(lastEvent!==2||elapsed<=0||elapsed>=duration||darkness<=.35||
       !mask.complete||mask.naturalWidth!==1080||mask.naturalHeight!==340)return result;
    const fade=disasterFade(elapsed/duration),show=Math.min(1,Math.max(0,elapsed-.48))*fade;
-   const night=seasonEase(clamp01((darkness-.52)/.25));
+   const night=seasonEase(clamp01((darkness-.35)/.30));
    let surge=0;
    for(const [at,power] of quakePulses){
     const u=elapsed-at;
@@ -4725,18 +4811,28 @@ window.addEventListener('DOMContentLoaded',()=>{
     const wave=power*(1-Math.exp(-u*5))*Math.exp(-u*.76);
     surge=Math.max(surge,wave);
    }
-   const strength=show*night*(.78+.22*clamp01(surge*1.8));
+   const strength=show*night*(.91+.09*clamp01(surge*1.8));
    if(strength<=.001)return result;
    const alpha=ctx.globalAlpha,variant=urbanEnabled()?0:1;
-   ctx.globalAlpha=alpha*strength;
-   for(let i=0;i<3;i++){
-    const r=quakeTerrainRects[variant*3+i];
-    ctx.drawImage(mask,i*360,variant*170,360,170,r[0],r[1],r[2],r[3]);
-   }
-   ctx.globalAlpha=alpha;
-   frames++;draws+=3;last={active:true,elapsed,darkness,strength,variant};
+   // Store the registered ground emission; the normal night veil must not
+   // darken the light itself. The fissure geometry is still drawn by old().
+   prepareBrightMask();last={active:true,elapsed,darkness,strength,variant,bright:!!brightMask,alpha,painted:false};
+   if(variant===0)paintEmission();
    return result;
   };
+  function paintEmission(){
+   if(lastEvent!==2||!last?.active||!last.strength||last.painted)return;
+   const art=brightMask||mask,variant=last.variant;
+   ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=last.alpha*last.strength;
+   for(let i=0;i<3;i++){
+    const r=quakeTerrainRects[variant*3+i];
+    ctx.drawImage(art,i*360,variant*170,360,170,r[0],r[1],r[2],r[3]);
+   }
+   ctx.restore();frames++;draws+=3;last.painted=true;
+  }
+  // Historical scene draws this one emissive pass after the night lighting,
+  // but before fire, windows and other local lights; no duplicate sprites.
+  window.iskraQuakeGlowAfterLight=paintEmission;
   window.iskraQuakeCoreV1=()=>({ready:mask.complete&&mask.naturalWidth===1080,frames,draws,last});
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
