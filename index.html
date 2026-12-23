@@ -13686,6 +13686,52 @@ const firstRects={
  wood7:[84,32,88,161],
 }
 const firstViews=new Map(),dawnTracks=new Map(),dawnTrades=[{},{}]
+// V31: exact native Canvas downscale for frequently-used early-era views.
+// Each independent PNG is packed by byte range; never download the whole bank.
+const firstViewPackedManifest={"man0":[0,382632,1720,580,432,29,54,0],"man1":[382632,787420,1660,560,432,28,54,0],"man2":[787420,1186405,1620,540,432,27,54,0],"man3":[1186405,1571698,1720,580,432,29,54,0],"man4":[1571698,1955078,1720,580,432,29,54,0],"man5":[1955078,2347076,1660,560,432,28,54,0],"man6":[2347076,2729935,1620,540,432,27,54,0],"man7":[2729935,3109712,1720,580,432,29,54,0],"woman0":[3109712,3500147,1720,580,432,29,54,0],"woman1":[3500147,3913771,1660,560,432,28,54,0],"woman2":[3913771,4321734,1620,540,432,27,54,0],"woman3":[4321734,4716729,1720,580,432,29,54,0],"woman4":[4716729,5111379,1720,580,432,29,54,0],"woman5":[5111379,5512978,1660,560,432,28,54,0],"woman6":[5512978,5904400,1620,540,432,27,54,0],"woman7":[5904400,6293605,1720,580,432,29,54,0],"elder0":[6293605,6656605,1220,420,416,21,52,0],"elder1":[6656605,7062175,1340,460,408,23,51,0],"elder2":[7062175,7464242,1340,460,408,23,51,0],"elder3":[7464242,7828053,1180,400,416,20,52,0],"elder4":[0,358926,1220,420,416,21,52,1],"elder5":[358926,763619,1340,460,416,23,52,1],"elder6":[763619,1165735,1340,460,416,23,52,1],"elder7":[1165735,1516596,1180,400,408,20,51,1],"idle0":[1516596,1851583,1180,400,416,20,52,1],"idle1":[1851583,2223425,1340,460,408,23,51,1],"idle2":[2223425,2610699,1340,460,408,23,51,1],"idle3":[2610699,2962483,1180,400,408,20,51,1],"idle4":[2962483,3293446,1180,400,416,20,52,1],"idle5":[3293446,3663429,1340,460,416,23,52,1],"idle6":[3663429,4046150,1340,460,416,23,52,1],"idle7":[4046150,4387692,1180,400,408,20,51,1],"wait0":[4387692,4729645,1180,400,416,20,52,1],"wait1":[4729645,5109121,1340,460,408,23,51,1],"wait2":[5109121,5505184,1340,460,408,23,51,1],"wait3":[5505184,5867702,1180,400,408,20,51,1],"wait4":[5867702,6209356,1180,400,416,20,52,1],"wait5":[6209356,6589002,1340,460,416,23,52,1],"wait6":[6589002,6980525,1340,460,416,23,52,1],"wait7":[6980525,7330630,1180,400,408,20,51,1]};
+const firstViewPackedCache=new Map(),firstViewPackedStats={rangeBytes:0,requests:0,ready:0,cacheHits:0,fallback:0,nativeLoads:0,nativeDecoded:0,packedDecoded:0};
+let firstViewPackedBytes=0,firstViewPackedGeneration=0,firstViewPackedFailedUntil=0
+window.iskraFirstViewPackedStats=firstViewPackedStats
+function resetFirstViewPacked(){
+ firstViewPackedCache.clear();firstViewPackedBytes=0;firstViewPackedGeneration++;firstViewPackedFailedUntil=0
+}
+function rememberFirstViewPacked(key,blob){
+ const old=firstViewPackedCache.get(key)
+ if(old){firstViewPackedCache.delete(key);firstViewPackedBytes-=old.size}
+ firstViewPackedCache.set(key,blob);firstViewPackedBytes+=blob.size
+ while(firstViewPackedBytes>4*1048576&&firstViewPackedCache.size>1){const k=firstViewPackedCache.keys().next().value,b=firstViewPackedCache.get(k);firstViewPackedBytes-=b.size;firstViewPackedCache.delete(k)}
+}
+function requestFirstViewPacked(key,placeholder,entry,fallback){
+ const generation=firstViewPackedGeneration,active=()=>firstViews.get(key)===placeholder&&firstSparkEconomy()&&generation===firstViewPackedGeneration;
+ const native=()=>{if(active()){firstViewPackedStats.fallback++;fallback()}}
+ ;(async()=>{
+  await Promise.resolve();if(!active())return
+  let blob=firstViewPackedCache.get(key)
+  if(blob){firstViewPackedStats.cacheHits++;firstViewPackedCache.delete(key);firstViewPackedCache.set(key,blob)}
+  else{
+   firstViewPackedStats.requests++
+   const response=await fetch('dawn-mobile-views-v1-'+entry[7]+'.bin',{headers:{Range:'bytes='+entry[0]+'-'+(entry[1]-1)}})
+   if(response.status!==206){try{await response.body?.cancel()}catch{};firstViewPackedFailedUntil=performance.now()+8000;throw Error('Range unavailable')}
+   blob=await response.blob()
+   if(blob.size!==entry[1]-entry[0])throw Error('Short mobile view')
+   firstViewPackedStats.rangeBytes+=blob.size
+   if(!active())return
+   rememberFirstViewPacked(key,blob)
+  }
+  if(!active())return
+  const image=new Image(),url=URL.createObjectURL(blob)
+  try{
+   image.decoding='async';image.src=url;await image.decode()
+   if(!active())return
+   if(!mobileMeadow.matches&&map.width>1800){native();return}
+   if(image.naturalWidth!==entry[3]||image.naturalHeight!==entry[4])throw Error('Incorrect mobile view dimensions')
+   const c=document.createElement('canvas');c.width=entry[3];c.height=entry[4];c.naturalWidth=entry[2];c.cellW=entry[5];c.cellH=entry[6]
+   const q=c.getContext('2d');q.imageSmoothingQuality='high';q.drawImage(image,0,0)
+   placeholder.onload=null;firstViews.set(key,c);firstViewPackedStats.ready++;firstViewPackedStats.packedDecoded+=c.width*c.height*4
+  }finally{URL.revokeObjectURL(url)}
+ })().catch(native)
+}
+
 // ISKRA_DAWN_EXCLUSIVE_ART_LIFETIME_V1: only raster owners that never
 // draw outside the Stone Age are released. World/season plates (including
 // the Dawn plates shared with Ancient China), skies, trees, roads,
@@ -13716,7 +13762,7 @@ function syncDawnExclusiveArtLifetime(){
  dawnExclusiveWasActive=active
  if(!was||active)return
  for(const image of firstViews.values())dropDawnExclusiveRaster(image)
- firstViews.clear()
+ firstViews.clear();resetFirstViewPacked()
  for(const c of folkCache.values())if(sceneToneSources.has(c))uncacheDawnExclusiveFinish(c);else dropDawnExclusiveRaster(c)
  folkCache.clear();dropDawnExclusiveRaster(firstFolk);firstFolk=null
  for(const name of Object.keys(mammothAssets)){
@@ -13741,7 +13787,7 @@ function firstStrip(role,octant){
  let im=firstViews.get(key)
  if(!im){
   im=new Image();im.decoding='async';im.onload=()=>{
-   im.onload=null
+   im.onload=null;firstViewPackedStats.nativeLoads++;firstViewPackedStats.nativeDecoded+=im.naturalWidth*im.naturalHeight*4
    if(firstViews.get(key)!==im||(!mobileMeadow.matches&&map.width>1800))return
    const [, ,w,h]=firstRects[key],c=document.createElement('canvas')
    c.cellW=Math.ceil(w/3);c.cellH=Math.ceil(h/3)
@@ -13752,7 +13798,9 @@ function firstStrip(role,octant){
    q.drawImage(im,0,0,c.width,c.height)
    firstViews.set(key,c)
   }
-  im.src='dawn/views/'+key+'.webp?v=photo64r3'
+  const fallback=()=>{im.src='dawn/views/'+key+'.webp?v=photo64r3'}
+  const entry=firstViewPackedManifest[key]
+  if(entry&&window.iskraFirstViewPackOptOut!==true&&location.protocol!=='file:'&&(mobileMeadow.matches||map.width<=1800)&&performance.now()>=firstViewPackedFailedUntil)requestFirstViewPacked(key,im,entry,fallback);else fallback()
  }else firstViews.delete(key)
  firstViews.set(key,im)
  // Keep pack strips alive only while a Stone Age expedition is visible.
