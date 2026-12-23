@@ -1289,3 +1289,31 @@ document.addEventListener('DOMContentLoaded',()=>{
  addEventListener('resize',()=>{if(progressionCurrent===KEY&&!unlockCoach.hidden)window.positionGuideCoach()},{passive:true});
  place();syncButton();
 },{once:true});
+// ISKRA_EXPEDITION_PERMANENT_TICKER — retain the original bottom button once the neighbours answer.
+document.addEventListener('DOMContentLoaded',()=>{
+ const badge=document.getElementById('expeditionBadge'),ticker=document.getElementById('tickerExpedition');
+ if(!badge||!ticker||typeof window.paintExpeditionBadge!=='function')return;
+ const valueBadge=badge.lastElementChild,valueTicker=ticker.lastElementChild;
+ const style=document.createElement('style');style.textContent=`
+ #ticker #tickerExpedition[data-state="available"]:not([hidden]),#ticker #tickerExpedition[data-state="locked"]:not([hidden]){max-width:108px;padding-inline:5px!important}
+ #ticker #tickerExpedition[data-state="available"]{color:#ffe0a2!important;border-color:#b89358!important}
+ #ticker #tickerExpedition[data-state="locked"]{color:#d2c1a8!important}
+ `;document.head.append(style);
+ window.paintExpeditionBadge=function(now=clockNow()){
+  const trip=s.c.trip,known=expeditionSignalKnown();
+  const available=!trip&&voyages.some((_,i)=>tripOK(i)&&score>=gates[i]);
+  const state=trip?(trip.end>now?'running':'done'):(available?'available':'locked');
+  const value=state==='running'?expeditionClock(trip.end-now):state==='done'?'Забрать':state==='available'?'Доступна':'Закрыта';
+  const tickerValue=state==='running'||state==='done'?value:'Экспедиции';
+  if(ticker.hidden===known)ticker.hidden=!known;
+  if(badge.hasAttribute('data-ticker-active')!==known)badge.toggleAttribute('data-ticker-active',known);
+  if(ticker.dataset.state!==state)ticker.dataset.state=state;
+  if(badge.dataset.state!==state)badge.dataset.state=state;
+  if(valueTicker.textContent!==tickerValue)valueTicker.textContent=tickerValue;
+  if(valueBadge.textContent!==value)valueBadge.textContent=value;
+  const name=voyages[trip?.id]??'Экспедиция';
+  const label=state==='running'?name+': до возвращения '+value:state==='done'?name+': отряд вернулся, забрать награду':state==='available'?'Экспедиции. Выбрать маршрут':'Экспедиции. Посмотреть условия';
+  if(badge.title!==label||ticker.title!==label){badge.title=label;badge.setAttribute('aria-label',label);ticker.title=label;ticker.setAttribute('aria-label',label)}
+ };
+ window.paintExpeditionBadge();
+},{once:true});
