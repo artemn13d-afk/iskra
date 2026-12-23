@@ -4338,7 +4338,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds.js?v=13"></script>
+<script src="./approved-sounds.js?v=14"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -14523,7 +14523,7 @@ let render=null,farm=null,forge=null,mill=null,river=null;
 function forgeDraw(t,opt){
  const {base,motion,snow:ice,erase,meta:m,shape:p,output:c}=forge,q=c.getContext('2d');
  const k=p.sequence[(t%p.sequence.length+p.sequence.length)%p.sequence.length],x=k%p.columns*p.strideX+1,y=Math.floor(k/p.columns)*p.strideY+1;
- q.clearRect(0,0,320,352);q.drawImage(base,0,0);q.drawImage(motion,x,y,p.w,p.h,p.x,p.y,p.w,p.h);
+ q.clearRect(0,0,320,352);q.drawImage(base,0,0);q.clearRect(p.x,p.y,p.w,p.h);q.drawImage(motion,x,y,p.w,p.h,p.x,p.y,p.w,p.h);
  q.clearRect(p.sx,p.sy,p.sw,p.sh);q.drawImage(motion,x,y+p.h,p.sw,p.sh,p.sx,p.sy,p.sw,p.sh);
  if(opt.snow>0&&ice){q.globalAlpha=opt.snow;q.drawImage(ice,0,0);q.globalAlpha=1}
  if(opt.night>.004&&m.hearth){const [x,y,w,h]=m.hearth,g=q.createRadialGradient(x,y,0,x,y,Math.max(w,h));g.addColorStop(0,'rgba(255,132,35,'+opt.night*.53+')');g.addColorStop(1,'rgba(255,132,35,0)');q.globalCompositeOperation='source-atop';q.fillStyle=g;q.fillRect(x-w,y-h,w*2,h*2);q.globalCompositeOperation='source-over'}
@@ -14604,18 +14604,17 @@ self.onmessage=e=>{const d=e.data;
   if(id==='forge'){
    if(!z.forge&&!z.forgeLoading){
     const pack=loadForgeSmooth()
-    if(pack.base.naturalWidth===320&&pack.motion.naturalWidth===forgeSmoothMeta.columns*forgeSmoothMeta.strideX){
-     const ice=asset.has('forge-snow.webp')?asset.image('forge-snow.webp'):null
-     if(ice&&!ice.naturalWidth)return null
+    if(pack.ready){
+     const ice=pack.snow
      z.forgeLoading=true
-     Promise.all([createImageBitmap(pack.base),createImageBitmap(pack.motion),ice?.naturalWidth?createImageBitmap(ice):null,forgeEdgeErase?createImageBitmap(forgeEdgeErase):null]).then(([base,motion,snow,erase])=>{
+     Promise.all([createImageBitmap(pack.base),createImageBitmap(pack.motion),createImageBitmap(ice),null]).then(([base,motion,snow,erase])=>{
       const list=[base,motion,snow,erase].filter(Boolean)
       if(hanWorker!==z){list.forEach(v=>v.close());return}
       z.worker.postMessage({kind:'forge',data:{base,motion,snow,erase,meta:asset.meta,shape:forgeSmoothMeta}},list)
      }).catch(()=>{z.forgeLoading=false})
     }
    }
-   if(!z.forge||options.snow>0&&asset.has('forge-snow.webp')&&!asset.image('forge-snow.webp').naturalWidth)return null
+   if(!z.forge)return null
   }else if(id==='mill'){
    if(!hanWorkerMill)return null
    if(!z.mill&&!z.millLoading){z.millLoading=true;z.worker.postMessage({kind:'mill',data:hanWorkerMill})}
@@ -15026,7 +15025,8 @@ function hanCampBody(season,snow){
     }
     hanFlameArt=images['fire.webp']
     cleanHanCampLayers(images);hanCampImages=images
-    const cleanForge=cleanOutdoorEdge(poster,false,true)
+    const cleanForge=cleanOutdoorEdge(poster,false,true),forgePack=loadForgeSmooth()
+    await forgePack.promise
     const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h})
     renderer=globalThis.Han.create(images,canvas)
     if(farm)farming=farm.create(images,canvas)
@@ -15034,10 +15034,11 @@ function hanCampBody(season,snow){
     miller=hanMillPack.create(images,canvas)
     river=makeHanRiver(images,canvas)
     for(const id of Object.values(ids)){
-     const im=id==='forge'?cleanForge:images[id+'.png']
+     const im=id==='forge'?(forgePack.ready?forgePack.base:cleanForge):images[id+'.png']
      const c=Object.assign(document.createElement('canvas'),{width:im.width,height:im.height})
      c.getContext('2d').drawImage(im,0,0)
      if(id==='camp')c.cityGeneratorFoot=im.cityGeneratorFoot
+     if(id==='forge')c.cityGeneratorFoot=buildingContact(cleanForge)
      if(id==='river'){
       const d=c.getContext('2d'),foot=buildingContact(c)
       d.clearRect(0,0,c.width,c.height);d.drawImage(river.draw(0,{},true),0,0)
@@ -15067,16 +15068,20 @@ function hanCampBody(season,snow){
  let forgeSmoothAssets=null
  function loadForgeSmooth(){
   if(!forgeSmoothAssets){
-   const base=new Image(),motion=new Image()
-   forgeSmoothAssets={base,motion,failed:false}
-   base.onerror=motion.onerror=()=>{forgeSmoothAssets.failed=true}
-   base.src='han-forge-static-v1.webp?edge=2';motion.src='han-forge-smooth-v1.webp?edge=2'
+   const base=new Image(),motion=new Image(),snow=new Image()
+   const pack=forgeSmoothAssets={base,motion,snow,failed:false,ready:false,promise:null}
+   base.decoding=motion.decoding=snow.decoding='async'
+   base.src='han-forge-static-v2.webp';motion.src='han-forge-smooth-v2.webp';snow.src='han-forge-snow-v2.webp'
+   pack.promise=Promise.all([base.decode(),motion.decode(),snow.decode()]).then(()=>{
+    pack.ready=base.complete&&motion.complete&&snow.complete&&base.naturalWidth===320&&base.naturalHeight===352&&motion.naturalWidth===forgeSmoothMeta.columns*forgeSmoothMeta.strideX&&motion.naturalHeight>=forgeSmoothMeta.strideY*5&&snow.naturalWidth===320&&snow.naturalHeight===352
+    pack.failed=!pack.ready
+   }).catch(()=>{pack.failed=true})
   }
   return forgeSmoothAssets
  }
 function forge(t,d,night,snow){
   const m=asset.meta,p=forgeSmoothMeta,pack=loadForgeSmooth()
-  const smooth=pack.base.naturalWidth===320&&pack.motion.naturalWidth===p.columns*p.strideX
+  const smooth=pack.ready
   const sequence=p.sequence,k=sequence[(t%sequence.length+sequence.length)%sequence.length]
   // Use the existing Work take as a fallback only, instead of decoding its
   // 1440 × 2760 atlas together with the smaller new motion atlas.
@@ -15091,7 +15096,7 @@ function forge(t,d,night,snow){
   if(smooth){
    q.drawImage(pack.base,0,0)
    const x=k%p.columns*p.strideX+1,y=Math.floor(k/p.columns)*p.strideY+1
-   q.drawImage(pack.motion,x,y,p.w,p.h,p.x,p.y,p.w,p.h)
+   q.clearRect(p.x,p.y,p.w,p.h);q.drawImage(pack.motion,x,y,p.w,p.h,p.x,p.y,p.w,p.h)
    q.clearRect(p.sx,p.sy,p.sw,p.sh)
    q.drawImage(pack.motion,x,y+p.h,p.sw,p.sh,p.sx,p.sy,p.sw,p.sh)
   }else if(ready){
@@ -15101,7 +15106,7 @@ function forge(t,d,night,snow){
    q.clearRect(m.x,m.y,m.w,m.h);q.drawImage(im,sx,sy,m.w,m.h,m.x,m.y,m.w,m.h)
   }else q.drawImage(d,0,0)
   if(snow>0&&asset.has('forge-snow.webp')){
-   const snowArt=asset.image('forge-snow.webp')
+   const snowArt=smooth?pack.snow:asset.image('forge-snow.webp')
    if(snowArt.complete&&snowArt.naturalWidth){q.globalAlpha=snow;q.drawImage(snowArt,0,0);q.globalAlpha=1}
   }
   if(night>.004&&ready&&m.hearth){
@@ -15111,7 +15116,7 @@ function forge(t,d,night,snow){
    q.globalCompositeOperation='source-atop';q.fillStyle=g;q.fillRect(x-w,y-h,w*2,h*2)
    q.globalCompositeOperation='source-over'
   }
-  if(ready&&forgeEdgeErase){
+  if(ready&&!smooth&&forgeEdgeErase){
    q.globalCompositeOperation='destination-out';q.drawImage(forgeEdgeErase,0,0)
    q.globalCompositeOperation='source-over'
   }
@@ -15142,6 +15147,7 @@ function forge(t,d,night,snow){
   q.closePath();q.clip();q.drawImage(workMillBodies[id]??original,0,0)
   body.cityGeneratorFoot=buildingContact(original)
   body.hanSolidCaster=true
+  if(id==='forge')body.hanForgeCaster=true
   return shadowBodies[id]=body
  }
  function displaySeason(){const v=earthVisual();return (v.t<.5?v.a.key:v.b.key)||'summer'}
@@ -28603,7 +28609,7 @@ function hanRelightBody(frame,body,x,y,authoredRim=false){
   const amount=hanHutRimLighting(light,cover)
   if(amount<.018)continue
   const u=hanRearDirection(light,x),a=Math.min(1,Math.floor(u)),f=u-a
-  const choices=masks.rims[light.lunar?1:0],gain=(light.lunar?.68:.84)*amount
+  const choices=masks.rims[light.lunar?1:0],gain=(light.lunar?.68:.84)*amount*(body.hanForgeCaster?.43:1)
   if(gain*(1-f)>.005){q.globalAlpha=gain*(1-f);q.drawImage(choices[a],0,0,w,h)}
   if(gain*f>.005){q.globalAlpha=gain*f;q.drawImage(choices[a+1],0,0,w,h)}
  }
@@ -31666,8 +31672,41 @@ const hanRickshaw=(()=>{
  // The original Work atlas contains four painted keyframes at each of
  // eight angles, with matched empty and passenger rows.
  const S=144,frames=4,directions=8
+ // ISKRA_HAN_RICKSHAW_RIVER_APRON_V1: the footpath belongs to workers;
+ // the cart waits on the dry approach just outside the watermill's actual
+ // swept silhouette. Truncate only its private graph; do not move the
+ // building, pedestrian footpath, wheel, river, passenger pose or z-anchor.
+ let riverStopAudit=null
+ function riverCartPath(path,body,stageNo){
+  const [x,y]=worldSourceFoot(2),side=groundSourceSide(2,stageNo,true),sx=Math.min(1,aspect)
+  // Native Work summer/spring/autumn/winter body has rightmost solid pixel
+  // x=302 of its 320px registered cell. +2px for the soft footprint edge.
+  const geometry=body?.width?seatGeometry(body,x,y,side):null
+  const right=body?.workHanMill&&geometry?x+(geometry.x+304*geometry.w/320-x)*sx:x+side*.46*sx
+  const wet=[]
+  for(let j=1;j<riverCourse.length;j++){
+   const a=riverCourse[j-1],b=riverCourse[j];wet.push([[uxy(a),uxy(b)],(Math.max(a[2],b[2])+9)*W/1536])
+  }
+  const half=p=>Math.max(Math.max(4.5,.041*p[1]+.955)*336/240*aspect/2,humanH(p[1])*1.10*144/105*aspect/2)
+  const safe=p=>p[0]-half(p)>=right+1.6&&!wet.some(([line,r])=>trodCrosses(p,[[line,r+half(p)+.8]]))
+  // The approach is surveyed, east→west. Stop at the last continuous clear
+  // node, rather than driving through building art to the pedestrian door.
+  let end=0
+  for(let k=1;k<path.length;k++){
+   const a=path[k-1],b=path[k];let blocked=false
+   for(let j=1;j<=4;j++){const f=j/4;if(!safe([lerp(a[0],b[0],f),lerp(a[1],b[1],f)])){blocked=true;break}}
+   if(blocked)break;end=k
+  }
+  const result=end>=1?path.slice(0,end+1):[]
+  riverStopAudit={oldDoor:path.at(-1),stop:result.at(-1)??null,bodyRight:right,cartHalf:result.length?half(result.at(-1)):null,kept:result.length,sourcePoints:path.length,dry:result.length>1&&safe(result.at(-1))}
+  return result
+ }
+ window.iskraRickshawMillRoute=()=>riverStopAudit?{...riverStopAudit}:null
  function getLayout(){
-  if(layout?.id===routes)return layout
+  const riverBuilt=sourceOnField(2),riverArt=riverBuilt?hanEra2.poster(2):null,riverStage=riverBuilt?stage(2):-1
+  // One rebuild when the registered body is installed or its size stage
+  // changes. No mask scans, pixel reads or path planning per animation frame.
+  if(layout?.id===routes&&layout.riverArt===riverArt&&layout.riverStage===riverStage)return layout
   const nodes=[],grid=new Map(),stops=[],edges=new Map()
   const lookup=p=>{
    const ix=Math.floor(p[0]*12),iy=Math.floor(p[1]*12)
@@ -31678,10 +31717,12 @@ const hanRickshaw=(()=>{
    if(!grid.has(key))grid.set(key,[])
    grid.get(key).push(n);nodes.push(n);return n
   }
+  if(!riverBuilt)riverStopAudit=null
   for(const entry of routes){
-   if(entry.route.length<2)continue
+   const cartPath=entry.i===2&&riverBuilt?riverCartPath(entry.route,riverArt,riverStage):entry.route
+   if(cartPath.length<2)continue
    let from=null,end
-   for(const p of entry.route){
+   for(const p of cartPath){
     end=lookup(p)
     if(from&&from!==end){const len=roadDistance(from.p,end.p);from.links.set(end.id,len);end.links.set(from.id,len)}
     from=end
@@ -31689,7 +31730,7 @@ const hanRickshaw=(()=>{
    // The campfire is a gathering place, not a passenger building.
    if(entry.i!==0&&sourceOnField(entry.i)&&!stops.some(s=>s.id===entry.i))stops.push({id:entry.i,node:end.id,p:end.p})
   }
-  return layout={id:routes,nodes,stops,edges}
+  return layout={id:routes,nodes,stops,edges,riverArt,riverStage}
  }
  function routeFor(l,a,b){
   const key=a.id+':'+b.id
