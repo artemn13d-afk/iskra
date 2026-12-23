@@ -2270,3 +2270,43 @@ document.addEventListener('DOMContentLoaded',()=>{
  // The existing renderer uses each member's h for its body, shadow, pack and
  // light together. Existing route, spacing, animation, fades and HUD are untouched.
 },{once:true});
+/* ISKRA_RATE_TWO_LINES_V1 — separate average output and manual energy without moving HUD. */
+document.addEventListener('DOMContentLoaded',()=>{
+ const rateEl=document.getElementById('rate'),balanceEl=document.getElementById('total');
+ if(!rateEl||!balanceEl||typeof window.paintEnergyReadout!=='function')return;
+ const style=document.createElement('style');style.id='iskraRateTwoLines';
+ style.textContent=`
+ body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two{
+  display:flex!important;flex-direction:column!important;justify-content:center!important;align-items:flex-start!important;
+  flex:0 0 auto!important;width:max-content!important;min-width:max-content!important;max-width:none!important;
+  height:auto!important;min-height:0!important;max-height:100%!important;padding:0!important;margin:0!important;
+  white-space:nowrap!important;overflow:visible!important;text-overflow:clip!important;gap:0!important;
+  font:650 clamp(8px,1.1vw,12px)/1.07 Arial,sans-serif!important;text-align:left!important;
+ }
+ body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two .iskra-rate-line{
+  display:block!important;line-height:inherit!important;font-size:inherit!important;font-weight:inherit!important;letter-spacing:0!important;
+  white-space:nowrap!important;max-width:none!important;margin:0!important;padding:0!important;overflow:visible!important;
+ }
+ body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two .iskra-rate-line>b{font-size:inherit!important;line-height:inherit!important;font-weight:700!important}
+ @media (orientation:portrait) and (max-width:430px),(orientation:landscape) and (max-height:330px){
+  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two{font-size:8px!important;line-height:1.04!important}
+ }
+ @media (orientation:landscape) and (min-width:921px) and (min-height:500px){
+  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two{font-size:11px!important;line-height:1.1!important}
+ }
+ `;
+ document.head.append(style);rateEl.classList.add('iskra-rate-two');
+ // Keep the original total markup and accessibility descriptions exactly.
+ // This replaces the earlier narrow one-line presentation only, and writes
+ // DOM exclusively when the actual displayed values change.
+ window.paintEnergyReadout=function paintEnergyReadout(rateValue,clickValue){
+  const balanceText=fmt(s.e),rateText=fmt(rateValue,true),clickText=clickLabel(clickValue);
+  const totalMarkup='<em>ϟ</em> <span class="energyFull">'+balanceText+'</span><span class="energyShort">'+balanceText+'</span>';
+  const rateMarkup='<span class="iskra-rate-line"><b>+'+rateText+'</b> / сек</span><span class="iskra-rate-line"><b>+'+clickText+iskraInputText('</b> / клик')+'</span>';
+  if(balanceEl.energyMarkup!==totalMarkup){balanceEl.innerHTML=totalMarkup;balanceEl.energyMarkup=totalMarkup}
+  if(rateEl.energyMarkup!==rateMarkup){rateEl.innerHTML=rateMarkup;rateEl.energyMarkup=rateMarkup}
+  const balanceTitle='Энергия: '+balanceText,rateTitle=(firstSparkEconomy()?'Средний доход: ':'Выработка: ')+'+'+rateText+' / сек · +'+clickText+iskraInputText(' / клик')+(nightRestFactor()!==1?iskraInputText(' · Ночью выработка −25%; ручные клики без штрафа'):'');
+  if(balanceEl.title!==balanceTitle)balanceEl.title=balanceTitle;
+  if(rateEl.title!==rateTitle)rateEl.title=rateTitle;
+ };
+},{once:true});
