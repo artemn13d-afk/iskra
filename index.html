@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds.js?v=20"></script>
+<script src="./approved-sounds.js?v=24"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -13852,6 +13852,26 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
  const fallen=kind==='fallen',large=kind==='mammoth'||fallen
  const footW=h*(fallen?.60:large?.42:.28)*aspect,footH=h*(fallen?.14:large?.10:.08)
  const root=valleyRootStamp()
+ // ISKRA_ACTOR_SHADOW_MATRIX_V24. Keep the exact animated silhouette,
+ // cast direction and the two sole gradients. Fold the local translation
+ // into the existing cast transform, so the complete contact/cast pass
+ // uses one saved context rather than a nested save per light.
+ if(!window.iskraActorShadowMatrixOptOut&&epoch===1&&s.c.world===0&&kind==='human'){
+  const matrix=ctx.getTransform();ctx.save();ctx.filter='none';let cast=0,transformed=false
+  try{
+   for(const light of lights){
+    const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));if(a<.002)continue
+    const p=dawnShadowDirection(light,x,y,rx,ry),m=meadowActorShadowMask(im,sx,sy,sw,sh,soft),kw=w/m.w,kh=h/m.h
+    if(transformed)ctx.setTransform(matrix);ctx.transform(flip?-1:1,0,-p.x*rx,-p.y*ry,x,y);transformed=true;ctx.globalAlpha=opacity*a
+    if(m.src)ctx.drawImage(m.c,...m.src,dx-m.pad*kw,dy-m.pad*kh,m.src[2]*kw,m.src[3]*kh);else ctx.drawImage(m.c,dx-m.pad*kw,dy-m.pad*kh,m.c.width*kw,m.c.height*kh)
+    ctx.globalAlpha*=.68;ctx.drawImage(root,-footW*.56,-h*.16,footW*1.12,h*.21);cast=Math.max(cast,a)
+   }
+   if(transformed)ctx.setTransform(matrix)
+   ctx.globalAlpha=opacity*worldShadowDensity*((.44-.11*seasonEase(clamp01(cast/.18)))+.12*snow)*(1-.32*darkness)
+   ctx.drawImage(root,x-footW*.5,y-footH*.47,footW,footH)
+  }finally{ctx.restore()}
+  return true
+ }
  ctx.save();ctx.translate(x,y);ctx.filter='none'
  let cast=0
  for(const light of lights){
