@@ -15364,7 +15364,7 @@ function forge(t,d,night,snow){
   const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect),lift=sourceUpgradeLift(i,ms)
   const n=seasonEase(clamp01((darkness-.17)/.67)),quiet=calamityReduced()
   if(n<.005)return
-  ctx.save();clipFloodBuilding(flood,y,x,30);ctx.translate(x,y);ctx.scale(sx*lift,sy*lift);ctx.translate(-x,-y)
+  ctx.save();clipFloodBuilding(flood,y,x,30);hanScaleAround(x,y,sx*lift,sy*lift)
   ctx.globalCompositeOperation='screen'
   const f=(quiet?.95:.93+.07*Math.sin(t*4.3+i*1.7))*(i===0?firstIceHearthStrength():1)
   const a=g.w/320,b=g.h/352
@@ -16348,7 +16348,7 @@ function drawCargoWalkerAtlas(p,x,y,h){
  const z=h/56,crouch=1-(p.farmBend??0)
  ctx.save();ctx.globalAlpha*=p.alpha??1
  const cast=paintMeadowActorShadow(im,col*96,row*144,96,144,x,y,-24*z*aspect,-62*z*crouch,48*z*aspect,72*z*crouch)
- ctx.translate(x,y);ctx.scale(aspect,1)
+ hanTranslateScale(x,y,aspect,1)
  if(!cast)oval(0,0,h*.23,h*.048,'#1c1c128f')
  ctx.drawImage(im,col*96,row*144,96,144,-24*z,-62*z*crouch,48*z,72*z*crouch)
  ctx.restore();return true
@@ -16429,7 +16429,7 @@ function drawUnis(p,x,y,h){
  const sprite=grade===1?tile:sceneTone(tile,sceneBrightness(grade))||tile
  const crouch=p.farmBend??0
  const cast=paintMeadowActorShadow(tile,0,0,tile.width,tile.height,x,y,-24*z*aspect,-62*z*(1-crouch),48*z*aspect,72*z*(1-crouch))
- ctx.translate(x,y);ctx.scale(aspect,1)
+ hanTranslateScale(x,y,aspect,1)
  if(!cast)oval(0,0,h*.23,h*.048,tone('#1c1c128f'))
  ctx.drawImage(sprite,-24*z,-62*z*(1-crouch),48*z,72*z*(1-crouch))
  ctx.scale(h,h)
@@ -16888,7 +16888,7 @@ function paintUrbanVehicleArt(p,t){
  const yaw=roadFace&&model>=0&&roadYawImage.naturalWidth===1536&&roadYawImage.naturalHeight===6336?roadYawPose(p.xDir,p.yDir,aspect):null
  ctx.save();ctx.globalAlpha*=p.alpha??1
  if(urbanEnabled()&&!airportPhoto)cityVehicleLamps(p,x,y,size,darkness);
- ctx.translate(x,y);ctx.scale(aspect,1)
+ hanTranslateScale(x,y,aspect,1)
  if(yaw!==null&&festiveMovingActive()&&!service&&(type==='bus'||type==='van'||type==='truck')){
   const tile=holidayCoach(Math.round(yaw)%64,type==='bus')
   const k=size/100
@@ -27362,6 +27362,19 @@ function hanStaticWindowBegin(){
 }
 function hanStaticRunsEnd(){const b=hanStaticRuns,records=b.capture;b.capture=null;if(records)hanStaticRunsFinish(records)}
 window.iskraStaticRunStats=()=>({...hanStaticRuns.stats,bytes:hanStaticRuns.bytes,entries:hanStaticRuns.bank.size})
+// ISKRA_HAN_PIXEL_BLIT_V23. The cached bitmap is already in backing-store
+// pixels. Compose its inverse destination with the current axis-aligned
+// transform, avoiding two Canvas matrix mutations per completed sprite.
+const hanPhysicalBlitStats={direct:0,fallback:0};
+function hanPhysicalBlit(image,left,top,m=ctx.getTransform()){
+ if(!window.iskraPhysicalBlitOptOut&&epoch===1&&s.c.world===0&&!m.b&&!m.c&&m.a>0&&m.d>0&&image.width&&image.height){
+  // This bitmap is already one texel per backing-store pixel. No second resampling.
+  const disable=!window.iskraPhysicalNoResampleOptOut&&ctx.imageSmoothingEnabled;if(disable)ctx.imageSmoothingEnabled=false;
+  try{ctx.drawImage(image,(left-m.e)/m.a,(top-m.f)/m.d,image.width/m.a,image.height/m.d)}finally{if(disable)ctx.imageSmoothingEnabled=true}hanPhysicalBlitStats.direct++;return
+ }
+ ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(image,left,top);ctx.setTransform(m);hanPhysicalBlitStats.fallback++
+}
+window.iskraPhysicalBlitStats=()=>({...hanPhysicalBlitStats});
 function hanStaticPhysical(im,dst,src=null,owner=im){
  if(!im)return
  const m=ctx.getTransform()
@@ -27391,7 +27404,7 @@ function hanStaticPhysical(im,dst,src=null,owner=im){
   row={image:bitmap||c,bitmap,width,height};hanStaticRaster.set(key,row);hanStaticRasterPixels+=width*height;hanStaticStats.misses++
  }
  if(hanStaticRunsRecord(row.image,left,top))return
- ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(row.image,left,top);ctx.setTransform(m)
+ hanPhysicalBlit(row.image,left,top,m)
 }
 function hanStaticPair(a,b,mix,dst){
  if(!a)return
@@ -27443,7 +27456,7 @@ function hanStaticRim(im,dst,parts){
   for(const p of parts){q.globalAlpha=Math.round(p.a*255)/255;q.drawImage(im,...p.src,tx,ty,dw,dh)}
   const bitmap=c.transferToImageBitmap?.();row={image:bitmap||c,bitmap};hanStaticRims.set(k,row);hanStaticStats.rimMisses++
  }
- hanStaticRunsBarrier();ctx.globalAlpha=1;ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(row.image,left,top);ctx.setTransform(m)
+ hanStaticRunsBarrier();ctx.globalAlpha=1;hanPhysicalBlit(row.image,left,top,m)
 }
 function hanStaticCast(im,m,ray,lunar,soft,dst){
  hanStaticContactMasks.add(m.contactEdge)
@@ -29796,7 +29809,7 @@ function paintFirstWorkTorch(i,t,flood,relight=false){
  if(cut!==null&&(cut<=y-h*1.36||relight&&cut<=y-h*.835))return
  const steady=calamityReduced(),phase=steady?0:t,lean=(Math.sin(phase*8.6+i)+Math.sin(phase*13)*.38)*h*.05
  const span=.94+.085*Math.sin(phase*11.3+i)
- ctx.save();clipTorchWaterline(cut);ctx.translate(x,y);ctx.scale(aspect,1);ctx.globalAlpha*=alpha
+ ctx.save();clipTorchWaterline(cut);hanTranslateScale(x,y,aspect,1);ctx.globalAlpha*=alpha
  if(!relight){
   ctx.lineCap='round'
   line(0,0,-h*.055,-h*.83,'#2d2119',h*.115)
@@ -29839,12 +29852,25 @@ function paintSourceGroundSnowLayer(ms){
   const han=!!hanEra2.poster(i)
   if(han&&!cold||!han&&!drift)continue
   const lift=sourceUpgradeLift(i,ms)
-  ctx.save();ctx.translate(x,y);ctx.scale(sx*lift,sy*lift);ctx.translate(-x,-y)
+  ctx.save();hanScaleAround(x,y,sx*lift,sy*lift)
   if(han)hanEra2.paint(i,x,y,side,ms,'ground')
   else paintSourceContactSnow(i,id,x,y,side,side)
   ctx.restore()
  }
 }
+// ISKRA_HAN_MATRIX_FUSE_V23. Use the same affine transformation in one
+// call rather than translate/scale/translate. Rotation, clipping, alpha and
+// all object anchors remain the original values and fallbacks.
+const hanTransformFuseStats={around:0,translateScale:0};
+function hanScaleAround(x,y,sx,sy){
+ if(!window.iskraTransformFuseOptOut&&epoch===1&&s.c.world===0){ctx.transform(sx,0,0,sy,x-x*sx,y-y*sy);hanTransformFuseStats.around++;return}
+ ctx.translate(x,y);ctx.scale(sx,sy);ctx.translate(-x,-y)
+}
+function hanTranslateScale(x,y,sx,sy){
+ if(!window.iskraTransformFuseOptOut&&epoch===1&&s.c.world===0){ctx.transform(sx,0,0,sy,x,y);hanTransformFuseStats.translateScale++;return}
+ ctx.translate(x,y);ctx.scale(sx,sy)
+}
+window.iskraTransformFuseStats=()=>({...hanTransformFuseStats});
 function paintGroundSource(i,t,ms,flood,historic){
   const a=stage(i),id=buildingSlot(i,a,true).id,w=groundSourceSide(i,a,historic)
   const [x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
@@ -29854,10 +29880,10 @@ function paintGroundSource(i,t,ms,flood,historic){
   target[0]=x;target[1]=y;target[2]=Math.max(18,w*sx);target[3]=Math.max(18,w*sy)
   if(flood&&i)floodBuildingRipples(flood,t,x,y,w*sx,i,x,floodSourceContact(i,buildingArt(i),x,y,w,sourceUpgradeLift(i,ms)))
   paintFirstWorkTorch(i,t,flood)
-  ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(sx,sy);ctx.translate(-x,-y)
+  ctx.save();clipFloodBuilding(flood,y,x);hanScaleAround(x,y,sx,sy)
   h=w;foundation(i,x,y,w,t)
   const lift=sourceUpgradeLift(i,ms)
-  if(lift!==1){ctx.translate(x,y);ctx.scale(lift,lift);ctx.translate(-x,-y)}
+  if(lift!==1){hanScaleAround(x,y,lift,lift)}
   let rank=life().rare[i]
   if(life().strain>=0&&i!==0&&i%5===0)picture(ctx,184+life().strain,x-w*.26,y,w*.55,w*.55)
   if(rank){
@@ -34711,7 +34737,7 @@ function drawLegacy(t){
  if(d<.8&&!historicalEarth())for(let k=0;k<Math.round(8*(.8-d));k++){
   const x=k%2?8+k*1.5:392-k*1.45,y=186+(k%4)*2
   const color=climate()===2?['#3d4127','#51502d','#66603d']:['#283b26','#3c502a','#526334']
-  ctx.save();ctx.translate(x,y);ctx.scale(aspect,1)
+  ctx.save();hanTranslateScale(x,y,aspect,1)
   oval(0,0,4.0,1.08,'#242b1a61')
   for(let n=0;n<6;n++){
    const h=1.5+((k+n*3)%5)*.24,u=(n-2.5)*1.10,v=-.5-Math.sin(n*.8+k)*.55
@@ -36527,7 +36553,7 @@ function paintGuestPhoto(id,x,y,h,t){
  const frozen=guestMotionPreference.matches,phase=frozen?0:t*2+id,shade=clamp01(darkness)
  const tint=id<guestOldCount?pigments[id]:guestNew(id)[4]
  const floating=[1,6,20,21,22,28,34].includes(id)
- ctx.save();ctx.translate(x,y);ctx.scale(aspect,1)
+ ctx.save();hanTranslateScale(x,y,aspect,1)
  oval(0,0,h*.29,h*.061,'rgba(24,13,9,'+(.34*(1-shade))+')')
  glow(0,-h*.5,h*.6,h*.68,tint+'49')
  const z=h/im.foot,drift=floating?h*(.09+.057*Math.sin(phase)):0
@@ -38220,7 +38246,7 @@ function paintTrailDayLamp(id,x,y,h){
  }
  // Same filtered art and outline, now a normal scaled blit instead of a
  // separate filtered canvas draw for every lantern in the frame.
- ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);ctx.drawImage(tile,-h/2,-h,h,h);ctx.restore()
+ ctx.save();hanTranslateScale(x,y,aspect,1);ctx.drawImage(tile,-h/2,-h,h,h);ctx.restore()
 }
 function lamps(t,flood){
  lightWellStream()
