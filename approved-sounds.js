@@ -637,6 +637,7 @@ document.addEventListener('DOMContentLoaded',function(){
   // Keep the worker's memory accounting and close lifecycle unchanged.
   clip.shadow[n]=tuned;im.close();return tuned
  }
+// ISKRA_HAN_DECOR_PHYSICAL_ACTIVE_V1
 function paintBetterTreeDecorShadows(){
  if(s.c.world!==0)return
  const decorUsingGL=decorGLShadowOptIn&&epoch<=1&&quakeView[2]===1&&lastEvent!==2&&decorGLShadowBegin(ctx)
@@ -726,12 +727,11 @@ function paintBetterTreeDecorShadows(){
   ctx.save();ctx.translate(x,y)
   let strongest=0
   for(const light of lights){
-   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83)
+   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
    if(a<.002)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
-   const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft)
    ctx.globalAlpha=opacity*a
-   {if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);else ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);}
+   if(epoch===1&&!decorGLShadowOptIn)hanStaticCast(im,m,ray,light.lunar,soft,[dx,dy]);else {const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft);if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);else ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);}
    strongest=Math.max(strongest,a)
   }
   ctx.globalAlpha=opacity
@@ -3200,7 +3200,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const opacity=ctx.globalAlpha;shadowInfo=[];
   let any=false;
   for(const light of lights){
-   const soft=Math.max(lightShadowCover(light.soft,cover),n*.86),native=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83);
+   const soft=Math.max(lightShadowCover(light.soft,cover),n*.86),native=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));
    if(light!==dominant&&native<.07)continue;
    if(light===dominant&&native<.014)continue;
    const ray=dawnShadowDirection(light,x,y,1,1),level=light===dominant?Math.max(native,.16+.08*n+.035*snow):native*.5;
@@ -4001,7 +4001,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect),cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha,snow=clamp01(shadowSnowStrength());
   let strongest=0;ctx.save();ctx.translate(x,y);ctx.scale(rx,ry);
   for(const light of lights){
-   const soft=Math.max(.52,lightShadowCover(light.soft,cover)),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))*(.85-.08*snow);
+   const soft=Math.max(.52,lightShadowCover(light.soft,cover)),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));
    if(a<.014)continue;
    const ray=dawnShadowDirection({...light,reach:light.reach*(.88-.17*snow)},x,y,rx,ry),cast=dawnUnifiedCast(i,im,m,ray,light.lunar,soft);
    let neutral=neutralCasts.get(cast);if(!neutral){neutral=canvas(cast.c.width,cast.c.height);const q=neutral.getContext('2d');q.drawImage(cast.c,0,0);q.globalCompositeOperation='source-in';q.fillStyle='#353430';q.fillRect(0,0,neutral.width,neutral.height);neutralCasts.set(cast,neutral);while(neutralCasts.size>8){const key=neutralCasts.keys().next().value,old=neutralCasts.get(key);old.width=old.height=0;neutralCasts.delete(key)}}
@@ -4145,7 +4145,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    // Same cached native silhouette, ground anchor, light direction and softness
    // as original Han cottages; not a new oval or baked ground shadow.
    const [u,j,w,h]=dst,m=dawnSeatedShadowMask(im),foot=buildingContact(im),x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h,cover=solarCloudCoverAt(x,y);
-   ctx.save();ctx.translate(x,y);let strongest=0;for(const light of lights){const soft=lightShadowCover(light.soft,cover),value=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83);if(value<.010)continue;
+   ctx.save();ctx.translate(x,y);let strongest=0;for(const light of lights){const soft=lightShadowCover(light.soft,cover),value=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));if(value<.010)continue;
     const ray=dawnShadowDirection(light,x,y,1,1);ctx.globalAlpha=opacity*value;hanStaticCast(im,m,ray,light.lunar,soft,[dx,dy]);strongest=Math.max(strongest,value);
    }ctx.globalAlpha=opacity;const fill=(.216+.068*snow)*(1-.30*darkness);paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill));ctx.restore();diag.shadows++
   }return res
@@ -4639,7 +4639,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const lights=valleyKeyLights(),v=earthVisual(),opacity=ctx.globalAlpha,snow=shadowSnowStrength();
   for(const a of homes){const im=hanHutFrame(a.type,v.a.key,4,false),dst=nativeRect(a.x,a.y,a.h);if(!im)continue;
    const [u,j,w,h]=dst,m=dawnSeatedShadowMask(im),foot=buildingContact(im),x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h,cover=solarCloudCoverAt(x,y);
-   ctx.save();ctx.translate(x,y);let strongest=0;for(const light of lights){const soft=lightShadowCover(light.soft,cover),value=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83);if(value<.010)continue;const ray=dawnShadowDirection(light,x,y,1,1);ctx.globalAlpha=opacity*value;hanStaticCast(im,m,ray,light.lunar,soft,[dx,dy]);strongest=Math.max(strongest,value)}ctx.globalAlpha=opacity;const fill=(.216+.068*snow)*(1-.30*darkness);paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill));ctx.restore();diag.shadows++
+   ctx.save();ctx.translate(x,y);let strongest=0;for(const light of lights){const soft=lightShadowCover(light.soft,cover),value=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));if(value<.010)continue;const ray=dawnShadowDirection(light,x,y,1,1);ctx.globalAlpha=opacity*value;hanStaticCast(im,m,ray,light.lunar,soft,[dx,dy]);strongest=Math.max(strongest,value)}ctx.globalAlpha=opacity;const fill=(.216+.068*snow)*(1-.30*darkness);paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill));ctx.restore();diag.shadows++
   }return r;
  };
  window.iskraHanRightHomes=()=>({...diag,active:active(),visible:current().map(a=>({...a})),reserved:[...reserve]});
@@ -4663,7 +4663,8 @@ window.addEventListener('DOMContentLoaded',()=>{
  function paint(g,era,t,work){
   if(!ready){start();return}
   if(era===0&&millRotorClock.iced){counts.frozen++;return}
-  const a=era===0?[72,235,79,34.35]:work?[120,268,72,31.3]:[95,274,72,31.3];
+  // ISKRA_MILL_FOAM_CONTACT_LEFT_V2 — seat the turbulence at the wheel, not the wall.
+  const a=era===0?[72,235,79,34.35]:work?[68,268,72,31.3]:[59,274,72,31.3];
   const refW=era===0?288:320,refH=era===0?288:352;
   const dst=[g.x+a[0]*g.w/refW,g.y+a[1]*g.h/refH,a[2]*g.w/refW,a[3]*g.h/refH];
   // Existing canvas clip already applies the flood line and the normal source
@@ -5206,8 +5207,9 @@ document.addEventListener('DOMContentLoaded',()=>{
  const nativeTrails=window.visibleDawnHutTrails,nativeRoadWork=window.paintHanTroddenRoadsWork,nativeMarketQueue=window.queueHanMarket;
  const stats={plans:0,plazaBakes:0,draws:0,walking:0,standing:0,dayVisitors:0,nightVisitors:0};
  let roadBank=null,plan=null;
- const position=[[78,253],[130.9,252],[81.3,260.5],[121.5,260.5]];
- const guide=[[67,215],[151,207],[54,272],[132,309]];
+ // ISKRA_HAN_MARKET_DIRECT_MAIN_V1 — user-marked diagonal from plaza to main road.
+ const position=[[78,253],[130.9,252],[81.3,260.5],[121.5,260.5],[123.1,259.1]];
+ const guide=[[67,215],[151,207],[54,272],[132,309],[222.75,276.86]];
  function nearPoint(needle,lanes,accept){
   let best=null,dd=Infinity;
   for(const path of lanes)for(let k=1;k<path.length;k++){
@@ -5234,55 +5236,56 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   for(const o of sceneryQueue){
    const leaves=o.leaf?.firstForestBatch??(o.leaf?.source?[o.leaf]:[]);
-   for(const a of leaves)if(a.foot){const [x,y]=uxy(a.foot);if(x>35&&x<190&&y>180)trunks.push([x,y])}
+   for(const a of leaves)if(a.foot){const [x,y]=uxy(a.foot);if(x>35&&x<250&&y>180)trunks.push([x,y])}
    if(!o.leaf&&!o.valley&&Number.isFinite(o.x)&&Number.isFinite(o.y))trunks.push([o.x,o.y])
   }
   for(const [,x,y,w,h,fx,fy] of historicTreeSlots??[])trunks.push(uxy([fx,fy]));
   const river=riverCourse.map(([x,y,w])=>[x*W/1536,y*H/1024,w*W/1536]);
-  const clear=(x,y)=>{
-   if(x<41||x>186||y<187||y>326)return false;
+  const clear=(x,y,maxX=186)=>{
+   if(x<41||x>maxX||y<187||y>326)return false;
    if(bodies.some(b=>x>b[0]-.9&&x<b[0]+b[2]+.9&&y>b[1]-.9&&y<b[1]+b[3]+.9))return false;
    if(trunks.some(p=>Math.hypot(x-p[0],(y-p[1])*1.15)<3.15))return false;
    for(let j=1;j<river.length;j++)if(sceneryPointSegment(x,y,river[j-1],river[j])<Math.max(river[j-1][2],river[j][2])+2.0)return false;
    return true
   };
-  const walkClear=(a,b)=>{
+  const walkClear=(a,b,maxX=186)=>{
    const n=Math.max(1,Math.ceil(Math.hypot(a[0]-b[0],a[1]-b[1])/1.35));
-   for(let i=0;i<=n;i++){const f=i/n;if(!clear(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f))return false}return true
+   for(let i=0;i<=n;i++){const f=i/n;if(!clear(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,maxX))return false}return true
   };
-  const lanes=valleyRoadPaths().concat(base.paths??[],(routes??[]).map(r=>r.route).filter(p=>p?.length>1));
+  const publicLanes=valleyRoadPaths(),lanes=publicLanes.concat(base.paths??[],(routes??[]).map(r=>r.route).filter(p=>p?.length>1));
   const cottage=window.iskraHanExtraHomes?.().plan?.find(a=>a.id===0);
   const target=[nearPoint(guide[0],lanes,p=>p[0]<84&&p[1]<231&&clear(...p)),
    nearPoint(guide[1],lanes,p=>p[0]>136&&p[1]<228&&clear(...p)),
    cottage?[cottage.x,cottage.y+3.1]:nearPoint(guide[2],lanes,p=>p[0]<81&&p[1]>259&&clear(...p)),
-   nearPoint(guide[3],lanes,p=>p[0]>115&&p[0]<177&&p[1]>278&&clear(...p))];
-  function route(start,goal){
-   if(!goal||!clear(...start)||!clear(...goal))return null;
+   nearPoint(guide[3],lanes,p=>p[0]>115&&p[0]<177&&p[1]>278&&clear(...p)),
+   nearPoint(guide[4],publicLanes.filter(p=>p.kind==='main'),p=>p[0]>210&&p[0]<237&&p[1]>264&&p[1]<291&&clear(...p,246))];
+  function route(start,goal,maxX=186){
+   if(!goal||!clear(...start,maxX)||!clear(...goal,maxX))return null;
    const step=2.1,h=p=>Math.hypot(p[0]-goal[0],p[1]-goal[1]),open=[{p:start,ix:0,iy:0,cost:0,total:h(start)}],seen=new Map([['0,0',0]]);
    let end=null;
    for(let k=0;open.length&&k<2800;k++){
     open.sort((a,b)=>a.total-b.total);const n=open.shift(),id=n.ix+','+n.iy;if(n.cost>(seen.get(id)??Infinity)+1e-5)continue;
-    if(h(n.p)<step*1.8&&walkClear(n.p,goal)){end=n;break}
+    if(h(n.p)<step*1.8&&walkClear(n.p,goal,maxX)){end=n;break}
     for(const dx of [-1,0,1])for(const dy of [-1,0,1]){
      if(!dx&&!dy)continue;const ix=n.ix+dx,iy=n.iy+dy,p=[start[0]+ix*step,start[1]+iy*step],id=ix+','+iy;
-     if(!walkClear(n.p,p))continue;
+     if(!walkClear(n.p,p,maxX))continue;
      const cost=n.cost+step*Math.hypot(dx,dy);if(cost>=(seen.get(id)??Infinity))continue;seen.set(id,cost);open.push({p,ix,iy,cost,total:cost+1.09*h(p),parent:n})
     }
    }
    if(!end)return null;
    const pts=[goal];for(let n=end;n;n=n.parent)pts.push(n.p);pts.reverse();
    // Shorten jagged grid runs only if the entire connecting segment is safe.
-   const smooth=[pts[0]];for(let i=0;i<pts.length-1;){let j=i+1;while(j+1<pts.length&&walkClear(pts[i],pts[j+1]))j++;smooth.push(pts[j]);i=j}
+   const smooth=[pts[0]];for(let i=0;i<pts.length-1;){let j=i+1;while(j+1<pts.length&&walkClear(pts[i],pts[j+1],maxX))j++;smooth.push(pts[j]);i=j}
    // Supply native painter and walkers with dense registered samples.
    const path=[];for(let i=1;i<smooth.length;i++){const a=smooth[i-1],b=smooth[i],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/1.5));for(let j=0;j<n;j++){const f=j/n;path.push([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f])}}path.push(smooth.at(-1));
    return Object.assign(path,{kind:'path',trailTraffic:3,hanMarketLane:true})
   }
-  const paths=position.map((p,i)=>route(p,target[i])).filter(Boolean);
+  const paths=position.map((p,i)=>{const a=route(p,target[i],i===4?246:186);if(a&&i===4)a.hanMarketDirect=true;return a}).filter(Boolean);
   // Never route a walker through a building when terrain changes. Keep
   // the plaza visible even if no safe connecting approach exists yet.
   const entrance=Object.assign([[103.8,255.7],[104.2,263.3]],{kind:'path',trailTraffic:4,hanMarketLane:true,marketPlazaOnly:true});
   const all=[...paths,entrance],local=[[85.1,259.4],[96.2,261],[105.2,262.3],[115.7,261],[124.1,258.5]],tables=[local.every((a,i)=>i===0||walkClear(local[i-1],a))?pathTable(local):null,...paths.map(pathTable)];
-  stats.plans++;roadBank=null;plan={key,paths,all,tables,target,safe:paths.every(p=>p.every((a,i)=>i===0||walkClear(p[i-1],a)))};return plan
+  stats.plans++;roadBank=null;plan={key,paths,all,tables,target,safe:paths.every(p=>p.every((a,i)=>i===0||walkClear(p[i-1],a,p.hanMarketDirect?246:186)))};return plan
  }
  window.visibleDawnHutTrails=function(){
   const base=nativeTrails.apply(this,arguments);if(!active())return base;
@@ -5357,7 +5360,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(let i=0;i<people.length;i++){
    // In a blizzard only the sheltered stall keepers remain.
    if(i>=2&&streetSheltering())continue;
-   const p=visitorPose(people[i],i,t,plan?.tables[i-2]);if(!p)continue;
+   const table=i===5&&plan?.paths?.at(-1)?.hanMarketDirect?plan.tables.at(-1):plan?.tables[i-2];
+   const p=visitorPose(people[i],i,t,table);if(!p)continue;
    const x=p.x,y=p.y,h=walkerSceneH(y);visible++;
    add(y,'han-market-visitor-'+i,()=>{
     if(window.iskraHanExtraWalker(p,x,y,h,p.yaw64)){stats.draws++;if(p.moving){stats.walking++;stampTroddenSnow(p,x,y,h)}else stats.standing++}
@@ -5366,5 +5370,5 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(darkness>.52)stats.nightVisitors=visible;else stats.dayVisitors=visible;
   return r
  };
- window.iskraHanMarketLife=()=>({...stats,active:active(),safe:plan?.safe??false,paths:plan?.paths.map(p=>({length:p.length,start:p[0],end:p.at(-1)}))??[],positions:people.map(p=>({x:p.x,y:p.y,moving:p.moving,hidden:p.nightHidden}))});
+ window.iskraHanMarketLife=()=>({...stats,active:active(),safe:plan?.safe??false,paths:plan?.paths.map(p=>({length:p.length,start:p[0],end:p.at(-1),direct:!!p.hanMarketDirect}))??[],positions:people.map(p=>({x:p.x,y:p.y,moving:p.moving,hidden:p.nightHidden}))});
 },{once:true});

@@ -4338,7 +4338,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds.js?v=18"></script>
+<script src="./approved-sounds.js?v=19"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -13809,11 +13809,11 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
  ctx.save();ctx.translate(x,y);ctx.filter='none'
  let cast=0
  for(const light of lights){
-  const soft=lightShadowCover(light.soft,cover),power=light.alpha*shadeLightVisibility(soft,cover)*.82,a=power*seasonEase(clamp01(power/.038))
+  const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
   if(a<.002)continue
   const p=dawnShadowDirection(light,x,y,rx,ry),m=meadowActorShadowMask(im,sx,sy,sw,sh,soft)
   const kw=w/m.w,kh=h/m.h
-  ctx.save();ctx.globalAlpha=opacity*worldShadowDensity*Math.min(.65,a)
+  ctx.save();ctx.globalAlpha=opacity*a
   // Sprite geometry already contains the screen aspect factor. Keep the
   // projected origin fixed at (0,0), even when a gait or bearing changes.
   ctx.transform(flip?-1:1,0,-p.x*rx,-p.y*ry,0,0)
@@ -26981,7 +26981,9 @@ function dawnUnifiedCastNative(i,im,m,ray0,lunar,soft=0){
 // Cast masks already include the footprint rim. Fill only missing contact
 // under diffuse light, rather than drawing a second rim over a strong cast.
 // Smooth in the final low-opacity range, where hard draw cutoffs were visible.
-const valleyCastCover=a=>{const level=Math.max(0,a)*worldShadowDensity*.79;return Math.min(.49,level*seasonEase(clamp01(level/.038)))}
+// ISKRA_SHARED_CAST_DENSITY_V1 — buildings, actors and trees share the same
+// full-strength shadow cap and ink gain; preserve low-light smoothstep.
+const valleyCastCover=a=>{const level=Math.max(0,a)*worldShadowDensity*.79*1.32;return Math.min(.68,level*seasonEase(clamp01(level/.038)))}
 const valleyContactFill=(cast,fallback)=>Math.max(0,fallback-cast)
 function paintDawnSourceShadow(i,im,x,y,side,lights){
  if(!im?.width||!im?.height)return
@@ -27479,7 +27481,7 @@ function paintValleyDecorShadows(){
   ctx.save();ctx.translate(x,y)
   let strongest=0
   for(const light of lights){
-   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83)
+   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
    if(a<.002)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
    ctx.globalAlpha=opacity*a
@@ -28676,7 +28678,7 @@ function drawWorldFrame(ms,animate){
  const [width,height]=stableMeadowRaster(targetW,targetH,performance.now(),animate)
  // A cold reset must not clear the canvas before its authored meadow exists.
  if(historicalEarth()&&epoch<=1&&!dawnFX.image(earthVisual().a.key)&&lastCleanValley?.owner!==s.c)return false
- airInspectTargets=[];meadowWonderHit=null;hearthTapWaveAnchor=null;particleHearthNight.valid=false
+ airInspectTargets.length=0;airInspectRecords.reset();meadowWonderHit=null;hearthTapWaveAnchor=null;particleHearthNight.valid=false
  if(!width||!height)return
  if(map.width!==width||map.height!==height){map.width=width;map.height=height}
  ctx.setTransform(width/W,0,0,height/H,0,0);ctx.clearRect(0,0,W,H)
@@ -29367,7 +29369,28 @@ function paint_paintDawnHutPaths(q){
  }
 }
 const meadowDepthQueue=[]
-const meadowDepthRecords=new FrameRecordPool(()=>({y:0,id:null,rank:0,sequence:0,draw:null}),o=>{o.draw=o.id=null},384)
+// ISKRA_FRAME_POOLS_V19: ordinary layers use typed dispatch, not closures.
+const meadowDepthRecords=new FrameRecordPool(()=>({y:0,id:null,rank:0,sequence:0,draw:null,kind:0,payload:null}),o=>{o.draw=o.id=o.payload=null;o.kind=0},384)
+function pushMeadowTypedDepth(y,id,kind,payload,rank=6){
+ if(!Number.isFinite(y))return
+ const o=meadowDepthRecords.take()
+ o.y=y;o.id=id;o.rank=rank;o.sequence=meadowDepthQueue.length;o.draw=null;o.kind=kind;o.payload=payload;meadowDepthQueue.push(o)
+}
+function dispatchMeadowDepth(o,t,ms,flood,historic,scene){
+ const p=o.payload
+ switch(o.kind){
+  case 1:return paintPhenologyTree(p.leaf,p.flood)
+  case 2:return valleyBuilding(p.id,p.x,p.y,p.h,p.flood)
+  case 3:{const [x,y,j,,actor,alpha=1]=p;ctx.save();ctx.globalAlpha*=alpha;clipFloodBuilding(flood,y,x);drawWalker(actor,x,y,t);ctx.restore();return}
+  case 4:return p.p.spriteType?paintUrbanVehicle(p.p,t,flood):carriage(p.p,p.id,t)
+  case 5:return paintGroundSource(p,t,ms,flood,historic)
+  case 6:return paintHistoricForegroundTrees(scene,flood,p)
+  case 7:return paintLeftRiverBoulder(scene,flood)
+  case 8:return paintDawnForegroundRock(scene,flood)
+  case 9:return drawFestiveGrove(t,flood)
+  default:return o.draw()
+ }
+}
 function pushMeadowDepth(y,id,draw,rank=6){
  if(!Number.isFinite(y))return
  const o=meadowDepthRecords.take()
@@ -29380,23 +29403,19 @@ function paintGroundDepth(t,ms,flood,historic){
  const add=pushMeadowDepth
  const scene=historic?earthVisual():null
  for(const a of sceneryQueue){
-  if(a.leaf){if(!introTreeOutside(a.leaf))add(a.y,a.leaf.id,()=>paintPhenologyTree(a.leaf,a.flood))}
-  else if(a.valley)add(a.y,'village-'+a.id,()=>valleyBuilding(a.id,a.x,a.y,a.h,a.flood),3)
+  if(a.leaf){if(!introTreeOutside(a.leaf))pushMeadowTypedDepth(a.y,a.leaf.id,1,a)}
+  else if(a.valley)pushMeadowTypedDepth(a.y,'village-'+a.id,2,a,3)
   else queueGardenTrees(a,add,flood)
  }
- for(const [x,y,j,,p,alpha=1] of walkers)add(y,'walker-'+j,()=>{
-  ctx.save();ctx.globalAlpha*=alpha;clipFloodBuilding(flood,y,x);drawWalker(p,x,y,t);ctx.restore()
- },2)
- for(const {p,id} of roadActors)add(p.groundY??p.y,'carrier-'+id,()=>{
-  if(p.spriteType)paintUrbanVehicle(p,t,flood);else carriage(p,id,t)
- },1)
- for(const i of order)if(sourceOnField(i))add(worldSourceFoot(i)[1],'source-'+i,()=>paintGroundSource(i,t,ms,flood,historic),4)
+ for(const a of walkers)pushMeadowTypedDepth(a[1],'walker-'+a[2],3,a,2)
+ for(const a of roadActors)pushMeadowTypedDepth(a.p.groundY??a.p.y,'carrier-'+a.id,4,a,1)
+ for(const i of order)if(sourceOnField(i))pushMeadowTypedDepth(worldSourceFoot(i)[1],'source-'+i,5,i,4)
  farmSupplyFrame(ms,flood,add)
  firstTradeFrame(ms,flood,add)
  villageWoodFrame(ms,flood,add)
  campKeepers(t,flood,add)
  questWorldFoot(questWorldCatalogue(),t,add)
- if(iskraFestiveArtActive()&&!flood)add(festiveSpot()[1],'holiday-tree',()=>drawFestiveGrove(t,flood))
+ if(iskraFestiveArtActive()&&!flood)pushMeadowTypedDepth(festiveSpot()[1],'holiday-tree',9,null)
  animateGuest(t,add)
  if(historic){
   queueDawnDecorHuts(scene,flood,add)
@@ -29404,14 +29423,14 @@ function paintGroundDepth(t,ms,flood,historic){
   paintSagaHomesteads(flood,add)
   queueMammothLife(add,flood,ms)
   if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++)
-   add(historicTreeSlots[i][6]*H/1024,'near-tree-'+i,()=>paintHistoricForegroundTrees(scene,flood,i))
+   pushMeadowTypedDepth(historicTreeSlots[i][6]*H/1024,'near-tree-'+i,6,i)
   if(typeof queueDetachedTerrainTrees==='function')queueDetachedTerrainTrees(scene,flood,false,add)
-  add(H,'left-river-boulder',()=>paintLeftRiverBoulder(scene,flood),8)
-  if(dawnFX.active()||(epoch===1&&s.c.world===0))add(H,'dawn-native-foreground-rock',()=>paintDawnForegroundRock(scene,flood),8)
+  pushMeadowTypedDepth(H,'left-river-boulder',7,null,8)
+  if(dawnFX.active()||(epoch===1&&s.c.world===0))pushMeadowTypedDepth(H,'dawn-native-foreground-rock',8,null,8)
  }
  queue.sort(groundOcclusionOrder)
  meadowActorLighting=historic&&!flood?true:null
- for(const a of queue){a.draw();if(flood)flushFloodWaterline()}
+ for(const a of queue){dispatchMeadowDepth(a,t,ms,flood,historic,scene);if(flood)flushFloodWaterline()}
  meadowActorLighting=null
 }
 function groundSourceSide(i,a,historic){
@@ -32239,25 +32258,37 @@ const hanRickshaw=(()=>{
 })()
 
 let valleyYieldFrame=null
+const valleyYieldRecords=new FrameRecordPool(()=>({from:[0,0],point:[0,0],a:0,b:0,car:null}),r=>{r.car=null},192)
+const valleyYieldReusable={t:null,key:null,car:null,cars:null,segments:[]},valleyYieldPose={}
+const valleyTownCarList=[]
 function valleyVehicleFrame(t){
  const key=plotKey+'/'+epoch+'/'+aspect
  if(valleyYieldFrame?.t===t&&valleyYieldFrame.key===key)return valleyYieldFrame
- const cars=hanRickshaw.enabled()?hanRickshaw.tickAll(t):[valleyTownVehicle(t)].filter(Boolean),car=cars[0]??null,segments=[]
+ const frame=valleyYieldReusable,segments=frame.segments
+ segments.length=0;valleyYieldRecords.reset()
+ let cars
+ if(hanRickshaw.enabled())cars=hanRickshaw.tickAll(t)
+ else{valleyTownCarList.length=0;const p=valleyTownVehicle(t);if(p)valleyTownCarList.push(p);cars=valleyTownCarList}
+ const car=cars[0]??null
  for(const car of cars)if(car?.moving&&car.horizonAlpha>.12){
   const {lane,d,sign,speed}=car.trailMotion
-  const wagon=car.spriteType==='handcart'?horseWagonScale:1,rear=(car.spriteType==='hanRickshaw'?10:16)*wagon,front=(car.spriteType==='hanRickshaw'?10:24)*wagon+speed*1.25,pose={}
-  let from=null,a=0
+  const wagon=car.spriteType==='handcart'?horseWagonScale:1,rear=(car.spriteType==='hanRickshaw'?10:16)*wagon,front=(car.spriteType==='hanRickshaw'?10:24)*wagon+speed*1.25
+  let fx=0,fy=0,a=0
   for(let i=0;i<=15;i++){
-   const k=-rear+(front+rear)*i/15
-   const distance=d+sign*k
-   const v=onRoute(lane,distance,sign,pose),point=[v.x,v.y]
-   if(from&&Math.hypot(point[0]-from[0],point[1]-from[1])>.001)segments.push({from,point,a,b:k,car})
-   from=point;a=k
+   const k=-rear+(front+rear)*i/15,distance=d+sign*k
+   const v=onRoute(lane,distance,sign,valleyYieldPose),x=v.x,y=v.y
+   if(i&&Math.hypot(x-fx,y-fy)>.001){
+    const r=valleyYieldRecords.take()
+    r.from[0]=fx;r.from[1]=fy;r.point[0]=x;r.point[1]=y;r.a=a;r.b=k;r.car=car;segments.push(r)
+   }
+   fx=x;fy=y;a=k
   }
  }
- return valleyYieldFrame={t,key,car,cars,segments}
+ frame.t=t;frame.key=key;frame.car=car;frame.cars=cars
+ return valleyYieldFrame=frame
 }
-function valleyYieldThreat(x,y,frame){
+const valleyThreatOuter={},valleyThreatInner={}
+function valleyYieldThreat(x,y,frame,out=valleyThreatOuter){
  if(!frame?.segments.length)return null
  let nearest=null
  for(const {from,point,a,b,car} of frame.segments){
@@ -32267,7 +32298,7 @@ function valleyYieldThreat(x,y,frame){
   const u=clamp01((ux*vx+uy*vy)/(len*len))
   const dist=Math.hypot(vx-u*ux,vy-u*uy)
   if(nearest&&dist>=nearest.dist)continue
-  nearest={dist,along:a+(b-a)*u,nx:-uy/len,ny:ux/len,side:(vx*-uy+vy*ux)/len,car}
+  nearest=out;out.dist=dist;out.along=a+(b-a)*u;out.nx=-uy/len;out.ny=ux/len;out.side=(vx*-uy+vy*ux)/len;out.car=car
  }
  return nearest
 }
@@ -32288,7 +32319,7 @@ function valleyWalkerFrame(p,v,frame,t,dt){
    const sx=(q.nx*cos-q.ny*sin)*side*length*aspect,sy=(q.nx*sin+q.ny*cos)*side*length*ROAD_SLOPE
    const x=v.x+sx,y=v.y+sy
    if(x<3||x>W-3||y<3||y>H-3)continue
-   const space=valleyYieldThreat(x,y,frame)?.dist??clearance
+   const space=valleyYieldThreat(x,y,frame,valleyThreatInner)?.dist??clearance
    const rank=Math.min(clearance*.91,space)-Math.abs(angle)*.62-(length-distance)*.095-(side===preferred?0:.45)
    if(rank>score){score=rank;dx=sx;dy=sy}
   }
@@ -33519,10 +33550,11 @@ function overlay(t){
 }
 
 // Hit areas follow the final rendered positions, never the transient exhaust.
-let airInspectTargets=[]
+const airInspectTargets=[]
+const airInspectRecords=new FrameRecordPool(()=>({title:null,story:null,x:0,y:0,rx:0,ry:0,clip:null}),r=>{r.title=r.story=r.clip=null},128)
 function airTarget(title,story,x,y,rx,ry,clip=null){
  if(!Number.isFinite(x+y)||x+rx<0||x-rx>W||y+ry<0||y-ry>H)return
- airInspectTargets.push({title,story,x,y,rx,ry,clip})
+ const r=airInspectRecords.take();r.title=title;r.story=story;r.x=x;r.y=y;r.rx=rx;r.ry=ry;r.clip=clip;airInspectTargets.push(r)
 }
 function airTargetAt(x,y,w,h){
  const q=ridgeSampleContext();q.setTransform(1,0,0,1,0,0)
@@ -36319,15 +36351,19 @@ function distantRainbowSprite(){
  for(const [x,color] of [[0,'#a385ee00'],[.875,'#a385ee00'],[.89,'#a78cf04d'],[.909,'#717fea8c'],[.93,'#5cc6e3a8'],[.946,'#8bd994b5'],[.96,'#f3e078bb'],[.973,'#fbb46ab0'],[.986,'#ea786e99'],[1,'#ea786e00']])g.addColorStop(x,color)
  q.fillStyle=g;q.fillRect(-1,-1,2,2);return distantRainbowArt=c
 }
+// ISKRA_RAINBOW_SMOOTH_DISSOLVE_V1 — reuse the baked rainbow arc; only opacity
+// changes. Weather eligibility and solar window are unchanged.
+const rainbowDissolve={owner:null,at:0,alpha:0}
 function paintDistantRainbow(){
- const light=rainbowDaylight(),w=weatherVisual.weights
- // Let the strong rain and thick clouds clear first. Do not retain the bow
- // as a residual blend once the weather has changed again.
- if(light<=.001||weatherVisual.target!==RAINBOW_WEATHER||w[3]+w[4]+w[5]+w[10]+w[15]+w[16]+w[17]>.10)return
- const sky=rainbowSkyPath()
- if(!sky)return
- const show=light*seasonEase(clamp01((w[RAINBOW_WEATHER]-.70)/.25))
+ const light=rainbowDaylight(),w=weatherVisual.weights,now=performance.now(),f=rainbowDissolve
+ const wet=w[3]+w[4]+w[5]+w[10]+w[15]+w[16]+w[17]
+ const goal=weatherVisual.target===RAINBOW_WEATHER?seasonEase(clamp01((w[RAINBOW_WEATHER]-.70)/.25))*seasonEase(clamp01((.12-wet)/.09)):0
+ if(f.owner!==s.c||now-f.at>5000){f.owner=s.c;f.at=now;f.alpha=0}
+ const dt=Math.max(0,now-f.at),tau=goal>f.alpha?850:700;f.at=now
+ f.alpha+=(goal-f.alpha)*(1-Math.exp(-dt/tau));if(goal===0&&f.alpha<.001)f.alpha=0
+ const show=light*f.alpha
  if(show<=.001)return
+ const sky=rainbowSkyPath();if(!sky)return
  ctx.save();ctx.clip(sky);ctx.globalAlpha*=show
  ctx.drawImage(distantRainbowSprite(),0,0,W,H);ctx.restore()
 }
@@ -37163,6 +37199,12 @@ const snowProfiles={
  9:{counts:[234,302,145],wind:83,fall:21,size:.78,veil:.85,eddies:3}
 }
 // Draw in three batches by depth (two paths per batch), with stable seeds and no per-frame images.
+const snowSeedStride=512
+const snowSeedBank=new Uint32Array(snowSeedStride*3)
+function snowParticleHash(j,k){const a=j+k*347;let b=Math.imul(a+357,0x9e3779b1);b=Math.imul(b^(b>>>16),0x85ebca6b);return (b^(b>>>13))>>>0}
+for(let k=0;k<3;k++)for(let j=0;j<snowSeedStride;j++)snowSeedBank[k*snowSeedStride+j]=snowParticleHash(j,k)
+const snowCoordinateScratch=new Float64Array(snowSeedStride*2)
+const snowStrokeColors=['#d9ebff','#e7f2ff','#ffffff']
 function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
  const spec=snowProfiles[mode],blizzard=!!spec?.eddies,narrow=map.clientWidth<500,opacity=q.globalAlpha
  if(!spec)return
@@ -37174,12 +37216,12 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
  for(let k=0;k<3;k++){
   const n=Math.max(2,Math.round(spec.counts[k]*ratio)),speed=spec.wind*(.62+k*.29),fall=spec.fall*(.7+k*.27)
   const depth=.52+k*.23,flakeSize=spec.size*depth,trail=blizzard?(.75+k*.63)*(1+.40*gust):.28+k*.18
-  q.strokeStyle=['#d9ebff','#e7f2ff','#ffffff'][k]
+  q.strokeStyle=snowStrokeColors[k]
   q.globalAlpha=opacity*(blizzard?.38+.12*k:.53+.16*k)*(1-.10*night)
   q.lineCap='round';q.lineWidth=(.66+trail*.13)*flakeSize;q.beginPath()
-  const keep=[]
+  const keep=n<=snowSeedStride?snowCoordinateScratch:new Float64Array(n*2);let used=0
   for(let j=0;j<n;j++){
-   const a=j+k*347;let b=Math.imul(a+357,0x9e3779b1);b=Math.imul(b^(b>>>16),0x85ebca6b);b=(b^(b>>>13))>>>0
+   const b=j<snowSeedStride?snowSeedBank[k*snowSeedStride+j]:snowParticleHash(j,k)
    const z=.56+(b>>>24)/440,mix=(b&1023)/1024
    const p=mix*6.283+j*.21+time*(.69+k*.17)
    let x=blizzardWrap(((b>>>10)&1023)*(W+38)/1024+windTime*speed*z+Math.sin(p)*(blizzard?10+k*6:3+k*2),W+38)-19
@@ -37189,12 +37231,12 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
     q.moveTo(x,y)
     q.lineTo(x-(blizzard?streak:streak*.32),y-(blizzard?streak*.22+Math.sin(p)*streak*.21:streak*1.34))
    }
-   if(k||quiet||(j&1)===0)keep.push(x,y)
+   if(k||quiet||(j&1)===0){keep[used++]=x;keep[used++]=y}
   }
   if(!quiet)q.stroke()
   q.globalAlpha*=blizzard?.80:.93
   q.lineWidth=(.64+k*.39)*spec.size;q.beginPath()
-  for(let j=0;j<keep.length;j+=2){q.moveTo(keep[j],keep[j+1]);q.lineTo(keep[j]+.015,keep[j+1])}
+  for(let j=0;j<used;j+=2){q.moveTo(keep[j],keep[j+1]);q.lineTo(keep[j]+.015,keep[j+1])}
   q.stroke()
  }
  q.restore()
@@ -37440,7 +37482,7 @@ function paintWeatherParticles(t,w,night,amount,dryAir){
  const snow=snowProfiles[w]
  ctx.save();ctx.globalAlpha*=amount
  if(w===5&&visualWeatherTarget()===5)paintThunderStrike(t,night)
- if(w===RAINBOW_WEATHER)paintDistantRainbow()
+ if(w===RAINBOW_WEATHER||weatherVisual.target===RAINBOW_WEATHER||rainbowDissolve.alpha>.001)paintDistantRainbow()
  if(snow){
   paintSnow(t,night,w)
   if(w===wetSnowCode){ctx.globalAlpha*=.43;paintRain(t,night,3)}
@@ -37834,7 +37876,7 @@ function paintHistoricTorchShadow(x,y,h,lights,weight=1){
  const cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha
  ctx.save();let strongest=0
  for(const light of lights){
-  const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*weight*.88)
+  const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*weight)
   if(a<.002)continue
   const ray=dawnShadowDirection(light,x,y,1,1),dx=ray.x*h*.88,dy=ray.y*h*.88,length=Math.hypot(dx,dy)
   if(length<.01)continue
