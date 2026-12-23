@@ -3080,3 +3080,104 @@ document.addEventListener('DOMContentLoaded',()=>{
  };
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
+// ISKRA_NORDOST_NOISE_RECOVERY_V1: the one cached northeasterly gust mask
+// referenced a removed cloudNoise helper; reuse canonical smooth powder noise.
+document.addEventListener('DOMContentLoaded',()=>{
+ if(typeof window.cloudNoise!=='function'&&typeof powderNoise==='function')window.cloudNoise=powderNoise;
+},{once:true});
+;document.addEventListener("DOMContentLoaded",()=>{
+// ISKRA_HAN_SAWMILL_BAKED_V1: genuine authored photographic worker
+// poses; 200 offline-rendered synchronized frames, native seat and lighting.
+if(window.iskraHanSawmillBaked||typeof hanEra2==='undefined')return;
+const bank=window.iskraHanSawmillBaked={loaded:false,season:null,frame:-1,draws:0};
+const original=hanEra2.paint,oldAdvance=advance,nativeWinter=hanEra2.winterNow;
+let packs=new Map(),clip=null,blendSurface=null,blendCtx=null,blendKey="";
+const rim=[[0,255],[69,258],[160,280],[221,268],[320,257]];
+function clearBank(){packs.clear();clip=null;blendSurface=blendCtx=null;blendKey="";bank.loaded=false;bank.season=null;bank.frame=-1}
+function acquire(season,mobile){
+ const k=season+'/'+mobile,previous=packs.get(k);
+ if(previous&&!previous.failed)return previous;
+ if(previous?.failed&&performance.now()<previous.retry)return previous;
+ const base=new Image(),atlas=new Image(),r={key:k,base,atlas,failed:false};
+ packs.set(k,r);
+ const bad=()=>{r.failed=true;r.retry=performance.now()+4000};
+ base.onerror=atlas.onerror=bad;
+ base.onload=atlas.onload=()=>{if(base.naturalWidth&&atlas.naturalWidth)r.readyAt=performance.now()};
+ const stem='han-saw-baked-'+season+'-',retry=previous?'?retry='+Math.floor(Date.now()/1000):'';
+ base.src=stem+'base-v1.webp'+retry;
+ atlas.src=stem+(mobile?'atlas-mobile-v1.webp':'atlas-v1.webp')+retry;
+ return r
+}
+const seasons=['spring','summer','autumn','winter'];
+function preparedVisual(){
+ const v=earthVisual(),ready=typeof earthSkySceneKey==='string'&&seasons.includes(earthSkySceneKey)?earthSkySceneKey:null;
+ // Terrain's currently drawn seasonal plate may lag requested clock time.
+ // Match the prepared plate, except during an actual two-plate transition.
+ if(v.a.key===v.b.key&&ready&&ready!==v.a.key)return {a:{key:ready},b:{key:ready},t:0};
+ return v
+}
+function residentPacks(v,mobile){
+ const a=v.a.key||'summer',b=v.b.key||a,p=acquire(a,mobile);
+ const time=seasonTime(),n=Math.floor(time),names=seasons;
+ let next=b!==a?b:(time-n>.47?names[(names.indexOf(a)+1)%4]:a);
+ const q=next!==a?acquire(next,mobile):p,keys=new Set([p.key,q.key]);
+ for(const k of packs.keys())if(!keys.has(k))packs.delete(k);
+ return [a,b,p,q]
+}
+function valid(p,sw,sh){return p&&!p.failed&&p.base.naturalWidth===320&&p.atlas.naturalWidth===sw*10&&p.atlas.naturalHeight===sh*20}
+function composite(q,p,n,sw,sh,g){
+ const zx=g.w/320,zy=g.h/352;
+ q.drawImage(p.base,g.x,g.y,g.w,g.h);
+ q.drawImage(p.atlas,n%10*sw,Math.floor(n/10)*sh,sw,sh,g.x+16*zx,g.y+149*zy,251*zx,157*zy);
+}
+function blendFrames(p,q,n,sw,sh,t){
+ if(!blendSurface){blendSurface=Object.assign(document.createElement('canvas'),{width:320,height:352});blendCtx=blendSurface.getContext('2d')}
+ // One cached 320×352 crossfade; no pixel reads, filters, procedural frames.
+ const t8=Math.round(t*64)/64,k=[p.key,q.key,n,t8].join('/');
+ if(k===blendKey)return blendSurface;
+ const c=blendCtx,g={x:0,y:0,w:320,h:352};
+ c.clearRect(0,0,320,352);c.globalCompositeOperation='lighter';c.globalAlpha=1-t8;composite(c,p,n,sw,sh,g);
+ c.globalAlpha=t8;composite(c,q,n,sw,sh,g);c.globalAlpha=1;c.globalCompositeOperation='source-over';blendKey=k;
+ return blendSurface
+}
+hanEra2.winterNow=function(){
+ if(epoch===1&&s.c.world===0){const v=preparedVisual();if(v.a.key==='winter'||v.t>0&&v.b.key==='winter')return true}
+ return nativeWinter.apply(this,arguments)
+};
+function boundaries(g){
+ const key=[g.x,g.y,g.w,g.h].join('/');
+ if(clip?.key===key)return clip;
+ const make=ground=>{
+  const p=new Path2D(),z=ground?g.y+g.h:g.y;
+  p.moveTo(g.x,z);
+  for(const [x,y] of rim)p.lineTo(g.x+x*g.w/320,g.y+(y-(ground?.7:0))*g.h/352);
+  p.lineTo(g.x+g.w,z);p.closePath();return p
+ };
+ return clip={key,ground:make(true),body:make(false)}
+}
+hanEra2.paint=function(i,x,y,side,ms,part='full'){
+ if(i!==4||epoch!==1||s.c.world!==0)return original.apply(this,arguments);
+ const d=hanEra2.poster(i);
+ if(!d)return original.apply(this,arguments);
+ const v=preparedVisual(),mobile=mobileMeadow.matches,[a,b,p,q]=residentPacks(v,mobile);
+ const transition=a!==b&&v.t>0,season=transition&&v.t>=.5?b:a,cold=a==='winter'||(transition&&b==='winter');
+ if(part==='ground'&&!cold)return false;
+ const sw=mobile?151:251,sh=mobile?94:157;
+ if(!valid(p,sw,sh)){bank.loaded=false;return original.apply(this,arguments);}
+ // 200 frames over exactly ten seconds. Stable in reduced-motion mode.
+ const n=calamityReduced()?0:((Math.floor(ms/50)+i*19)%200+200)%200;
+ const g=seatGeometry(d,x,y,side);
+ if(cold&&part!=='full'){ctx.save();ctx.clip(boundaries(g)[part==='ground'?'ground':'body'])}
+ const amount=transition&&valid(q,sw,sh)?Math.min(v.t,seasonEase(clamp01((performance.now()-(q.readyAt??0))/1400))):0;
+ if(amount>0){
+  const mix=blendFrames(p,q,n,sw,sh,amount);
+  ctx.drawImage(mix,g.x,g.y,g.w,g.h);
+ }else composite(ctx,p,n,sw,sh,g);
+ if(cold&&part!=='full')ctx.restore();
+ bank.loaded=true;bank.season=amount>=.5?b:a;bank.frame=n;bank.draws++;bank.blend=amount;bank.packs=packs.size;
+ return true
+};
+// Preserve the native Han shared cast-shadow mask (solid architecture, not
+// dirt/sawdust), celestial direction, cloud softening and nighttime emitter.
+advance=function(){const r=oldAdvance.apply(this,arguments);if(epoch!==1||s.c.world!==0)clearBank();return r};
+},{once:true});
