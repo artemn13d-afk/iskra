@@ -13798,7 +13798,7 @@ function meadowActorShadowMask(im,sx,sy,sw,sh,soft){
 function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=false){
  if(!meadowActorLighting||!im||sw<=0||sh<=0||w<=0||h<=0)return false
  if(meadowActorLighting===true)meadowActorLighting={
-  lights:valleyKeyLights().filter(a=>a.alpha>.008),snow:shadowSnowStrength()
+  lights:valleyKeyLights().filter(a=>a.alpha>.002),snow:shadowSnowStrength()
  }
  const {lights,snow}=meadowActorLighting,opacity=ctx.globalAlpha
  const cover=lights.length?solarCloudCoverAt(x,y):0
@@ -13807,10 +13807,10 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
  const footW=h*(fallen?.60:large?.42:.28)*aspect,footH=h*(fallen?.14:large?.10:.08)
  const root=valleyRootStamp()
  ctx.save();ctx.translate(x,y);ctx.filter='none'
- let cast=false
+ let cast=0
  for(const light of lights){
-  const soft=lightShadowCover(light.soft,cover),a=light.alpha*shadeLightVisibility(soft,cover)*.82
-  if(a<.009)continue
+  const soft=lightShadowCover(light.soft,cover),power=light.alpha*shadeLightVisibility(soft,cover)*.82,a=power*seasonEase(clamp01(power/.038))
+  if(a<.002)continue
   const p=dawnShadowDirection(light,x,y,rx,ry),m=meadowActorShadowMask(im,sx,sy,sw,sh,soft)
   const kw=w/m.w,kh=h/m.h
   ctx.save();ctx.globalAlpha=opacity*worldShadowDensity*Math.min(.65,a)
@@ -13821,11 +13821,11 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
   // Extend the sole gradient slightly into the cast: it bridges the soft
   // alpha edge without introducing a detached oval at the origin.
   ctx.globalAlpha*=.68;ctx.drawImage(root,-footW*.56,-h*.16,footW*1.12,h*.21)
-  ctx.restore();cast=true
+  ctx.restore();cast=Math.max(cast,a)
  }
  // The silhouette reaches the ground through this tight foot contact
  // gradient, with a wider contact for a body lying across the ground.
- ctx.globalAlpha=opacity*worldShadowDensity*((cast?.33:.44)+.12*snow)*(1-.32*darkness)
+ ctx.globalAlpha=opacity*worldShadowDensity*((.44-.11*seasonEase(clamp01(cast/.18)))+.12*snow)*(1-.32*darkness)
  ctx.drawImage(root,-footW*.5,-footH*.47,footW,footH)
  ctx.restore();return true
 }
@@ -26668,6 +26668,25 @@ function ridgeTransmission(body,radius){
 function shadowSnowStrength(){
  return clamp01(Math.max(winterBlend(),climate()===3?.90:0))
 }
+// ISKRA_TWILIGHT_SHADOW_TRANSITION_V1 — one continuous light state shared by
+// sources, houses, trees and actors. Preserve cached silhouette masks; only
+// interpolate light strength and reach, not pixels or canvas layers.
+let twilightShadowStudy=null
+function twilightShadowLights(raw,at){
+ const prev=twilightShadowStudy,dt=prev?at-prev.at:0
+ if(!prev||prev.owner!==s.c||prev.era!==epoch||dt<0||dt>9000){
+  twilightShadowStudy={owner:s.c,era:epoch,at,lights:raw};return raw
+ }
+ // Time constant 1.65 seconds: gradual emergence as the sun clears the ridge
+ // and fading over ~5 seconds when it disappears. Frame-rate independent.
+ const blend=1-Math.exp(-dt/1650),reachBlend=1-Math.exp(-dt/420)
+ const lights=raw.map((target,i)=>{
+  const old=prev.lights[i],alpha=old.alpha+(target.alpha-old.alpha)*blend
+  return {...target,alpha:alpha<.0005&&target.alpha===0?0:alpha,
+   reach:old.reach+(target.reach-old.reach)*reachBlend}
+ })
+ twilightShadowStudy={owner:s.c,era:epoch,at,lights};return lights
+}
 function valleyKeyLights(){
  const at=clockNow(),{sun,moon,phase}=skyObjectPose(at),weights=weatherMixAt()
  const snow=shadowSnowStrength(),soft=shadowCloudDiffusion(weights),direct=(.22+.78*weights.reduce((v,k,i)=>v+k*(i===1?.90:solarDirectByWeather[i]??.22),0))
@@ -26681,7 +26700,8 @@ function valleyKeyLights(){
   return {x:b.x,y:b.y,reach:lunar?.32+.27*(1-high)**1.19:sunGroundReach(at),lunar,soft,
    alpha:directional}
  }
- return [ray(sun,4,.63),ray(moon,5.25,.47*darkness*(.5-.5*Math.cos(phase*Math.PI*2))**1.65,true)]
+ const raw=[ray(sun,4,.63),ray(moon,5.25,.47*darkness*(.5-.5*Math.cos(phase*Math.PI*2))**1.65,true)]
+ return s.c.world===0?twilightShadowLights(raw,at):raw
 }
 const dawnSeatedShadowMasks=new WeakMap()
 // Extracted from the approved farm reference, with the comparison backdrop removed.
@@ -26960,7 +26980,8 @@ function dawnUnifiedCastNative(i,im,m,ray0,lunar,soft=0){
 }
 // Cast masks already include the footprint rim. Fill only missing contact
 // under diffuse light, rather than drawing a second rim over a strong cast.
-const valleyCastCover=a=>Math.min(.49,Math.max(0,a)*worldShadowDensity*.79)
+// Smooth in the final low-opacity range, where hard draw cutoffs were visible.
+const valleyCastCover=a=>{const level=Math.max(0,a)*worldShadowDensity*.79;return Math.min(.49,level*seasonEase(clamp01(level/.038)))}
 const valleyContactFill=(cast,fallback)=>Math.max(0,fallback-cast)
 function paintDawnSourceShadow(i,im,x,y,side,lights){
  if(!im?.width||!im?.height)return
@@ -26973,7 +26994,7 @@ function paintDawnSourceShadow(i,im,x,y,side,lights){
  let strongest=0
  for(const light of lights){
   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
-  if(a<.014)continue
+  if(a<.002)continue
   const p=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,im,m,p,light.lunar,soft)
   ctx.globalAlpha=opacity*a
   ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
@@ -27389,12 +27410,15 @@ function paintValleyDecorShadows(){
  if(s.c.world!==0)return
  const decorUsingGL=decorGLShadowOptIn&&epoch<=1&&quakeView[2]===1&&lastEvent!==2&&decorGLShadowBegin(ctx)
  try{
- const v=earthVisual(),skyLights=valleyKeyLights(),lights=skyLights.filter(a=>a.alpha>.008),snow=shadowSnowStrength()
+ const v=earthVisual(),skyLights=valleyKeyLights(),lights=skyLights.filter(a=>a.alpha>.002),snow=shadowSnowStrength()
  // Trees keep a single diffuse caster even when the sun and moon are
  // obscured. Other buildings still use their original direct lights.
- const primary=lights.reduce((best,l)=>!best||l.alpha>best.alpha?l:best,null)
- const diffuse=primary??{x:W*.5,y:H*.06,reach:.27,lunar:darkness>.5,soft:1,alpha:.33}
- const treeLights=primary?lights:[diffuse]
+ const peak=skyLights.reduce((p,l)=>Math.max(p,l.alpha),0)
+ // The former binary switch dropped the dark diffuse tree shadow the instant
+ // a weak directional light crossed .008. Crossfade the diffuse caster instead.
+ const diffuseMix=1-seasonEase(clamp01(peak/.28))
+ const diffuse={x:W*.5,y:H*.06,reach:.27,lunar:darkness>.5,soft:1,alpha:diffuseMix*.33}
+ const treeLights=diffuseMix>.006?[...lights,diffuse]:lights
  const treeNightSoft=seasonEase(clamp01(darkness/.70))*.95
  if(epoch===1)hanHutReuseRearLights(lights)
  if(epoch>=1&&epoch<7)for(const [x,y] of historicTrailLamps())paintHistoricTorchShadow(x,y,historicTorchHeight(y),lights)
@@ -27416,8 +27440,8 @@ function paintValleyDecorShadows(){
    const cast=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*weight*1.02)
    // Floor only the dominant shadow; do not stack two dark casters or
    // turn a weak secondary twilight light into a second opaque silhouette.
-   const a=light===diffuse?Math.max(cast,weight*(.27+.035*darkness)):cast
-   if(a<.009)continue
+   const a=light===diffuse?weight*(.27+.035*darkness)*diffuseMix:cast
+   if(a<.002)continue
    const m=pose?null:decorTreeShadeMask(im,ux,uy,soft);if(!pose&&!m)continue
    const wx=pose?0:w/m.w,hy=pose?0:h/m.h
    const ray=dawnShadowDirection(light,x,y,1,1)
@@ -27456,7 +27480,7 @@ function paintValleyDecorShadows(){
   let strongest=0
   for(const light of lights){
    const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83)
-   if(a<.010)continue
+   if(a<.002)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
    ctx.globalAlpha=opacity*a
    if(epoch===1&&!decorGLShadowOptIn)hanStaticCast(im,m,ray,light.lunar,soft,[dx,dy]);else {const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft);if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);else ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);}
@@ -37811,7 +37835,7 @@ function paintHistoricTorchShadow(x,y,h,lights,weight=1){
  ctx.save();let strongest=0
  for(const light of lights){
   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*weight*.88)
-  if(a<.009)continue
+  if(a<.002)continue
   const ray=dawnShadowDirection(light,x,y,1,1),dx=ray.x*h*.88,dy=ray.y*h*.88,length=Math.hypot(dx,dy)
   if(length<.01)continue
   const width=h*(.12+.09*soft)
