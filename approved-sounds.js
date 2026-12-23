@@ -3970,3 +3970,158 @@ document.addEventListener('DOMContentLoaded',()=>{
  // TEST_HOOK_MARKER
 },{once:true});
 
+
+// ISKRA_HAN_MINE_V2 — original surveyed Han mine, clean terrain edge,
+// 200 authored-pose actor frames; static seasonal body and baked torch light.
+// Retain native seat, economy, directional shadow, snow and other sources.
+document.addEventListener('DOMContentLoaded',()=>{
+ if(typeof hanEra2==='undefined'||typeof hanEra2.paint!=='function')return;
+ const nativePaint=hanEra2.paint,nativeNight=hanEra2.paintNight,nativeBody=hanEra2.shadowBody,nativeShadow=window.paintDawnSourceShadow,nativeFrame=window.drawWorldFrame,nativeScene=window.setEarthSkyScene,nativeTerrain=window.drawValleyTerrain;
+ const keys=['spring','summer','autumn','winter'],meta=[[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,0,0.0,0],[171.0,229.0,66.0,24,0.0,0],[170.983,229.066,66.021,24,0.0,0],[170.934,229.261,66.085,24,0.0,0],[170.853,229.581,66.189,24,0.0,0],[170.741,230.021,66.332,24,0.0,0],[170.601,230.576,66.512,24,0.0,0],[170.432,231.242,66.729,24,0.0,0],[170.237,232.014,66.979,25,0.0,0],[170.015,232.887,67.263,26,0.0,0],[169.77,233.857,67.579,27,0.0,0],[169.5,234.92,67.924,28,0.0,0],[169.209,236.07,68.298,29,0.0,0],[168.897,237.303,68.698,30,0.0,0],[168.564,238.614,69.125,31,0.0,0],[168.213,240.0,69.575,32,0.0,0],[167.845,241.454,70.048,33,0.0,0],[167.46,242.974,70.541,34,0.0,0],[167.06,244.553,71.055,35,0.0,0],[166.646,246.187,71.586,36,0.0,0],[166.219,247.872,72.133,37,0.0,0],[165.78,249.604,72.696,38,0.0,0],[165.331,251.376,73.272,39,0.0,0],[164.873,253.186,73.86,40,0.0,0],[164.406,255.028,74.459,41,0.0,0],[163.933,256.898,75.067,42,0.0,0],[163.453,258.791,75.682,43,0.017,0],[162.969,260.702,76.303,44,0.069,0],[162.481,262.627,76.929,45,0.15,0],[161.991,264.561,77.557,46,0.253,0],[161.5,266.5,78.188,47,0.371,0],[161.009,268.439,78.818,25,0.496,0],[160.519,270.373,79.446,26,0.621,0],[160.031,272.298,80.072,27,0.739,0],[159.547,274.209,80.693,28,0.842,0],[159.067,276.102,81.308,29,0.924,0],[158.594,277.972,81.916,30,0.978,0],[158.127,279.814,82.515,31,1.0,0],[157.669,281.624,83.103,32,1.0,0],[157.22,283.396,83.679,33,1.0,0],[156.781,285.128,84.242,34,1.0,0],[156.354,286.813,84.789,35,1.0,0],[155.94,288.447,85.32,36,1.0,0],[155.54,290.026,85.834,37,1.0,0],[155.155,291.546,86.327,38,1.0,0],[154.787,293.0,86.8,39,1.0,0],[154.436,294.386,87.25,40,1.0,0],[154.103,295.697,87.677,41,1.0,0],[153.791,296.93,88.077,42,1.0,0],[153.5,298.08,88.451,43,1.0,0],[153.23,299.143,88.796,44,1.0,0],[152.985,300.113,89.112,45,1.0,0],[152.763,300.986,89.396,46,1.0,0],[152.568,301.758,89.646,47,1.0,0],[152.399,302.424,89.863,25,1.0,0],[152.259,302.979,90.043,26,1.0,0],[152.147,303.419,90.186,27,1.0,0],[152.066,303.739,90.29,28,1.0,0],[152.017,303.934,90.354,29,1.0,0],[152.0,304.0,90.375,48,1.0,0],[152.0,304.0,90.375,48,1.0,0],[152.0,304.0,90.375,49,1.0,0],[152.0,304.0,90.375,50,1.0,0],[152.0,304.0,90.375,51,1.0,0],[152.0,304.0,90.375,51,1.0,0],[152.0,304.0,90.375,52,1.0,0],[152.0,304.0,90.375,53,1.0,0],[152.0,304.0,90.375,54,1.0,0],[152.0,304.0,90.375,54,1.0,0],[152.0,304.0,90.375,55,1.0,0],[152.0,304.0,90.375,56,1.0,0],[152.0,304.0,90.375,57,1.0,0],[152.0,304.0,90.375,57,1.0,0],[152.0,304.0,90.375,58,1.0,0],[152.0,304.0,90.375,59,1.0,0],[152.0,304.0,90.375,60,1.0,0],[152.0,304.0,90.375,60,1.0,0],[152.0,304.0,90.375,61,1.0,0],[152.0,304.0,90.375,62,1.0,0],[152.0,304.0,90.375,63,1.0,0],[152.0,304.0,90.375,63,1.0,0],[152.0,304.0,90.375,64,1.0,0],[152.0,304.0,90.375,65,1.0,0.0],[152.0,304.0,90.375,66,1.0,0.5],[152.0,304.0,90.375,69,1.0,1.0],[152.0,304.0,90.375,69,1.0,1.0],[152.0,304.0,90.375,70,1.0,1.0],[152.0,304.0,90.375,71,1.0,1.0],[152.0,304.0,90.375,71,1.0,1.0],[152.0,304.0,90.375,72,1.0,1.0],[152.0,304.0,90.375,73,1.0,1.0],[152.0,304.0,90.375,73,1.0,1.0],[152.0,304.0,90.375,74,1.0,1.0],[152.0,304.0,90.375,75,1.0,1.0],[152.0,304.0,90.375,75,1.0,1.0],[152.0,304.0,90.375,75,1.0,1.0],[152.0,304.0,90.375,79,1.0,1.0],[152.0,304.0,90.375,80,1.0,1.0],[152.0,304.0,90.375,80,1.0,1.0],[152.0,304.0,90.375,81,1.0,1.0],[152.0,304.0,90.375,82,1.0,1.0],[152.0,304.0,90.375,82,1.0,1.0],[152.0,304.0,90.375,83,1.0,1.0],[152.0,304.0,90.375,84,1.0,1.0],[152.0,304.0,90.375,84,1.0,1.0],[152.0,304.0,90.375,85,1.0,1.0],[152.0,304.0,90.375,0,1.0,1.0],[152.021,303.918,90.348,1,1.0,1.0],[152.082,303.676,90.27,2,1.0,1.0],[152.182,303.28,90.141,3,1.0,1.0],[152.32,302.737,89.964,4,1.0,1.0],[152.493,302.053,89.742,5,1.0,1.0],[152.701,301.235,89.476,6,1.0,1.0],[152.94,300.289,89.169,7,1.0,1.0],[153.211,299.221,88.822,8,1.0,1.0],[153.51,298.038,88.437,9,1.0,1.0],[153.838,296.746,88.017,10,1.0,1.0],[154.191,295.351,87.564,11,1.0,1.0],[154.569,293.861,87.08,12,1.0,1.0],[154.969,292.281,86.566,13,1.0,1.0],[155.39,290.618,86.026,14,1.0,1.0],[155.831,288.878,85.46,15,1.0,1.0],[156.289,287.068,84.872,16,1.0,1.0],[156.764,285.193,84.263,17,1.0,1.0],[157.254,283.261,83.635,18,1.0,1.0],[157.756,281.278,82.99,0,1.0,1.0],[158.27,279.25,82.331,1,0.997,1.0],[158.793,277.184,81.66,2,0.959,1.0],[159.325,275.086,80.978,3,0.883,1.0],[159.863,272.962,80.288,4,0.776,1.0],[160.406,270.818,79.591,5,0.649,1.0],[160.952,268.662,78.89,6,0.511,1.0],[161.5,266.5,78.188,7,0.371,1.0],[162.048,264.338,77.485,8,0.24,1.0],[162.594,262.182,76.784,9,0.129,1.0],[163.137,260.038,76.087,10,0.048,1.0],[163.675,257.914,75.397,11,0.005,1.0],[164.207,255.816,74.715,12,0.0,1.0],[164.73,253.75,74.044,13,0.0,1.0],[165.244,251.722,73.385,14,0.0,1.0],[165.746,249.739,72.74,15,0.0,1.0],[166.236,247.807,72.112,16,0.0,1.0],[166.711,245.932,71.503,17,0.0,1.0],[167.169,244.122,70.915,18,0.0,1.0],[167.61,242.382,70.349,0,0.0,1.0],[168.031,240.719,69.809,1,0.0,1.0],[168.431,239.139,69.295,2,0.0,1.0],[168.809,237.649,68.811,3,0.0,1.0],[169.162,236.254,68.358,4,0.0,1.0],[169.49,234.962,67.938,5,0.0,1.0],[169.789,233.779,67.553,6,0.0,1.0],[170.06,232.711,67.206,7,0.0,1.0],[170.299,231.765,66.899,8,0.0,1.0],[170.507,230.947,66.633,9,0.0,1.0],[170.68,230.263,66.411,10,0.0,1.0],[170.818,229.72,66.234,11,0.0,1.0],[170.918,229.324,66.105,12,0.0,1.0],[170.979,229.082,66.027,13,0.0,0.98],[171.0,229.0,66.0,14,0.0,0.926],[171.0,229.0,66.0,15,0.0,0.844],[171.0,229.0,66.0,0,0.0,0.741],[171.0,229.0,66.0,0,0.0,0.624],[171.0,229.0,66.0,0,0.0,0.5],[171.0,229.0,66.0,0,0.0,0.376],[171.0,229.0,66.0,0,0.0,0.259],[171.0,229.0,66.0,0,0.0,0.156],[171.0,229.0,66.0,0,0.0,0.074],[171.0,229.0,66.0,0,0.0,0.02],[171.0,229.0,66.0,0,0.0,0.0],[171.0,229.0,66.0,0,0.0,0.0]];
+ const root='han-mine-',CW=136,CH=192,CX=95,CY=145;
+ const own=()=>epoch===1&&s.c.world===0&&sourceOnField(5);
+ const images=new Map(),seasonTiles=new Map(),toneTiles=new Map(),neutralCasts=new Map();
+ let actual=null,caster=null,quality=null,wasActive=false,last=null;
+ const stats={draws:0,bodyHits:0,bodyBuilds:0,actorDraws:0,shadowDraws:0,nightDraws:0,fallback:0};
+ const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
+ function drop(){
+  images.clear();for(const t of seasonTiles.values()){t.width=t.height=0}seasonTiles.clear();for(const t of toneTiles.values()){t.width=t.height=0}toneTiles.clear();for(const t of neutralCasts.values()){t.width=t.height=0}neutralCasts.clear();caster=null;quality=null;last=null;actual=null;
+ }
+ function acquire(k){
+  let a=images.get(k);if(a&&(!a.failed||performance.now()<a.retry))return a.ready&&a.im.complete&&a.im.naturalWidth?a.im:null;
+  const im=new Image();im.decoding='async';a={im,ready:false,failed:false};images.set(k,a);const fail=()=>{if(images.get(k)===a){a.failed=true;a.retry=performance.now()+6000}};im.onerror=fail;
+  im.src=root+k+'-v2.webp';im.decode().then(()=>{if(images.get(k)===a&&im.complete&&im.naturalWidth)a.ready=true;else fail()}).catch(fail);return null;
+ }
+ function acquireSet(night=false){
+  const q=mobileMeadow.matches?'mobile':'desktop';
+  if(q!==quality){if(quality)images.delete('worker-'+quality);quality=q}
+  const a=acquire('base'),b=acquire('worker-'+q),c=acquire('actor-shadow'),d=acquire('cast');
+  if(night||darkness>.08){acquire('spill');acquire('worker-light');acquire('flame')}
+  const ground=acquire('ground');
+  return a&&b&&c&&d&&ground?{base:a,actor:b,shadow:c,cast:d,quality:q}:null;
+ }
+ function makeCaster(set,poster){
+  if(caster)return caster;
+  caster=canvas(320,352);caster.getContext('2d').drawImage(set.cast,0,0);
+  // Both the actor and the corrected caster use the unchanged original
+  // building-contact anchor; the eroded edge never moves the source.
+  caster.cityGeneratorFoot=buildingContact(poster);caster.hanSolidCaster=true;
+  return caster;
+ }
+ function current(){
+  const v=actual??earthVisual(),a=keys.indexOf(v.a?.key),b=keys.indexOf(v.b?.key),mix=Math.round(clamp01(v.t??0)*24);
+  if(a<0)return [Math.max(0,keys.indexOf(earthSkySceneKey)),Math.max(0,keys.indexOf(earthSkySceneKey)),0];
+  return b<0||a===b||mix===0?[a,a,0]:mix===24?[b,b,0]:[a,b,mix];
+ }
+ function tile(im,kind,a,b,mix,w=320,h=352){
+  const key=[kind,a,b,mix,w,h].join('/');let hit=seasonTiles.get(key);
+  if(hit){seasonTiles.delete(key);seasonTiles.set(key,hit);return hit}
+  const c=canvas(w,h),q=c.getContext('2d');
+  if(a===b||mix===0)q.drawImage(im,0,a*h,w,h,0,0,w,h);
+  else{
+   const f=mix/24;q.globalAlpha=1-f;q.drawImage(im,0,a*h,w,h,0,0,w,h);
+   q.globalCompositeOperation='lighter';q.globalAlpha=f;q.drawImage(im,0,b*h,w,h,0,0,w,h);q.globalAlpha=1;q.globalCompositeOperation='source-over';
+  }
+  seasonTiles.set(key,c);while(seasonTiles.size>12){const k=seasonTiles.keys().next().value,old=seasonTiles.get(k);old.width=old.height=0;seasonTiles.delete(k)}
+  return c;
+ }
+ function litBase(set,poster,x,y,season){
+  const [a,b,mix]=season,plain=tile(set.base,'base',a,b,mix),cover=Math.round(clamp01(solarCloudCoverAt(x,y))*4),n=Math.round(clamp01(darkness)*8);
+  const k=[a,b,mix,cover,n].concat(hanHutRearLights().map(l=>[Math.round(l.alpha*6),Math.round(hanRearDirection(l,x)*3),Number(l.lunar)].join(':'))).join('/');
+  let hit=toneTiles.get(k);
+  if(hit){toneTiles.delete(k);toneTiles.set(k,hit);stats.bodyHits++;return hit}
+  // Shared native back/rim/ambient lighting, computed only when a coarse
+  // light or season bucket changes. Preserve actual immutable sprite pixels.
+  const source=hanRelightBody(plain,poster,x,y),out=canvas(320,352);out.getContext('2d').drawImage(source,0,0,320,352);toneTiles.set(k,out);stats.bodyBuilds++;
+  while(toneTiles.size>10){const key=toneTiles.keys().next().value,c=toneTiles.get(key);c.width=c.height=0;toneTiles.delete(key)}
+  return out;
+ }
+ function phaseAt(ms){return calamityReduced()?95:((Math.floor(ms/50)+95)%200+200)%200}
+ function frameDraw(im,k,quality,g){
+  const div=quality==='mobile'?2:1,sw=CW/div,sh=CH/div;
+  ctx.drawImage(im,k%10*sw,Math.floor(k/10)*sh,sw,sh,g.x+CX*g.w/320,g.y+CY*g.h/352,CW*g.w/320,CH*g.h/352)
+ }
+ function workerShadow(im,k,g,x,y){
+  const [u,v,h,p,vis,bag]=meta[k];if(vis<.015&&bag<.02)return;
+  const lights=valleyKeyLights(),light=lights.reduce((a,b)=>a==null||b.alpha>a.alpha?b:a,null);
+  if(!light)return;
+  const ray=dawnShadowDirection(light,x,y),cover=lightShadowCover(light.soft,solarCloudCoverAt(x,y)),gain=Math.max(.13,Math.min(.28,light.alpha*.32))*(1-.18*cover);
+  ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/320,g.h/352);
+  // Exact native pose alpha is baked; only its inexpensive planar seating
+  // transform follows the live sun/moon. No new pixel reads/filters/gradients.
+  if(vis>.015){
+   ctx.save();ctx.translate(u,v);ctx.transform(1,0,-ray.x*.49,-Math.max(.09,ray.y*.42),0,0);ctx.globalAlpha*=gain*vis;
+   ctx.drawImage(im,p%10*64,Math.floor(p/10)*64,64,64,-h/2,-h,h,h);ctx.restore();stats.shadowDraws++;
+  }
+  if(bag>.02){
+   ctx.save();ctx.translate(152,307);ctx.transform(1,0,-ray.x*.28,-Math.max(.09,ray.y*.24),0,0);ctx.globalAlpha*=gain*bag*.75;
+   ctx.drawImage(im,0,9*64,64,64,-41,-82,82,82);ctx.restore();
+  }
+  ctx.restore();
+ }
+ const groundRim=[[0,278],[70,284],[140,292],[196,298],[320,289]];
+ function groundClip(g,ground){
+  const p=new Path2D(),limit=ground?g.y+g.h:g.y;p.moveTo(g.x,limit);
+  for(const [u,v] of groundRim)p.lineTo(g.x+u*g.w/320,g.y+(v-(ground?.7:0))*g.h/352);
+  p.lineTo(g.x+g.w,limit);p.closePath();ctx.clip(p);
+ }
+ window.setEarthSkyScene=function(v){actual=v;return nativeScene.apply(this,arguments)};
+ window.drawValleyTerrain=function(...args){const result=nativeTerrain.apply(this,args);if(own()){const [a,b,m]=current(),ground=acquire('ground');if(ground){const surface=tile(ground,'terrain',a,b,m,192,192);ctx.drawImage(surface,47,112,44,57)}}return result};
+ hanEra2.shadowBody=function(i){
+  if(i!==5||!own())return nativeBody.apply(this,arguments);
+  const poster=hanEra2.poster(5),set=poster&&acquireSet();
+  return set?makeCaster(set,poster):nativeBody.apply(this,arguments)
+ };
+ window.paintDawnSourceShadow=function(i,im,x,y,side,lights){
+  if(i!==5||!own()||!caster||im!==caster)return nativeShadow.apply(this,arguments);
+  const g=seatGeometry(im,0,0,side),m=dawnSeatedShadowMask(im),dx=g.w/m.w,dy=g.h/m.h;
+  const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect),cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha,snow=clamp01(shadowSnowStrength());
+  let strongest=0;ctx.save();ctx.translate(x,y);ctx.scale(rx,ry);
+  for(const light of lights){
+   const soft=Math.max(.52,lightShadowCover(light.soft,cover)),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))*(.85-.08*snow);
+   if(a<.014)continue;
+   const ray=dawnShadowDirection({...light,reach:light.reach*(.88-.17*snow)},x,y,rx,ry),cast=dawnUnifiedCast(i,im,m,ray,light.lunar,soft);
+   let neutral=neutralCasts.get(cast);if(!neutral){neutral=canvas(cast.c.width,cast.c.height);const q=neutral.getContext('2d');q.drawImage(cast.c,0,0);q.globalCompositeOperation='source-in';q.fillStyle='#353430';q.fillRect(0,0,neutral.width,neutral.height);neutralCasts.set(cast,neutral);while(neutralCasts.size>8){const key=neutralCasts.keys().next().value,old=neutralCasts.get(key);old.width=old.height=0;neutralCasts.delete(key)}}
+   ctx.globalAlpha=opacity*a;ctx.drawImage(neutral,cast.left*dx,cast.top*dy,neutral.width*dx,neutral.height*dy);strongest=Math.max(strongest,a);
+  }
+  ctx.globalAlpha=opacity;const fill=(.235+.018*snow)*(1-.28*darkness);
+  paintDawnShadowJoin(ctx,m.contactEdge,g,null,valleyContactFill(strongest*.70,fill));ctx.restore();
+ };
+ hanEra2.paint=function(i,x,y,side,ms,part='full'){
+  if(i!==5||!own())return nativePaint.apply(this,arguments);
+  const poster=hanEra2.poster(i),set=poster&&acquireSet();
+  if(!set){stats.fallback++;last=null;return nativePaint.apply(this,arguments)}
+  const g=seatGeometry(poster,x,y,side),season=current(),cold=(season[0]===3||season[1]===3&&season[2]>=12)&&hanEra2.winterNow(),k=phaseAt(ms);
+  const base=litBase(set,poster,x,y,season);makeCaster(set,poster);
+  if(part==='ground'&&!cold)return false;
+  last={g,x,y,side,k,season,ms,set};
+  if(part==='ground'||cold&&part!=='full'){
+   ctx.save();groundClip(g,part==='ground');ctx.drawImage(base,g.x,g.y,g.w,g.h);ctx.restore()
+  }else ctx.drawImage(base,g.x,g.y,g.w,g.h);
+  if(part!=='ground'){
+   workerShadow(set.shadow,k,g,x,y);frameDraw(set.actor,k,set.quality,g);stats.actorDraws++;
+  }
+  stats.draws++;return true;
+ };
+ hanEra2.paintNight=function(i,t,flood,ms){
+  if(i!==5||!own()||!last)return nativeNight.apply(this,arguments);
+  const n=seasonEase(clamp01((darkness-.17)/.67));if(n<.005)return;
+  const spill=acquire('spill'),fire=acquire('flame'),worker=acquire('worker-light');
+  if(!spill||!fire||!worker)return nativeNight.apply(this,arguments);
+  const {g,x,y,season,k}=last,sx=Math.min(1,aspect),sy=Math.min(1,1/aspect),lift=sourceUpgradeLift(i,ms);
+  ctx.save();clipFloodBuilding(flood,y,x,30);ctx.translate(x,y);ctx.scale(sx*lift,sy*lift);ctx.translate(-x,-y);
+  const pulse=calamityReduced()?.96:.94+.06*Math.sin(t*5.2),a=ctx.globalAlpha;
+  ctx.globalCompositeOperation='screen';ctx.globalAlpha=a*n*pulse;const glow=tile(spill,'spill',...season);
+  ctx.drawImage(glow,g.x,g.y,g.w,g.h);frameDraw(worker,k,'mobile',g);
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=a*n*.98;
+  const f=calamityReduced()?0:Math.floor(t*15)%12;
+  ctx.drawImage(fire,20*f,0,20,48,g.x+105*g.w/320,g.y+169*g.h/352,20*g.w/320,48*g.h/352);
+  ctx.restore();stats.nightDraws++;
+ };
+ window.drawWorldFrame=function(...args){
+  const active=own();if(wasActive&&!active)drop();wasActive=active;
+  return nativeFrame.apply(this,args);
+ };
+ window.iskraHanMineV2=()=>({...stats,ready:!!last,quality,phase:last?.k??-1,baseCache:toneTiles.size,seasonCache:seasonTiles.size,season:last?.season??[],assets:[...images].filter(([_,a])=>a.ready&&a.im.complete&&!!a.im.naturalWidth).map(([k])=>k),geometry:last?.g??null});
+},{once:true});
+
