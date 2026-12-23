@@ -2466,3 +2466,127 @@ document.addEventListener('DOMContentLoaded',()=>{
   window.artHelp=function(){return oldHelp.apply(this,arguments)+'<p><b>Продажа гостям.</b> Подходящий гость может купить один свободный артефакт текущей эпохи за визит. Продажа требует подтверждения.</p>'};
  },{once:true});
 })();
+/* ISKRA_WORK_FIRST_WATERMILL_V1
+   New authored I-era mill: no economy changes, no change to other source or era. */
+;window.addEventListener('DOMContentLoaded',()=>{
+ const originalPlace=window.placeHouse,originalArt=window.buildingArt,originalShadow=window.paintDawnSourceShadow;
+ if(typeof originalPlace!=='function'||typeof originalArt!=='function'||typeof originalShadow!=='function')return;
+ const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
+ let pack=null,loading=false,failed=false,owner=null;
+ const epochOne=()=>epoch===0&&s.c.world===0;
+ const source=(i,a=stage(i))=>+i===2&&a===0&&epochOne();
+ function createPack(asset){
+  const quality=asset.quality,meta=asset.meta,images={},layers={};
+  return Promise.all(Object.entries(asset.data).map(async([name,src])=>{const im=new Image();im.src=src;await im.decode();images[name]=im})).then(()=>{
+   for(const [name,z] of Object.entries(meta)){
+    const {W,H,path}=z[quality],a=images[path],tile=canvas(W,H),q=tile.getContext('2d');
+    if(a.width!==W*z.cols||a.height!==H*z.count/z.cols)throw Error('Incorrect mill atlas '+path);
+    q.globalCompositeOperation='copy';let last=-1;
+    layers[name]=(g,i)=>{i=i%z.count;if(i!==last){q.drawImage(a,i%z.cols*W,Math.floor(i/z.cols)*H,W,H,0,0,W,H);last=i}g.drawImage(tile,z.x,z.y,z.w,z.h)};
+   }
+   const side=quality===768?112:224,k=side/288,make=()=>{const c=canvas(side,side),q=c.getContext('2d');q.scale(k,k);return q};
+   const base=make(),out=make(),sil=make(),edge=make(),shadow=make();
+   const poster=canvas(288,288),posterQ=poster.getContext('2d');
+   posterQ.drawImage(images['summer.png'],43,73);layers.chute(posterQ,0);layers.wood(posterQ,0);
+   Object.assign(poster,{isBuildingVariant:true,atelier:120,waterMillFlow:false,cityGeneratorFoot:{x:155,y:246,half:107},bottom:42});
+   let prev=-1,season='',night=-1,dir=0,lightBin=-1,lastTime=null,phase=0,speed=1,maskSerial=0;const shadows=new Map();
+   function tick(seconds,iced){
+    let dt=lastTime===null?0:Math.max(0,Math.min(.25,seconds-lastTime));lastTime=seconds;
+    if(iced)speed=0;
+    else{const ramp=Math.min(dt,(1-speed)*.65);phase=(phase+speed*ramp+ramp*ramp/1.3+dt-ramp)%24;speed=Math.min(1,speed+dt/.65)}
+    return Math.floor(phase*20+1e-7)%480;
+   }
+   function prepare(i,s,s2,mix,n,light,strength){
+    const sign=light<0?-1:1,blend=Math.round(clamp01(mix)*16)/16,key=s+'|'+s2+'|'+blend;
+    n=Math.round(clamp01(n)*16)/16;const power=Math.round(clamp01(strength)*16)/16;
+    if(i===prev&&season===key&&night===n&&dir===sign&&lightBin===power)return;
+    const change=season!==key,edgeChange=change||dir!==sign;
+    if(change){
+     base.clearRect(0,0,288,288);base.drawImage(images[s+'.png']||images['summer.png'],43,73);
+     if(blend>0&&s!==s2){base.globalAlpha=blend;base.drawImage(images[s2+'.png']||images['summer.png'],43,73);base.globalAlpha=1}
+     layers.chute(base,0);
+    }
+    if(edgeChange){
+     edge.clearRect(0,0,288,288);edge.drawImage(base.canvas,0,0,288,288);
+     edge.globalCompositeOperation='destination-out';edge.drawImage(base.canvas,-sign*3,3,288,288);edge.globalCompositeOperation='source-over';
+    }
+    if(change||prev%160!==i%160){
+     sil.clearRect(0,0,288,288);sil.drawImage(base.canvas,0,0,288,288);layers.wood(sil,i);
+     shadow.clearRect(0,0,288,288);shadow.drawImage(sil.canvas,0,0,288,288);
+     shadow.globalCompositeOperation='source-in';shadow.fillStyle='#252830';shadow.fillRect(0,0,288,288);shadow.globalCompositeOperation='source-over';maskSerial++;
+    }
+    prev=i;season=key;night=n;dir=sign;lightBin=power;
+    out.clearRect(0,0,288,288);out.drawImage(sil.canvas,0,0,288,288);
+    layers.water(out,i);layers.chute(out,0);layers.flume(out,i);layers.foam(out,i);layers.spray(out,i);
+    // Existing sources use cool ambient shade and the actual direction of sun/moon.
+    out.globalCompositeOperation='source-atop';out.fillStyle='#152438';out.globalAlpha=(1-n)*.12;out.fillRect(0,0,288,288);
+    if(n){out.fillStyle='#0a1934';out.globalAlpha=.72*n;out.fillRect(0,0,288,288)}
+    out.globalCompositeOperation='lighter';out.globalAlpha=(.10+.23*power)*(1-.68*n);out.drawImage(edge.canvas,0,0,288,288);
+    out.globalAlpha=n;out.drawImage(images['light.png'],43,73);out.globalAlpha=1;out.globalCompositeOperation='source-over';
+   }
+   function softMask(soft){
+    const band=Math.min(3,Math.max(0,Math.round(soft*3)));
+    let r=shadows.get(band);if(!r){const c=canvas(side,side);r={c,q:c.getContext('2d'),serial:-1};shadows.set(band,r)}
+    if(r.serial!==maskSerial){r.q.clearRect(0,0,side,side);r.q.filter='blur('+(.65+band*.68)*side/112+'px)';r.q.drawImage(shadow.canvas,0,0);r.q.filter='none';r.serial=maskSerial}
+    return r.c;
+   }
+   return {quality,poster,tick,prepare,softMask,contact:images['contact.png'],body:out.canvas,diagnostic:()=>({frame:prev,phase,speed,season,night,maskSerial})};
+  });
+ }
+ function start(){
+  if(loading||failed||pack||!epochOne())return;
+  loading=true;const el=document.createElement('script');const mobile=mobileMeadow.matches||map.clientWidth<=768;
+  el.src=mobile?'first-mill-mobile-v1.js':'first-mill-desktop-v1.js';
+  el.onload=()=>{const asset=window.IskraFirstMillAssets;delete window.IskraFirstMillAssets;
+    if(!asset){failed=true;loading=false;el.remove();return}
+    createPack(asset).then(p=>{loading=false;el.remove();if(!epochOne())return;
+      pack=p;owner=s.c;const old=originalArt(2,0);if(old?.cityGeneratorFoot)pack.poster.cityGeneratorFoot={...old.cityGeneratorFoot};
+      for(const c of document.querySelectorAll('canvas[data-building-art]')){const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);if(i===2&&a===0)buildingThumb(c,i,a,!!b)}
+    }).catch(e=>{loading=false;failed=true;el.remove();console.warn('I era mill assets unavailable',e)});
+  };
+  el.onerror=()=>{failed=true;loading=false;el.remove()};document.head.append(el);
+ }
+ function prepareAt(t,x,y,lights){
+  if(!pack||!epochOne())return false;
+  const visual=earthVisual(),a=visual.a?.key||'summer',b=visual.b?.key||a;
+  const brightest=lights.reduce((best,l)=>!best||l.alpha>best.alpha?l:best,null);
+  const ray=brightest?dawnShadowDirection(brightest,x,y):{x:0};
+  const cover=solarCloudCoverAt(x,y);
+  const f=pack.tick(t,!!millRotorClock.iced||cityGeneratorMotionPreference.matches);
+  pack.prepare(f,a,b,visual.t||0,darkness,-ray.x,(brightest?.alpha||0)*(1-cover));
+  return true;
+ }
+ window.buildingArt=function(i,a=stage(i),ground=true){if(source(i,a)){if(pack&&owner===s.c)return pack.poster;start()}return originalArt.apply(this,arguments)};
+ window.placeHouse=function(i,x,y,side,t){
+  if(!source(i)||!pack||owner!==s.c)return originalPlace.apply(this,arguments);
+  const g=seatGeometry(pack.poster,x,y,side),lights=valleyKeyLights();
+  prepareAt(t,x,y,lights);ctx.save();ctx.filter='none';
+  ctx.drawImage(pack.body,g.x,g.y,g.w,g.h);
+  if(story().active[i]>clockNow())glow(x,y-g.h*.28,g.w*.34,g.h*.34,tones[sector[i]]+'57');
+  ctx.restore();
+ };
+ window.paintDawnSourceShadow=function(i,im,x,y,side,lights){
+  if(!source(i)||!pack||owner!==s.c||!im)return originalShadow.apply(this,arguments);
+  const t=Number.isFinite(millRotorClock.frame)?millRotorClock.frame:performance.now()/1000;
+  prepareAt(t,x,y,lights);
+  const g=seatGeometry(pack.poster,0,0,side),rx=Math.min(1,aspect),ry=Math.min(1,1/aspect);
+  const cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha;
+  ctx.save();ctx.translate(x,y);ctx.scale(rx,ry);
+  let strongest=0;
+  for(const light of lights){
+   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));
+   if(a<.014)continue;
+   const ray=dawnShadowDirection(light,x,y,rx,ry);strongest=Math.max(strongest,a);
+   ctx.save();ctx.globalAlpha=opacity*a;ctx.transform(1,0,-ray.x,-ray.y,0,-g.h*.014);
+   ctx.drawImage(pack.softMask(soft),g.x,g.y,g.w,g.h);ctx.restore();
+  }
+  ctx.globalAlpha=opacity*(.80-.34*strongest);ctx.drawImage(pack.contact,g.x+43*g.w/288,g.y+75*g.h/288,211*g.w/288,171*g.h/288);
+  ctx.restore();
+ };
+ const oldDraw=window.drawWorldFrame;window.drawWorldFrame=function(){
+  if(pack&&(!epochOne()||owner!==s.c)){pack=null;owner=null;failed=false}
+  return oldDraw.apply(this,arguments);
+ };
+ // Read-only diagnostic for verification, rather than gameplay controls.
+ window.iskraFirstMillStats=()=>pack?{quality:pack.quality,...pack.diagnostic()}:null;
+},{once:true});
