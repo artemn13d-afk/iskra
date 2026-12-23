@@ -1573,3 +1573,131 @@ document.addEventListener('DOMContentLoaded',()=>{
  // This is a presentation-only change; artEquip, artRemove, artOwned, effects and saves are untouched.
  window.artSlotMenu=slotMenu;
 },{once:true});
+// ISKRA_ARTIFACT_UNIQUE_FORGE_V1 — one equipped item per definition; salvage is explicitly confirmed.
+;window.addEventListener('DOMContentLoaded',()=>{
+ 'use strict';
+ const FORGE=3;
+ const activeForge=()=>s.c.world===0&&sourceEraOpen(FORGE)&&s.l[FORGE]>0;
+ const priorState=window.artState, checked=new WeakMap();
+ function uniqueEquipment(a){
+  if(checked.get(a)===a.rev)return;
+  // Keep the first working slot (source ID / slot number order). A surplus copy
+  // is unequipped, never destroyed; every original inventory UID remains intact.
+  const byUid=new Map(a.items.map(o=>[o.uid,o.id])),seen=new Set();
+  const rows=Object.entries(a.equipped).filter(([,row])=>Array.isArray(row)).sort(([x],[y])=>
+   Number(!!s.l[+y]&&sourceEraOpen(+y))-Number(!!s.l[+x]&&sourceEraOpen(+x))||Number(x)-Number(y));
+  let changed=false;
+  for(const [,row] of rows)for(let slot=0;slot<5;slot++){
+   const uid=row[slot],id=byUid.get(uid);
+   if(!uid||id===undefined)continue;
+   if(seen.has(id)){row[slot]=null;changed=true}else seen.add(id);
+  }
+  if(changed)a.rev++;
+  checked.set(a,a.rev);
+ }
+ window.artState=function(){const a=priorState.apply(this,arguments);uniqueEquipment(a);return a};
+ if(s.c?.equipArtifacts)artState();
+ const priorStats=window.artStats;
+ window.artStats=function(){if(s.c?.equipArtifacts)artState();return priorStats.apply(this,arguments)};
+ const priorEquip=window.artEquip;
+ window.artEquip=function(i,slot,uid){
+  if(uid){
+   const all=artOwned(),o=all.find(x=>x.uid===uid);
+   if(!o||all.some(x=>x.id===o.id&&x.uid!==uid&&x.source!==null))return false;
+  }
+  return priorEquip.apply(this,arguments);
+ };
+ // If there are multiple unequipped copies of a type, present just one. All
+ // physical copies are still available in the Forge and the original trade/collection.
+ window.artSlotMenu=function(i,slot){
+  const all=artOwned(),cur=all.find(o=>o.source===i&&o.slot===slot);
+  const used=new Set(all.filter(o=>o.source!==null).map(o=>o.id)),listed=new Set();
+  const free=all.filter(o=>{
+   if(o.source!==null||used.has(o.id)||listed.has(o.id)||(o.def.source!==null&&o.def.source!==i))return false;
+   listed.add(o.id);return true;
+  });
+  title.textContent=nameOf(i)+' · слот '+(slot+1);
+  info.innerHTML='<div class="ark-panel"><button data-ark="source" data-i="'+i+'">← К источнику</button>'+
+   (cur?'<article class="ark-card">'+artDetails(cur)+'<p><button data-ark="remove" data-i="'+i+'" data-j="'+slot+'">Снять</button></p></article><h4>Заменить на:</h4>':'<h4>Установить артефакт:</h4>')+
+   free.map(o=>'<article class="ark-card">'+artDetails(o)+'<p><button data-ark="equip" data-i="'+i+'" data-j="'+slot+'" data-uid="'+o.uid+'">'+(cur?'Заменить':'Установить')+'</button></p></article>').join('')+
+   (!free.length?'<p>Нет свободных подходящих предметов. Одновременно можно установить только один экземпляр каждого артефакта. Снимите установленный или найдите другой.</p>':'')+'</div>';
+  modal.scrollTop=0;
+ };
+ const forgeSeconds=[5,8,12,18,25];
+ function quote(o,rate=steady()){
+  const value=Math.floor(Math.max(0,rate)*forgeSeconds[o.rank]);
+  return Number.isFinite(value)?Math.max(1,value):1;
+ }
+ const valueText=n=>Number.isSafeInteger(n)?n.toLocaleString('ru-RU'):fmt(n);
+ const forgeButton='<button type="button" data-arkforge="open">Разобрать артефакт</button>';
+ const explanation='<p><b>Дубликаты и разбор.</b> Одновременно можно установить только один экземпляр каждого вида артефакта во всей долине. Лишний экземпляр можно сохранить для будущей продажи или разобрать в купленной кузнице. Разбор даёт небольшой запас энергии по редкости. Установленный предмет сначала снимите; разбор необратим и требует подтверждения.</p>';
+ // The same instructions are available from the artifact encyclopedia and its first-use hint.
+ const oldHelp=window.artHelp;
+ window.artHelp=function(){return oldHelp.apply(this,arguments)+explanation};
+ const oldMarkup=window.artSourceMarkup;
+ window.artSourceMarkup=function(i){
+  const html=oldMarkup.apply(this,arguments);
+  if(i!==FORGE||!sourceEraOpen(FORGE))return html;
+  return html+'<section class="ark-panel" id="arkForge"><h3>Разбор артефактов</h3><p>Кузница разбирает свободные артефакты и возвращает небольшое количество энергии. Чем выше редкость, тем больше возврат. Установленные предметы сперва снимите.</p>'+
+   (activeForge()?forgeButton:'<p>Для разбора сначала постройте кузницу.</p><button type="button" disabled>Разобрать артефакт</button>')+'</section>';
+ };
+ const oldMenu=window.artMenu;
+ window.artMenu=function(tab='collection',selected=0){
+  const out=oldMenu.apply(this,arguments);
+  if(tab==='collection'){
+   const panel=info.querySelector('.ark-panel'),tip=panel?.querySelector('.ark-tip');
+   if(tip)tip.insertAdjacentHTML('beforeend', '<br>Одинаковые артефакты одновременно установить нельзя. Лишние можно продать или разобрать в кузнице.');
+   if(selected){
+    const all=artOwned(),o=all.find(x=>x.uid===selected),card=panel?.querySelector('.ark-card');
+    if(card&&o){
+     const duplicate=all.some(x=>x.id===o.id&&x.uid!==o.uid);
+     if(duplicate)card.insertAdjacentHTML('beforeend','<p>В коллекции есть ещё такой артефакт. Одновременно работает только один экземпляр.</p>');
+     if(o.source===null)card.insertAdjacentHTML('beforeend',activeForge()?'<button type="button" data-arkforge="ask" data-uid="'+o.uid+'">Разобрать в кузнице</button>':'<p>Разбор станет доступен после постройки кузницы.</p>');
+     else card.insertAdjacentHTML('beforeend','<p>Для разбора снимите артефакт с источника.</p>');
+    }
+   }
+  }
+  return out;
+ };
+ let pending=null;
+ function panel(name,html){
+  title.textContent=name;info.innerHTML='<div class="ark-panel">'+html+'</div>';modal.scrollTop=0;
+ }
+ function forgeMenu(message=''){
+  pending=null;
+  if(!activeForge()){panel('Кузница · разбор','<p>Для разбора нужна построенная кузница.</p><button type="button" data-ark="source" data-i="'+FORGE+'">← К кузнице</button>');return}
+  const all=artOwned(),free=all.filter(o=>o.source===null),rate=steady();
+  panel('Кузница · разбор артефактов','<button type="button" data-ark="source" data-i="'+FORGE+'">← К кузнице</button>'+
+   (message?'<p role="status">'+message+'</p>':'')+
+   '<p>Разбирать можно только свободные предметы. Каждый предмет уничтожается безвозвратно; кузница возвращает энергию.</p>'+
+   free.map(o=>'<article class="ark-card">'+artDetails(o)+'<p>Возврат: <b>+'+valueText(quote(o,rate))+' ϟ</b></p><button type="button" data-arkforge="ask" data-uid="'+o.uid+'">Разобрать</button></article>').join('')+
+   (!free.length?'<p>Нет свободных артефактов для разбора.</p>':''));
+ }
+ function ask(uid){
+  pending=null;
+  if(!activeForge()){forgeMenu();return}
+  const o=artOwned().find(x=>x.uid===uid&&x.source===null);
+  if(!o){forgeMenu('Этот артефакт недоступен для разбора.');return}
+  pending={uid:o.uid,id:o.id,value:quote(o),owner:s.c.equipArtifacts};
+  panel('Подтвердить разбор','<article class="ark-card">'+artDetails(o)+'</article><p>Разобрать этот артефакт навсегда? Вы получите <b>+'+valueText(pending.value)+' ϟ</b>. Это действие нельзя отменить.</p>'+
+   '<button type="button" data-arkforge="confirm" style="color:#c6f7a4" aria-label="Подтвердить разбор">✓</button> <button type="button" data-arkforge="cancel" style="color:#ffb5a5" aria-label="Отменить разбор">✕</button>');
+ }
+ info.addEventListener('click',e=>{
+  const button=e.target.closest('button[data-arkforge]');if(!button)return;
+  switch(button.dataset.arkforge){
+   case 'open':forgeMenu();break;
+   case 'ask':ask(Number(button.dataset.uid));break;
+   case 'cancel':forgeMenu();break;
+   case 'confirm':{
+    const p=pending;pending=null;
+    if(!p||!activeForge()||p.owner!==s.c.equipArtifacts){forgeMenu('Разбор отменён: предмет или кузница недоступны.');break}
+    const o=artOwned().find(x=>x.uid===p.uid&&x.id===p.id&&x.source===null);
+    if(!o){forgeMenu('Артефакт уже установлен или недоступен.');break}
+    tick();
+    if(!activeForge()||!artOwned().some(x=>x.uid===p.uid&&x.id===p.id&&x.source===null)||!artRemove(p.uid)){forgeMenu('Артефакт больше недоступен.');break}
+    add(p.value);save();render();forgeMenu('Артефакт разобран. Получено +'+valueText(p.value)+' ϟ.');break;
+   }
+  }
+ });
+ modal.addEventListener('close',()=>{pending=null});
+},{once:true});
