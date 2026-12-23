@@ -3182,3 +3182,33 @@ hanEra2.paint=function(i,x,y,side,ms,part='full'){
 // dirt/sawdust), celestial direction, cloud softening and nighttime emitter.
 advance=function(){const r=oldAdvance.apply(this,arguments);if(epoch!==1||s.c.world!==0)clearBank();return r};
 },{once:true});
+;/* ISKRA_HAN_HAND_MILL_PLACEMENT_V1
+   Han hand/grain mill only: smaller surveyed footprint, seated between trees.
+   Existing source renderer, seasonal sprites, emitter, shadow and income.
+ */
+document.addEventListener('DOMContentLoaded',()=>{
+ const active=()=>s.c.world===0&&epoch===1,scale=.70;
+ const originalFoot=earthSourceFoot,originalSide=earlyVisualSide,originalDoors=trodDoorCandidates,originalMiller=hanMillerHeight;
+ earthSourceFoot=function(i){
+   if(i===1&&active())return uxy([1085,972]);
+   return originalFoot(i);
+ };
+ earlyVisualSide=function(i){return originalSide(i)*(i===1&&active()?scale:1)};
+ // Native path planning uses this relocated foot. The apron is compressed
+ // with the building, so workers still stop outside the new entrance.
+ trodDoorCandidates=function(i){
+   const doors=originalDoors(i);
+   if(i!==1||!active())return doors;
+   const [x,y]=earthSourceFoot(i);
+   return doors.map(([u,v])=>[x+(u-x)*scale,y+(v-y)*scale]);
+ };
+ // Preserve the internal composition of the miller's loop (including fit
+ // under the lowered roof): do not compensate for the smaller whole sprite.
+ hanMillerHeight=function(y,h){return originalMiller(y,active()?h/scale:h)};
+ // If a saved game already opened the Han era before this module loaded,
+ // rebuild routes once. The existing layout/epoch keys handle later switches.
+ if(active()){
+   plotKey='';arrangementMask=-1;historicLampLayoutKey='';
+   arrange();
+ }
+},{once:true});
