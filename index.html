@@ -10716,7 +10716,7 @@ function buildingSlot(i,a,ground){
  })
  return buildingSlots[Number(ground)][a][i]
 }
-const atelierCache=new Map(),atelierSheets=['1eb4','b454','945d','banks'].map(name=>{
+const atelierCache=new Map(),atelierFiles=['1eb4','b454','945d','banks'],atelierSheets=atelierFiles.map(name=>{
  const im=new Image()
  im.onload=()=>{
   cityPaintedPlans.clear()
@@ -10725,11 +10725,11 @@ const atelierCache=new Map(),atelierSheets=['1eb4','b454','945d','banks'].map(na
    buildingThumb(canvas,i,a,!!b)
   }
  }
- im.src='source-art/'+name+'.webp'
  return im
 })
+function ensureAtelierPage(page){const im=atelierSheets[page];if(im&&!im.hasAttribute('src'))im.src='source-art/'+atelierFiles[page]+'.webp';return im}
 function atelierTile(page,k){
- const key=page*25+k,im=atelierSheets[page]
+ const key=page*25+k,im=ensureAtelierPage(page)
  if(atelierCache.has(key))return atelierCache.get(key)
  if(!im.naturalWidth)return null
  const cols=page===2?4:5,row=Math.floor(k/cols),col=k%cols
@@ -14392,7 +14392,7 @@ function placeHouse(i,x,y,side,t){
 
 // Fixed resource indices: the same atlas cell is used by the shop and the valley.
 // Individual crop boundaries avoid sampling an adjoining roof on downscale.
-const valleyPages=['6b87','3be7','3d20','2ff5'].map(code=>{
+const valleyFiles=['6b87','3be7','3d20','2ff5'],valleyPages=valleyFiles.map(code=>{
  const img=new Image()
  img.onload=()=>{
   cityPaintedPlans.clear()
@@ -14401,13 +14401,13 @@ const valleyPages=['6b87','3be7','3d20','2ff5'].map(code=>{
    if(Number.isInteger(id)&&id>=0&&id<30)buildingThumb(canvas,id,a,!!b)
   }
  }
- img.src='source-art/valley-'+code+'.webp'
  return img
 })
+function ensureValleyPage(page){const im=valleyPages[page];if(im&&!im.hasAttribute('src'))im.src='source-art/valley-'+valleyFiles[page]+'.webp';return im}
 const valleyFrames=new Map()
 function valleyFrame(id){
  if(valleyFrames.has(id))return valleyFrames.get(id)
- const page=id>>4,j=id%16,row=j>>2,col=j%4,img=valleyPages[page]
+ const page=id>>4,j=id%16,row=j>>2,col=j%4,img=ensureValleyPage(page)
  if(!img?.naturalWidth)return null
  const ys=[[0,309,621,932,1254],[0,307,615,935,1254],[0,330,680,1086],[0,307,618,932,1254]][page]
  const xs=page===2?[0,365,726,1086,1448]:[0,313,626,942,1254]
@@ -18628,12 +18628,12 @@ function strategySkyState(era=epoch,sectorLeader=leader){
  const kind=Math.max(0,Math.min(4,route?.group??sectorLeader)),variant=Math.max(0,Math.min(2,route?.variant??0))
  return {kind,variant,name:route?.name??strategySkyName[kind],stage:era<5?0:Math.min(5,era-4)}
 }
-const townSheets=['nature','works','future'].map(name=>{
+const townSheetFiles=['nature','works','future'],townSheets=townSheetFiles.map(name=>{
  const im=new Image()
  im.onload=()=>{strategySkyCache.clear()}
- im.src='sky-art/town-'+name+'.webp?v=raised1'
  return im
 })
+function ensureTownSheet(i){const im=townSheets[i];if(im&&!im.hasAttribute('src'))im.src='sky-art/town-'+townSheetFiles[i]+'.webp?v=raised1';return im}
 // Atlas, top inclusive, bottom exclusive. Indexed by strategy ID.
 const townRows=[[0,2,261],[0,322,549],[0,642,882],[0,962,1194],[0,1282,1527],[2,2,259],[1,2,247],[1,322,580],[1,642,893],[1,962,1212],[1,1282,1538],[2,322,550],[2,642,890],[2,962,1216],[2,1282,1557]]
 // Surveyed window centres in the town atlas, at one-third source scale.
@@ -18687,7 +18687,7 @@ function cityEraFacade(era){
 }
 function strategySkyCanvas(kind,stage,season,night,variant=0,era=-1){
  const early=cityEraFacade(era)
- const id=early?.row??(3*kind+variant),[sheet,y0,end0]=townRows[id],im=early?.image??townSheets[sheet]
+ const id=early?.row??(3*kind+variant),[sheet,y0,end0]=townRows[id],im=early?.image??ensureTownSheet(sheet)
  if(!im?.naturalWidth)return simpleTownCanvas(kind,stage,season,night,variant)
  const y=early?.image?im.height*early.top/early.den:y0,end=early?.image?im.height*early.end/early.den:end0
  const key=['town',early?.key??id,stage,season,+night].join('/')
@@ -28335,6 +28335,7 @@ function warmLaterArt(n){
  const load=(im,url)=>{if(!im.hasAttribute('src'))im.src=url}
  load(urbanVehiclesImage,'transport8.webp?v=retired-car')
  if(phase===2){
+  for(let i=0;i<townSheets.length;i++)ensureTownSheet(i);
   load(urbanDecorImage,'urban-decor.webp')
   load(cityTrainImage,'rail-yaw.webp')
   load(cityHouseImage,'urban-buildings.webp')
@@ -39518,18 +39519,22 @@ function firstScene(){
  for(let i=0;i<s.l.length;i++){
   const plan=valleyPlans[i];if(!s.l[i]||!plan)continue
   const a=stage(i,artEpoch),frames=a>=2?[plan[0],plan[a-1],plan[a]]:plan.slice(0,a+1)
-  for(const id of frames)add('Облики объектов текущей эпохи',valleyPages[id>>4])
+  for(const id of frames)add('Облики объектов текущей эпохи',ensureValleyPage(id>>4))
  }
  if(city){
   preloadUrbanRoadArt()
-  add('Вариант автобусного депо',valleyPages[(32+depotArtStage(artEpoch))>>4])
+  add('Вариант автобусного депо',ensureValleyPage((32+depotArtStage(artEpoch))>>4))
   add('ракурсы машин на поворотах',roadYawImage,true)
   add('Городские машины и фургоны',cityFleetImage)
   add('Спецтранспорт',cityServiceImage)
   add('Автобусы и транспорт эпохи',cityRoadSpecialImage)
  }
  if(Number.isInteger(s.b.life?.guest)&&s.b.life.guest>=0&&s.b.life.guest<48)loadPortraitBook(s.b.life.guest>>4)
- for(const im of atelierSheets)add('Архитектура',im,true)
+ // Only active sources and the nearby tree fallback can need these pages.
+ if(!city)add('Резервные деревья',ensureAtelierPage(2),true)
+ for(let i=0;i<s.l.length;i++){if(!sourceOnField(i))continue;const a=stage(i,artEpoch);if([1,2,8,16,17,20,21].includes(i))continue;const bank=({4:0,18:2})[i]??-1,row=[5,7,12,13,14,19,23,25,29,27].indexOf(i),slot=({6:[11],10:[null,10],24:[12,13,14,15]})[i]?.[a];let page=bank>=0?3:row>=0&&!(a===0&&[5,7,19,23].includes(i)&&epoch<5&&!s.c.world)?+(row>=5):slot!=null?2:-1;if(page>=0)add('Архитектура действующих источников',ensureAtelierPage(page),true)}
+ if(city){const route=strategySkyState(epoch,leader),early=cityEraFacade(epoch),row=early?.row??3*route.kind+route.variant;if(!early?.image)add('Городские силуэты',ensureTownSheet(townRows[row][0]))}
+
  if(sourceOnField(21))add('Облики акведука',preloadAqueduct())
  if(s.l[16])add('Облики водонапорной башни',preloadWaterTower())
  if(s.l[2])add('Облики водяной мельницы',preloadWaterMill())
