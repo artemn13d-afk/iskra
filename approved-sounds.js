@@ -641,16 +641,18 @@ function paintBetterTreeDecorShadows(){
  if(s.c.world!==0)return
  const decorUsingGL=decorGLShadowOptIn&&epoch<=1&&quakeView[2]===1&&lastEvent!==2&&decorGLShadowBegin(ctx)
  try{
- const v=earthVisual(),skyLights=activeTreeSky??valleyKeyLights(),lights=skyLights.filter(a=>a.alpha>.008),snow=shadowSnowStrength()
+ const v=earthVisual(),skyLights=activeTreeSky??valleyKeyLights(),lights=skyLights.filter(a=>a.alpha>.002),snow=shadowSnowStrength()
  // Trees keep a single diffuse caster even when the sun and moon are
  // obscured. Other buildings still use their original direct lights.
- const primary=lights.reduce((best,l)=>!best||l.alpha>best.alpha?l:best,null)
- // A heavy overcast or new moon still has a visible, soft ambient cast.
- // Follow the current sun/moon position even when its direct flux is below
- // the ridge threshold; no fixed centre-of-screen fake source.
- const ambient=skyLights.find(l=>l.lunar===(darkness>.5))??{x:W*.5,y:H*.06,lunar:darkness>.5,reach:.27}
- const diffuse=primary??{...ambient,reach:Math.min(.32,ambient.reach),soft:1,alpha:.28}
- const treeLights=primary?lights:[diffuse],treeNight=seasonEase(clamp01(darkness/.70))
+ const peak=skyLights.reduce((best,l)=>Math.max(best,l.alpha),0)
+ const directMix=seasonEase(clamp01(peak/.28)),diffuseMix=1-directMix
+ const sum=lights.reduce((v,l)=>v+l.alpha*l.alpha,0)
+ // Blend the diffuse direction continuously from moon to sun, instead of
+ // switching the entire strong store-bought shadow at the first tiny cast.
+ const sun=skyLights.find(l=>!l.lunar)??{x:W*.5,y:H*.06,reach:.27},moon=skyLights.find(l=>l.lunar)??sun
+ const n=seasonEase(clamp01((darkness-.30)/.40)),ambient={x:sun.x+(moon.x-sun.x)*n,y:sun.y+(moon.y-sun.y)*n,reach:sun.reach+(moon.reach-sun.reach)*n}
+ const diffuse={...ambient,reach:Math.min(.32,ambient.reach),soft:1,alpha:.28*diffuseMix}
+ const treeLights=diffuseMix>.006?[...lights,diffuse]:lights,treeNight=seasonEase(clamp01(darkness/.70))
  const treeNightSoft=treeNight*.95
  if(epoch===1)hanHutReuseRearLights(lights)
  if(epoch>=1&&epoch<7)for(const [x,y] of historicTrailLamps())paintHistoricTorchShadow(x,y,historicTorchHeight(y),lights)
@@ -679,8 +681,11 @@ function paintBetterTreeDecorShadows(){
    // Keep one dominant, strongly readable silhouette. When both real
    // lights overlap at twilight, their secondary cast stays subtle; no
    // new duplicate pass, and no global change to house/source lighting.
-   const a=weight*(light===diffuse?Math.max(cast,floor):Math.min(.15,cast*.58))
-   if(a<.009)continue
+   // Normalize the directional floor across both actual lights, then fade
+   // between the ambient and directional caster without a discontinuity.
+   const share=sum>0?light.alpha*light.alpha/sum:0
+   const a=weight*(light===diffuse?floor*diffuseMix:Math.max(cast,floor*share)*directMix)
+   if(a<.002)continue
    const m=pose?null:decorTreeShadeMask(im,ux,uy,soft);if(!pose&&!m)continue
    const wx=pose?0:w/m.w,hy=pose?0:h/m.h
    const ray=dawnShadowDirection(light,x,y,1,1)
@@ -722,7 +727,7 @@ function paintBetterTreeDecorShadows(){
   let strongest=0
   for(const light of lights){
    const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83)
-   if(a<.010)continue
+   if(a<.002)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
    const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft)
    ctx.globalAlpha=opacity*a
