@@ -806,7 +806,8 @@ document.addEventListener('DOMContentLoaded',function(){
  ].map(({species,x,y,side},id)=>Object.freeze({id,species,foot:[x,y+side-2],rect:[x-side/2,y,side,side]}))
  function paintCrown(v,c,flood){
   const [x,y,w,h]=c.rect,[fx,fy]=c.foot,rootX=fx-x,rootY=fy-y
-  const a=workAlpineTile(v.a.key,c.species,w,h,rootX,rootY),blend=isEarthBlend(v),b=blend?workAlpineTile(v.b.key,c.species,w,h,rootX,rootY):null
+  const monthTile=window.iskraMonthlyTreeSprite?.(c.species,w,h,rootX,rootY,c.id+17);
+  const a=monthTile||workAlpineTile(v.a.key,c.species,w,h,rootX,rootY),blend=!monthTile&&isEarthBlend(v),b=blend?workAlpineTile(v.b.key,c.species,w,h,rootX,rootY):null
   if(!a)return
   const lean=!calamityReduced()&&!flood?treeWindLean(fx*W/1536)*.92:0
   const alpha=ctx.globalAlpha
@@ -1316,4 +1317,102 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(badge.title!==label||ticker.title!==label){badge.title=label;badge.setAttribute('aria-label',label);ticker.title=label;ticker.setAttribute('aria-label',label)}
  };
  window.paintExpeditionBadge();
+},{once:true});
+
+// ISKRA_MONTHLY_PHENOLOGY — phenology calendar independent of terrain transitions.
+// Native worker still produces leaf masks/lighting frames; fixed ornamental
+// trees use the same timeline and bounded cached sprite variants.
+document.addEventListener('DOMContentLoaded',()=>{
+ if(typeof window.leafCycleProfile!=='function')return;
+ window.leafCycleProfile=function leafCycleProfile(time,seed){
+  const n=Math.floor(time),s=((n%4)+4)%4,k=clamp01(time-n);
+  const jitter=(((seed*47)%31+31)%31)/30;
+  if(s===0){
+   // March is bare/thaw, April buds, May is green.
+   const green=leafRamp(k,.14+jitter*.12,.58+jitter*.17);
+   return {s,k,green,gold:0,snow:1-leafRamp(k,0,.26+jitter*.04),summerMix:leafRamp(k,.65,1)};
+  }
+  if(s===1)return {s,k,green:1,gold:0,snow:0};
+  if(s===2){
+   // Calendar samples Sep 1/22, Oct 14, Nov 6/24. Finish autumn
+   // color before October. Lose negligible foliage until November,
+   // with early and late deciduous species clearly distinct Nov 24.
+   const gold=leafRamp(k,.04+jitter*.06,.35+jitter*.025);
+   const start=.64+jitter*.17,end=.76+jitter*.23;
+   return {s,k,green:1-leafRamp(k,start,end),gold,snow:0};
+  }
+  return {s,k,green:0,gold:1,snow:leafRamp(k,.015,.29+jitter*.04)};
+ };
+ // Keep worker-generated native-resolution transition. Actual photographed
+ // autumn leaves are the endpoint instead of merely tinting summer green.
+ window.workAlpineLeaf=function workAlpineLeaf(a,p){
+  if(!workAlpineReady())return null;
+  const [x,y,w,h]=a.source;
+  const im=season=>workAlpineTile(season,workAlpineSpecies(a.index),w,h,a.foot[0]-x,a.foot[1]-y);
+  if(p.s===2){
+   if(p.green<=.004)return null;
+   const green=im('summer'),gold=im('autumn'),f=leafRamp(p.gold,.15,.98);
+   const tile=f?leafSeasonPhotoBlend(green,gold,f):green;
+   return tile&&{im:tile,name:'alpine-autumn-molt',mix:1};
+  }
+  let season,mix;
+  if(p.snow>.54){season='winter';mix=leafRamp(p.snow,.54,.97)}
+  else if(p.green>.59&&p.snow<.35){season=p.s===0?'spring':'summer';mix=leafRamp(p.green,.59,.98)*(1-leafRamp(p.snow,.13,.35))}
+  else return null;
+  const tile=im(season);if(!tile)return null;
+  const first=season==='spring'&&a.id==='main-junction-orange-canopy'?mainTrailLeafReadability(tile,a):tile;
+  const f=season==='spring'?Math.round((p.summerMix??0)*112)/112:0;
+  return {im:f?leafSeasonPhotoBlend(first,im('summer'),f):first,name:'alpine-'+season,mix};
+ };
+ const nativeAlpine=window.workAlpineTile,nativeDetached=window.detachedLayers,nativeHistoric=window.historicTreeTile;
+ const variants=new Map(),layers=new WeakMap();
+ const ready=()=>s.c.world===0&&historicalEarth()&&workAlpineReady()&&leafCycleImage.naturalWidth;
+ const quant=n=>Math.round(clamp01(n)*16)/16;
+ function mixTile(a,b,f){if(!a||!b||f<=0)return a||b;if(f>=1)return b;return leafSeasonPhotoBlend(a,b,f)}
+ function seasonalTree(species,w,h,footX,footY,seed){
+  if(!ready())return null;
+  const p=leafCycleProfile(seasonTime(),seed),g=quant(p.green),gold=quant(p.gold),snow=quant(p.snow),summer=quant(p.summerMix??0);
+  const key=[species,w,h,footX,footY,p.s,g,gold,snow,summer].join('/');
+  const old=variants.get(key);if(old){variants.delete(key);variants.set(key,old);return old}
+  const tile=season=>nativeAlpine(season,species,w,h,footX,footY);
+  const bare=()=>{
+   const ids={3:'crossroad-yellow-canopy',4:'west-meadow-birch',5:'main-junction-orange-canopy',6:'east-low-birch',7:'crossroad-yellow-canopy',8:'near-golden-larch'};
+   const a=leafCycleLookup[ids[species]??'crossroad-yellow-canopy'];
+   const src=leafBareWood(a),z=Math.min(footY/(a.foot[1]-a.source[1]),w/src.width);
+   const out=document.createElement('canvas');out.width=w;out.height=h;
+   const q=out.getContext('2d');q.drawImage(src,footX-(a.foot[0]-a.source[0])*z,footY-(a.foot[1]-a.source[1])*z,src.width*z,src.height*z);
+   treeMatteClean.add(out);return out;
+  };
+  let out;
+  if(p.s===1)out=tile('summer');
+  else if(p.s===2){const foliage=mixTile(tile('summer'),tile('autumn'),gold);out=g>=1?foliage:g<=0?bare():mixTile(bare(),foliage,g)}
+  else if(p.s===3)out=snow>=1?tile('winter'):mixTile(bare(),tile('winter'),snow);
+  else{
+   const wood=snow>0?mixTile(bare(),tile('winter'),snow):bare();
+   const foliage=mixTile(tile('spring'),tile('summer'),summer);
+   out=g>=1?foliage:g<=0?wood:mixTile(wood,foliage,g);
+  }
+  if(out){treeMatteClean.add(out);variants.set(key,out);while(variants.size>100)variants.delete(variants.keys().next().value)}
+  return out;
+ }
+ window.iskraMonthlyTreeSprite=seasonalTree;
+ window.detachedLayers=function(art,k){
+  if(!ready()||removedMeadowConifers.has(k))return nativeDetached.apply(this,arguments);
+  const [x,y,w,h,fx,fy]=k===5?foregroundWindCrowns[5]:detachedForegroundSurvey.slots[k];
+  const species=({0:3,1:4,5:8})[k];if(species===undefined)return nativeDetached.apply(this,arguments);
+  const im=seasonalTree(species,w,h,fx-x,fy-y,k+4);
+  if(!im)return nativeDetached.apply(this,arguments);
+  if(layers.has(im))return layers.get(im);
+  const {wood,canopy}=treeRigLayers(im,im,(fx-x)/w,(fy-y)/h,leafCycleProfile(seasonTime(),k+4).green<=.004);
+  const out={stem:wood,leaves:canopy,leafArt:!!canopy,tone:new Map()};layers.set(im,out);return out;
+ };
+ window.historicTreeTile=function(key,i){
+  if(!ready())return nativeHistoric.apply(this,arguments);
+  const [,x,y,w,h,fx,fy]=historicTreeSlots[i];
+  return seasonalTree([6,8,7][i],w,h,fx-x,fy-y,i+11)||nativeHistoric.apply(this,arguments);
+ };
+ const nonblend=v=>({a:v.a,b:v.a,t:0});
+ const dp=window.paintDetachedTree,hp=window.paintHistoricForegroundTrees;
+ window.paintDetachedTree=function(v,k,city,flood,a,b){if(ready()&&[0,1,5].includes(k))return dp.call(this,nonblend(v),k,city,flood,a??window.detachedLayers(v.a,k),null);return dp.apply(this,arguments)};
+ window.paintHistoricForegroundTrees=function(v,flood,slot=-1){return hp.call(this,ready()?nonblend(v):v,flood,slot)};
 },{once:true});
