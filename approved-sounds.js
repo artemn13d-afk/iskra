@@ -3409,6 +3409,12 @@ document.addEventListener('DOMContentLoaded',()=>{
  const nativeDraw=hanRickshaw.draw,nativeMask=hanRickshawBakedMask,nativeRelease=hanRickshaw.releaseMasks;
  let pack=null,heading=null,cycle=null,lastRoll=null,lastY=null,boardShadow=null;
  const offsets=[0,20,24,28,32,36,40,44],counts=[20,4,4,4,4,4,4,4];
+ // Window-header calibrated visible driver body height. 240/336 is the
+ // median original actor height across the authored directions. Preserve
+ // proportions of wheels, carriage, passenger and exact shadow together.
+ const driverHeight=y=>Math.max(4.5,.041*y+.955);
+ const cellHeight=y=>driverHeight(y)*336/240;
+ window.iskraRickshawMeasuredHeight=driverHeight;
  function clear(){
   if(pack){dropBoard(pack);for(const m of pack.cells)if(m){m.c.width=m.c.height=0}pack.cells.fill(null)}
   pack=null;heading=null;cycle=null;lastRoll=null;lastY=null;status.loaded=false;status.heading=-1;status.phase=-1;
@@ -3495,7 +3501,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   // The actual 40fps side cycle exports stridePx=286 on a 480×416
   // image scaled by 326/480, then by the original on-map seat transform.
   // This yields .874 × the runner height of the existing scene.
-  const span=y=>Math.max(4.5,humanH(y)*.874);
+  const span=y=>Math.max(3,cellHeight(y)*(286*326/480)/336);
   const roll=Number.isFinite(p.roll)?p.roll:0,delta=lastRoll===null?0:roll-lastRoll;
   if(cycle===null||delta<-.001||delta>span(p.y)*5){
    cycle=((roll/span(p.y))%1+1)%1;
@@ -3510,7 +3516,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   // Original empty/loaded body pixels are never composited over each other.
   // Native route already holds the vehicle stationary for boarding/alighting.
   const load=p.loaded>=.5?1:0,S=r.size;
-  const w=144*(humanH(p.y)*1.10/105)*aspect,h=144*(humanH(p.y)*1.10/105),x=-w*.50,y=-h*.88;
+  const h=cellHeight(p.y),w=h*aspect,x=-w*.50,y=-h*.88;
   // Generated 8 distinct passenger-only keyframes for the RIGHT camera.
   // Original empty cart and porter pixels remain unchanged; matching masks
   // are baked offline from this exact three-layer composition.
