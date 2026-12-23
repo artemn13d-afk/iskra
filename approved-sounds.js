@@ -3399,3 +3399,142 @@ document.addEventListener('DOMContentLoaded',()=>{
   const result=nativeAdvance.apply(this,args);if(!active()&&packs.size)clear();return result
  };
 },{once:true});
+;document.addEventListener('DOMContentLoaded',()=>{
+ // ISKRA_RICKSHAW_AUTHORED_CYCLE_V3
+ // The two Work archives contain authentic eight bearings with four
+ // keyframes each and one authored (right-facing) 40fps/40-frame cycle.
+ // No mirrored/synthetic bearings, no crossfading entire characters.
+ if(typeof hanRickshaw==='undefined'||window.iskraRickshawV2)return;
+ const status=window.iskraRickshawV2={loaded:false,draws:0,heading:-1,phase:-1,load:null,maskHits:0};
+ const nativeDraw=hanRickshaw.draw,nativeMask=hanRickshawBakedMask,nativeRelease=hanRickshaw.releaseMasks;
+ let pack=null,heading=null,cycle=null,lastRoll=null,lastY=null,boardShadow=null;
+ const offsets=[0,20,24,28,32,36,40,44],counts=[20,4,4,4,4,4,4,4];
+ function clear(){
+  if(pack){dropBoard(pack);for(const m of pack.cells)if(m){m.c.width=m.c.height=0}pack.cells.fill(null)}
+  pack=null;heading=null;cycle=null;lastRoll=null;lastY=null;status.loaded=false;status.heading=-1;status.phase=-1;
+ }
+ function dropBoard(r){
+  if(!r?.board)return;
+  for(const entry of r.board.cells.values()){entry.c.width=entry.c.height=0}
+  r.board=null;
+ }
+ function acquireBoard(r){
+  const at=performance.now();
+  if(r.board?.failed&&at<r.board.retry)return null;
+  if(!r.board||r.board.failed){
+   const old=r.board,im=new Image(),masks=new Image(),b={im,masks,cells:new Map(),failed:false,lastUse:at};
+   if(old)dropBoard(r);r.board=b;
+   const bad=()=>{b.failed=true;b.retry=performance.now()+4000};
+   im.onerror=masks.onerror=bad;im.decoding=masks.decoding='async';
+   const retry=old?'?retry='+Math.floor(Date.now()/1000):'';
+   im.src='han-rickshaw-boarding-'+r.quality+'-v3.webp'+retry;
+   masks.src='han-rickshaw-boarding-masks-'+r.quality+'-v3.png'+retry;
+  }
+  r.board.lastUse=at;
+  return !r.board.failed&&r.board.im.naturalWidth===r.size*8&&r.board.im.naturalHeight===r.size&&r.board.masks.naturalWidth===896&&r.board.masks.naturalHeight===2800?r.board:null;
+ }
+ function acquire(){
+  const quality=mobileMeadow.matches?'mobile':'desktop',size=quality==='mobile'?144:336;
+  if(pack?.quality!==quality){clear()}
+  if(pack?.failed&&performance.now()<pack.retry)return null;
+  if(!pack||pack.failed){
+   const old=pack,im=new Image(),masks=new Image(),r={quality,size,im,masks,cells:new Array(480),failed:false};
+   if(old)clear();pack=r;
+   const bad=()=>{r.failed=true;r.retry=performance.now()+4000;status.loaded=false};
+   im.onerror=masks.onerror=bad;im.decoding=masks.decoding='async';
+   const retry=old?'?retry='+Math.floor(Date.now()/1000):'';
+   im.src='han-rickshaw-original-'+quality+'-v2.webp'+retry;
+   masks.src='han-rickshaw-masks-'+quality+'-v2.png'+retry;
+  }
+  return !pack.failed&&pack.im.naturalWidth===size*12&&pack.im.naturalHeight===size*8&&pack.masks.naturalWidth===896&&pack.masks.naturalHeight===1680?pack:null;
+ }
+ // Exact same alpha, native 38 px mask, five baked softness variants.
+ // The existing actor shadow routine retains direction, projection, opacity,
+ // contact, clouds, daylight and lunar model. No real-time filter.
+ window.hanRickshawBakedMask=function(im,sx,sy,sw,sh,soft){
+  const r=pack;
+  if(boardShadow&&r&&im===r.im&&sw===r.size&&sh===r.size&&r.board?.masks.naturalWidth===896){
+   const {phase,pose}=boardShadow,b=r.board,index=soft*160+phase*8+pose;
+   let m=b.cells.get(index);
+   if(!m){
+    const pad=3+soft,w=38,h=38,side=w+2*pad,c=document.createElement('canvas');
+    c.width=c.height=side;
+    c.getContext('2d').drawImage(b.masks,index%16*56+2,Math.floor(index/16)*56+2,side,side,0,0,side,side);
+    m={c,pad,w,h};
+    if(b.cells.size>=96){const k=b.cells.keys().next().value,old=b.cells.get(k);old.c.width=old.c.height=0;b.cells.delete(k)}
+    b.cells.set(index,m)
+   }
+   status.maskHits++;
+   return m
+  }
+  if(!r||im!==r.im||sw!==r.size||sh!==r.size||soft<0||soft>4||sx%sw||sy%sh)return nativeMask.apply(this,arguments);
+  const cell=sy/sh*12+sx/sw;
+  if(cell<0||cell>=96||r.masks.naturalWidth!==896)return nativeMask.apply(this,arguments);
+  const i=soft*96+cell;let m=r.cells[i];
+  if(!m){
+   const pad=3+soft,w=38,h=38,side=w+2*pad,c=document.createElement('canvas');
+   c.width=c.height=side;
+   c.getContext('2d').drawImage(r.masks,i%16*56+2,Math.floor(i/16)*56+2,side,side,0,0,side,side);
+   r.cells[i]=m={c,pad,w,h};
+  }
+  status.maskHits++;
+  return m
+ };
+ function stableHeading(a){
+  const raw=((a/(Math.PI/4))%8+8)%8;
+  if(heading===null){heading=Math.round(raw)%8;return heading}
+  // Avoid rapidly flipping at a bearing boundary while native angle eases.
+  const delta=(raw-heading+12)%8-4;
+  if(Math.abs(delta)>.58)heading=Math.round(raw)%8;
+  return heading
+ }
+ hanRickshaw.draw=function(p){
+  if(epoch!==1||s.c.world!==0||!p)return nativeDraw.apply(this,arguments);
+  const r=acquire();if(!r)return nativeDraw.apply(this,arguments);
+  const d=stableHeading(p.angle),count=counts[d];
+  // The actual 40fps side cycle exports stridePx=286 on a 480×416
+  // image scaled by 326/480, then by the original on-map seat transform.
+  // This yields .874 × the runner height of the existing scene.
+  const span=y=>Math.max(4.5,humanH(y)*.874);
+  const roll=Number.isFinite(p.roll)?p.roll:0,delta=lastRoll===null?0:roll-lastRoll;
+  if(cycle===null||delta<-.001||delta>span(p.y)*5){
+   cycle=((roll/span(p.y))%1+1)%1;
+  }else if(delta>.001){
+   // Integrate travelled distance rather than dividing total old distance by
+   // today's perspective scale: phase stays continuous on bends and grades.
+   cycle=(cycle+delta/((span(p.y)+span(lastY??p.y))*.5))%1;
+  }
+  lastRoll=roll;lastY=p.y;
+  const u=cycle;
+  const phase=calamityReduced()?Math.floor(count*.25):Math.min(count-1,Math.floor(u*count));
+  // Original empty/loaded body pixels are never composited over each other.
+  // Native route already holds the vehicle stationary for boarding/alighting.
+  const load=p.loaded>=.5?1:0,S=r.size;
+  const w=144*(humanH(p.y)*1.10/105)*aspect,h=144*(humanH(p.y)*1.10/105),x=-w*.50,y=-h*.88;
+  // Generated 8 distinct passenger-only keyframes for the RIGHT camera.
+  // Original empty cart and porter pixels remain unchanged; matching masks
+  // are baked offline from this exact three-layer composition.
+  const stopped=p.mode==='board'||p.mode==='alight';
+  const nearDoor=p.trailMotion&&p.trailMotion.lane?.len-p.trailMotion.d<35;
+  const board=d===0&&(stopped||nearDoor)?acquireBoard(r):null;
+  if(!board&&!stopped&&r.board&&performance.now()-r.board.lastUse>45000)dropBoard(r);
+  const showing=board&&stopped&&p.loaded<.999;
+  let boardPhase=null,cell=48*load+offsets[d]+phase;
+  if(showing){
+   boardPhase=Math.max(0,Math.min(7,Math.floor(p.loaded*8)));cell=phase;
+   const sx=cell%12*S,sy=Math.floor(cell/12)*S,cut=Math.round(202*S/336),dx=p.x+x,dy=p.y+y;
+   // Use one complete shadow, not overlapping twice-dark silhouettes.
+   boardShadow={phase,pose:boardPhase};
+   try{paintMeadowActorShadow(r.im,sx,sy,S,S,p.x,p.y,x,y,w,h,'mammoth')}finally{boardShadow=null}
+   ctx.drawImage(r.im,sx,sy,S,S,dx,dy,w,h);
+   ctx.drawImage(board.im,boardPhase*S,0,S,S,dx,dy,w,h);
+   ctx.drawImage(r.im,sx+cut,sy,S-cut,S,dx+w*cut/S,dy,w*(S-cut)/S,h);
+  }else{
+   const sx=cell%12*S,sy=Math.floor(cell/12)*S;
+   paintMeadowActorShadow(r.im,sx,sy,S,S,p.x,p.y,x,y,w,h,'mammoth');
+   ctx.drawImage(r.im,sx,sy,S,S,p.x+x,p.y+y,w,h);
+  }
+  Object.assign(status,{loaded:true,heading:d,phase,load,draws:status.draws+1,mode:p.mode,quality:r.quality,frameCount:count,cell,roll:p.roll,moving:p.moving,cycle,boardPhase,boardReady:!!board});
+ };
+ hanRickshaw.releaseMasks=function(){clear();return nativeRelease.apply(this,arguments)};
+},{once:true});
