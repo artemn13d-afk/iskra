@@ -1839,3 +1839,26 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
 
 },{once:true});
+/* ISKRA_WALLET_COMPACT_V1 — use the same presentation as energy, preserve exact balance. */
+document.addEventListener('DOMContentLoaded',()=>{
+ const badge=document.getElementById('walletBadge'),value=document.getElementById('walletCount');
+ if(!badge||!value||typeof fmt!=='function'||typeof window.paintWallet!=='function')return;
+ const style=document.createElement('style');style.id='iskraWalletCompact';
+ style.textContent=`
+ body:not(.iskra-map-focus) #hud#hud #walletBadge:not([data-progress-locked]){
+  flex:0 0 auto!important;width:max-content!important;min-width:0!important;max-width:none!important;margin:0!important;
+  padding:0 3px!important;gap:2px!important;white-space:nowrap!important
+ }
+ body:not(.iskra-map-focus) #hud#hud:has(#walletBadge:not([data-progress-locked])):not(:has(#iskraExtraHud>button:not([hidden]))) #rate{flex:1 1 auto!important}
+ `;document.head.append(style);
+ // Only replace the display painter. The store, progression and spending keep
+ // reading timeline().earned unmodified; no duplicate DOM writes every tick.
+ window.paintWallet=function paintWallet(){
+  const balance=timeline().earned,compact=fmt(balance),exact=ru.format(balance);
+  if(value.textContent!==compact)value.textContent=compact;
+  const title='Хрониты: '+exact+'. Открыть магазин';
+  if(badge.title!==title)badge.title=title;
+  if(badge.getAttribute('aria-label')!==title)badge.setAttribute('aria-label',title);
+ };
+ window.paintWallet();
+},{once:true});
