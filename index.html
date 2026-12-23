@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds.js?v=25"></script>
+<script src="./approved-sounds-v27.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -9343,6 +9343,30 @@ const gameSfx=null
 let soundFrame=null,soundGestureTime=-Infinity,soundUnlocked=false
 const effectSlider=document.getElementById('effectsVolume'),musicSlider=document.getElementById('musicVolume')
 const soundBuffers=new Map(),soundLoops=new Map(),soundShots=new Set(),pendingSound=new Map()
+const ambientRetryAt=new Map(),ambientBankStats={ranges:0,bytes:0,fallback:0,failed:0};
+let ambientBankFull=null,ambientBankProbe=null,ambientBankRange=null,ambientOfflineTask=null;
+const ambientBankSize=2312724;
+window.iskraAmbientBankStats=ambientBankStats;
+async function ambientSoundBytes(name,entry){
+ if(location.protocol==='file:'){
+  if(!ambientOfflineTask)ambientOfflineTask=new Promise((resolve,reject)=>{const script=document.createElement('script');script.onload=()=>resolve(window.IskraAmbientOffline);script.onerror=reject;script.src='iskra-ambient-offline-v1.js';document.head.append(script)});
+  const map=await ambientOfflineTask;if(!map?.[name])throw Error('Missing local ambience');return Uint8Array.from(atob(map[name]),c=>c.charCodeAt(0)).buffer
+ }
+ if(ambientBankFull)return ambientBankFull.slice(entry.start,entry.end)
+ if(ambientBankProbe){await ambientBankProbe;if(ambientBankFull)return ambientBankFull.slice(entry.start,entry.end)}
+ const pull=async()=>{
+  const r=await fetch('iskra-ambient-v1.bin',{headers:{Range:'bytes='+entry.start+'-'+(entry.end-1)}});
+  if(!r.ok)throw Error('Ambient bank '+r.status);
+  const bytes=await r.arrayBuffer();
+  if(r.status===206){if(bytes.byteLength!==entry.end-entry.start)throw Error('Short ambient range');ambientBankRange=true;ambientBankStats.ranges++;ambientBankStats.bytes+=bytes.byteLength;return bytes}
+  if(r.status!==200||bytes.byteLength!==ambientBankSize)throw Error('Invalid ambient bank');
+  ambientBankFull=bytes;ambientBankRange=false;ambientBankStats.fallback++;ambientBankStats.bytes+=bytes.byteLength;return bytes.slice(entry.start,entry.end)
+ }
+ if(ambientBankRange!==null)return pull();
+ const task=pull();ambientBankProbe=task;
+ try{return await task}finally{if(ambientBankProbe===task)ambientBankProbe=null}
+}
+
 function soundAvailable(){return !muted&&booted&&soundUnlocked&&!document.hidden&&!vkHidden&&!overlayPause&&audio?.state==='running'}
 function spatialSoundLevel(depth){const z=Math.max(0,Math.min(1,depth));return .19+.68*z**1.8}
 function soundMixGain(depth,gain=1){return fxVolume*.43*spatialSoundLevel(depth)*gain*(musicEnabled&&musicVolume>0?Math.max(.15,musicVolume):1)}
@@ -9351,7 +9375,10 @@ function loadSound(name){
  if(!Object.hasOwn(approvedSoundData,name))return Promise.resolve(null)
  if(soundBuffers.has(name))return Promise.resolve(soundBuffers.get(name))
  if(pendingSound.has(name))return pendingSound.get(name)
- const task=audio.decodeAudioData(Uint8Array.from(atob(approvedSoundData[name]),c=>c.charCodeAt(0)).buffer).then(b=>{soundBuffers.set(name,b);pendingSound.delete(name);return b}).catch(()=>{pendingSound.delete(name);return null})
+ const raw=approvedSoundData[name];
+ if(typeof raw!=='string'&&performance.now()<(ambientRetryAt.get(name)??0))return Promise.resolve(null);
+ const decode=typeof raw==='string'?audio.decodeAudioData(Uint8Array.from(atob(raw),c=>c.charCodeAt(0)).buffer):ambientSoundBytes(name,raw).then(bytes=>audio.decodeAudioData(bytes));
+ const task=decode.then(b=>{soundBuffers.set(name,b);pendingSound.delete(name);ambientRetryAt.delete(name);return b}).catch(()=>{pendingSound.delete(name);if(typeof raw!=='string'){ambientRetryAt.set(name,performance.now()+2500);ambientBankStats.failed++}return null})
  pendingSound.set(name,task);return task
 }
 function stopSoundSlot(slot,fade=.15){
@@ -9364,9 +9391,11 @@ function setSoundLoop(slot,name,depth=1,gain=1,phase=0){
  let row=soundLoops.get(slot)
  const vol=soundMixGain(depth,gain)
  if(row?.name===name){row.level=vol;if(row.source)row.gain.gain.setTargetAtTime(vol,audio.currentTime,.12);return}
+ if(performance.now()<(ambientRetryAt.get(name)??0)){stopSoundSlot(slot);return}
  stopSoundSlot(slot);row={name,level:vol,source:null,gain:null};soundLoops.set(slot,row)
  loadSound(name).then(buf=>{
-  if(!buf||soundLoops.get(slot)!==row||!soundAvailable())return
+  if(!buf){if(soundLoops.get(slot)===row&&typeof approvedSoundData[name]!=='string')soundLoops.delete(slot);return}
+  if(soundLoops.get(slot)!==row||!soundAvailable())return
   const src=audio.createBufferSource(),g=audio.createGain()
   src.buffer=buf;src.loop=true;src.loopEnd=buf.duration;g.gain.value=0;src.connect(g);g.connect(audio.destination)
   row.source=src;row.gain=g;src.onended=()=>{try{src.disconnect();g.disconnect()}catch{}}
