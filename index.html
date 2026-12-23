@@ -6986,7 +6986,7 @@ const firstIcePercent=p=>Math.min(100,Math.floor(firstIceShare(p)*100))
 const firstIceYieldFactor=(p=activeFirstIce())=>p?1-.80*firstIceShare(p):1
 const firstIceYieldLabel=(p=activeFirstIce())=>'Штраф за обледенение: −'+ru.format(Math.round((1-firstIceYieldFactor(p))*100))+'% к выработке.'
 function firstIcePowerFactor(era,permanent){
- if(permanent||offlineTick)return 1
+ if(permanent||offlineTick||era!==0)return 1
  const p=activeFirstIce()
  return p&&p.era===era?firstIceYieldFactor(p):1
 }
@@ -7000,7 +7000,7 @@ function firstIceSafeAdvance(){
  const p=archive().firstIce
  return s.c.world===0&&epoch===0&&p?.attempt===1&&p.survived&&p.safeAdvance&&!p.safeClaimed
 }
-const canCreditIceProduction=()=>FIRST_ICE_ENABLED&&booted&&s.c.world===0&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!portalDialog.open&&!rotatePhone.matches
+const canCreditIceProduction=()=>FIRST_ICE_ENABLED&&epoch===0&&booted&&s.c.world===0&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!portalDialog.open&&!rotatePhone.matches
 const firstIceHeadlines=[
  'Ледниковый период · С гор идёт холодный фронт. Люди собираются у костра.',
  'Ледниковый период · Река затихает, снег заметает тропы. Нужно сохранить тепло.',
@@ -7038,7 +7038,7 @@ function normalizeFirstIce(r){
  const target=workTarget
  const legacy=Math.max(0,Math.min(1,(Number(r?.elapsed)||0)/42000))*savedTarget
  const produced=Math.min(target,Math.max(0,Number.isFinite(r?.produced)?r.produced:legacy))
- return {started:r?.started===true||r?.active===true,survived:r?.survived===true,cold:r?.cold===true,active:r?.active===true,
+ return {started:r?.started===true||r?.active===true,survived:r?.survived===true,cold:r?.cold===true,active:r?.active===true&&era===0,
   attempt,
   goal:attempt===1?firstIceRescueReserve:Math.max(0,Math.min(1e8,Number(r?.goal)||0)),
   safeAdvance:attempt===1&&r?.survived===true&&r?.safeAdvance===true,
@@ -7051,7 +7051,7 @@ function normalizeFirstIce(r){
   season:Math.max(0,Math.min(3,Math.floor(Number(r?.season)||0)))}
 }
 function activeFirstIce(){
- if(!FIRST_ICE_ENABLED)return null
+ if(!FIRST_ICE_ENABLED||epoch!==0)return null
  const r=s.c.world===0?archive()?.firstIce:null
  return r?.active&&r.era===epoch?r:null
 }
@@ -7066,18 +7066,16 @@ function requiredIceAttempt(){
 const isFirstIcePrestige=()=>requiredIceAttempt()===1
 // The separate meteor story still starts from gross earnings in its cycle.
 const storyMeteorEnergy=Object.freeze([180000000,270000000])
-function pendingIceAttempt(){return requiredIceAttempt()||(canResearchIce()?3:0)}
+function pendingIceAttempt(){return requiredIceAttempt()}
 function iceStoryTick(now){
  const attempt=pendingIceAttempt()
  if(iceIncomeReady(attempt,epoch)&&!eventAt(now)&&meteorCanPlay()&&
     !rotatePhone.matches&&!navigatorOverlayOpen())startFirstIce(attempt)
 }
 function navigatorOverlayOpen(){return !!document.querySelector('dialog[open]')}
-function canResearchIce(){
- if(!FIRST_ICE_ENABLED)return false
- const r=s.c.world===0?archive()?.firstIce:null
- return !!r?.survived&&!r.cold&&!r.active&&epoch>=1&&s.c.runs>=2
-}
+// ISKRA_ICE_FIRST_ERA_ONLY: do not schedule the old repeat encounter in China or later.
+// Keep previous cold research / relic rewards in saves; this is only an event gate.
+function canResearchIce(){return false}
 function iceBudget(attempt){
  if(attempt===1)return firstIceRescueReserve
  if(attempt===2)return 1980
@@ -7089,7 +7087,7 @@ function firstIceNews(id){
  report(FIRST_ICE_NEWS,id,archive().firstIce.attempt||1);rememberHudEvent(firstIceHeadlines[id])
 }
 function startFirstIce(attempt){
- if(introCalamityProtected()||!attempt||attempt!==pendingIceAttempt()||!iceIncomeReady(attempt,epoch))return false
+ if(epoch!==0||s.c.world!==0||introCalamityProtected()||!attempt||attempt!==pendingIceAttempt()||!iceIncomeReady(attempt,epoch))return false
  tick()
  const season=Math.floor(seasonTime())%4
  archive().firstIce={...normalizeFirstIce(archive().firstIce),started:true,active:true,attempt,era:epoch,
@@ -7140,6 +7138,7 @@ function firstIceHearthStrength(){
  return event?1-clamp01((firstIceShare(event)-firstIceMillStop)/(.95-firstIceMillStop)):1
 }
 function firstIceWhiteout(){
+ if(epoch!==0||s.c.world!==0)return
  const p=activeFirstIce()
  if(!p&&s.c.world!==0)return
  const quiet=calamityReduced()
@@ -8819,7 +8818,7 @@ function firstEraWeatherContext(at){
  const iceShare=ice?firstIceShare(ice):0,iceType=ice?(iceShare>=12/42?9:8):-1,iceWinter=iceType>=0&&iceShare>=23/42
  const sample=Math.floor(at/500)*500,festive=holidayWinterActive(),anchor=seasonClockAnchor(sample)
  const last=s.weather,stop=s.weatherEnd,scoped=(last===0||last===NORDOST)&&sample<stop&&sample>=stop-eventSeconds(last)*1000
- const key=[sample,anchor,+festive,iceType,+iceWinter,iceType>=0?ice.phase:-1,scoped?last:-1,scoped?stop:0].join('/')
+ const key=[epoch,sample,anchor,+festive,iceType,+iceWinter,iceType>=0?ice.phase:-1,scoped?last:-1,scoped?stop:0].join('/')
  if(firstEraWeatherMemo.save===s&&firstEraWeatherMemo.key===key)return firstEraWeatherMemo.value
  const slot=Math.max(0,Math.floor((sample-anchor)/weatherSlotMS))
  const current=air(slot,sample,festive),prior=slot?air(slot-1,sample,festive):current
@@ -9385,7 +9384,7 @@ function soundPlan(w,part,season,clock){return window.IskraSoundPlan?.(w,part,se
 function syncMillEffect(){
  if(!soundAvailable()){soundReset();return}
  const earth=s.c.world===0,ice=earth?activeFirstIce():null,weather=earth?visualWeatherTarget():-1
- const frozen=earth&&(ice?firstIceShare(ice)>=firstIceMillStop:weather===freezingRainCode)
+ const frozen=earth&&epoch===0&&(ice?firstIceShare(ice)>=firstIceMillStop:weather===freezingRainCode)
  const phase=millRotorClock.visual
  setSoundLoop('watermill',earth&&epoch===0&&sourceOnField(2)&&!frozen?'watermill':null,earth?sourceSoundDepth(2):0,1,phase)
  setSoundLoop('windmill',earth&&epoch===0&&sourceOnField(1)&&!frozen?'windmill':null,earth?sourceSoundDepth(1):0,1,phase)
@@ -11244,7 +11243,7 @@ function settleIcedMill(t,iced,owner,world,era,speed){
 function millBladeTime(t){return millRotorClock.frame===t?millRotorClock.visual:t}
 function updateIcedMill(t){
  if(s.c.world!==0||!(s.l[1]||s.l[2]))return
- const front=activeFirstIce(),icy=front?firstIceShare(front)>=firstIceMillStop:visibleAir()===freezingRainCode
+ const front=activeFirstIce(),icy=epoch===0&&(front?firstIceShare(front)>=firstIceMillStop:visibleAir()===freezingRainCode)
  settleIcedMill(t,icy,s.c,s.c.world,epoch,boostedBy(1)?2.7:.74)
 }
 function windmillPose(base,a,t){
@@ -35421,12 +35420,13 @@ function weatherAirTemperature(at,code,festive=holidayWinterActive()){
  return Math.round(base+offset+Math.cos((hour-.54)*Math.PI*2)*(8-cover*.052))
 }
 function resolveColdPrecipitation(code,at,slot=null,festive){
+ if(epoch!==0&&code===freezingRainCode)return wetSnowCode
  if(s.c.world!==0||!coldLiquidWeather.includes(code))return code
  const deg=weatherAirTemperature(at,code,festive)
  if(deg>1)return code
  if(deg<=-4)return code===3?lightSnowCode:snowShowerCode
  const roll=seasonalPrecipitationRoll(slot??skyCycle(at),34)
- if(roll<.21)return freezingRainCode // some cold fronts retain a warm layer aloft
+ if(epoch===0&&roll<.21)return freezingRainCode // accreting ice is exclusive to era I
  if(deg<=-1||roll>.62)return snowShowerCode
  return wetSnowCode
 }
@@ -36778,6 +36778,12 @@ const weatherVisual={target:-1,start:0,weights:new Float32Array(18),from:new Flo
 const weatherBlendDuration=5.0
 const visualWeatherTarget=()=>lastEvent===NORDOST?12:lastEvent===0?resolveColdPrecipitation(4,clockNow()):visibleAir()
 function weatherMixAt(now=performance.now()/1000,target=visualWeatherTarget(),state=weatherVisual){
+ // A still-blending ice-rain sprite from era I must not leak into later scenes.
+ if(epoch!==0){
+  if(target===freezingRainCode)target=wetSnowCode
+  if(state.target===freezingRainCode)state.target=wetSnowCode
+  if(state.from[freezingRainCode]){state.from[wetSnowCode]+=state.from[freezingRainCode];state.from[freezingRainCode]=0}
+ }
  if(state.target<0){state.target=target;state.start=now-weatherBlendDuration;state.from[target]=1}
  const k=clamp01((now-state.start)/weatherBlendDuration),smooth=k*k*(3-2*k)
  for(let i=0;i<state.weights.length;i++)state.weights[i]=state.from[i]*(1-smooth)+(i===state.target?smooth:0)
@@ -39340,6 +39346,7 @@ const iceSummaryText=(id,text)=>{const el=document.getElementById(id);if(el.text
 const exactIceEnergy=n=>ru.format(Math.floor(n))+' ϟ'
 let iceSummaryShown=null
 function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
+ if(epoch!==0||s.c.world!==0)return false
  if(iceSummary.open||navigatorOverlayOpen()||(!ice&&!r))return false
  iceSummaryShown=ice?{kind:'start',ice}:{kind:'reset',r}
  iceSummary.dataset.ice=iceSummaryShown.kind
@@ -39373,6 +39380,7 @@ const closeIceSummary=()=>{acknowledgeIceSummary();iceSummary.close()}
 document.getElementById('iceSummaryClose').onclick=iceSummaryAction.onclick=closeIceSummary
 iceSummaryLink.onclick=()=>showIceSummary()
 function updateIceSummary(ice){
+ if(epoch!==0||s.c.world!==0){iceSummaryLink.hidden=true;if(iceSummary.open)closeIceSummary();return}
  const r=archive().iceResetReceipt
  iceSummaryLink.hidden=!ice&&!r
  iceSummaryLink.textContent=ice?'О ледниковом периоде':'Итог ледникового периода'
