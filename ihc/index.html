@@ -14529,10 +14529,73 @@ const hanEra2=(()=>{
  // enqueue an unbounded queue or block a touch. The synchronous path remains
  // available before the worker is ready or when OffscreenCanvas is unsupported.
  let hanWorkerImages=null,hanWorkerFarm=null,hanWorkerMill=null,hanWorkerRiver=null,hanWorker=null,hanWorkerFailed=false
- const hanWorkerState=()=>({owner:s.c,worker:null,ready:false,pending:new Map(),results:new Map(),sent:new Map(),busy:false,scheduled:false,forge:false,forgeLoading:false,mill:false,millLoading:false,river:false,riverLoading:false})
+ const hanWorkerState=()=>({owner:s.c,worker:null,ready:false,pending:new Map(),results:new Map(),sent:new Map(),composites:new Map(),retired:new Set(),compositeBytes:0,busy:false,scheduled:false,forge:false,forgeLoading:false,mill:false,millLoading:false,river:false,riverLoading:false})
+ // ISKRA_HAN_READY_SOURCE_FRAMES_V21 — exact complete source poses.
+ // Native RGBA 320×352, never shrink or quantize the lighting beyond the
+ // authored recipe. No cache for continuously changing actors/light/snow.
+ const hanReadySourceStats={hits:0,misses:0,stores:0,evicted:0,sent:0,dedup:0,peakBytes:0}
+ const hanReadySourceCacheBudget=2*1024*1024
+ function hanWorkerCompositeKey(id,time,o,z){
+  const n=((Math.floor(time*20+1e-6)%160)+160)%160
+  const sceneNight=o.sceneOwnsNight===true,night=o.night<=.004?0:o.night,snow=o.snow>0?o.snow:0
+  const snowStable=snow===0||snow===.92||snow===1,nightStable=night===0||night===1
+  if(id==='forge'&&z.forge){
+   const seq=forgeSmoothMeta.sequence,k=seq[(time%seq.length+seq.length)%seq.length]
+   // Forge uses exact authored poses and last-pose dedup; avoid retaining 39 large GPU bitmaps.
+   return {key:['forge',k,night,snow].join('/'),keep:false}
+  }
+  if(id==='river'&&z.river)return {key:['river',n,o.season,night].join('/'),keep:false}
+  if(id==='mill'&&z.mill){
+   // During warmup the original continuous interpolation is retained. The
+   // exact mill phase is sufficient; only the baked film uses discrete poses.
+   const period=hanWorkerMill?.period,ms=o.millMs??time*1000,pos=period?(ms%period+period)%period:ms
+   const frame=z.millFilmReady&&period?Math.round(pos*Math.ceil(period*120/1000)/period)%Math.ceil(period*120/1000):pos
+   return {key:['mill',z.millFilmReady?1:0,frame].join('/'),keep:false}
+  }
+  if(id==='well'&&sceneNight){
+   const m=o.wellMs??0,k=m>=0&&m<560?Math.floor(m/40):-1
+   // Han.create: well has no lamps/actors and ignores sunX/time with wellMs.
+   return {key:['well',o.season,!!o.green,snow,k].join('/'),keep:snowStable&&k===-1}
+  }
+  if(id==='farm'&&hanWorkerFarm&&sceneNight){
+   // Farm artist recipe: invisible worker = static farm, winter retains
+   // its exact 17 independently authored snow clearing stages.
+   const phase=x=>((x%1)+1)%1,sm=x=>Math.max(0,Math.min(1,x))**2*(3-2*Math.max(0,Math.min(1,x)))
+   const winter=o.season==='winter',t=phase(time/(winter?40:36))*(winter?40:36)
+   if(!winter&&(t<8||t>=8+2.65+4.2+.8+2.65))
+    return {key:['farm',o.season,snow,0].join('/'),keep:snowStable}
+   if(winter&&(t<8||t>=26.8)){
+    const clear=t<8?.43-.28*sm(t/8):1-.57*sm((t-26.8)/13.2),k=Math.max(0,Math.min(16,Math.round(clear*16)))
+    return {key:['farm',o.season,snow,k].join('/'),keep:false}
+   }
+  }
+  return {key:[id,time,o.season,o.night,o.snow,o.millMs,o.sunX,o.wellMs].join('/'),keep:false}
+ }
+ function hanReadyWorkerRasterClose(z,r){
+  if(!r||r.cached)return
+  if(frames[r.id]?.frame===r.bitmap){z.retired.add(r);return}
+  r.bitmap.close();z.retired.delete(r)
+ }
+ function hanReadyWorkerSweep(z){for(const r of z.retired)if(frames[r.id]?.frame!==r.bitmap)hanReadyWorkerRasterClose(z,r)}
+ function hanReadyWorkerStore(z,r){
+  if(!r.keep||!r.key||r.bitmap.width!==320||r.bitmap.height!==352||window.iskraHanReadySourceOptOut===true)return
+  const size=r.bitmap.width*r.bitmap.height*4,prior=z.composites.get(r.key)
+  if(prior===r)return
+  if(prior){z.composites.delete(r.key);prior.cached=false;z.compositeBytes-=size;if(z.results.get(prior.id)!==prior)hanReadyWorkerRasterClose(z,prior)}
+  while(z.composites.size&&z.compositeBytes+size>hanReadySourceCacheBudget){
+   const [key,old]=z.composites.entries().next().value;z.composites.delete(key);old.cached=false;z.compositeBytes-=old.bitmap.width*old.bitmap.height*4
+   if(z.results.get(old.id)!==old)hanReadyWorkerRasterClose(z,old)
+   hanReadySourceStats.evicted++
+  }
+  r.cached=true;z.composites.set(r.key,r);z.compositeBytes+=size;hanReadySourceStats.stores++
+  hanReadySourceStats.peakBytes=Math.max(hanReadySourceStats.peakBytes,z.compositeBytes)
+ }
+ window.iskraHanReadySourceStats=()=>({...hanReadySourceStats,bytes:hanWorker?.compositeBytes??0,entries:hanWorker?.composites.size??0,bySource:hanWorker?[...hanWorker.composites.values()].reduce((a,r)=>(a[r.id]=(a[r.id]||0)+1,a),{}):{}})
  function releaseHanWorker(){
   const z=hanWorker;if(!z)return
-  z.worker.terminate();for(const r of z.results.values())r.bitmap.close()
+  z.worker.terminate();const images=new Set([...z.results.values(),...z.composites.values(),...z.retired].map(r=>r.bitmap))
+  for(const im of images)im.close()
+  z.composites.clear();z.retired.clear();z.compositeBytes=0
   hanWorker=null
   for(const rec of Object.values(frames)){rec.tick=-Infinity;rec.frame=null}
  }
@@ -14580,7 +14643,7 @@ self.onmessage=e=>{const d=e.data;
     do{const j=frame++,pos=j*p.period/filmCount,i=p.ends.findIndex(x=>pos<x),from=p.ends[i-1]??0,u=(pos-from)/(p.ends[i]-from),n=p.tiles.length,a=p.tiles[(i+n-1)%n],b=p.tiles[i],c=p.tiles[(i+1)%n],d=p.tiles[(i+2)%n],wa=(1-u)**3/6,wd=u**3/6,wc=(1+3*u+3*u*u-3*u*u*u)/6,wb=1-wa-wc-wd;
      const sprite=canvas(75,67),r=sprite.getContext('2d'),im=r.createImageData(p.w,p.h);im.data.set(p.tiles[0]);for(const k of p.changed)im.data[k]=wa*a[k]+wb*b[k]+wc*c[k]+wd*d[k];r.putImageData(p.cleanBase,0,0);r.putImageData(im,p.l,p.top);film[j]=sprite
     }while(frame<filmCount&&performance.now()<until);
-    if(frame<filmCount)setTimeout(warm,0);
+    if(frame<filmCount)setTimeout(warm,0);else self.postMessage({kind:'millFilmReady'});
    }setTimeout(warm,0);self.postMessage({kind:'millReady'});return}
   if(d.kind==='river'){const p=d.data,out=canvas(320,352),q=out.getContext('2d'),tile=canvas(p.size,p.size),g=tile.getContext('2d');g.imageSmoothingEnabled=false;q.imageSmoothingQuality='low';const glow=q.createRadialGradient(233,148,1,233,148,27);glow.addColorStop(0,'rgba(255,157,62,.28)');glow.addColorStop(1,'rgba(255,150,60,0)');river={...p,out,q,tile,g,glow,prev:-1};self.postMessage({kind:'riverReady'});return}
   if(d.kind==='draw'){
@@ -14588,7 +14651,7 @@ self.onmessage=e=>{const d=e.data;
    for(const r of d.batch){
     const c=r.id==='forge'&&forge?forgeDraw(r.time,r.options):r.id==='mill'&&mill?millDraw(r.time,r.options):r.id==='river'&&river?riverDraw(r.time,r.options):(r.id==='farm'&&farm?farm:render)(r.id,r.time,r.options);
     if(!c)continue;const bitmap=c.transferToImageBitmap();
-    answers.push({id:r.id,time:r.time,serial:r.serial,options:r.options,bitmap});transfers.push(bitmap)
+    answers.push({id:r.id,time:r.time,serial:r.serial,options:r.options,key:r.key,keep:r.keep,bitmap});transfers.push(bitmap)
    }
    self.postMessage({kind:'frames',answers},transfers);
   }
@@ -14607,15 +14670,17 @@ self.onmessage=e=>{const d=e.data;
    if(d.kind==='ready'){z.ready=true;return}
    if(d.kind==='forgeReady'){z.forge=true;return}
    if(d.kind==='millReady'){z.mill=true;return}
+   if(d.kind==='millFilmReady'){z.millFilmReady=true;return}
    if(d.kind==='riverReady'){z.river=true;return}
    if(d.kind!=='frames')return
    z.busy=false
    for(const r of d.answers){
     const old=z.results.get(r.id);if(old&&old.serial>r.serial){r.bitmap.close();continue}
     z.results.set(r.id,r);if(frames[r.id])frames[r.id].tick=-Infinity
-    if(old)old.bitmap.close()
+    hanReadyWorkerStore(z,r)
+    if(old)hanReadyWorkerRasterClose(z,old)
    }
-   hanWorkerFlush(z)
+   hanReadyWorkerSweep(z);hanWorkerFlush(z)
   }
   const wants=Object.entries(hanWorkerImages).filter(([name])=>/^(saw|mine|farm|well)(?:[.-])/.test(name)||name==='Iskra-Well-Stream.png')
   Promise.all(wants.map(async([name,im])=>[name,await createImageBitmap(im)])).then(entries=>{
@@ -14661,9 +14726,17 @@ self.onmessage=e=>{const d=e.data;
    }
    if(!z.river)return null
   }else if(!['saw','mine','farm','well'].includes(id))return null
-  const last=z.sent.get(id),key=[time,options.season,options.night,options.snow,options.millMs,options.sunX,options.wellMs].join('/')
+  // Extra ready poses are enabled in stable daylight only; measured night FPS regressed.
+  const enabled=window.iskraHanReadySourceOptOut!==true&&darkness<.18
+  const spec=enabled?hanWorkerCompositeKey(id,time,options,z):{key:[time,options.season,options.night,options.snow,options.millMs,options.sunX,options.wellMs].join('/'),keep:false}
+  const key=spec.key,last=z.sent.get(id),ready=enabled&&z.composites.get(key)
+  if(ready){z.composites.delete(key);z.composites.set(key,ready);z.sent.set(id,key);z.pending.delete(id);hanReadySourceStats.hits++;return ready.bitmap}
+  if(enabled&&spec.keep)hanReadySourceStats.misses++
+  const current=z.results.get(id)
+  if(enabled&&current?.key===key){z.sent.set(id,key);z.pending.delete(id);hanReadySourceStats.dedup++;return current.bitmap}
   if(last!==key){
-   z.sent.set(id,key);z.pending.set(id,{id,time,options:{...options},serial:++hanRequestSerial})
+   hanReadySourceStats.sent++
+   z.sent.set(id,key);z.pending.set(id,{id,time,options:{...options},serial:++hanRequestSerial,key,keep:spec.keep})
    if(!z.scheduled){z.scheduled=true;queueMicrotask(()=>{z.scheduled=false;hanWorkerFlush(z)})}
   }
   const rec=z.results.get(id)
@@ -15205,7 +15278,7 @@ function forge(t,d,night,snow){
    const snowBand=season==='winter'?Math.round(snow*16):0
    const heat=firstIceHearthStrength(),heatBand=Math.round(clamp01(heat)*16)
    if(!rec.frame||rec.campImages!==hanCampImages||rec.campSeason!==season||rec.campSnowBand!==snowBand||rec.campHeatBand!==heatBand){
-    rec.frame=hearthFuelAtHeat(hanCampBody(season,snow),heat)
+    rec.frame=hearthFuelAtHeat(hanCampBody(season,snow),heat);rec.poseRevision=(rec.poseRevision||0)+1
     rec.campImages=hanCampImages;rec.campSeason=season;rec.campSnowBand=snowBand;rec.campHeatBand=heatBand
    }
   }else if(rec.tick!==frameTick||rec.season!==season||Math.abs(rec.night-night)>.05){
@@ -15215,9 +15288,9 @@ function forge(t,d,night,snow){
    if(id==='mill'){options.millerHeight=hanMillerHeight(y,g.h);options.millMs=frameTick===mechanicalMs?mechanicalMs+i*950:sample*50}
    rec.frame=hanWorkerFrame(id,id==='forge'?frameTick+i*38:sample/20,options)??(id==='river'?river.draw(sample/20,options):id==='forge'?forge(frameTick+i*38,d,night,snow):id==='mill'?
     miller(sample/20,options):(id==='farm'&&farming?farming:renderer)(id,sample/20,options))
-   rec.tick=frameTick;rec.season=season;rec.night=night
+   rec.tick=frameTick;rec.season=season;rec.night=night;rec.poseRevision=(rec.poseRevision||0)+1
   }
-  const frame=part==='ground'?rec.frame:hanRelightBody(rec.frame,shadowBody(i),x,y)
+  const frame=part==='ground'?rec.frame:hanRelightBody(rec.frame,shadowBody(i),x,y,false,rec.poseRevision)
   if(id==='river'||part==='full'||!snow){
    ctx.drawImage(frame,g.x,g.y,g.w,g.h)
    if(id==='camp'&&part!=='ground')drawParticleHearth(ms/1000,g.x+g.w*.50,g.y+g.h*194/352,g.w*.91,g.h*.86,activeFlood(),x,y)
@@ -19771,24 +19844,40 @@ function introTreeOutside(a){
  }
  return box[2]<v[0]||box[0]>v[2]||box[3]<v[1]||box[1]>v[3]
 }
+// ISKRA_STATIC_LEAF_LAYOUT_V21
+const valleyLeafLayout={owner:null,world:-1,epoch:-1,greenhouse:false,saga:-1,W:0,H:0,foot:[],wanted:[]}
+const valleyLeafContacts=[],valleyLeafLayoutStats={frames:0,rebuilds:0,trees:0};
+window.iskraLeafLayoutStats=valleyLeafLayoutStats;
 function queueValleyLeaves(flood){
- if(!leafCycleVisible())return
- for(const original of Object.values(leafCycleLookup))if(original.kind!=='rail'&&!greenhouseClearsTree(original)){
-  // The queued location is shared by the tree, its contact, cast shadow and thawed ground.
-  const a=epoch===1?(original.id===hanFarmRoadTree.id?hanFarmRoadTree:original.id===hanHutBirch.id?hanHutBirch:original):original
-  const tx=a.foot[0]*W/1536,ty=a.foot[1]*H/1024
-  if(sagaHomesteadPlots.some(([k,id,x])=>archive().sagaEnds?.includes(k)&&Math.abs(tx-x)<18&&Math.abs(ty-155)<26))continue
-  // A canopy may overlap a nearby roof. Suppress only trunks rooted on
-  // a building's actual contact footprint, not their intersecting rectangles.
-  const hits=(x,y,d)=>Math.abs(tx-x)<Math.min(8,Math.max(3,d*.14))&&Math.abs(ty-y)<Math.min(5,Math.max(2,d*.10))
-  // The west-bank tree's roots are in front of and to the right of the mill.
-  // Its broad art rectangle is allowed to brush the mill's rectangle;
-  // otherwise we erase the whole tree and expose the smoothed ground tile.
-  if(order.some(i=>s.l[i]&&!(i===2&&a.id==='bridge-south-red-canopy')&&hits(...(i?earlyVisualFoot(i):hearthPlace()),i?earlyVisualSide(i):activeCount>1?sizes[i]*1.12:68)))continue
-  if(valleyHistory.some(([first,id,x,y,d])=>first<=epoch&&hits(x,y,d*1.25)))continue
-  recordSceneryLeaf(a,ty,flood)
+ if(!leafCycleVisible())return;valleyLeafLayoutStats.frames++
+ const cache=valleyLeafLayout,foot=valleyLeafContacts
+ foot.length=0
+ for(const i of order)if(s.l[i]){
+  const [x,y]=i?earlyVisualFoot(i):hearthPlace(),d=i?earlyVisualSide(i):activeCount>1?sizes[i]*1.12:68
+  foot.push(i,x,y,Math.min(8,Math.max(3,d*.14)),Math.min(5,Math.max(2,d*.10)))
  }
- sceneryQueue.sort((a,b)=>a.y-b.y)
+ const ends=archive().sagaEnds
+ let saga=0
+ for(let j=0;j<sagaHomesteadPlots.length;j++)if(ends?.includes(sagaHomesteadPlots[j][0]))saga|=1<<j
+ const greenhouse=s.c.world===0&&sourceOnField(greenhouseSource),prev=cache.foot
+ let dirty=cache.owner!==s.c||cache.world!==s.c.world||cache.epoch!==epoch||cache.W!==W||cache.H!==H||cache.greenhouse!==greenhouse||cache.saga!==saga||prev.length!==foot.length
+ if(!dirty)for(let k=0;k<foot.length;k++)if(foot[k]!==prev[k]){dirty=true;break}
+ if(dirty){
+  valleyLeafLayoutStats.rebuilds++;cache.owner=s.c;cache.world=s.c.world;cache.epoch=epoch;cache.W=W;cache.H=H;cache.greenhouse=greenhouse;cache.saga=saga
+  prev.length=foot.length;for(let k=0;k<foot.length;k++)prev[k]=foot[k]
+  const wanted=cache.wanted;wanted.length=0
+  nextTree:for(const original of Object.values(leafCycleLookup)){
+   if(original.kind==='rail'||greenhouseClearsTree(original))continue
+   const a=epoch===1?(original.id===hanFarmRoadTree.id?hanFarmRoadTree:original.id===hanHutBirch.id?hanHutBirch:original):original
+   const tx=a.foot[0]*W/1536,ty=a.foot[1]*H/1024
+   for(let j=0;j<sagaHomesteadPlots.length;j++)if((saga&(1<<j))&&Math.abs(tx-sagaHomesteadPlots[j][2])<18&&Math.abs(ty-155)<26)continue nextTree
+   for(let k=0;k<foot.length;k+=5)if(!(foot[k]===2&&a.id==='bridge-south-red-canopy')&&Math.abs(tx-foot[k+1])<foot[k+3]&&Math.abs(ty-foot[k+2])<foot[k+4])continue nextTree
+   for(const [first,id,x,y,d] of valleyHistory)if(first<=epoch&&Math.abs(tx-x)<Math.min(8,Math.max(3,d*1.25*.14))&&Math.abs(ty-y)<Math.min(5,Math.max(2,d*1.25*.10)))continue nextTree
+   wanted.push(a)
+  }
+ }
+ valleyLeafLayoutStats.trees=cache.wanted.length;
+ for(const a of cache.wanted)recordSceneryLeaf(a,a.foot[1]*H/1024,flood)
 }
 // Fixed parcel-side stands. A bought source or a built road takes its own
 // footprint; untouched verges retain their trees, even in the industrial city.
@@ -21541,7 +21630,6 @@ function queueValleySettlement(flood){
   if(epoch<first||first<=1&&epoch>=3||epoch===1&&first===1&&hanHutAtlasReady())continue
   recordSceneryBuilding(id,x,y,h,flood)
  }
- sceneryQueue.sort((a,b)=>a.y-b.y)
 }
 /* ISKRA_RIVER_CURRENT_V1: moving glints and foam over surveyed open water only. */
 const riverSheet=new Image();riverSheet.src='river-current-mask.webp?v=river-v1'
@@ -28747,7 +28835,7 @@ function drawWorldFrame(ms,animate){
  bakedTreeRenderFrame++;bakedTreeShadowLeases.clear();bakedTreeBank.required.clear();bakedTreeBank.families.clear();hanHutEmissionCount=0;beginDawnLightFrame()
  if(epoch!==1||s.c.world!==0||!mobileMeadow.matches)hanEra2.releaseWorker()
  if(firstSparkEconomy()&&(s.l[1]>0||s.l[15]>0))warmFirstFarmBaked(darkness);else releaseFirstFarmBaked()
- if((epoch!==1||s.c.world!==0)&&hanRearPool.size){hanRearPool.clear();hanRearPoolBytes=0}
+ if((epoch!==1||s.c.world!==0)&&hanRearPool.size){hanRearPool.clear();hanRearPoolBytes=0;hanSourceRelightReady=new WeakMap()}
  if(animate&&stepFirstIce(ms))return
  last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2)
@@ -28798,7 +28886,7 @@ function drawWorldFrame(ms,animate){
  paintSkyElysium(t);monuments(t);resetRoadActors();road(t);paintFloodPuddles(t,false);queueSceneryTrees();if(lastEvent===2)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
  const flood=activeFlood()
  if(historic)setIntroTreeView(flood)
- if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood);paintDawnHutPaths()}
+ if(historic){queueValleySettlement(flood);queueEarlyGroves(flood);queueValleyLeaves(flood);sceneryQueue.sort((a,b)=>a.y-b.y);paintDawnHutPaths()}
  paintFloodSurface(t,flood);paintGroundHail(t,clamp01(darkness))
  mountainDeparture()
  paintCloudGroundShadows(t,flood)
@@ -28982,9 +29070,10 @@ function hanStaticMeadowTone(cottage=false){
 // an ordinary source-over overlay; compose native directional masks once per
 // stable 1/256 alpha set, retain native full sprite resolution and geometry.
 const hanSourceRelightPlates=new Map(),hanSourceRelightStats={hits:0,builds:0,draws:0,bytes:0}
-const hanSourceRelightLanes=new WeakMap()
+const hanSourceRelightLanes=new WeakMap();let hanSourceRelightReady=new WeakMap();const hanSourceRelightReadyStats={hits:0,draws:0}
+window.iskraHanSourceRelightReadyStats=()=>({...hanSourceRelightReadyStats})
 window.iskraHanSourceRelightStats=()=>({...hanSourceRelightStats,entries:hanSourceRelightPlates.size})
-window.iskraClearSourceRelight=()=>{hanSourceRelightPlates.clear();hanSourceRelightStats.bytes=0}
+window.iskraClearSourceRelight=()=>{hanSourceRelightPlates.clear();hanSourceRelightStats.bytes=0;hanSourceRelightReady=new WeakMap()}
 function hanSourceRelightPlate(body,x,w,h,face,bounce,lights,cover){
  let id=hanRearIds.get(body);if(id===undefined){id=++hanRearSerial;hanRearIds.set(body,id)}
  const amounts=[Math.min(.23,face),bounce,0,0,0,0,0,0]
@@ -29007,7 +29096,7 @@ function hanSourceRelightPlate(body,x,w,h,face,bounce,lights,cover){
  hanSourceRelightPlates.set(key,{c,bytes});hanSourceRelightStats.bytes+=bytes;hanSourceRelightStats.builds++
  return c
 }
-function hanRelightBody(frame,body,x,y,authoredRim=false){
+function hanRelightBody(frame,body,x,y,authoredRim=false,poseRevision=null){
  if(!frame||!body)return frame
  const lights=hanHutRearLights(),cover=solarCloudCoverAt(x,y)
  let face=0,rim=false
@@ -29022,10 +29111,15 @@ function hanRelightBody(frame,body,x,y,authoredRim=false){
   const w=frame.width,h=frame.height,plate=hanSourceRelightPlate(body,x,w,h,face,bounce,lights,cover)
   // Two size-stable outputs alternate, avoiding mutation of the immediately
   // preceding terrain draw. Construction art retains its former path below.
+  const use=window.iskraHanReadySourceOptOut!==true&&darkness<.18&&poseRevision!==null
+  const rev=typeof ImageBitmap!=='undefined'&&frame instanceof ImageBitmap?null:poseRevision
+  const prev=use?hanSourceRelightReady.get(body):null
+  if(prev&&prev.frame===frame&&prev.plate===plate&&prev.x===x&&prev.y===y&&prev.rev===rev){hanSourceRelightReadyStats.hits++;return prev.out}
   const lane=(hanSourceRelightLanes.get(body)??0)^1;hanSourceRelightLanes.set(body,lane)
   const {c,q}=hanRearSurface(body,x,y,w,h,false,1+lane)
   q.clearRect(0,0,w,h);q.drawImage(frame,0,0,w,h);q.globalCompositeOperation='source-atop';q.drawImage(plate,0,0);q.globalCompositeOperation='source-over'
-  hanSourceRelightStats.draws++;return c
+  if(use)hanSourceRelightReady.set(body,{frame,plate,x,y,rev,out:c});else hanSourceRelightReady.delete(body)
+  hanSourceRelightReadyStats.draws++;hanSourceRelightStats.draws++;return c
  }
  const masks=hanRearMask(body)
  const w=frame.width,h=frame.height,{c,q}=hanRearSurface(body,x,y,w,h,authoredRim)
@@ -29449,6 +29543,27 @@ function paint_paintDawnHutPaths(q){
   q.restore()
  }
 }
+// ISKRA_TEMPORAL_DEPTH_V21: reuse numeric permutation, never previous scene objects.
+const meadowSortState={permutation:new Uint32Array(512),length:-1,order:[],stats:{frames:0,reused:0,repairs:0,fullSorts:0}};
+window.iskraDepthSortStats=meadowSortState.stats;
+function sortMeadowDepth(q){
+ const st=meadowSortState,n=q.length,out=st.order,p=st.permutation,stats=st.stats;
+ stats.frames++;
+ if(window.iskraDepthSortOptOut===true||n>p.length||n<2){out.length=0;st.length=-1;stats.fullSorts++;return q.sort(groundOcclusionOrder)}
+ if(st.length===n){
+  out.length=n;for(let i=0;i<n;i++)out[i]=q[p[i]];
+  let moves=0,ok=true;
+  for(let i=1;i<n;i++){
+   const x=out[i];let j=i;
+   while(j&&groundOcclusionOrder(out[j-1],x)>0){out[j]=out[j-1];j--;moves++;if(moves>n){ok=false;break}}
+   out[j]=x;if(!ok)break;
+  }
+  if(ok){if(moves){for(let i=0;i<n;i++)p[i]=out[i].sequence;stats.repairs++}else stats.reused++;return out}
+ }
+ q.sort(groundOcclusionOrder);st.length=n;out.length=0;
+ for(let i=0;i<n;i++)p[i]=q[i].sequence;
+ stats.fullSorts++;return q
+}
 const meadowDepthQueue=[]
 // ISKRA_FRAME_POOLS_V19: ordinary layers use typed dispatch, not closures.
 const meadowDepthRecords=new FrameRecordPool(()=>({y:0,id:null,rank:0,sequence:0,draw:null,kind:0,payload:null}),o=>{o.draw=o.id=o.payload=null;o.kind=0},384)
@@ -29509,9 +29624,10 @@ function paintGroundDepth(t,ms,flood,historic){
   pushMeadowTypedDepth(H,'left-river-boulder',7,null,8)
   if(dawnFX.active()||(epoch===1&&s.c.world===0))pushMeadowTypedDepth(H,'dawn-native-foreground-rock',8,null,8)
  }
- queue.sort(groundOcclusionOrder)
+ const sortedDepth=sortMeadowDepth(queue)
  meadowActorLighting=historic&&!flood?true:null
- for(const a of queue){dispatchMeadowDepth(a,t,ms,flood,historic,scene);if(flood)flushFloodWaterline()}
+ for(const a of sortedDepth){dispatchMeadowDepth(a,t,ms,flood,historic,scene);if(flood)flushFloodWaterline()}
+ meadowSortState.order.length=0
  meadowActorLighting=null
 }
 function groundSourceSide(i,a,historic){
