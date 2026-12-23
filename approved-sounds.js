@@ -1701,3 +1701,113 @@ document.addEventListener('DOMContentLoaded',()=>{
  });
  modal.addEventListener('close',()=>{pending=null});
 },{once:true});
+/* ISKRA_HUD_COMPACT_SPACING_V1 — content sized HUD controls, permanent expedition cell. */
+document.addEventListener('DOMContentLoaded',()=>{
+ const css=document.createElement('style');css.id='iskraHudCompactSpacing';
+ css.textContent=`
+ body:not(.iskra-map-focus) #hud:has(#iskraExtraHud>button:not([hidden])),
+ body:not(.iskra-map-focus) #hud:has(#walletBadge:not([data-progress-locked])){
+  display:flex!important;align-items:center!important;justify-content:flex-start!important;flex-wrap:nowrap!important;gap:3px!important;min-width:0!important
+ }
+ body:not(.iskra-map-focus) #hud #iskraExtraHud{margin:0!important;flex:2 0 auto!important;min-width:max-content!important;justify-content:flex-start!important;gap:3px!important}
+ body:not(.iskra-map-focus) #hud #iskraExtraHud .iskra-hud-mini:not([hidden]){
+  flex:1 0 auto!important;width:auto!important;min-width:max-content!important;max-width:none!important;margin:0!important;padding:0 4px!important;gap:3px!important;
+  font-size:clamp(9px,1.2vw,13px)!important;
+ }
+ body:not(.iskra-map-focus) #hud #iskraExtraHud .iskra-hud-mini span{font:inherit!important;line-height:1!important;letter-spacing:0!important;margin:0!important;padding:0!important;color:inherit!important}
+ body:not(.iskra-map-focus) #hud #walletBadge:not([data-progress-locked]){
+  flex:1 0 auto!important;width:auto!important;min-width:max-content!important;max-width:none!important;margin:0!important;padding:0 4px!important;gap:3px!important;font-size:clamp(9px,1.2vw,13px)!important;
+ }
+ body:not(.iskra-map-focus) #hud #walletBadge #walletCount{font-variant-numeric:tabular-nums;flex:none!important;overflow:visible!important;text-overflow:clip!important;white-space:nowrap!important}
+ body:not(.iskra-map-focus) #hud:has(#iskraExtraHud>button:not([hidden])) #total,
+ body:not(.iskra-map-focus) #hud:has(#walletBadge:not([data-progress-locked])) #total{flex:0 0 auto!important}
+ body:not(.iskra-map-focus) #hud:has(#iskraExtraHud>button:not([hidden])) #rate,
+ body:not(.iskra-map-focus) #hud:has(#walletBadge:not([data-progress-locked])) #rate{flex:0 1 auto!important;min-width:0!important;max-width:none!important;white-space:nowrap!important;text-overflow:ellipsis!important;overflow:hidden!important;margin:0!important}
+ body:not(.iskra-map-focus) main #ticker:has(#tickerExpedition:not([hidden])):not([data-meteor]){
+  --iskra-expedition-cell:clamp(94px,12vw,132px);grid-template-columns:max-content minmax(0,1fr) var(--iskra-expedition-cell)!important
+ }
+ body:not(.iskra-map-focus) main #ticker:has(#tickerExpedition:not([hidden])):not([data-meteor]) #tickerExpedition{grid-area:1/3!important}
+ body:not(.iskra-map-focus) main #ticker:has(#tickerExpedition:not([hidden]))[data-meteor]{
+  --iskra-expedition-cell:clamp(94px,12vw,132px);grid-template-columns:max-content minmax(0,1fr) max-content var(--iskra-expedition-cell)!important
+ }
+ body:not(.iskra-map-focus) main #ticker:has(#tickerExpedition:not([hidden]))[data-meteor] #tickerExpedition{grid-area:1/4!important}
+ body:not(.iskra-map-focus) main #ticker:has(#tickerExpedition:not([hidden])) #bulletin{min-width:0!important;width:auto!important;max-width:100%!important;overflow:hidden!important;flex:1 1 0%!important}
+ body:not(.iskra-map-focus) main #ticker:has(#tickerExpedition:not([hidden])) #newsText{display:block!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;min-width:0!important;flex:1 1 0%!important}
+ body:not(.iskra-map-focus) main #ticker #tickerExpedition:not([hidden]){
+  width:var(--iskra-expedition-cell,clamp(94px,12vw,132px))!important;min-width:var(--iskra-expedition-cell,clamp(94px,12vw,132px))!important;max-width:var(--iskra-expedition-cell,clamp(94px,12vw,132px))!important;
+  flex:0 0 var(--iskra-expedition-cell,clamp(94px,12vw,132px))!important;margin:0!important;padding:0 4px!important;gap:4px!important;box-sizing:border-box!important;white-space:nowrap!important;
+  font-size:clamp(10px,1.4vw,14px)!important;line-height:1!important;letter-spacing:0!important;justify-content:center!important;align-items:center!important
+ }
+ body:not(.iskra-map-focus) main #ticker #tickerExpedition b{font:inherit!important;flex:none!important;white-space:nowrap!important;letter-spacing:0!important}
+ body:not(.iskra-map-focus) main #ticker #tickerExpedition svg{width:12px!important;height:12px!important;flex:0 0 12px!important}
+ body:not(.iskra-map-focus) #readouts #calendar #hudMoon#hudMoon{
+  display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:1px!important;padding:0!important;min-width:0!important
+ }
+ body:not(.iskra-map-focus) #readouts #calendar #hudMoon#hudMoon canvas{display:block!important;flex:0 0 auto!important;width:12px!important;height:12px!important;margin:0!important;align-self:center!important;object-fit:contain}
+ body:not(.iskra-map-focus) #readouts #calendar #hudMoon#hudMoon small{display:block!important;flex:0 0 auto!important;width:auto!important;max-width:100%!important;white-space:nowrap!important;text-align:center!important;line-height:8px!important;font-size:8px!important;letter-spacing:0!important;margin:0!important;padding:0!important}
+ body:not(.iskra-map-focus) :is(#readouts #calendar,main>#calendar) #hudWeather#hudWeather#hudWeather{
+  display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-template-rows:repeat(2,minmax(0,1fr))!important;grid-auto-flow:row!important;align-content:center!important;justify-content:center!important;align-items:center!important;justify-items:center!important;gap:0 4px!important;padding:1px 2px!important;box-sizing:border-box!important;
+ }
+ body:not(.iskra-map-focus) :is(#readouts #calendar,main>#calendar) #hudWeather#hudWeather#hudWeather>b{
+  display:block!important;align-self:center!important;justify-self:center!important;width:100%!important;min-width:0!important;max-width:none!important;margin:0!important;padding:0!important;white-space:nowrap!important;overflow:visible!important;text-overflow:clip!important;text-align:center!important;letter-spacing:0!important;font:700 var(--iskra-weather-fit,11px)/1 Arial,sans-serif!important;
+ }
+ body:not(.iskra-map-focus) :is(#readouts #calendar,main>#calendar) #hudWeather#hudWeather#hudWeather .pocket-weather-compact{display:none!important}
+ @media (orientation:portrait){
+  body:not(.iskra-map-focus) main>#calendar #hudMoon#hudMoon{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:1px!important;padding:0!important}
+  body:not(.iskra-map-focus) main>#calendar #hudMoon#hudMoon::after{line-height:9px!important;text-align:center!important}
+ }
+ body:not(.iskra-map-focus) #hud#hud #rate#rate :is(.energyFull,.energyShort,b){font-size:inherit!important;line-height:inherit!important;letter-spacing:0!important}
+ @media (orientation:portrait) and (max-width:430px){
+  body:not(.iskra-map-focus) #hud#hud:has(#iskraExtraHud>button:not([hidden])) #rate{font-size:9px!important}
+ }
+ @media (orientation:landscape) and (min-width:700px) and (max-width:820px) and (max-height:400px){
+  body:not(.iskra-map-focus) #readouts #hud#hud:has(#iskraExtraHud>button:not([hidden])) #rate{font-size:9.5px!important}
+ }
+ @media (orientation:landscape) and (max-height:330px){
+  body:not(.iskra-map-focus) #hud#hud #iskraExtraHud #arkOpen .ark-hud-label{display:none!important}
+  body:not(.iskra-map-focus) #readouts #hud#hud:has(#iskraExtraHud>button:not([hidden])) #rate{font-size:9.5px!important}
+ }
+ @media (orientation:landscape) and (max-height:300px){
+  body:not(.iskra-map-focus) #readouts #calendar #hudMoon#hudMoon canvas{width:10px!important;height:10px!important}
+ }
+ `;
+ document.head.append(css);
+ // The short form retains both actual income values at small widths. The
+ // standard full description remains the title/aria and detail panel.
+ const rate=document.getElementById('rate'),prevReadout=window.paintEnergyReadout;
+ if(rate&&typeof prevReadout==='function'){
+  const narrow=matchMedia('(orientation:portrait) and (max-width:430px), (orientation:landscape) and (max-height:330px)');
+  let lastMarkup=null,lastShort=false;
+  window.paintEnergyReadout=function(...args){
+   const value=prevReadout.apply(this,args),markup=rate.energyMarkup;
+   if(typeof markup==='string'&&(lastMarkup!==markup||lastShort!==narrow.matches)){
+    lastMarkup=markup;lastShort=narrow.matches;
+    if(lastShort)rate.innerHTML=markup.replaceAll(' / сек','/с').replaceAll(' / тап','/тап').replaceAll(' / клик','/клик');
+    else if(rate.innerHTML!==markup)rate.innerHTML=markup;
+   }
+   return value;
+  };
+ }
+ // Measure four actual strings only when text or weather dimensions change.
+ // The cached key avoids needless work on the game's normal weather clock.
+ const weather=document.getElementById('hudWeather');
+ if(weather){
+  const g=document.createElement('canvas').getContext('2d'),cells=Array.from(weather.querySelectorAll(':scope>b'));let raf=0,last='';
+  const update=()=>{
+   raf=0;const w=weather.clientWidth,h=weather.clientHeight;
+   if(!w||!h||!g)return;
+   const strings=cells.map(v=>v.textContent),key=w+'|'+h+'|'+strings.join('|');
+   if(key===last)return;last=key;
+   g.font='700 12px Arial';const maxWidth=Math.max(1,...strings.map(v=>g.measureText(v).width));
+   const width=(w-8)/2,height=(h-2)/2;
+   const desired=Math.max(9,Math.min(16,height*.84));
+   const size=Math.max(7,Math.floor(Math.min(desired,12*width/maxWidth)*10)/10);
+   weather.style.setProperty('--iskra-weather-fit',size+'px');
+  };
+  const schedule=()=>{if(!raf)raf=requestAnimationFrame(update)};
+  if(typeof ResizeObserver==='function')new ResizeObserver(schedule).observe(weather);
+  new MutationObserver(schedule).observe(weather,{childList:true,subtree:true,characterData:true});
+  schedule();
+ }
+
+},{once:true});
