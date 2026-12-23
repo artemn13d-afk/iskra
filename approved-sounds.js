@@ -3688,14 +3688,14 @@ document.addEventListener('DOMContentLoaded',()=>{
  window.iskraDistantHanCityStats=()=>({ready,visible:shown,cache:tiles.size,atlas:source.map(a=>[a.naturalWidth,a.naturalHeight]),box,windows:windowPoints.length});
 },{once:true});
 
-;/* ISKRA_HAN_TERRACOTTA_WONDER_V2: photoreal original plates of life-size Qin warriors, 
-   an authentic deep-trench layout and horse chariot, four construction stages.
+;/* ISKRA_HAN_TERRACOTTA_WONDER_V3: photoreal original plates of life-size Qin warriors, 
+   an authentic deep-trench layout and five authentic horse chariots, four construction stages; dematted grass edges.
    Two directional light plates and snow per stage, cached seasonal and lunar
    tones, registered native wonder hit and bonus. No extra production bonus. */
 document.addEventListener('DOMContentLoaded',()=>{
  const ID=64,box={x:300,y:117,w:100,h:48},CW=600,CH=300,anchors=[[1,25.987,13.884,1.903],[1,23.069,20.628,2.3],[1,20.151,27.372,2.697],[1,32.175,13.884,1.903],[1,30.278,20.628,2.3],[1,28.381,27.372,2.697],[1,38.429,13.884,1.903],[1,37.642,20.628,2.3],[1,36.854,27.372,2.697],[2,44.92,13.884,1.903],[2,44.876,20.628,2.3],[2,44.833,27.372,2.697],[2,51.023,13.884,1.903],[2,51.957,20.628,2.3],[2,52.89,27.372,2.697],[2,57.446,13.884,1.903],[2,59.372,20.628,2.3],[2,61.298,27.372,2.697],[3,63.902,13.884,1.903],[3,66.864,20.628,2.3],[3,69.826,27.372,2.697],[3,69.712,13.884,1.903],[3,73.738,20.628,2.3],[3,77.765,27.372,2.697]],frontHeight=7.219834710743802,frontY=148.73553719008265;
  const native=monuments,nativeLights=paintHanGreatWallLights,nativeIcon=landmarkIcon;
- const files=['han-terracotta-spring-v2.webp','han-terracotta-summer-v2.webp','han-terracotta-autumn-v2.webp','han-terracotta-winter-v2.webp','han-terracotta-rim-autumn-v2.webp','han-terracotta-rim-winter-v2.webp'];
+ const files=['han-terracotta-spring-v3.webp','han-terracotta-summer-v3.webp','han-terracotta-autumn-v3.webp','han-terracotta-winter-v3.webp','han-terracotta-rim-autumn-v3.webp','han-terracotta-rim-winter-v3.webp'];
  let bank=[],ready=false,shown=false,stage=-1,frames=0,lightStats=[],lastLightAt=-Infinity,lights=[];
  const tileCache=new Map(),sourceCache=new Map(),torchCache=new Map(),seasons=['spring','summer','autumn','winter'];
  function request(i){
@@ -3778,7 +3778,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const f=clamp01((darkness-.29)/.58);if(f<.005)return r;
   ctx.save();for(let i=0;i<3;i++){ctx.globalAlpha=f*(.91+.08*Math.sin(t*(3+i*.72)+i*2));ctx.drawImage(rgbaTorch(stage,i),box.x,box.y,box.w,box.h)}ctx.restore();return r
  };
- landmarkIcon=function(id){if(id===ID)return '<span class="portrait" style="background:url(han-terracotta-icon-v2.webp) center/contain no-repeat"></span>';return nativeIcon.apply(this,arguments)};
+ landmarkIcon=function(id){if(id===ID)return '<span class="portrait" style="background:url(han-terracotta-icon-v3.webp) center/contain no-repeat"></span>';return nativeIcon.apply(this,arguments)};
  window.iskraTerracottaStats=()=>({ready,visible:shown,stage,frames,cache:tileCache.size,source:bank.map(im=>im?[im.naturalWidth,im.naturalHeight]:null),lanes:[0,3,6,9][stage]??0,frontHeight,frontY,nativeHuman:walkerSceneH(frontY),torches:anchors.filter(a=>a[0]<=stage).length,lightStats,box});
 },{once:true});
 
