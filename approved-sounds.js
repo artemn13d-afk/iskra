@@ -496,8 +496,8 @@ document.addEventListener('DOMContentLoaded',()=>{
  function paintWheat(){
   if(!firstSparkEconomy()||!sourceOnField(1)||!im.naturalWidth||activeFlood())return;
   const state=earthVisual(),a=Math.max(0,names.indexOf(state.a.key)),b=Math.max(0,names.indexOf(state.b.key));
-  // Field is on dry ground behind and just right of the surveyed windmill foot.
-  const [mx,my]=worldSourceFoot(1),x=mx-10,y=my-80,w=62,h=45;
+  // Field is on the surveyed dry ground to the lower right of the windmill, at the marked destination.
+  const [mx,my]=worldSourceFoot(1),x=mx+49,y=my-38,w=62,h=45;
   const opacity=ctx.globalAlpha,night=clamp01(darkness),snow=clamp01(Math.max(winterBlend(),objectSnowDepth()));
   const snowCover=state.a.key==='winter'||state.b.key==='winter'?0:snow;
   function paint(season,weight){
@@ -513,3 +513,184 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  window.drawValleyApproaches=function(...args){const result=prev(...args);paintWheat();return result}
 },{once:true});
+// ISKRA_VISIBLE_TREE_SHADOWS_V1. Only modify the tree branch of the
+// existing scenery shadow pass, retaining its exact surveyed geometry,
+// per-frame wind mask, cache, source/hut and experimental GL behavior.
+document.addEventListener('DOMContentLoaded',function(){
+ if(typeof window.paintValleyDecorShadows!=='function'||typeof window.valleyKeyLights!=='function')return
+ const originalDecor=window.paintValleyDecorShadows
+ let activeTreeSky=null
+ // Recolor each existing silhouette ONCE, preserving its exact alpha and
+ // dimensions. Replace in-place (including the shared worker shadow slot)
+ // so no second copy is kept, no additional atlas or per-frame composite.
+ const tunedStillMasks=new WeakSet(),tunedBakedMasks=new WeakSet()
+ function treeInk(q,w,h){q.save();q.setTransform(1,0,0,1,0,0);q.filter='none';q.globalAlpha=1;q.globalCompositeOperation='source-in';q.fillStyle='#10151d';q.fillRect(0,0,w,h);q.restore()}
+ function strongerStillMask(m){
+  if(!tunedStillMasks.has(m)){
+   if(decorGLShadowOptIn)decorGLShadowBeforeReuse(m.c)
+   treeInk(m.c.getContext('2d'),m.c.width,m.c.height);tunedStillMasks.add(m)
+  }
+  return m.c
+ }
+ function strongerBakedMask(clip,n){
+  const im=clip.shadow[n]
+  if(tunedBakedMasks.has(im)||typeof OffscreenCanvas!=='function'||typeof im?.close!=='function')return im
+  const c=new OffscreenCanvas(im.width,im.height),q=c.getContext('2d');q.drawImage(im,0,0);treeInk(q,c.width,c.height)
+  const tuned=c.transferToImageBitmap();tunedBakedMasks.add(tuned)
+  if(decorGLShadowOptIn)decorGLShadowBeforeReuse(im)
+  // clip.shadow is the same ref.masks array used by all sharing clips.
+  // Keep the worker's memory accounting and close lifecycle unchanged.
+  clip.shadow[n]=tuned;im.close();return tuned
+ }
+function paintBetterTreeDecorShadows(){
+ if(s.c.world!==0)return
+ const decorUsingGL=decorGLShadowOptIn&&epoch<=1&&quakeView[2]===1&&lastEvent!==2&&decorGLShadowBegin(ctx)
+ try{
+ const v=earthVisual(),skyLights=activeTreeSky??valleyKeyLights(),lights=skyLights.filter(a=>a.alpha>.008),snow=shadowSnowStrength()
+ // Trees keep a single diffuse caster even when the sun and moon are
+ // obscured. Other buildings still use their original direct lights.
+ const primary=lights.reduce((best,l)=>!best||l.alpha>best.alpha?l:best,null)
+ // A heavy overcast or new moon still has a visible, soft ambient cast.
+ // Follow the current sun/moon position even when its direct flux is below
+ // the ridge threshold; no fixed centre-of-screen fake source.
+ const ambient=skyLights.find(l=>l.lunar===(darkness>.5))??{x:W*.5,y:H*.06,lunar:darkness>.5,reach:.27}
+ const diffuse=primary??{...ambient,reach:Math.min(.32,ambient.reach),soft:1,alpha:.28}
+ const treeLights=primary?lights:[diffuse],treeNight=seasonEase(clamp01(darkness/.70))
+ const treeNightSoft=treeNight*.95
+ if(epoch===1)hanHutReuseRearLights(lights)
+ if(epoch>=1&&epoch<7)for(const [x,y] of historicTrailLamps())paintHistoricTorchShadow(x,y,historicTorchHeight(y),lights)
+ if(epoch===0&&darkness>.47)for(const i of [4,16]){
+  const site=firstWorkTorchSite(i);if(site)paintHistoricTorchShadow(...site,lights,seasonEase(clamp01((darkness-.47)/.48)))
+ }
+ const opacity=ctx.globalAlpha
+ const tree=(im,dst,root,flip=false,weight=1)=>{
+  if(!im||weight<=.01)return
+  const [u,j,w,h]=dst,[x,y]=root
+  if(x < -w || x > W+w || y<0 || y>H+h)return
+  const ux=(x-u)/w,uy=(y-j)/h,cover=solarCloudCoverAt(x,y)
+  ctx.save();ctx.translate(x,y)
+  let strongest=0
+  const pose=bakedTreeShadowPose(root,dst)
+  for(const light of treeLights){
+   const cloudSoft=seasonEase(clamp01((light.soft-.08)/.25))*.92
+   // The largest blur erased the translucent narrow branches in winter.
+   // Keep the medium baked penumbra on bare crowns (still 3x clear blur),
+   // keeping the broadest penumbra in full-leaf weather. Reuse existing
+   // mask buckets, with no new pixel passes or readback.
+   const soft0=Math.max(lightShadowCover(light.soft,cover),treeNightSoft,cloudSoft)
+   const soft=Math.min(soft0,1-.28*snow)
+   const cast=Math.min(.68,Math.max(0,light.alpha*shadeLightVisibility(soft,cover))*worldShadowDensity*.79*1.32)
+   const floor=.40+.25*treeNight+.070*Math.max(cloudSoft,cover)+.035*snow
+   // Keep one dominant, strongly readable silhouette. When both real
+   // lights overlap at twilight, their secondary cast stays subtle; no
+   // new duplicate pass, and no global change to house/source lighting.
+   const a=weight*(light===diffuse?Math.max(cast,floor):Math.min(.15,cast*.58))
+   if(a<.009)continue
+   const m=pose?null:decorTreeShadeMask(im,ux,uy,soft);if(!pose&&!m)continue
+   const wx=pose?0:w/m.w,hy=pose?0:h/m.h
+   const ray=dawnShadowDirection(light,x,y,1,1)
+   ctx.save();ctx.globalAlpha=opacity*a
+   // Uniformly lengthen the moon projection (not the width), leaving
+   // the actual light direction and motion of every branch unchanged.
+   const stretch=introTreeView?1:1+.44*treeNight+.08*cloudSoft
+   ctx.transform(flip?-1:1,0,-ray.x*.82*stretch,-ray.y*.78*stretch,0,.13)
+   if(pose){
+    const c=pose.clip,k=pose.frame,pw=c.pad*w/c.w,ph=c.padY*h/c.h
+    const scaleX=(w+2*pw)/c.mw,scaleY=(h+2*ph)/c.mh
+    const n=Math.min(2,Math.max(0,Math.round(soft*2))),mask=strongerBakedMask(c,n),box=c.shadowCells?.[n]
+    const mw=box?.cw??c.smw,mh=box?.ch??c.smh,ox=box?.cropX??0,oy=box?.cropY??0
+    const sx=k%bakedTreeColumns*mw,sy=Math.floor(k/bakedTreeColumns)*mh,dx=u-x-pw+(ox-c.margin)*scaleX,dy=j-y-ph+(oy-c.margin)*scaleY
+    if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask,sx,sy,mw,mh,dx,dy,mw*scaleX,mh*scaleY)
+    else ctx.drawImage(mask,sx,sy,mw,mh,dx,dy,mw*scaleX,mh*scaleY)
+   }else {const mask=strongerStillMask(m);if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask,u-x-m.pad*wx,j-y-m.pad*hy,mask.width*wx,mask.height*hy);else ctx.drawImage(mask,u-x-m.pad*wx,j-y-m.pad*hy,mask.width*wx,mask.height*hy);}
+   ctx.restore()
+   strongest=Math.max(strongest,a)
+  }
+  ctx.globalAlpha=opacity*Math.max(weight*.09,valleyContactFill(strongest*.35,weight*(.23+.065*snow)))
+  const rootWidth=Math.max(.36,Math.min(w*(.061+.026*snow),2.8))
+  {if(decorGLShadowOptIn)decorGLShadowDraw(ctx,valleyRootStamp(),-rootWidth,-rootWidth*.50,rootWidth*2,rootWidth);else ctx.drawImage(valleyRootStamp(),-rootWidth,-rootWidth*.50,rootWidth*2,rootWidth);}
+  ctx.restore()
+ }
+ const nativeRect=a=>[a[0]*W/1536,a[1]*H/1024,a[2]*W/1536,a[3]*H/1024]
+ const grove=a=>{
+  if(a.firstForestBatch){for(const p of a.firstForestBatch)grove(p);return}
+  const tile=a.grove?earlyGroveTile(a,false):leafCycleTile(a,leafCycleProfile(seasonTime(),a.index))
+  const im=a.grove?(earlyGroveRigAlbedo.get(tile)??tile):tile
+  if(im&&a.source)tree(im,nativeRect(a.displaySource??a.source),uxy(a.foot),a.flip)
+ }
+ const shadeHut=(im,dst)=>{
+  if(!im?.width||!im?.height)return
+  const [u,j,w,h]=dst,m=dawnSeatedShadowMask(im),foot=buildingContact(im),
+   x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h
+  const cover=solarCloudCoverAt(x,y)
+  ctx.save();ctx.translate(x,y)
+  let strongest=0
+  for(const light of lights){
+   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83)
+   if(a<.010)continue
+   const ray=dawnShadowDirection(light,x,y,1,1)
+   const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft)
+   ctx.globalAlpha=opacity*a
+   {if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);else ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);}
+   strongest=Math.max(strongest,a)
+  }
+  ctx.globalAlpha=opacity
+  const fill=(.216+.068*snow)*(1-.30*darkness)
+  paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill))
+  ctx.restore()
+ }
+ const atlasHut=(id,x,y,h)=>{
+  const frame=valleyAtlas[id];if(!frame)return
+  const w=h*frame[2]/frame[3]*Math.min(1,aspect)
+  shadeHut(shadowableDecorCrop(v.a.village,frame),[x-w/2,y-h,w,h])
+ }
+ for(const p of sceneryQueue){
+  // ISKRA_INTRO_TREE_RENDER_ONLY: simulation/layout still sees EVERY rooted tree.
+  if(p.leaf){if(!introTreeOutside(p.leaf))grove(p.leaf)}
+  else if(p.valley)atlasHut(p.id,p.x,p.y,p.h)
+  else queueGardenTrees(p,null,null,tree)
+ }
+ for(const {id,x,y,w,h} of dawnHutDecorPlan()){
+  const phase=dawnDecorHutPhase(id)
+  if(!phase)continue
+  if(epoch===1){const hu=hanHutFrame(id,v.a.key,phase);if(hu)shadeHut(hu,hanHutRect(x,y,h));continue}
+  if(phase===4)atlasHut(id,x,y,h)
+  else shadeHut(dawnHutConstruction(id,v.a.key,phase),[x-w*.61,y-h*.89,w*1.22,h*.98])
+ }
+ const market=hanMarketTile(v.a.key)
+ if(market)shadeHut(market,hanMarketRect())
+ for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
+  const im=craftTile(id);if(!im)continue
+  const g=seatGeometry(im,0,0,side),rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
+  shadeHut(im,[x+g.x*rx,y+g.y*ry,g.w*rx,g.h*ry])
+ }
+ if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++){
+  const [,x,y,w,h,fx,fy]=historicTreeSlots[i]
+  tree(historicTreeTile(v.a.key,i),nativeRect([x,y,w,h]),uxy([fx,fy]))
+ }
+ for(const i of detachedForegroundSlots){
+  const [x,y,w,h,fx,fy]=i===5?foregroundWindCrowns[5]:detachedForegroundSurvey.slots[i]
+  const tile=detachedLayers(v.a,i)
+  if(tile){
+   let c=tile.stem.width===w&&tile.stem.height===h?combinedDetachedTree(tile):detachedShadowAlbedo.get(tile)
+   if(!c){
+    c=document.createElement('canvas');c.width=w;c.height=h
+    const q=c.getContext('2d');q.drawImage(tile.stem,0,0)
+    if(tile.leafArt)q.drawImage(tile.leaves,0,0)
+    detachedShadowAlbedo.set(tile,c)
+   }
+   tree(c,nativeRect([x,y,w,h]),uxy([fx,fy]))
+  }
+ }
+ }finally{if(decorUsingGL)decorGLShadowEnd()}
+}
+ window.paintValleyDecorShadows=function(...args){
+  if(s.c.world!==0)return originalDecor(...args)
+  const skyLights=valleyKeyLights()
+  // The existing lightning patch replaces the solar/lunar pair by one
+  // actual strike light. Preserve that special shadow pass unmodified.
+  if(skyLights.length===1)return originalDecor(...args)
+  activeTreeSky=skyLights
+  try{return paintBetterTreeDecorShadows(...args)}finally{activeTreeSky=null}
+ }
+},{once:true})
