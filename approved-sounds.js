@@ -4420,7 +4420,7 @@ window.addEventListener('DOMContentLoaded',()=>{
 },{once:true});
 
 ;
-// ISKRA_HAN_MARKET_PHOTOREAL_V2: hand-authored seasonal body atlas and prebaked
+// ISKRA_HAN_MARKET_LIGHT_V3: weather-registered seasonal body atlas and prebaked
 // lighting/lanterns. Preserve survey position, collision bounds, normal
 // ground-depth order, native directional conjoined shadows and flood clipping.
 document.addEventListener('DOMContentLoaded',()=>{
@@ -4432,10 +4432,11 @@ document.addEventListener('DOMContentLoaded',()=>{
  let atlas=null,decoded=false,loading=false,nextRetry=0;
  const bases=new Map(),frames=new Map();
  const counts={atlasLoads:0,bodyBakes:0,frameDraws:0,seasonBlendDraws:0};
+ let lastLight=null;
  function ensure(){
   if(!active()||loading||decoded||performance.now()<nextRetry)return;
   loading=true;const im=new Image();im.decoding='async';
-  im.src='han-market-photo-v2.webp?rev=market-photo-v2';
+  im.src='han-market-photo-v3.webp?rev=market-light-v3';
   im.decode().then(()=>{
    if(!active())return;
    if(!im.complete||im.naturalWidth!==cellW*tones||im.naturalHeight!==cellH*keys.length)throw Error('market atlas dimensions');
@@ -4456,18 +4457,24 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(!active())return null;ensure();
   if(!decoded)return oldTile.apply(this,arguments);
   // Invariant silhouette for directional and contact shadow caches.
-  return canvasTile(key,2,bases,4)
+  return canvasTile(key,6,bases,4)
  };
  window.drawHanMarket=function(v,flood,base,alt){
-  if(!active()||!decoded||!bases.has(v.a.key+'/2'))return oldDraw.apply(this,arguments);
+  if(!active()||!decoded||!bases.has(v.a.key+'/6'))return oldDraw.apply(this,arguments);
   const dst=hanMarketRect(),{x,y}=hanMarket;
   if(flood)floodDecorRipples(flood,x,y,dst,base,null,17);
   ctx.save();clipFloodBuilding(flood,y,x,17);
-  // The atlas includes daylight reflected fill, twilight, neutral, and four
-  // increasingly illuminated lantern states. Global valley lighting is
-  // still applied once by the existing renderer after ground objects.
-  const n=seasonEase(clamp01((darkness-.17)/.67));
-  const tone=n>.12?2+Math.min(4,Math.max(1,Math.round(n*4))):darkness>.52?2:darkness>.24?1:0;
+  // The same weather and local cloud transmission that cast valley shadows
+  // select one of six pre-authored ambient frames. Directional sky/ridge
+  // light comes from the same model as the adjoining Han cottages.
+  const weights=weatherMixAt(),cover=solarCloudCoverAt(x,y);
+  const direct=clamp01(weights.reduce((sum,k,i)=>sum+k*(i===1?.90:solarDirectByWeather[i]??.22),0))*(1-.82*cover);
+  const soft=shadowCloudDiffusion(weights);
+  const sun=hanHutRearLights().find(l=>!l.lunar);
+  const ridge=(1-clamp01(darkness))*Math.max(0,1-(sun?.alpha??0)/.42);
+  const shade=clamp01(.75*(1-direct)+.22*soft+.09*ridge);
+  const tone=Math.max(0,Math.min(5,Math.round(shade*5)));
+  lastLight={tone,shade,direct,cover,soft,ridge,darkness};
   const mix=alt?v.t:0;
   if(mix<=.00001){paintMarketPhysical(canvasTile(v.a.key,tone,frames,8),dst);counts.frameDraws++}
   else if(mix>=.99999){paintMarketPhysical(canvasTile(v.b.key,tone,frames,8),dst);counts.frameDraws++}
@@ -4487,7 +4494,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  };
  const priorAdvance=window.advance;
  window.advance=function(){const r=priorAdvance.apply(this,arguments);if(active())ensure();else if(decoded){decoded=false;atlas=null;bases.clear();frames.clear();clearMarketPhysicalFrames()}return r};
- window.iskraHanMarketPhotoV2=()=>({...counts,active:active(),ready:decoded,sourceTiles:bases.size,litTiles:frames.size,physicalFrames:marketPhysicalFrames.size,rect:hanMarketRect(),season:active()?earthVisual().a.key:null});
+ window.iskraHanMarketLightV3=window.iskraHanMarketPhotoV2=()=>({...counts,active:active(),ready:decoded,sourceTiles:bases.size,litTiles:frames.size,physicalFrames:marketPhysicalFrames.size,rect:hanMarketRect(),season:active()?earthVisual().a.key:null,light:lastLight});
  if(active())ensure();
 },{once:true});
 
@@ -4595,3 +4602,116 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
+
+;
+;/* ISKRA_HAN_RIGHT_SETTLEMENT_V1
+   Four matching Han cottages in the distant-right meadow. Existing atlas,
+   season and night apertures reused, no new bitmap download; native terrain
+   path raster and silhouette shadows. Three existing right cottages retain
+   their surveyed feet and grow by 14%. Both wonders have permanent reserves. */
+document.addEventListener('DOMContentLoaded',()=>{
+ if(typeof window.iskraHanPhotorealDraw!=='function'||typeof window.iskraHanExtraHomes!=='function')return;
+ const active=()=>epoch===1&&s.c.world===0;
+ const nativeRect=window.hanHutRect, nativeTrails=window.visibleDawnHutTrails;
+ const oldStats=window.iskraHanExtraHomes;
+ let owner=null,planKey='',plan=null,roads=null,trailBank=null,scaled=new Map();
+ const diag={draws:0,shadows:0,planned:[],paths:[],oldScaled:[],rebuilds:0};
+ // V7 army alpha>2 extent across 4 seasons × 4 stages: x297.17–402.67,y117.48–154.76.
+ // Reserve the entire soft terrain fringe plus a >2 unit buffer. Actual near-wall
+ // opaque contour begins x353.0 and ends at y176.0; leave its own 2-unit buffer too.
+ const reserve=[[122.6,89.1,134,44],[295,115,109,42],[351,112,65,66]];
+ // Nearest safe alternatives to the arrow tips. The three far-right arrows
+ // point directly into the other wonder's plot; reserve that land in every save.
+ const desired=[{type:4,x:267,y:143},{type:9,x:285,y:143},{type:10,x:309,y:178},{type:11,x:337,y:177}];
+ const hAt=y=>13.3+clamp01((y-137)/95)*4.0;
+ const fit=(x,y,h)=>{const [u,v,w,z]=nativeRect(x,y,h);return [u+w*.10,v+z*.10,w*.80,z*.87]};
+ const overlap=(a,b,pad=.8)=>Math.min(a[0]+a[2]+pad,b[0]+b[2])-Math.max(a[0]-pad,b[0])>0&&Math.min(a[1]+a[3]+pad,b[1]+b[3])-Math.max(a[1]-pad,b[1])>0;
+ const at=(x,y)=>x.toFixed(5)+'/'+y.toFixed(5);
+ function refreshScale(){
+  if(!active()){scaled.clear();diag.oldScaled=[];return null}
+  const d=oldStats();scaled.clear();diag.oldScaled=[];
+  for(const a of d.plan??[])if(a.id>=1&&a.id<=3){scaled.set(at(a.x,a.y),a.h);diag.oldScaled.push({id:a.id,x:a.x,y:a.y,oldHeight:a.h,newHeight:a.h*1.14,scale:1.14})}
+  return d;
+ }
+ window.hanHutRect=function(x,y,h){const original=active()?scaled.get(at(x,y)):null;return nativeRect(x,y,original!=null&&Math.abs(original-h)<1e-4?h*1.14:h)};
+ function obstacles(existing){
+  const boxes=reserve.map(a=>a.slice()),trees=[];
+  boxes.push(hanMarketRect());
+  for(const a of dawnHutDecorPlan())boxes.push(fit(a.x,a.y,a.h));
+  for(const a of existing.plan??[])boxes.push(fit(a.x,a.y,a.h*(a.id>=1?1.14:1)));
+  for(let i=0;i<30;i++)if(sourceEraOpen(i,1)&&(sourceEraGates[i]??0)<=1){
+   const [x,y]=worldSourceFoot(i),im=buildingArt(i),side=groundSourceSide(i,stage(i),true),g=im?.width?seatGeometry(im,x,y,side):null;
+   if(g)boxes.push([g.x+g.w*.12,g.y+g.h*.09,g.w*.76,g.h*.85]);else boxes.push([x-side*.4,y-side*.82,side*.8,side*.85]);
+  }
+  for(const o of sceneryQueue){
+   for(const a of o.leaf?.firstForestBatch??(o.leaf?.source?[o.leaf]:[])){
+    const [x,y,w,h]=a.source,[fx,fy]=a.foot;trees.push({box:[x*W/1536,y*H/1024,w*W/1536,h*H/1024],x:fx*W/1536,y:fy*H/1024});
+   }
+   if(!o.leaf&&!o.valley&&Number.isFinite(o.x)&&Number.isFinite(o.y))trees.push({box:[o.x-7,o.y-18,14,18],x:o.x,y:o.y});
+  }
+  for(const [,x,y,w,h,fx,fy] of historicTreeSlots??[])trees.push({box:[x*W/1536,y*H/1024,w*W/1536,h*H/1024],x:fx*W/1536,y:fy*H/1024});
+  return {boxes,trees};
+ }
+ function score(x,y,h,obs,rs){
+  const b=fit(x,y,h);if(b[0]<254||b[1]<122||b[0]+b[2]>365||b[1]+b[3]>260)return Infinity;
+  if(obs.boxes.some(a=>overlap(a,b,1.3)))return Infinity;
+  for(const p of rs){const sp=roadSpec[p.kind]??roadSpec.path,gap=(sp.lane+sp.curb+sp.walk)*roadDepth(y)+b[2]*.33+1.4;for(let i=1;i<p.length;i++)if(sceneryPointSegment(x,y,p[i-1],p[i])<gap)return Infinity}
+  // Avoid trunk and crown, including distant trees whose footprint is not
+  // near the road. Native canopy painter then remains fully in front/behind.
+  let cost=0;for(const t of obs.trees){if(Math.abs(x-t.x)<b[2]*.56+2&&Math.abs(y-t.y)<9)return Infinity;if(overlap(t.box,b,-1.7)){const a=t.box,o=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]));const p=o/(b[2]*b[3]);if(p>.30)return Infinity;cost+=p*42}}
+  return cost;
+ }
+ function planOnce(d){
+  if(!d?.ready||!dawnHutDecorPlan().length||!window.iskraHanPhotorealHomes?.().ready)return [];
+  const key=[plotKey,aspect.toFixed(3),(d.plan??[]).map(a=>[a.id,a.x,a.y].join(',')).join('|')].join(':');
+  if(owner===s.c&&key===planKey&&plan)return plan;
+  const obs=obstacles(d),rs=valleyRoadPaths().filter(p=>p.length>1),out=[];
+  for(let i=0;i<desired.length;i++){
+   const p=desired[i],points=[];
+   for(let dx=-40;dx<=36;dx+=2)for(let dy=-26;dy<=46;dy+=2)points.push([p.x+dx,p.y+dy]);
+   points.sort((a,b)=>Math.hypot(a[0]-p.x,a[1]-p.y)-Math.hypot(b[0]-p.x,b[1]-p.y));
+   let best=null,cost=Infinity;for(const [x,y] of points){const h=hAt(y),q=score(x,y,h,obs,rs)+Math.hypot(x-p.x,y-p.y);if(q<cost){best={id:100+i,type:p.type,x,y,h};cost=q}if(q===0)break}if(best){out.push(best);obs.boxes.push(fit(best.x,best.y,best.h))}
+  }
+  owner=s.c;planKey=key;plan=out;roads=null;trailBank=null;diag.planned=out.map(x=>({...x}));diag.rebuilds++;return plan;
+ }
+ const unlocked=[1800,4800,7000,9000];
+ function current(){const d=refreshScale();if(!d)return [];return planOnce(d).filter(a=>s.sum>=unlocked[a.id-100])}
+ // Route every doorstep to a real existing public lane. Native photoreal
+ // trail raster sees the result, including snow mask and terrain transitions.
+ function routes(base,list){
+  const signature=base.geometry+'|'+list.map(a=>[a.id,a.x,a.y].join(',')).join('|');
+  if(roads?.signature===signature)return roads.paths;
+  const d=oldStats(),obs=obstacles(d),publicLanes=valleyRoadPaths().filter(p=>p.length>1).concat(base.paths??[]),paths=[];
+  const body=a=>fit(a.x,a.y,a.h),clear=(x,y,home)=>{
+   if(x<190||x>380||y<123||y>310)return false;
+   // Public routes must not cross wonder walls, buildings or actual trunks.
+   const boxes=obs.boxes.concat(list.filter(a=>a!==home).map(body));
+   if(boxes.some(b=>x>b[0]-.65&&x<b[0]+b[2]+.65&&y>b[1]-.65&&y<b[1]+b[3]+.65))return false;
+   if(obs.trees.some(t=>Math.hypot(x-t.x,(y-t.y)*1.25)<2.8))return false;
+   return true;
+  };
+  const nearest=(x,y,lanes)=>{let best=null,d=Infinity;for(const p of lanes)for(let i=1;i<p.length;i++){const a=p[i-1],b=p[i],u=b[0]-a[0],v=b[1]-a[1],t=clamp01(((x-a[0])*u+(y-a[1])*v)/(u*u+v*v||1)),q=[a[0]+t*u,a[1]+t*v],dist=Math.hypot(x-q[0],y-q[1]);if(dist<d){best=q;d=dist}}return [best,d]};
+  for(const home of list){
+   const start=[home.x,home.y+2.3],step=2.5,lanes=publicLanes.concat(paths),open=[{p:start,ix:0,iy:0,cost:0,total:nearest(...start,lanes)[1]}],seen=new Map([['0,0',0]]);let end=null,join=null;
+   for(let n=0;open.length&&n<2500;n++){
+    open.sort((a,b)=>a.total-b.total);const node=open.shift(),k=node.ix+','+node.iy;if(node.cost>seen.get(k)+1e-4)continue;
+    const [hit,dist]=nearest(...node.p,lanes);if(hit&&dist<step*1.35&&clear((node.p[0]+hit[0])*.5,(node.p[1]+hit[1])*.5,home)){end=node;join=hit;break}
+    for(const dx of [-1,0,1])for(const dy of [-1,0,1]){if(!dx&&!dy)continue;const ix=node.ix+dx,iy=node.iy+dy,p=[start[0]+ix*step,start[1]+iy*step],id=ix+','+iy;if(!clear(...p,home)||!clear((node.p[0]+p[0])*.5,(node.p[1]+p[1])*.5,home))continue;const cost=node.cost+step*Math.hypot(dx,dy);if(cost>= (seen.get(id)??Infinity))continue;seen.set(id,cost);open.push({ix,iy,p,cost,total:cost+nearest(...p,lanes)[1]*1.05,parent:node})}
+   }
+   if(end){const p=[join];for(let n=end;n;n=n.parent)p.push(n.p);p.kind='path';p.hanHut=true;paths.push(p)}
+  }
+  roads={signature,paths};diag.paths=paths.map(p=>({length:p.length,start:p[0],end:p.at(-1)}));return paths;
+ }
+ window.visibleDawnHutTrails=function(){const base=nativeTrails.apply(this,arguments);if(!active())return base;const homes=current();if(!homes.length)return base;const paths=routes(base,homes);if(trailBank?.base===base&&trailBank?.paths===paths)return trailBank.out;const out={...base,paths:[...(base.paths??[]),...paths],geometry:base.geometry+'|right-han:'+paths.flat(1).map(p=>p.join(',')).join(':')};trailBank={base,paths,out};return out};
+ const queue=window.queueDawnDecorHuts;
+ window.queueDawnDecorHuts=function(v,flood,add){const homes=current(),r=queue.apply(this,arguments);for(const a of homes)add(a.y,'han-right-home-'+a.id,()=>{if(window.iskraHanPhotorealDraw(v,flood,a.type,a.x,a.y,a.h,4,true))diag.draws++},3);return r};
+ const shadows=window.paintValleyDecorShadows;
+ window.paintValleyDecorShadows=function(){const homes=current(),r=shadows.apply(this,arguments);if(!homes.length)return r;
+  const lights=valleyKeyLights(),v=earthVisual(),opacity=ctx.globalAlpha,snow=shadowSnowStrength();
+  for(const a of homes){const im=hanHutFrame(a.type,v.a.key,4,false),dst=nativeRect(a.x,a.y,a.h);if(!im)continue;
+   const [u,j,w,h]=dst,m=dawnSeatedShadowMask(im),foot=buildingContact(im),x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h,cover=solarCloudCoverAt(x,y);
+   ctx.save();ctx.translate(x,y);let strongest=0;for(const light of lights){const soft=lightShadowCover(light.soft,cover),value=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83);if(value<.010)continue;const ray=dawnShadowDirection(light,x,y,1,1),mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft);ctx.globalAlpha=opacity*value;ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);strongest=Math.max(strongest,value)}ctx.globalAlpha=opacity;const fill=(.216+.068*snow)*(1-.30*darkness);paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill));ctx.restore();diag.shadows++
+  }return r;
+ };
+ window.iskraHanRightHomes=()=>({...diag,active:active(),visible:current().map(a=>({...a})),reserved:[...reserve]});
+},{once:true});
