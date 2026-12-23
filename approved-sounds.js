@@ -2801,7 +2801,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   ctx.save();ctx.globalAlpha*=p.alpha??1;
   const cast=paintMeadowActorShadow(atlas,sx,sy,S,S,x,y,dx,dy,w,height);
   if(!cast&&!activeFlood()){ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);oval(0,0,h*.23,h*.048,'#1c1c128f');ctx.restore()}
-  ctx.drawImage(atlas,sx,sy,S,S,x+dx,y+dy,w,height);
+  (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(atlas,sx,sy,S,S,x+dx,y+dy,w,height);
   // Legacy cargo/quest metadata is retained. The rare carried item moves
   // with the actual animated person, rather than a static carrying sprite.
   if(p.farmCargo){ctx.save();ctx.translate(x,y);ctx.scale(h*aspect,h);drawFarmCarry(ctx,p);ctx.restore()}
@@ -3027,19 +3027,26 @@ const bank=window.iskraHanSawmillBaked={loaded:false,season:null,frame:-1,draws:
 const original=hanEra2.paint,oldAdvance=advance,nativeWinter=hanEra2.winterNow;
 let packs=new Map(),clip=null,blendSurface=null,blendCtx=null,blendKey="";
 const rim=[[0,255],[69,258],[160,280],[221,268],[320,257]];
-function clearBank(){packs.clear();clip=null;blendSurface=blendCtx=null;blendKey="";bank.loaded=false;bank.season=null;bank.frame=-1}
+function clearBank(){for(const p of packs.values())window.iskraSourceAtlasTiles.dispose(p.atlas);packs.clear();clip=null;blendSurface=blendCtx=null;blendKey="";bank.loaded=false;bank.season=null;bank.frame=-1}
 function acquire(season,mobile){
  const k=season+'/'+mobile,previous=packs.get(k);
  if(previous&&!previous.failed)return previous;
  if(previous?.failed&&performance.now()<previous.retry)return previous;
- const base=new Image(),atlas=new Image(),r={key:k,base,atlas,failed:false};
+ const base=new Image(),atlas=new Image(),r={key:k,base,atlas,failed:false,decoded:false};
+ base.decoding=atlas.decoding='async';if(previous)window.iskraSourceAtlasTiles.dispose(previous.atlas);
  packs.set(k,r);
  const bad=()=>{r.failed=true;r.retry=performance.now()+4000};
  base.onerror=atlas.onerror=bad;
- base.onload=atlas.onload=()=>{if(base.naturalWidth&&atlas.naturalWidth)r.readyAt=performance.now()};
+ 
  const stem='han-saw-baked-'+season+'-',retry=previous?'?edge=2&retry='+Math.floor(Date.now()/1000):'?edge=2';
  base.src=stem+'base-v1.webp'+retry;
  atlas.src=stem+(mobile?'atlas-mobile-v1.webp':'atlas-v1.webp')+retry;
+ Promise.all([base.decode(),atlas.decode()]).then(()=>{
+  if(packs.get(k)!==r)return;
+  r.decoded=base.complete&&atlas.complete&&base.naturalWidth===320&&atlas.naturalWidth===(mobile?151:251)*10&&atlas.naturalHeight===(mobile?94:157)*20;
+  if(!r.decoded){bad();return}r.readyAt=performance.now();
+  window.iskraSourceAtlasTiles.start(atlas,mobile?151:251,mobile?94:157,10,200,'saw:'+k);
+ }).catch(bad);
  return r
 }
 const seasons=['spring','summer','autumn','winter'];
@@ -3055,14 +3062,16 @@ function residentPacks(v,mobile){
  const time=seasonTime(),n=Math.floor(time),names=seasons;
  let next=b!==a?b:(time-n>.47?names[(names.indexOf(a)+1)%4]:a);
  const q=next!==a?acquire(next,mobile):p,keys=new Set([p.key,q.key]);
- for(const k of packs.keys())if(!keys.has(k))packs.delete(k);
+ for(const k of packs.keys())if(!keys.has(k)){window.iskraSourceAtlasTiles.dispose(packs.get(k).atlas);packs.delete(k)};
  return [a,b,p,q]
 }
-function valid(p,sw,sh){return p&&!p.failed&&p.base.naturalWidth===320&&p.atlas.naturalWidth===sw*10&&p.atlas.naturalHeight===sh*20}
+function valid(p,sw,sh){return p&&!p.failed&&p.decoded&&p.base.complete&&p.atlas.complete&&p.base.naturalWidth===320&&p.atlas.naturalWidth===sw*10&&p.atlas.naturalHeight===sh*20}
 function composite(q,p,n,sw,sh,g){
  const zx=g.w/320,zy=g.h/352;
  q.drawImage(p.base,g.x,g.y,g.w,g.h);
- q.drawImage(p.atlas,n%10*sw,Math.floor(n/10)*sh,sw,sh,g.x+16*zx,g.y+149*zy,251*zx,157*zy);
+ const frame=window.iskraSourceAtlasTiles.get(p.atlas,n,sw,sh,10,200,'saw:'+p.key);
+ if(frame)q.drawImage(frame,g.x+16*zx,g.y+149*zy,251*zx,157*zy);
+ else q.drawImage(p.atlas,n%10*sw,Math.floor(n/10)*sh,sw,sh,g.x+16*zx,g.y+149*zy,251*zx,157*zy);
 }
 function blendFrames(p,q,n,sw,sh,t){
  if(!blendSurface){blendSurface=Object.assign(document.createElement('canvas'),{width:320,height:352});blendCtx=blendSurface.getContext('2d')}
@@ -3347,7 +3356,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   ctx.save();ctx.globalAlpha*=p.alpha??1;
   const cast=paintMeadowActorShadow(r.im,sx,sy,r.sw,r.sh,x,y,dx,dy,w,dh);
   if(!cast&&!activeFlood()){ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);oval(0,0,h*.23,h*.048,'#1c1c128f');ctx.restore()}
-  ctx.drawImage(r.im,sx,sy,r.sw,r.sh,x+dx,y+dy,w,dh);ctx.restore();
+  (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(r.im,sx,sy,r.sw,r.sh,x+dx,y+dy,w,dh);ctx.restore();
   state.draws++;if(cast)state.shadows++;state.last={role:p.hanLegacyRole,yaw,frame:f,sx,sy,sw:r.sw,sh:r.sh};
   return true
  }
@@ -3398,7 +3407,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  if(typeof hanRickshaw==='undefined'||window.iskraRickshawV2)return;
  const status=window.iskraRickshawV2={loaded:false,draws:0,heading:-1,phase:-1,load:null,maskHits:0};
  const nativeDraw=hanRickshaw.draw,nativeMask=hanRickshawBakedMask,nativeRelease=hanRickshaw.releaseMasks;
- let pack=null,heading=null,cycle=null,lastRoll=null,lastY=null,boardShadow=null;
+ let pack=null,boardShadow=null,motion=Array.from({length:3},()=>({heading:null,cycle:null,lastRoll:null,lastY:null}));
  const offsets=[0,20,24,28,32,36,40,44],counts=[20,4,4,4,4,4,4,4];
  // Window-header calibrated visible driver body height. 240/336 is the
  // median original actor height across the authored directions. Preserve
@@ -3407,36 +3416,32 @@ document.addEventListener('DOMContentLoaded',()=>{
  const cellHeight=y=>driverHeight(y)*336/240;
  window.iskraRickshawMeasuredHeight=driverHeight;
  function clear(){
-  if(pack){dropBoard(pack);for(const m of pack.cells)if(m){m.c.width=m.c.height=0}pack.cells.fill(null)}
-  pack=null;heading=null;cycle=null;lastRoll=null;lastY=null;status.loaded=false;status.heading=-1;status.phase=-1;
+  if(pack){pack.boards.clear();pack.cells.fill(null)}
+  pack=null;for(const m of motion)Object.assign(m,{heading:null,cycle:null,lastRoll:null,lastY:null});status.loaded=false;status.heading=-1;status.phase=-1;
  }
- function dropBoard(r){
-  if(!r?.board)return;
-  for(const entry of r.board.cells.values()){entry.c.width=entry.c.height=0}
-  r.board=null;
- }
+ function dropBoard(r,d){r?.boards.delete(d)}
  function acquireBoard(r,d){
-  if(r.board?.d!==d)dropBoard(r);
-  const at=performance.now();
-  if(r.board?.failed&&at<r.board.retry)return null;
-  if(!r.board||r.board.failed){
-   const old=r.board,im=new Image(),masks=new Image(),b={im,masks,d,cells:new Map(),failed:false,lastUse:at};
-   if(old)dropBoard(r);r.board=b;
-   const bad=()=>{b.failed=true;b.retry=performance.now()+4000};
-   im.onerror=masks.onerror=bad;im.decoding=masks.decoding='async';
+  const at=performance.now();let b=r.boards.get(d);
+  if(b?.failed&&at<b.retry)return null;
+  if(!b||b.failed){
+   const old=b,im=new Image(),masks=new Image();b={im,masks,d,cells:new Map(),failed:false,lastUse:at};r.boards.set(d,b);
+   const bad=()=>{b.failed=true;b.retry=performance.now()+4000};im.onerror=masks.onerror=bad;im.decoding=masks.decoding='async';
    const retry=old?'?retry='+Math.floor(Date.now()/1000):'';
    im.src=d===0?'han-rickshaw-boarding-'+r.quality+'-v3-tone-v1.webp'+retry:'han-rickshaw-boarding-d'+d+'-'+r.quality+'-v4-tone-v1.webp'+retry;
    masks.src=d===0?'han-rickshaw-boarding-masks-'+r.quality+'-v3.png'+retry:'han-rickshaw-boarding-d'+d+'-masks-'+r.quality+'-v4.png'+retry;
   }
-  r.board.lastUse=at;
-  return !r.board.failed&&r.board.im.naturalWidth===r.size*8&&r.board.im.naturalHeight===r.size&&r.board.masks.naturalWidth===896&&r.board.masks.naturalHeight===(d===0?2800:560)?r.board:null;
+  b.lastUse=at;r.boards.delete(d);r.boards.set(d,b);
+  // One shared mask/pose bank per bearing, not one bank per cab. Keep all
+  // three simultaneous bearings; old routes release their decoded images.
+  const cap=mobileMeadow.matches?3:4;while(r.boards.size>cap){const k=r.boards.keys().next().value;if(k===d)break;r.boards.delete(k)}
+  return !b.failed&&b.im.naturalWidth===r.size*8&&b.im.naturalHeight===r.size&&b.masks.naturalWidth===896&&b.masks.naturalHeight===(d===0?2800:560)?b:null
  }
  function acquire(){
   const quality=mobileMeadow.matches?'mobile':'desktop',size=quality==='mobile'?144:336;
   if(pack?.quality!==quality){clear()}
   if(pack?.failed&&performance.now()<pack.retry)return null;
   if(!pack||pack.failed){
-   const old=pack,im=new Image(),masks=new Image(),r={quality,size,im,masks,cells:new Array(480),failed:false};
+   const old=pack,im=new Image(),masks=new Image(),r={quality,size,im,masks,cells:new Array(480),boards:new Map(),failed:false};
    if(old)clear();pack=r;
    const bad=()=>{r.failed=true;r.retry=performance.now()+4000;status.loaded=false};
    im.onerror=masks.onerror=bad;im.decoding=masks.decoding='async';
@@ -3451,59 +3456,42 @@ document.addEventListener('DOMContentLoaded',()=>{
  // contact, clouds, daylight and lunar model. No real-time filter.
  window.hanRickshawBakedMask=function(im,sx,sy,sw,sh,soft){
   const r=pack;
-  if(boardShadow&&r&&im===r.im&&sw===r.size&&sh===r.size&&r.board?.masks.naturalWidth===896){
-   const {phase,pose,d}=boardShadow,b=r.board,index=soft*counts[d]*8+phase*8+pose;
-   let m=b.cells.get(index);
-   if(!m){
-    const pad=3+soft,w=38,h=38,side=w+2*pad,c=document.createElement('canvas');
-    c.width=c.height=side;
-    c.getContext('2d').drawImage(b.masks,index%16*56+2,Math.floor(index/16)*56+2,side,side,0,0,side,side);
-    m={c,pad,w,h};
-    if(b.cells.size>=96){const k=b.cells.keys().next().value,old=b.cells.get(k);old.c.width=old.c.height=0;b.cells.delete(k)}
-    b.cells.set(index,m)
-   }
-   status.maskHits++;
-   return m
+  if(boardShadow&&r&&im===r.im&&sw===r.size&&sh===r.size&&boardShadow.board?.masks.naturalWidth===896){
+   const {phase,pose,d,board:b}=boardShadow,index=soft*counts[d]*8+phase*8+pose;
+   let m=b.cells.get(index);if(!m){const pad=3+soft,w=38,h=38,side=w+2*pad;m={c:b.masks,src:[index%16*56+2,Math.floor(index/16)*56+2,side,side],pad,w,h};b.cells.set(index,m)}
+   status.maskHits++;return m
   }
   if(!r||im!==r.im||sw!==r.size||sh!==r.size||soft<0||soft>4||sx%sw||sy%sh)return nativeMask.apply(this,arguments);
-  const cell=sy/sh*12+sx/sw;
-  if(cell<0||cell>=96||r.masks.naturalWidth!==896)return nativeMask.apply(this,arguments);
-  const i=soft*96+cell;let m=r.cells[i];
-  if(!m){
-   const pad=3+soft,w=38,h=38,side=w+2*pad,c=document.createElement('canvas');
-   c.width=c.height=side;
-   c.getContext('2d').drawImage(r.masks,i%16*56+2,Math.floor(i/16)*56+2,side,side,0,0,side,side);
-   r.cells[i]=m={c,pad,w,h};
-  }
-  status.maskHits++;
-  return m
+  const cell=sy/sh*12+sx/sw;if(cell<0||cell>=96||r.masks.naturalWidth!==896)return nativeMask.apply(this,arguments);
+  const i=soft*96+cell;let m=r.cells[i];if(!m){const pad=3+soft,w=38,h=38,side=w+2*pad;m=r.cells[i]={c:r.masks,src:[i%16*56+2,Math.floor(i/16)*56+2,side,side],pad,w,h}}
+  status.maskHits++;return m
  };
- function stableHeading(a){
+ function stableHeading(a,m){
   const raw=((a/(Math.PI/4))%8+8)%8;
-  if(heading===null){heading=Math.round(raw)%8;return heading}
+  if(m.heading===null){m.heading=Math.round(raw)%8;return m.heading}
   // Avoid rapidly flipping at a bearing boundary while native angle eases.
-  const delta=(raw-heading+12)%8-4;
-  if(Math.abs(delta)>.58)heading=Math.round(raw)%8;
-  return heading
+  const delta=(raw-m.heading+12)%8-4;
+  if(Math.abs(delta)>.58)m.heading=Math.round(raw)%8;
+  return m.heading
  }
  hanRickshaw.draw=function(p){
   if(epoch!==1||s.c.world!==0||!p)return nativeDraw.apply(this,arguments);
   const r=acquire();if(!r)return nativeDraw.apply(this,arguments);
-  const d=stableHeading(p.angle),count=counts[d];
+  const m=motion[p.rickshawId??0]||motion[0],d=stableHeading(p.angle,m),count=counts[d];
   // The actual 40fps side cycle exports stridePx=286 on a 480×416
   // image scaled by 326/480, then by the original on-map seat transform.
   // This yields .874 × the runner height of the existing scene.
   const span=y=>Math.max(3,cellHeight(y)*(286*326/480)/336);
-  const roll=Number.isFinite(p.roll)?p.roll:0,delta=lastRoll===null?0:roll-lastRoll;
-  if(cycle===null||delta<-.001||delta>span(p.y)*5){
-   cycle=((roll/span(p.y))%1+1)%1;
+  const roll=Number.isFinite(p.roll)?p.roll:0,delta=m.lastRoll===null?0:roll-m.lastRoll;
+  if(m.cycle===null||delta<-.001||delta>span(p.y)*5){
+   m.cycle=((roll/span(p.y))%1+1)%1;
   }else if(delta>.001){
    // Integrate travelled distance rather than dividing total old distance by
    // today's perspective scale: phase stays continuous on bends and grades.
-   cycle=(cycle+delta/((span(p.y)+span(lastY??p.y))*.5))%1;
+   m.cycle=(m.cycle+delta/((span(p.y)+span(m.lastY??p.y))*.5))%1;
   }
-  lastRoll=roll;lastY=p.y;
-  const u=cycle;
+  m.lastRoll=roll;m.lastY=p.y;
+  const u=m.cycle;
   const phase=calamityReduced()?Math.floor(count*.25):Math.min(count-1,Math.floor(u*count));
   // Original empty/loaded body pixels are never composited over each other.
   // Native route already holds the vehicle stationary for boarding/alighting.
@@ -3515,24 +3503,24 @@ document.addEventListener('DOMContentLoaded',()=>{
   const stopped=p.mode==='board'||p.mode==='alight';
   const nearDoor=p.trailMotion&&p.trailMotion.lane?.len-p.trailMotion.d<35;
   const board=(stopped||nearDoor)?acquireBoard(r,d):null;
-  if(!board&&!stopped&&r.board&&performance.now()-r.board.lastUse>45000)dropBoard(r);
+  if(!board&&!stopped)for(const [k,b] of r.boards)if(performance.now()-b.lastUse>45000)dropBoard(r,k);
   const showing=board&&stopped&&p.loaded<.999;
   let boardPhase=null,cell=48*load+offsets[d]+phase;
   if(showing){
    boardPhase=Math.max(0,Math.min(7,Math.floor(p.loaded*8)));cell=offsets[d]+phase;
    const sx=cell%12*S,sy=Math.floor(cell/12)*S,cut=Math.round(202*S/336),dx=p.x+x,dy=p.y+y;
    // Use one complete shadow, not overlapping twice-dark silhouettes.
-   boardShadow={phase,pose:boardPhase,d};
+   boardShadow={phase,pose:boardPhase,d,board};
    try{paintMeadowActorShadow(r.im,sx,sy,S,S,p.x,p.y,x,y,w,h,'mammoth')}finally{boardShadow=null}
-   ctx.drawImage(r.im,sx,sy,S,S,dx,dy,w,h);
-   ctx.drawImage(board.im,boardPhase*S,0,S,S,dx,dy,w,h);
+   (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(r.im,sx,sy,S,S,dx,dy,w,h);
+   (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(board.im,boardPhase*S,0,S,S,dx,dy,w,h);
    for(const [l,t,rr,bt] of [[[202,0,336,336]],[[182,0,336,336],[0,130,86,336]],[[120,58,224,336],[0,128,95,336],[243,128,336,336]],[[0,0,170,336],[253,130,336,336]],[[0,0,173,336],[216,134,336,336]],[[126,90,336,336]],[[69,123,268,336]],[[24,81,210,336]]][d]){const L=Math.round(l*S/336),T=Math.round(t*S/336),W=Math.round(rr*S/336)-L,H=Math.round(bt*S/336)-T;ctx.drawImage(r.im,sx+L,sy+T,W,H,dx+w*L/S,dy+h*T/S,w*W/S,h*H/S)}
   }else{
    const sx=cell%12*S,sy=Math.floor(cell/12)*S;
    paintMeadowActorShadow(r.im,sx,sy,S,S,p.x,p.y,x,y,w,h,'mammoth');
-   ctx.drawImage(r.im,sx,sy,S,S,p.x+x,p.y+y,w,h);
+   (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(r.im,sx,sy,S,S,p.x+x,p.y+y,w,h);
   }
-  Object.assign(status,{loaded:true,heading:d,phase,load,draws:status.draws+1,mode:p.mode,quality:r.quality,frameCount:count,cell,roll:p.roll,moving:p.moving,cycle,boardPhase,boardReady:!!board,boardHeading:board?.d??null});
+  const rec={loaded:true,heading:d,phase,load,draws:status.draws+1,mode:p.mode,quality:r.quality,frameCount:count,cell,roll:p.roll,moving:p.moving,cycle:m.cycle,boardPhase,boardReady:!!board,boardHeading:board?.d??null};Object.assign(status,rec);(status.fleet??={})[p.rickshawId??0]={...rec,x:p.x,y:p.y,stop:p.stop,target:p.target};status.sharedBoards=r.boards.size;
  };
  hanRickshaw.releaseMasks=function(){clear();return nativeRelease.apply(this,arguments)};
 },{once:true});
@@ -3595,12 +3583,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   const now=clockNow(),sky=skyObjectPose(now),night=clamp01(darkness),cloud=Math.round(clamp01(skyWeatherVisibility())*3),sun=night>.53?sky.moon:sky.sun,side=Math.round(clamp01((sun?.x??200)/W)*3),nb=Math.round(night*6);
   const a=Math.max(0,seasons.indexOf(v?.a?.key)),b=Math.max(0,seasons.indexOf(v?.b?.key)),mix=clamp01(v?.t??0);
   const A=tile(a,side,cloud,nb),B=a===b?A:tile(b,side,cloud,nb);
-  if(A&&B){ctx.save();ctx.globalAlpha*=opacity*.98;seasonalSprite(ctx,wholeSeasonSprite(A),A===B?null:wholeSeasonSprite(B),mix,[box.x,box.y,box.w,box.h]);ctx.restore();shown=true}
+  if(A&&B){ctx.save();ctx.globalAlpha*=opacity*.98;hanStaticPair(A,B,mix,[box.x,box.y,box.w,box.h]);ctx.restore();shown=true}
  };
  paintHanGreatWallLights=function(t){
   const r=oldLights.apply(this,arguments);if(!shown||epoch!==1||s.c.world!==0)return r;
   const f=clamp01((darkness-.29)/.58);
-  if(f>.008){ctx.save();ctx.globalAlpha=f*.94;ctx.drawImage(windowTile(),box.x,box.y,box.w,box.h);ctx.restore()}return r
+  if(f>.008){ctx.save();ctx.globalAlpha=f*.94;hanStaticPhysical(windowTile(),[box.x,box.y,box.w,box.h]);ctx.restore()}return r
  };
  load();
  window.iskraDistantHanCityStats=()=>({ready,visible:shown,cache:tiles.size,atlas:source.map(a=>[a.naturalWidth,a.naturalHeight]),box,windows:windowPoints.length});
@@ -3759,7 +3747,15 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  function position(a){
   const p=E(a.age/a.total);
-  if(a.i===DRAGON){a.x=123+158*p;a.y=25+3*Math.sin(p*Math.PI)-1.4*Math.sin(p*2*Math.PI)}
+  if(a.i===DRAGON){
+   // ISKRA_HAN_DRAGON_ABOVE_RIDGE_V1. Surveyed the native dawn skyline and the
+   // union of all 32 visible photo poses. Smooth ascent clears the summit;
+   // a shallow wave above the crest and descent preserve the whole body.
+   a.x=123+158*p;
+   a.y=12.7+17.3*(1-soft(p/.32))+12.3*soft((p-.83)/.17)
+     +2.5*soft((p-.35)/.09)*(1-soft((p-.48)/.08))
+     +1.8*soft((p-.70)/.08)*(1-soft((p-.81)/.07));
+  }
   else if(a.i===LANTERN){
    a.x=(a.dir<0?147:43)+a.dir*93*p+Math.sin(a.age*.62)*1.8;
    a.y=77-18*p+1.1*Math.sin(a.age*.86);
@@ -3903,16 +3899,16 @@ document.addEventListener('DOMContentLoaded',()=>{
  const stats={draws:0,bodyHits:0,bodyBuilds:0,actorDraws:0,shadowDraws:0,nightDraws:0,fallback:0};
  const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
  function drop(){
-  images.clear();for(const t of seasonTiles.values()){t.width=t.height=0}seasonTiles.clear();for(const t of toneTiles.values()){t.width=t.height=0}toneTiles.clear();for(const t of neutralCasts.values()){t.width=t.height=0}neutralCasts.clear();caster=null;quality=null;last=null;actual=null;
+  for(const a of images.values())window.iskraSourceAtlasTiles.dispose(a.im);images.clear();for(const t of seasonTiles.values()){t.width=t.height=0}seasonTiles.clear();for(const t of toneTiles.values()){t.width=t.height=0}toneTiles.clear();for(const t of neutralCasts.values()){t.width=t.height=0}neutralCasts.clear();caster=null;quality=null;last=null;actual=null;
  }
  function acquire(k){
   let a=images.get(k);if(a&&(!a.failed||performance.now()<a.retry))return a.ready&&a.im.complete&&a.im.naturalWidth?a.im:null;
   const im=new Image();im.decoding='async';a={im,ready:false,failed:false};images.set(k,a);const fail=()=>{if(images.get(k)===a){a.failed=true;a.retry=performance.now()+6000}};im.onerror=fail;
-  im.src=root+k+'-v2.webp'+(k==='base'?'?edge=2':'');im.decode().then(()=>{if(images.get(k)===a&&im.complete&&im.naturalWidth)a.ready=true;else fail()}).catch(fail);return null;
+  im.src=root+k+'-v2.webp'+(k==='base'?'?edge=2':'');im.decode().then(()=>{if(images.get(k)===a&&im.complete&&im.naturalWidth){a.ready=true;const spec=k==='worker-desktop'?[136,192,10,200]:k==='worker-mobile'||k==='worker-light'?[68,96,10,200]:k==='actor-shadow'?[64,64,10,100]:k==='flame'?[20,48,12,12]:null;if(spec)window.iskraSourceAtlasTiles.start(im,...spec,'mine:'+k)}else fail()}).catch(fail);return null;
  }
  function acquireSet(night=false){
   const q=mobileMeadow.matches?'mobile':'desktop';
-  if(q!==quality){if(quality)images.delete('worker-'+quality);quality=q}
+  if(q!==quality){if(quality){window.iskraSourceAtlasTiles.dispose(images.get('worker-'+quality)?.im);images.delete('worker-'+quality)}quality=q}
   const a=acquire('base'),b=acquire('worker-'+q),c=acquire('actor-shadow'),d=acquire('cast');
   if(night||darkness>.08){acquire('spill');acquire('worker-light');acquire('flame')}
   const ground=acquire('ground');
@@ -3957,7 +3953,9 @@ document.addEventListener('DOMContentLoaded',()=>{
  function phaseAt(ms){return calamityReduced()?95:((Math.floor(ms/50)+95)%200+200)%200}
  function frameDraw(im,k,quality,g){
   const div=quality==='mobile'?2:1,sw=CW/div,sh=CH/div;
-  ctx.drawImage(im,k%10*sw,Math.floor(k/10)*sh,sw,sh,g.x+CX*g.w/320,g.y+CY*g.h/352,CW*g.w/320,CH*g.h/352)
+  const sprite=window.iskraSourceAtlasTiles.get(im,k,sw,sh,10,200,'mine:'+quality);
+  if(sprite)ctx.drawImage(sprite,g.x+CX*g.w/320,g.y+CY*g.h/352,CW*g.w/320,CH*g.h/352);
+  else ctx.drawImage(im,k%10*sw,Math.floor(k/10)*sh,sw,sh,g.x+CX*g.w/320,g.y+CY*g.h/352,CW*g.w/320,CH*g.h/352)
  }
  function workerShadow(im,k,g,x,y){
   const [u,v,h,p,vis,bag]=meta[k];if(vis<.015&&bag<.02)return;
@@ -3969,11 +3967,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   // transform follows the live sun/moon. No new pixel reads/filters/gradients.
   if(vis>.015){
    ctx.save();ctx.translate(u,v);ctx.transform(1,0,-ray.x*.49,-Math.max(.09,ray.y*.42),0,0);ctx.globalAlpha*=gain*vis;
-   ctx.drawImage(im,p%10*64,Math.floor(p/10)*64,64,64,-h/2,-h,h,h);ctx.restore();stats.shadowDraws++;
+   const mask=window.iskraSourceAtlasTiles.get(im,p,64,64,10,100,'mine:actor-shadow');
+   if(mask)ctx.drawImage(mask,-h/2,-h,h,h);else ctx.drawImage(im,p%10*64,Math.floor(p/10)*64,64,64,-h/2,-h,h,h);ctx.restore();stats.shadowDraws++;
   }
   if(bag>.02){
    ctx.save();ctx.translate(152,307);ctx.transform(1,0,-ray.x*.28,-Math.max(.09,ray.y*.24),0,0);ctx.globalAlpha*=gain*bag*.75;
-   ctx.drawImage(im,0,9*64,64,64,-41,-82,82,82);ctx.restore();
+   const mask=window.iskraSourceAtlasTiles.get(im,90,64,64,10,100,'mine:actor-shadow');
+   if(mask)ctx.drawImage(mask,-41,-82,82,82);else ctx.drawImage(im,0,9*64,64,64,-41,-82,82,82);ctx.restore();
   }
   ctx.restore();
  }
@@ -4033,7 +4033,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   ctx.drawImage(glow,g.x,g.y,g.w,g.h);frameDraw(worker,k,'mobile',g);
   ctx.globalCompositeOperation='source-over';ctx.globalAlpha=a*n*.98;
   const f=calamityReduced()?0:Math.floor(t*15)%12;
-  ctx.drawImage(fire,20*f,0,20,48,g.x+105*g.w/320,g.y+169*g.h/352,20*g.w/320,48*g.h/352);
+  const flame=window.iskraSourceAtlasTiles.get(fire,f,20,48,12,12,'mine:flame');
+  if(flame)ctx.drawImage(flame,g.x+105*g.w/320,g.y+169*g.h/352,20*g.w/320,48*g.h/352);else ctx.drawImage(fire,20*f,0,20,48,g.x+105*g.w/320,g.y+169*g.h/352,20*g.w/320,48*g.h/352);
   ctx.restore();stats.nightDraws++;
  };
  window.drawWorldFrame=function(...args){
@@ -4110,16 +4111,14 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(cold>(a===3?1:b===3?t:0)+.03&&a!==3)return {a,b:3,t:mix};
   return {a,b,t:a===b?0:t}
  }
- function pair(kind,s,id,dst){const a=crop(kind,s.a,id),b=crop(kind,s.b,id);if(!a)return null;if(a===b||s.t<.005){ctx.drawImage(a,...dst);return a}
-  if(s.t>.995){ctx.drawImage(b,...dst);return b}
-  seasonalSprite(ctx,wholeSeasonSprite(a),wholeSeasonSprite(b),s.t,dst);return s.t>.5?b:a
+ function pair(kind,s,id,dst){const a=crop(kind,s.a,id),b=crop(kind,s.b,id);if(!a)return null;hanStaticPair(a,b,s.t,dst);return s.t>.5?b:a
  }
- function paintRim(a,s,dst){const x=a.x,y=a.y,cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha,lights=hanHutRearLights();ctx.save();ctx.globalCompositeOperation='screen';
+ function paintRim(a,s,dst){const x=a.x,y=a.y,cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha,lights=hanHutRearLights(),parts=[];ctx.save();ctx.globalCompositeOperation='screen';
   for(const l of lights){const strength=hanHutRimLighting(l,cover)*(l.lunar?.68:.84);if(strength<.012)continue;const side=hanRearDirection(l,x),d=Math.min(1,Math.floor(side)),f=side-d;
    for(const [sn,mix] of s.a===s.b?[[s.a,1]]:[[s.a,1-s.t],[s.b,s.t]])for(const [dir,blend] of [[d,1-f],[d+1,f]]){
-    const alpha=opacity*strength*mix*blend;if(alpha<.005)continue;ctx.globalAlpha=alpha;const row=(sn===3?6:0)+(l.lunar?3:0)+dir;ctx.drawImage(pack[2],a.id*Wc,row*Hc,Wc,Hc,...dst);diag.rims++
+    const alpha=opacity*strength*mix*blend;if(alpha<.005)continue;const row=(sn===3?6:0)+(l.lunar?3:0)+dir;parts.push({a:alpha,src:[a.id*Wc,row*Hc,Wc,Hc]});diag.rims++
    }
-  }ctx.restore()
+  }hanStaticRim(pack[2],dst,parts);ctx.restore()
  }
  function draw(a,v,flood){const s=sceneFrames(v,a.id),dst=hanHutRect(a.x,a.y,a.h),im=crop(0,s.a,a.id);if(!im)return;
   if(flood)floodDecorRipples(flood,a.x,a.y,dst,im,null,17);
@@ -4142,7 +4141,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    // as original Han cottages; not a new oval or baked ground shadow.
    const [u,j,w,h]=dst,m=dawnSeatedShadowMask(im),foot=buildingContact(im),x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h,cover=solarCloudCoverAt(x,y);
    ctx.save();ctx.translate(x,y);let strongest=0;for(const light of lights){const soft=lightShadowCover(light.soft,cover),value=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83);if(value<.010)continue;
-    const ray=dawnShadowDirection(light,x,y,1,1),mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft);ctx.globalAlpha=opacity*value;ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);strongest=Math.max(strongest,value);
+    const ray=dawnShadowDirection(light,x,y,1,1);ctx.globalAlpha=opacity*value;hanStaticCast(im,m,ray,light.lunar,soft,[dx,dy]);strongest=Math.max(strongest,value);
    }ctx.globalAlpha=opacity;const fill=(.216+.068*snow)*(1-.30*darkness);paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill));ctx.restore();diag.shadows++
   }return res
  };
@@ -4178,13 +4177,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   // the exact selected photo plate, not an old schematic or separate oval.
   const v=earthVisual(),s=scene(v);return crop(0,s.t>.5?s.b:s.a,j)||oldFrame.apply(this,arguments)
  };
- function pair(kind,s,j,dst){const a=crop(kind,s.a,j),b=crop(kind,s.b,j);if(!a)return null;if(a===b||s.t<.005){ctx.drawImage(a,...dst);return a}if(s.t>.995){ctx.drawImage(b,...dst);return b}seasonalSprite(ctx,wholeSeasonSprite(a),wholeSeasonSprite(b),s.t,dst);return s.t>.5?b:a}
- function rims(j,s,x,y,dst){const cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha,lights=hanHutRearLights();ctx.save();ctx.globalCompositeOperation='screen';
+ function pair(kind,s,j,dst){const a=crop(kind,s.a,j),b=crop(kind,s.b,j);if(!a)return null;hanStaticPair(a,b,s.t,dst);return s.t>.5?b:a}
+ function rims(j,s,x,y,dst){const cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha,lights=hanHutRearLights(),parts=[];ctx.save();ctx.globalCompositeOperation='screen';
   for(const l of lights){const strength=hanHutRimLighting(l,cover)*(l.lunar?.68:.84);if(strength<.012)continue;const side=hanRearDirection(l,x),d=Math.min(1,Math.floor(side)),f=side-d;
    for(const [sn,mix] of s.a===s.b?[[s.a,1]]:[[s.a,1-s.t],[s.b,s.t]])for(const [dir,blend] of [[d,1-f],[d+1,f]]){
-    const alpha=opacity*strength*mix*blend;if(alpha<.005)continue;ctx.globalAlpha=alpha;const row=(sn===3?6:0)+(l.lunar?3:0)+dir;ctx.drawImage(pack[2],j*96,row*68,96,68,...dst);diag.rims++
+    const alpha=opacity*strength*mix*blend;if(alpha<.005)continue;const row=(sn===3?6:0)+(l.lunar?3:0)+dir;parts.push({a:alpha,src:[j*96,row*68,96,68]});diag.rims++
    }
-  }ctx.restore()
+  }hanStaticRim(pack[2],dst,parts);ctx.restore()
  }
  window.iskraHanPhotorealDraw=function(v,flood,id,x,y,h,phase,uncovered=false){const j=index(id);if(!active()||phase!==4||j<0||!load())return false;
   const s=scene(v),dst=hanHutRect(x,y,h),im=crop(0,s.a,j);if(!im)return false;
@@ -4198,7 +4197,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   ctx.restore();diag.draws++;diag.ids[id]=(diag.ids[id]??0)+1;diag.night=darkness;return true;
  };
- const oldAdvance=window.advance;window.advance=function(){const r=oldAdvance.apply(this,arguments);if(active())load();else{pack=null;decoded=null;cuts.clear();diag.ready=false;diag.ids={}}return r};
+ const oldAdvance=window.advance;window.advance=function(){const r=oldAdvance.apply(this,arguments);if(active())load();else{pack=null;decoded=null;cuts.clear();hanStaticRelease();diag.ready=false;diag.ids={}}return r};
  window.iskraHanPhotorealHomes=()=>({...diag,active:active(),decoded:active()&&load(),cache:cuts.size,ids:Object.keys(diag.ids),season:active()?earthVisual().a.key:null});
 },{once:true});
 
@@ -4345,6 +4344,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  const oldTile=window.hanMarketTile,oldDraw=window.drawHanMarket;
  const active=()=>epoch===1&&s.c.world===0;
  const keys=['spring','summer','autumn','winter'];
+ const cached=(im,dst)=>typeof hanStaticPhysical==='function'?hanStaticPhysical(im,dst):paintMarketPhysical(im,dst);
  const cellW=480,cellH=240,tones=8;
  let atlas=null,decoded=false,loading=false,nextRetry=0;
  const bases=new Map(),frames=new Map();
@@ -4353,7 +4353,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  function ensure(){
   if(!active()||loading||decoded||performance.now()<nextRetry)return;
   loading=true;const im=new Image();im.decoding='async';
-  im.src='han-market-photo-v3.webp?rev=market-light-v3';
+  im.src='han-market-photo-v4.webp?rev=market-angle-v4';
   im.decode().then(()=>{
    if(!active())return;
    if(!im.complete||im.naturalWidth!==cellW*tones||im.naturalHeight!==cellH*keys.length)throw Error('market atlas dimensions');
@@ -4393,9 +4393,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   const tone=Math.max(0,Math.min(5,Math.round(shade*5)));
   lastLight={tone,shade,direct,cover,soft,ridge,darkness};
   const mix=alt?v.t:0;
-  if(mix<=.00001){paintMarketPhysical(canvasTile(v.a.key,tone,frames,8),dst);counts.frameDraws++}
-  else if(mix>=.99999){paintMarketPhysical(canvasTile(v.b.key,tone,frames,8),dst);counts.frameDraws++}
-  else{seasonalSprite(ctx,cut(v.a.key,tone),cut(v.b.key,tone),mix,dst);counts.seasonBlendDraws++}
+  if(mix<=.00001){cached(canvasTile(v.a.key,tone,frames,8),dst);counts.frameDraws++}
+  else if(mix>=.99999){cached(canvasTile(v.b.key,tone,frames,8),dst);counts.frameDraws++}
+  else{if(typeof hanStaticPair==='function')hanStaticPair(canvasTile(v.a.key,tone,frames,8),canvasTile(v.b.key,tone,frames,8),mix,dst);else seasonalSprite(ctx,cut(v.a.key,tone),cut(v.b.key,tone),mix,dst);counts.seasonBlendDraws++}
   ctx.restore()
  };
  const previousNightWindows=window.paintHanHutNightWindows;
@@ -4406,17 +4406,17 @@ document.addEventListener('DOMContentLoaded',()=>{
   const v=earthVisual(),dst=hanMarketRect(),{x,y}=hanMarket;
   ctx.save();clipFloodBuilding(flood,y,x,17);ctx.globalAlpha*=n;
   ctx.globalCompositeOperation='screen';
-  if(isEarthBlend(v))seasonalSprite(ctx,cut(v.a.key,7),cut(v.b.key,7),v.t,dst);else ctx.drawImage(...cut(v.a.key,7),...dst);
+  if(typeof hanStaticPair==='function')hanStaticPair(canvasTile(v.a.key,7,frames,8),isEarthBlend(v)?canvasTile(v.b.key,7,frames,8):null,v.t,dst);else if(isEarthBlend(v))seasonalSprite(ctx,cut(v.a.key,7),cut(v.b.key,7),v.t,dst);else ctx.drawImage(...cut(v.a.key,7),...dst);
   ctx.restore();return r
  };
  const priorAdvance=window.advance;
  window.advance=function(){const r=priorAdvance.apply(this,arguments);if(active())ensure();else if(decoded){decoded=false;atlas=null;bases.clear();frames.clear();clearMarketPhysicalFrames()}return r};
- window.iskraHanMarketLightV3=window.iskraHanMarketPhotoV2=()=>({...counts,active:active(),ready:decoded,sourceTiles:bases.size,litTiles:frames.size,physicalFrames:marketPhysicalFrames.size,rect:hanMarketRect(),season:active()?earthVisual().a.key:null,light:lastLight});
+ window.iskraHanMarketLightV4=window.iskraHanMarketLightV3=window.iskraHanMarketPhotoV2=()=>({...counts,active:active(),ready:decoded,sourceTiles:bases.size,litTiles:frames.size,physicalFrames:marketPhysicalFrames.size,rect:hanMarketRect(),season:active()?earthVisual().a.key:null,light:lastLight});
  if(active())ensure();
 },{once:true});
 
 ;
-/* ISKRA_HEARTH_REFERENCE_MASONRY_V2
+/* ISKRA_HEARTH_REFERENCE_MASONRY_V2_READY_REFLECTION
  * A registered offline atlas for the static stone-and-charcoal material only.
  * Native fuel anchoring, interaction, heat, particle effects and world shadows are retained.
  */
@@ -4468,10 +4468,13 @@ document.addEventListener('DOMContentLoaded',()=>{
    const snow=Math.max(0,Math.min(8,Math.round(Math.max(winterBlend(),objectSnowDepth())*8)));
    // One source-over image, no filters or realtime pixel compositing.
    // The existing ground renderer uses hearthWoodTile() for the new silhouette.
-   cut(ctx,light,snow,g.x+l.x*g.z,g.y+l.y*g.z,l.w*g.z,l.h*g.z);
-   const base=g.y+g.h*(im.atelier===300?.65:.74);
+   const base=g.y+g.h*(im.atelier===300?.65:.74),f=snow*21+light;
+   const args=[atlas,f%11*sw,Math.floor(f/11)*sh,sw,sh,g.x+l.x*g.z,g.y+l.y*g.z,l.w*g.z,l.h*g.z];
+   const baked=window.iskraPaintReadyHearthSurface?.(ctx,args,t,x,base,w,h,flood,worldX,worldY)||false;
+   if(!baked)cut(ctx,light,snow,g.x+l.x*g.z,g.y+l.y*g.z,l.w*g.z,l.h*g.z);
    paints++;last={light,snow,base,g:{x:g.x,y:g.y,w:g.w,h:g.h},rect:[g.x+l.x*g.z,g.y+l.y*g.z,l.w*g.z,l.h*g.z]};
-   drawParticleHearth(t,x,base,w,h,flood,worldX,worldY);
+   const saved=window.iskraFuelGlowBaked;window.iskraFuelGlowBaked=baked;
+   try{drawParticleHearth(t,x,base,w,h,flood,worldX,worldY)}finally{window.iskraFuelGlowBaked=saved}
   };
   // The Chinese scene has its own solid-caster and body/ground renderer.
   // Keep the genuine Han ceramic vessels and precisely duplicate the original
@@ -4510,9 +4513,13 @@ document.addEventListener('DOMContentLoaded',()=>{
    const g=seatGeometry(d,x,y,side);
    const light=Math.max(0,Math.min(20,Math.round(sceneNightBand()*20)));
    const snow=Math.max(0,Math.min(8,Math.round(Math.max(winterBlend(),objectSnowDepth())*8)));
-   hanCut(ctx,light,snow,g.x+48*g.w/320,g.y+152*g.h/352,232*g.w/320,148*g.h/352);
-   hanPaints++;hanLast={light,snow,base:g.y+g.h*194/352,g:{x:g.x,y:g.y,w:g.w,h:g.h}};
-   drawParticleHearth(ms/1000,g.x+g.w*.50,g.y+g.h*194/352,g.w*.91,g.h*.86,activeFlood(),x,y);
+   const base=g.y+g.h*194/352,fx=g.x+g.w*.50,fw=g.w*.91,fh=g.h*.86,f=snow*21+light,flood=activeFlood();
+   const args=[hanImage,f%11*176,Math.floor(f/11)*106,176,106,g.x+48*g.w/320,g.y+152*g.h/352,232*g.w/320,148*g.h/352];
+   const baked=window.iskraPaintReadyHearthSurface?.(ctx,args,ms/1000,fx,base,fw,fh,flood,x,y)||false;
+   if(!baked)hanCut(ctx,light,snow,g.x+48*g.w/320,g.y+152*g.h/352,232*g.w/320,148*g.h/352);
+   hanPaints++;hanLast={light,snow,base,g:{x:g.x,y:g.y,w:g.w,h:g.h}};
+   const saved=window.iskraFuelGlowBaked;window.iskraFuelGlowBaked=baked;
+   try{drawParticleHearth(ms/1000,fx,base,fw,fh,flood,x,y)}finally{window.iskraFuelGlowBaked=saved}
    return true;
   };
   window.iskraHearthPhotoBase=()=>({revision:"masonry-v2",ready:ready(),paints,last,atlas:[atlas.naturalWidth,atlas.naturalHeight],hanReady:!!hanReady(),hanPaints,hanLast});
@@ -4547,7 +4554,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  function refreshScale(){
   if(!active()){scaled.clear();diag.oldScaled=[];return null}
   const d=oldStats();scaled.clear();diag.oldScaled=[];
-  for(const a of d.plan??[])if(a.id>=1&&a.id<=3){scaled.set(at(a.x,a.y),a.h);diag.oldScaled.push({id:a.id,x:a.x,y:a.y,oldHeight:a.h,newHeight:a.h*1.14,scale:1.14})}
+  for(const a of d.plan??[])if(a.id>=0&&a.id<=3){scaled.set(at(a.x,a.y),a.h);diag.oldScaled.push({id:a.id,x:a.x,y:a.y,oldHeight:a.h,newHeight:a.h*1.14,scale:1.14})}
   return d;
  }
  window.hanHutRect=function(x,y,h){const original=active()?scaled.get(at(x,y)):null;return nativeRect(x,y,original!=null&&Math.abs(original-h)<1e-4?h*1.14:h)};
@@ -4555,7 +4562,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const boxes=reserve.map(a=>a.slice()),trees=[];
   boxes.push(hanMarketRect());
   for(const a of dawnHutDecorPlan())boxes.push(fit(a.x,a.y,a.h));
-  for(const a of existing.plan??[])boxes.push(fit(a.x,a.y,a.h*(a.id>=1?1.14:1)));
+  for(const a of existing.plan??[])boxes.push(fit(a.x,a.y,a.h*1.14));
   for(let i=0;i<30;i++)if(sourceEraOpen(i,1)&&(sourceEraGates[i]??0)<=1){
    const [x,y]=worldSourceFoot(i),im=buildingArt(i),side=groundSourceSide(i,stage(i),true),g=im?.width?seatGeometry(im,x,y,side):null;
    if(g)boxes.push([g.x+g.w*.12,g.y+g.h*.09,g.w*.76,g.h*.85]);else boxes.push([x-side*.4,y-side*.82,side*.8,side*.85]);
@@ -4627,7 +4634,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const lights=valleyKeyLights(),v=earthVisual(),opacity=ctx.globalAlpha,snow=shadowSnowStrength();
   for(const a of homes){const im=hanHutFrame(a.type,v.a.key,4,false),dst=nativeRect(a.x,a.y,a.h);if(!im)continue;
    const [u,j,w,h]=dst,m=dawnSeatedShadowMask(im),foot=buildingContact(im),x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h,cover=solarCloudCoverAt(x,y);
-   ctx.save();ctx.translate(x,y);let strongest=0;for(const light of lights){const soft=lightShadowCover(light.soft,cover),value=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83);if(value<.010)continue;const ray=dawnShadowDirection(light,x,y,1,1),mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft);ctx.globalAlpha=opacity*value;ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);strongest=Math.max(strongest,value)}ctx.globalAlpha=opacity;const fill=(.216+.068*snow)*(1-.30*darkness);paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill));ctx.restore();diag.shadows++
+   ctx.save();ctx.translate(x,y);let strongest=0;for(const light of lights){const soft=lightShadowCover(light.soft,cover),value=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)*.83);if(value<.010)continue;const ray=dawnShadowDirection(light,x,y,1,1);ctx.globalAlpha=opacity*value;hanStaticCast(im,m,ray,light.lunar,soft,[dx,dy]);strongest=Math.max(strongest,value)}ctx.globalAlpha=opacity;const fill=(.216+.068*snow)*(1-.30*darkness);paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill));ctx.restore();diag.shadows++
   }return r;
  };
  window.iskraHanRightHomes=()=>({...diag,active:active(),visible:current().map(a=>({...a})),reserved:[...reserve]});
@@ -4729,3 +4736,630 @@ window.addEventListener('DOMContentLoaded',()=>{
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
 
+
+;
+;/* ISKRA_HAN_SOURCE_ATLAS_NATIVE_CELLS_V1.
+   Immutable native-resolution atlas cells. Decode/cut asynchronously once
+   outside the frame renderer. Missing cells retain the original sprite.
+   Source packs own disposal, so inactive seasons and epochs release GPU images. */
+(function(){
+ if(window.iskraSourceAtlasTiles)return;
+ const banks=new WeakMap(),live=new Set(),pending=new Map();
+ let scheduled=false,inflight=0;
+ const limit=4,stats={requests:0,hits:0,misses:0,prepared:0,failed:0,removed:0};
+ function terminate(bank){
+  if(bank.dead)return;bank.dead=true;live.delete(bank);
+  bank.source?.close?.();bank.source=null;
+  for(const im of bank.cells)im?.close?.();bank.cells.length=0;
+  pending.delete(bank);stats.removed++;
+ }
+ function enqueue(bank,k,priority=false){
+  if(bank.dead||bank.cells[k]||bank.building.has(k)||k<0||k>=bank.count)return;
+  let q=pending.get(bank);if(!q){q=new Set();pending.set(bank,q)}
+  if(priority)bank.priority=k;
+  q.add(k);schedule();
+ }
+ function schedule(){
+  if(scheduled||inflight>=limit)return;scheduled=true;
+  // Promise completion cannot recursively monopolize the main event loop.
+  setTimeout(()=>{scheduled=false;pump()},0);
+ }
+ function pump(){
+  while(inflight<limit&&pending.size){
+   let bank=null,k=-1;
+   for(const [b,q] of pending){
+    if(b.dead||!q.size){pending.delete(b);continue}
+    if(!b.source)continue;
+    bank=b;k=q.has(b.priority)?b.priority:q.values().next().value;q.delete(k);b.priority=-1;
+    if(!q.size)pending.delete(b);break;
+   }
+   if(!bank||k<0)break;
+   bank.building.add(k);inflight++;
+   const x=k%bank.cols*bank.w,y=Math.floor(k/bank.cols)*bank.h;
+   createImageBitmap(bank.source,x,y,bank.w,bank.h).then(im=>{
+    if(bank.dead){im.close();return}
+    bank.cells[k]=im;bank.ready++;stats.prepared++;
+    if(bank.ready===bank.count){bank.source.close?.();bank.source=null}
+   }).catch(()=>{stats.failed++;bank.failed.add(k)}).finally(()=>{bank.building.delete(k);inflight--;schedule()});
+  }
+ }
+ function bankFor(im,w,h,cols,count,tag){
+  let b=banks.get(im);if(b&&!b.dead)return b;
+  if(!im||!im.complete||im.naturalWidth!==w*cols||im.naturalHeight<Math.ceil(count/cols)*h||typeof createImageBitmap!=='function')return null;
+  b={im,w,h,cols,count,tag,cells:new Array(count),ready:0,source:null,dead:false,building:new Set(),failed:new Set(),priority:-1,requests:0,hits:0,misses:0};
+  banks.set(im,b);live.add(b);
+  im.decode().then(()=>createImageBitmap(im)).then(src=>{
+   if(b.dead){src.close();return}b.source=src;
+   for(let j=0;j<count;j++)enqueue(b,j);
+   schedule();
+  }).catch(()=>{stats.failed++;terminate(b)});
+  return b;
+ }
+ window.iskraSourceAtlasTiles={
+  start(im,w,h,cols,count,tag){return bankFor(im,w,h,cols,count,tag)},
+  get(im,k,w,h,cols,count,tag){
+   const b=bankFor(im,w,h,cols,count,tag);stats.requests++;
+   if(!b){stats.misses++;return null}b.requests++;
+   const c=b.cells[k];if(c){stats.hits++;b.hits++;return c}
+   stats.misses++;b.misses++;
+   if(!b.failed.has(k))enqueue(b,k,true);return null;
+  },
+  dispose(im){const b=banks.get(im);if(b)terminate(b)},
+  diag(){return {...stats,inflight,banks:[...live].map(b=>({tag:b.tag,ready:b.ready,total:b.count,requests:b.requests,hits:b.hits,misses:b.misses,bytes:b.ready*b.w*b.h*4,failed:b.failed.size}))}}
+ };
+ window.iskraSourceAtlasStats=()=>window.iskraSourceAtlasTiles.diag();
+})();
+document.addEventListener('DOMContentLoaded',()=>{
+ const old=window.advance;
+ if(typeof old==='function')window.advance=function(){
+  const result=old.apply(this,arguments);
+  if(epoch!==1||s.c.world!==0)window.iskraClearSourceRelight?.();
+  return result
+ };
+},{once:true});
+
+;
+/* ISKRA_READY_WEATHER_HEARTH_V1
+ * Preserve the native 20fps flame phases, exact smoke trajectory, texture
+ * filtering, composite modes, atmospheric colors and cloud raster size.
+ * The lightning exposure texture is ready, rain seeds are immutable and
+ * flood shore geometry is reused. River/24fps foam keep their existing
+ * native pre-baked pipeline; weather/cloud/terrain are separate.
+ */
+(function(){
+ function install(){
+  if(window.iskraReadyWeatherHearthV1)return;
+  if(typeof drawParticleHearthFrame!=='function'||typeof paintFloodSurface!=='function'){setTimeout(install,100);return;}
+  const diag={flameReady:0,flameDraws:0,smokeDraws:0,warmDraws:0};
+  const oldFlame=drawParticleHearthFrame,oldWarm=drawWarmLight,oldHearth=drawParticleHearth;
+  let flameOwner=null,flameBank=null,smokeOwner=null,smokeReady=null,warmOwner=null,warmReady=null,flameBuilding=false;
+  // A texture is immutable once published. Crop original cells into native
+  // bitmaps once so the renderer does not repeatedly upload/sample a 768x512
+  // canvas when drawing a tiny 96x128 phase.
+  function warmImage(source,onReady){
+   if(typeof createImageBitmap!=='function'||!source)return;
+   createImageBitmap(source).then(onReady).catch(()=>{});
+  }
+  function prepareFlame(){
+   const source=particleHearthAtlas;
+   if(!source||source===flameOwner||flameBuilding||typeof createImageBitmap!=='function')return;
+   flameBuilding=true;flameOwner=source;
+   Promise.all(Array.from({length:32},(_,i)=>createImageBitmap(source,(i%8)*96,Math.floor(i/8)*128,96,128)))
+    .then(bank=>{if(particleHearthAtlas!==source){for(const im of bank)im.close();flameOwner=null;return;}if(flameBank)for(const im of flameBank)im.close();flameBank=bank;diag.flameReady=bank.length;})
+    .catch(()=>{flameOwner=null;}).finally(()=>{flameBuilding=false});
+  }
+  function prepareSmoke(){
+   const source=hearthSmokeKernel;
+   if(!source||source===smokeOwner)return;
+   smokeOwner=source;warmImage(source,im=>{smokeReady?.close();smokeReady=im;});
+  }
+  function prepareWarm(){
+   if(!warmLightTexture){
+    const c=Object.assign(document.createElement('canvas'),{width:64,height:64}),q=c.getContext('2d');
+    const g=q.createRadialGradient(32,32,0,32,32,32);
+    g.addColorStop(0,'#ffb95a');g.addColorStop(.28,'#ff9b37a6');
+    g.addColorStop(.62,'#ee782c37');g.addColorStop(1,'#ee782c00');
+    q.fillStyle=g;q.fillRect(0,0,64,64);warmLightTexture=c;
+   }
+   if(warmLightTexture===warmOwner)return;
+   warmOwner=warmLightTexture;warmImage(warmOwner,im=>{warmReady?.close();warmReady=im;});
+  }
+  function prepareAll(){prepareWarm();prepareSmoke();prepareFlame();}
+  prepareAll();
+  // PNG data is decoded by the existing loader. Start preparing immutable
+  // bitmaps as soon as the loader finishes, before the next scene draw.
+  let tries=0;const warmTimer=setInterval(()=>{prepareAll();if(++tries>25||(flameBank&&smokeReady&&warmReady))clearInterval(warmTimer)},80);
+  drawWarmLight=function(x,y,rx,ry){
+   if(!warmReady||warmOwner!==warmLightTexture){prepareWarm();return oldWarm.apply(this,arguments)}
+   diag.warmDraws++;ctx.drawImage(warmReady,x-rx,y-ry,rx*2,ry*2);
+  };
+  drawParticleHearthFrame=function(x,y,w,h,t,heat,wet,wind,flare,late=false){
+   if(heat<=.00001||wet<=.002)return;
+   if(!flameBank||flameOwner!==particleHearthAtlas){prepareFlame();return oldFlame.apply(this,arguments)}
+   const frame=calamityReduced()?8:(Math.floor(t*20)%32+32)%32;
+   const grow=1+.82*flare,span=w*.90*(1+.24*flare),rise=h*1.07*(.26+.74*heat)*grow;
+   if(!late)ctx.save();ctx.translate(x,y);ctx.transform(1,0,-wind*.74,1,0,0);
+   ctx.globalAlpha*=wet*heat*(late?clamp01(darkness*(.88+.12*flare)):1);
+   ctx.globalCompositeOperation=late?'screen':'source-over';
+   ctx.drawImage(flameBank[frame],-span*.5,-rise*103/128,span,rise);
+   if(!late)ctx.restore();diag.flameDraws++;
+  };
+  drawParticleHearth=function(t,x,base,w,h,flood,worldX,worldY){
+   if(!smokeReady||smokeOwner!==hearthSmokeKernel){prepareSmoke();if(!window.iskraFuelGlowBaked)return oldHearth.apply(this,arguments)}
+   const heat=firstIceHearthStrength(),water=floodCutY(flood,worldY,worldX);
+   const wet=water===null?1:clamp01(1-(worldY-water)/Math.max(2,h*.065));
+   if(heat<=.00001||wet<=.002)return;
+   const flare=hearthTapFlash(t*1000),damp=(lastEvent===0||lastEvent===1)?.76:1;
+   const wind=Math.max(-.22,Math.min(.22,(smokeWindState.drift||0)*.14+(lastEvent===NORDOST?.12:.025)));
+   if(!window.iskraFuelGlowBaked){ctx.save();ctx.globalAlpha*=wet*heat*(.16+.10*darkness+.20*flare);
+   ctx.globalCompositeOperation='screen';drawWarmLight(x,base-h*.03,w*.12*(1+.38*flare),h*.10*(1+.3*flare));ctx.restore();}
+   if(!calamityReduced()){
+    ctx.save();
+    for(let j=0;j<3;j++){
+     const u=(t*(.17+j*.023)+j*.377)%1,k=Math.sin(Math.PI*u),z=.075+.12*u;
+     const px=x+smokeWindTravel(t,u,w*.42)+w*.025*Math.sin(2.5*u+j)*u;
+     const py=base-h*(.42+u*.44)*damp;
+     ctx.globalAlpha=wet*heat*k*.23;ctx.drawImage(smokeReady||hearthSmokeKernel||campfireTextures()[3],px-w*z/2,py-h*z*.50,w*z,h*z);diag.smokeDraws++;
+    }
+    ctx.restore();
+   }
+   drawParticleHearthFrame(x,base,w,h*damp,t,heat,wet,wind,flare);
+   if(darkness>.05&&water===null){
+    const r=particleHearthNight;r.valid=true;r.matrix=ctx.getTransform();r.x=x;r.y=base;r.w=w;r.h=h*damp;r.t=t;r.heat=heat;r.wet=wet;r.wind=wind;r.flare=flare;
+   }
+  };
+
+  // The hearth's tiny fuel reflection previously performed a screen blend
+  // on the entire backing canvas. Prepare the equally-sized physical patch
+  // instead, with exactly the same base crop, transform and warm kernel.
+  // Normal daylight/night steady states reuse the finished local bitmap;
+  // tap/ice/flood parameters are retained, and any unusual transform falls
+  // back to the original path without losing the glow.
+  const bodyIds=new WeakMap(),bodyFrames=new Map();let nextBodyId=0,bodyPixels=0;
+  let workBody=null,workContext=null;
+  function paintLocalHearth(q,args,t,x,base,w,h,flood,worldX,worldY){
+   if(typeof OffscreenCanvas!=='function'||Math.abs(q.globalAlpha-1)>.0001||q.globalCompositeOperation!=='source-over'||q.filter!=='none')return false;
+   const m=q.getTransform();
+   if(m.b||m.c||m.a<=0||m.d<=0)return false;
+   const heat=firstIceHearthStrength(),water=floodCutY(flood,worldY,worldX);
+   const wet=water===null?1:clamp01(1-(worldY-water)/Math.max(2,h*.065));
+   if(heat<=.00001||wet<=.002)return false;
+   const flare=hearthTapFlash(t*1000);
+   // Strong tap glow may extend beyond the opaque ring; keep that exact
+   // whole-scene screen effect rather than change its interaction with turf.
+   // The ordinary glow is wholly within the stone mat (verified alpha).
+   if(flare>.20||heat<.99999||wet<.99999)return false;
+   const rx=w*.12*(1+.38*flare),ry=h*.10*(1+.3*flare),gy=base-h*.03;
+   const opacity=Math.round(512*wet*heat*(.16+.10*darkness+.20*flare))/512;
+   if(opacity<=.00001)return false;
+   const [im,sx,sy,sw,sh,dx,dy,dw,dh]=args;
+   const left=Math.floor(m.a*Math.min(dx,x-rx)+m.e)-2,top=Math.floor(m.d*Math.min(dy,gy-ry)+m.f)-2;
+   const right=Math.ceil(m.a*Math.max(dx+dw,x+rx)+m.e)+2,bottom=Math.ceil(m.d*Math.max(dy+dh,gy+ry)+m.f)+2;
+   const width=right-left,height=bottom-top;
+   if(width<=0||height<=0||width*height>40000)return false;
+   if(!warmLightTexture)prepareWarm();
+   if(!warmLightTexture)return false;
+   let id=bodyIds.get(im);if(!id){id=++nextBodyId;bodyIds.set(im,id)}
+   const ox=m.e-left,oy=m.f-top,key=[id,sx,sy,sw,sh,m.a,m.d,ox,oy,dx,dy,dw,dh,x,gy,rx,ry,opacity,width,height,q.imageSmoothingQuality,Number(q.imageSmoothingEnabled)].join('|');
+   let frame=bodyFrames.get(key);
+   if(frame){bodyFrames.delete(key);bodyFrames.set(key,frame);diag.hearthBodyHits=(diag.hearthBodyHits||0)+1;}
+   else{
+    while(bodyFrames.size>=64||bodyPixels+width*height>300000){
+     const first=bodyFrames.keys().next().value;if(first===undefined)break;
+     const drop=bodyFrames.get(first);bodyFrames.delete(first);bodyPixels-=drop.width*drop.height;drop.im.close();
+    }
+    try{
+     if(!workBody){workBody=new OffscreenCanvas(width,height);workContext=workBody.getContext('2d')}
+     if(workBody.width!==width||workBody.height!==height){workBody.width=width;workBody.height=height;}
+     const c=workContext;c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,width,height);
+     c.imageSmoothingEnabled=q.imageSmoothingEnabled;c.imageSmoothingQuality=q.imageSmoothingQuality;
+     c.setTransform(m.a,0,0,m.d,ox,oy);c.globalAlpha=1;c.globalCompositeOperation='source-over';c.drawImage(...args);
+     c.globalCompositeOperation='screen';c.globalAlpha=opacity;c.drawImage(warmReady||warmLightTexture,x-rx,gy-ry,rx*2,ry*2);
+     c.globalAlpha=1;c.globalCompositeOperation='source-over';
+     const im=workBody.transferToImageBitmap();frame={im,width,height};bodyFrames.set(key,frame);bodyPixels+=width*height;
+     diag.hearthBodyBakes=(diag.hearthBodyBakes||0)+1;
+    }catch(_){return false;}
+   }
+   q.setTransform(1,0,0,1,0,0);q.drawImage(frame.im,left,top);q.setTransform(m);
+   diag.hearthBodyDraws=(diag.hearthBodyDraws||0)+1;return true;
+  }
+  window.iskraPaintReadyHearthSurface=paintLocalHearth;
+  // Lightning retains its native short exposure, clipping, color-dodge and
+  // screen passes. The exposure texture itself never changes.
+  const flashStrip=Object.assign(document.createElement('canvas'),{width:2,height:1024});
+  {const q=flashStrip.getContext('2d'),g=q.createLinearGradient(0,0,0,1024);
+   g.addColorStop(0,'rgba(175,168,190,0)');g.addColorStop(.17,'rgba(188,190,207,.94)');
+   g.addColorStop(.52,'rgba(183,194,191,.93)');g.addColorStop(1,'rgba(155,164,159,.83)');
+   q.fillStyle=g;q.fillRect(0,0,2,1024);}
+  paintThunderMeadowFlash=function(q,t,weights,night){
+   if(weights[5]<.05||visualWeatherTarget()!==5)return;
+   const p=thunderStrikePose(t);if(!p||p.age<.021)return;
+   const rise=clamp01((p.age-.021)/.026),fall=(1-clamp01((p.age-.047)/.165))**1.38;
+   const f=rise*fall*weights[5]*(night>.5?1:.52);if(f<.004)return;
+   q.save();q.globalCompositeOperation='color-dodge';q.globalAlpha=f*.93;q.drawImage(flashStrip,0,35,W,H-35);
+   q.globalCompositeOperation='screen';q.globalAlpha=f*.14;q.drawImage(flashStrip,0,35,W,H-35);q.restore();
+   diag.flashDraws=(diag.flashDraws||0)+2;
+  };
+  // Preserve the exact batched rain paths, hashes and seed distribution;
+  // the immutable per-drop hash is generated once instead of every frame.
+  const rainSeedBank=[];
+  for(let k=0;k<3;k++){
+   const seeds=new Uint32Array(400);
+   for(let j=0;j<seeds.length;j++){let hash=Math.imul(j+71+k*421,0x9e3779b1);hash=Math.imul(hash^(hash>>>16),0x85ebca6b);seeds[j]=(hash^(hash>>>13))>>>0;}
+   rainSeedBank.push(seeds);
+  }
+  paintRain=function(t,night,w,q=ctx,quiet=calamityReduced()){
+   if(quiet)return;
+   const p=rainProfiles[w],narrow=map.clientWidth<500,alpha=q.globalAlpha;
+   const density=(narrow?.79:1)*(1+.50*precipitationBurst(w));
+   const gust=.57+.28*Math.sin(t*.72)+.15*Math.sin(t*1.93+.4);
+   const wind=t*.62-.30*Math.cos(t*.72)-.09*Math.cos(t*1.93+.4);
+   q.save();
+   for(let k=0;k<3;k++){
+    const n=Math.round(p[k]*density),depth=.58+.31*k;
+    q.globalAlpha=alpha*(.25+.13*k)*(1-.18*night);
+    q.strokeStyle=w===freezingRainCode?(k?'#effdff':'#a9d8ff'):(k?'#dceefa':'#c6daea');q.lineWidth=.21+k*.135;q.lineCap='round';q.beginPath();
+    for(let j=0;j<n;j++){
+     let hash=rainSeedBank[k][j];
+     if(hash===undefined){hash=Math.imul(j+71+k*421,0x9e3779b1);hash=Math.imul(hash^(hash>>>16),0x85ebca6b);hash=(hash^(hash>>>13))>>>0}
+     const z=.66+((hash>>>25)&127)*.0042;
+     const x=blizzardWrap((hash&2047)*(W+38)/2048+wind*(w===3?8:27)*z,W+38)-19;
+     const y=blizzardWrap(((hash>>>14)&2047)*(H+32)/2048+t*p[3]*depth*z,H+32)-16;
+     const L=(w===3?3.2:5.8)*depth*z,D=L*(w===3?.07:.13+.15*gust);
+     q.moveTo(x,y);q.lineTo(x-D,y-L);
+    }
+    q.stroke();
+   }
+   q.restore();diag.rainFrames=(diag.rainFrames||0)+1;
+  };
+  // Flood bank geometry is drawn three times: shore shadow, clipping edge
+  // and foam line. Survey it once per native moving wave; reuse the exact
+  // Path2D, leave animation, gradients and water texture untouched.
+  paintFloodSurface=function(t,flood){
+   if(!flood){floodWaterline.ready=false;floodWaterline.todo.length=0;return;}
+   const {level,shore}=flood,night=clamp01(darkness),depth=Math.max(2,H-shore);
+   const slow=calamityReduced(),time=slow?0:t;
+   const wave=x=>floodShoreY(flood,x)+level*(Math.sin(x*.044-time*2.35)*1.05+Math.sin(x*.091+time*1.86)*.54);
+   const bank=new Path2D();for(let x=0;x<=W;x+=4)bank.lineTo(x,wave(x));
+   const boundary=new Path2D(bank);boundary.lineTo(W,H+3);boundary.lineTo(0,H+3);boundary.closePath();
+   ctx.save();ctx.globalAlpha*=Math.min(1,level*2.6);
+   const alpha=ctx.globalAlpha;
+   ctx.strokeStyle=night>.5?'#466b7090':'#5c655c82';ctx.lineWidth=5.1*level;ctx.stroke(bank);
+   ctx.clip(boundary);
+   const water=ctx.createLinearGradient(0,Math.min(H-1,shore-10),0,H+2);
+   const rgba=(light,dark,a)=>'rgba('+light.map((v,i)=>Math.round(v+(dark[i]-v)*night)).join(',')+','+a+')';
+   water.addColorStop(0,rgba([102,120,105],[43,65,68],.22));
+   water.addColorStop(.14,rgba([86,107,99],[36,61,72],.64));
+   water.addColorStop(.46,rgba([70,105,109],[31,55,68],.84));
+   water.addColorStop(1,rgba([48,85,96],[19,41,57],.97));
+   ctx.fillStyle=water;ctx.fillRect(0,shore-19,W,H-shore+22);
+   const sheen=ctx.createLinearGradient(0,shore-4,W,H);
+   sheen.addColorStop(0,'#b3c2b548');sheen.addColorStop(.39,'#c7d9de42');
+   sheen.addColorStop(.65,'#82b2be11');sheen.addColorStop(1,'#2437440e');
+   ctx.globalAlpha=alpha*(.87-.23*night);ctx.fillStyle=sheen;ctx.fillRect(0,shore-18,W,H-shore+21);
+   const tile=floodFlowTexture();
+   for(let band=0;band<3;band++){
+    const z=band/2,y=shore-12+depth*band*.28,h=depth*(.40+.17*z)+6,w=148+z*154,shift=(time*(5+14*z)+band*43)%w;
+    ctx.globalAlpha=alpha*(.23+.40*z);
+    for(let x=-w+shift;x<W;x+=w)ctx.drawImage(tile,x,y,w,h);
+   }
+   ctx.globalAlpha=alpha*.48;ctx.lineWidth=.78;ctx.strokeStyle=night>.5?'#97bbc294':'#cbd7c7ae';ctx.stroke(bank);
+   ctx.beginPath();ctx.lineWidth=.68;ctx.strokeStyle='#e2f0e2ba';
+   for(let i=0;i<32;i++){
+    const x=(i*67+time*(2+i%4))%W,len=2.2+i%5,y=wave(x)+2+i%3*.65;
+    ctx.moveTo(x,y);ctx.quadraticCurveTo(x+len*.42,y-.72,x+len,y+.18);
+   }
+   ctx.stroke();
+   if(!slow)for(let band=0;band<3;band++){
+    ctx.beginPath();const z=(band+1)/3;
+    for(let i=0;i<11;i++){
+     const j=i+band*33,x=9+j*107%(W-18),wy=wave(x),y=wy+5+(H-wy-7)*((j*61%97)/97);
+     if(y>H||y<wy)continue;
+     const age=(time*(1.17+.19*(j%3))+j*.238)%1,rx=(1+age*4.3)*z,ry=rx*.24;
+     if(age>.72||age<.09)continue;
+     ctx.moveTo(x+rx,y);ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);
+    }
+    ctx.globalAlpha=alpha*(.17+.13*z);ctx.strokeStyle='#c7dbe0b8';ctx.lineWidth=.35+.26*z;ctx.stroke();
+   }
+   ctx.restore();captureFloodWaterline(flood);diag.floodFrames=(diag.floodFrames||0)+1;
+  };
+  window.iskraReadyWeatherHearthV1=()=>({...diag,flameBitmaps:flameBank?.length??0,hearthBodyFrames:bodyFrames.size,hearthBodyPixels:bodyPixels});
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
+})();
+
+;
+;/* ISKRA_ACTOR_EXACT_CACHE_V1 — current authored poses, exact packed masks.
+   No reduced FPS, hidden actors, material changes or approximated shadows. */
+document.addEventListener('DOMContentLoaded',()=>{
+ const nativeMask=window.meadowActorShadowMask,nativeSync=window.syncActorMaskEra;
+ if(typeof nativeMask!=='function'||typeof nativeSync!=='function')return;
+ const stats={packReady:0,packHit:0,packPending:0,packMiss:0,packBytes:0,packEvict:0,frameHit:0,frameMiss:0,frameBuilt:0,frameBytes:0,frameEvict:0,proceduralWarm:0,proceduralHits:0,maskWarm:0};
+ const pages=new Map(),files=new Map(),spriteLRU=new Map(),sprites=new WeakMap(),registrations=new WeakMap();
+ let generation=0,era=-1,world=-1,jobs=[],jobKeys=new Set(),pending=false;
+ const budget=()=>mobileMeadow.matches?12*1048576:24*1048576,spriteBudget=()=>mobileMeadow.matches?6*1048576:10*1048576;
+ const idle=globalThis.requestIdleCallback?fn=>requestIdleCallback(fn,{timeout:250}):fn=>setTimeout(()=>fn({timeRemaining:()=>5}),32);
+ function enqueue(key,work){if(jobKeys.has(key))return;jobKeys.add(key);jobs.push({key,work});if(!pending){pending=true;idle(pump)}}
+ function pump(deadline){pending=false;let n=0;while(jobs.length&&n<3&&(n===0||deadline.timeRemaining()>2.2)){const task=jobs.shift();jobKeys.delete(task.key);task.work();n++}if(jobs.length){pending=true;idle(pump)}}
+ function retirePage(key,rec){pages.delete(key);if(rec.im){stats.packBytes-=rec.bytes;rec.im.close?.();stats.packEvict++}}
+ function trimPages(protectedKey){while(stats.packBytes>budget()&&pages.size>1){let found=false;for(const [k,r] of pages){if(k===protectedKey||!r.im)continue;retirePage(k,r);found=true;break}if(!found)break}}
+ function trimSprites(protectedKey){while(stats.frameBytes>spriteBudget()&&spriteLRU.size>1){const it=[...spriteLRU].find(([k,r])=>k!==protectedKey&&r.im);if(!it)break;const [k,r]=it;spriteLRU.delete(k);r.bank.delete(k);stats.frameBytes-=r.bytes;r.im.close?.();stats.frameEvict++}}
+ function clear(){generation++;jobs=[];jobKeys.clear();for(const r of pages.values())r.im?.close?.();for(const r of spriteLRU.values()){r.im?.close?.();r.bank.delete(r.key)}pages.clear();files.clear();spriteLRU.clear();stats.packBytes=stats.frameBytes=0}
+ window.syncActorMaskEra=function(){if(era!==epoch||world!==s.c.world){era=epoch;world=s.c.world;clear()}return nativeSync.apply(this,arguments)}
+ const manifest={"han-extra-citizens-v1.webp":{"file":"han-extra-citizens-v1-exact-shadows-v2.bin","sw":112,"sh":112,"frames":31,"rows":8,"group":1,"w":38,"h":38,"unit":[56,56],"pages":[[0,50530],[50530,98666],[98666,149788],[149788,199828],[199828,249848],[249848,299070],[299070,349444],[349444,399700]],"mime":"image/webp"},"han-legacy64-man-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-woman-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-elder-mobile-v1.webp":{"file":"han-legacy64-elder-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74048],[74048,149766],[149766,228662],[228662,308116],[308116,387034],[387034,462730],[462730,537308],[537308,607374],[607374,670040],[670040,742004],[742004,816718],[816718,894308],[894308,972490],[972490,1051714],[1051714,1129448],[1129448,1205142],[1205142,1280086],[1280086,1355406],[1355406,1434156],[1434156,1513196],[1513196,1592394],[1592394,1667130],[1667130,1739606],[1739606,1808970],[1808970,1871764],[1871764,1942830],[1942830,2016794],[2016794,2093170],[2093170,2170242],[2170242,2248506],[2248506,2325404],[2325404,2401390]],"mime":"image/webp"},"han-legacy64-man-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-woman-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-elder-desktop-v1.webp":{"file":"han-legacy64-elder-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,68936],[68936,138948],[138948,212386],[212386,286394],[286394,360036],[360036,431046],[431046,500400],[500400,565120],[565120,624188],[624188,692050],[692050,762438],[762438,834978],[834978,908290],[908290,982754],[982754,1056236],[1056236,1127504],[1127504,1197804],[1197804,1268518],[1268518,1342936],[1342936,1417472],[1417472,1491908],[1491908,1562126],[1562126,1630096],[1630096,1695046],[1695046,1754506],[1754506,1820942],[1820942,1890038],[1890038,1961168],[1961168,2032954],[2032954,2106468],[2106468,2178610],[2178610,2249306]],"mime":"image/webp"}};
+ function describe(im,sw,sh){if(registrations.has(im))return registrations.get(im);const src=im.currentSrc||im.src||'',name=src.startsWith('data:')?'':src.slice(src.lastIndexOf('/')+1).split('?')[0];const pack=manifest[name],r=pack?{name,pack,sw,sh}:null;registrations.set(im,r);return r}
+ async function requestRange(r,info){
+   const name=r.pack.file,now=performance.now(),mime=r.pack.mime||'image/png';let f=files.get(name);
+   if(!f){f={full:null,first:null,retry:0};files.set(name,f)}
+   if(f.full)return f.full.slice(info[0],info[1],mime);
+   if(f.retry&&now<f.retry)return null;
+   // One initial request per file discovers whether host supports ranges.
+   // GitHub/IHC may serve the whole pack; preserve it once, never download
+   // duplicate full files when multiple cabs/actors request pages together.
+   if(f.first){await f.first;if(f.full)return f.full.slice(info[0],info[1],mime);if(f.retry&&performance.now()<f.retry)return null}
+   const load=async()=>{try{const a=await fetch(name,{headers:{Range:'bytes='+info[0]+'-'+(info[1]-1)}});
+    if(!a.ok)throw Error('actor mask pack '+a.status);const blob=await a.blob();
+    if(a.status===206){stats.packRange=(stats.packRange||0)+1;return blob.slice(0,blob.size,mime)}
+    f.full=blob;stats.packFull=(stats.packFull||0)+1;return f.full.slice(info[0],info[1],mime)
+   }catch{f.retry=performance.now()+4000;return null}};
+   if(f.tested)return load();
+   f.first=load();const out=await f.first;f.first=null;f.tested=true;return out
+ }
+ function requestPage(r,group,urgent=false){const key=r.pack.file+':'+group,info=r.pack.pages[group];if(!info)return null;
+  let p=pages.get(key);if(p){pages.delete(key);pages.set(key,p);return p.im||null}
+  const token=generation;p={im:null,bytes:0};pages.set(key,p);stats.packPending++;
+  const go=()=>requestRange(r,info).then(async blob=>{
+   if(!blob||token!==generation){if(token===generation&&pages.get(key)===p)pages.delete(key);return}
+   const im=await createImageBitmap(blob);
+   if(token!==generation||pages.get(key)!==p){im.close();return}
+   p.im=im;p.bytes=im.width*im.height*4;stats.packBytes+=p.bytes;stats.packReady++;trimPages(key)
+  }).catch(()=>{if(pages.get(key)===p)pages.delete(key)});
+  if(urgent)go();else enqueue('page:'+key,go);
+  return null
+ }
+ window.meadowActorShadowMask=function(im,sx,sy,sw,sh,soft){
+  const r=describe(im,sw,sh);
+  if(r&&sw===r.pack.sw&&sh===r.pack.sh&&sx%sw===0&&sy%sh===0){
+   const f=sx/sw,y=sy/sh,k=Math.round(soft*4),p=r.pack,group=Math.floor(y/p.group);
+   if(f>=0&&f<p.frames&&y>=0&&y<p.rows&&k>=0&&k<=4){
+    const sheet=requestPage(r,group,true);if(sheet){const pad=3+k,w=p.w,h=p.h,unit=p.unit;
+     // Exact lossless pre-baked raster, one current authored pose. The
+     // original geometric anchor, softness, light and compositing are live.
+     stats.packHit++;const hit={c:sheet,src:[f*unit[0]+2,((y%p.group)*5+k)*unit[1]+2,w+pad*2,h+pad*2],pad,w,h};if(armed){armed=false;sample={im,sx,sy,sw,sh,soft,hit}}return hit;
+    }
+    stats.packMiss++;
+   }
+  }
+  const misses=meadowActorMaskProfile.miss,result=nativeMask.apply(this,arguments);
+  // First-era (open authored strips, hunters, caravans) also benefit from
+  // exact idle mask preparation. Use the existing focal cadence, not a
+  // lower animation frame rate. Current pose is always drawn immediately.
+  if(!r&&epoch===0&&s.c.world===0&&meadowActorMaskProfile.miss>misses){
+   const iw=typeof im.getContext==='function'?im.width:im.naturalWidth||im.width;
+   for(const k of [-4,4]){const next=sx+k*sw;if(next<0||next+sw>iw)continue;
+    const token=generation;enqueue('mask:'+id(im)+':'+next+':'+sy+':'+sw+':'+sh+':'+Math.round(soft*4),()=>{if(token===generation){nativeMask(im,next,sy,sw,sh,soft);stats.maskWarm++}})
+   }
+  }
+  return result
+ };
+ // Use small native-size source-row tiles (not reduced sprite quality); the
+ // full atlas is retained as immediate fallback while an asynchronous crop
+ // is prepared. No copying, pixel reading or expensive filter per frame.
+ let serial=0;const ids=new WeakMap();function id(im){let v=ids.get(im);if(!v){v=++serial;ids.set(im,v)}return v}
+ function queueSprite(im,bank,key,sx,sy,sw,sh){
+  if(bank.has(key))return;
+  const token=generation,e={bank,key,im:null,bytes:0};bank.set(key,e);spriteLRU.set(key,e);
+  enqueue('frame:'+key,()=>createImageBitmap(im,sx,sy,sw,sh).then(a=>{if(token!==generation||bank.get(key)!==e){a.close();return}e.im=a;e.bytes=a.width*a.height*4;stats.frameBuilt++;stats.frameBytes+=e.bytes;trimSprites(key)}).catch(()=>{if(bank.get(key)===e){bank.delete(key);spriteLRU.delete(key)}}));
+ }
+ window.iskraActorDraw=function(im,sx,sy,sw,sh,dx,dy,dw,dh){
+  const r=describe(im,sw,sh);
+  // Only the two large actual authored human sheets benefit from a row
+  // crop. Cart and expedition/wildlife paths stay on original art; their
+  // existing native masks/cache remain shared and independently baked.
+  if(!r){ctx.drawImage(im,sx,sy,sw,sh,dx,dy,dw,dh);return}
+  const iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height;
+  if(!iw||!ih||sw<=0||sh<=0||sx+sw>iw||sy+sh>ih){ctx.drawImage(im,sx,sy,sw,sh,dx,dy,dw,dh);return}
+  const key=id(im)+':row:'+sy+':'+iw+':'+sh;let bank=sprites.get(im);if(!bank){bank=new Map();sprites.set(im,bank)}let e=bank.get(key);
+  if(e?.im){stats.frameHit++;spriteLRU.delete(key);spriteLRU.set(key,e);ctx.drawImage(e.im,sx,0,sw,sh,dx,dy,dw,dh);return}
+  stats.frameMiss++;ctx.drawImage(im,sx,sy,sw,sh,dx,dy,dw,dh);
+  // One asynchronous row for all 20/30 poses on this actual direction;
+  // no job per animation frame, no unbounded warmup backlog at low FPS.
+  if(!e&&jobs.length<32)queueSprite(im,bank,key,0,sy,iw,sh)
+ };
+ // Non-Han residents/expeditions use the existing synthesized procedural
+ // mesh. Warm the next 16 poses at the observed route yaw in idle time;
+ // its own stable cache is reused. Do not warm future epochs or duplicate
+ // procedural frames while absent from gameplay.
+ const nativeUnis=window.unisTile;
+ window.unisTile=function(id,era,season,yaw,frame,history=-1,holiday=festiveMovingActive()){
+  const a=nativeUnis.apply(this,arguments);
+  if(epoch<2&&s.c.world===0&&id>=0&&frame<16&&jobs.length<100){
+   for(let j=1;j<=4;j++){const f=(frame+j)%16,k='unis:'+id+':'+era+':'+season+':'+yaw+':'+f+':'+history+':'+holiday;enqueue(k,()=>{if(epoch===era&&s.c.world===0){nativeUnis(id,era,season,yaw,f,history,holiday);stats.proceduralWarm++}})}
+  }
+  return a
+ };
+ let armed=false,sample=null;
+ window.iskraActorMaskCompare=()=>{
+  if(!sample){armed=true;return null}
+  const {im,sx,sy,sw,sh,soft,hit}=sample;sample=null;const a=nativeMask(im,sx,sy,sw,sh,soft);
+  if(a.src)return null;
+  const c=document.createElement('canvas');c.width=hit.src[2];c.height=hit.src[3];const q=c.getContext('2d');q.drawImage(hit.c,...hit.src,0,0,c.width,c.height);
+  const x=q.getImageData(0,0,c.width,c.height).data,y=a.c.getContext('2d').getImageData(0,0,c.width,c.height).data;let ad=0,rd=0,max=0;for(let i=0;i<x.length;i++){if(x[i]!==y[i]){if(i%4===3)ad++;else rd++;max=Math.max(max,Math.abs(x[i]-y[i]))}}
+  const blendA=document.createElement('canvas'),blendB=document.createElement('canvas');blendA.width=blendB.width=c.width;blendA.height=blendB.height=c.height;const qa=blendA.getContext('2d'),qb=blendB.getContext('2d');for(const g of [qa,qb]){g.fillStyle='#54653b';g.fillRect(0,0,c.width,c.height)}qa.drawImage(hit.c,...hit.src,0,0,c.width,c.height);qb.drawImage(a.c,0,0);const va=qa.getImageData(0,0,c.width,c.height).data,vb=qb.getImageData(0,0,c.width,c.height).data;let visibleMax=0;for(let i=0;i<va.length;i++)visibleMax=Math.max(visibleMax,Math.abs(va[i]-vb[i]));
+  return {alphaDifferences:ad,rgbDifferences:rd,max,visibleMax,dimensions:[c.width,c.height]}
+ };
+ window.iskraActorCacheProfile=()=>({...stats,packPages:pages.size,spriteTiles:spriteLRU.size,queued:jobs.length,nativeMasks:{...meadowActorMaskProfile,bytes:meadowActorMaskBytes,entries:meadowActorMaskLRU.size}});
+},{once:true});
+
+;/* ISKRA_HAN_MARKET_PLAZA_LIFE_V1
+   The actual surveyed market now has four worn approaches and a compacted
+   irregular plaza. Terrain is baked into the existing seasonal road raster;
+   patrons use the normal animated Han people atlas and shared shadow cache. */
+document.addEventListener('DOMContentLoaded',()=>{
+ if(typeof queueHanMarket!=='function'||typeof visibleDawnHutTrails!=='function')return;
+ const active=()=>epoch===1&&s.c.world===0;
+ const nativeTrails=window.visibleDawnHutTrails,nativeRoadWork=window.paintHanTroddenRoadsWork,nativeMarketQueue=window.queueHanMarket;
+ const stats={plans:0,plazaBakes:0,draws:0,walking:0,standing:0,dayVisitors:0,nightVisitors:0};
+ let roadBank=null,plan=null;
+ const position=[[78,253],[130.9,252],[81.3,260.5],[121.5,260.5]];
+ const guide=[[67,215],[151,207],[54,272],[132,309]];
+ function nearPoint(needle,lanes,accept){
+  let best=null,dd=Infinity;
+  for(const path of lanes)for(let k=1;k<path.length;k++){
+   const a=path[k-1],b=path[k],dx=b[0]-a[0],dy=b[1]-a[1],f=clamp01(((needle[0]-a[0])*dx+(needle[1]-a[1])*dy)/(dx*dx+dy*dy||1));
+   const u=[a[0]+f*dx,a[1]+f*dy];
+   if(!accept(u))continue;const d=Math.hypot(u[0]-needle[0],u[1]-needle[1]);if(d<dd){best=u;dd=d}
+  }return best
+ }
+ function roadsPlan(base){
+  const key=[plotKey,aspect,base.geometry??'',base.paths?.length??0,dawnHutDecorPlan().length].join('|');
+  if(plan?.key===key)return plan;
+  // Actual standing feet, not roof bounding rectangles: a lane can run
+  // behind a roof, but never through a wall base, tree trunk, or water.
+  const bodies=[],trunks=[],addHouse=h=>{
+   const r=hanHutRect(h.x,h.y,h.h);bodies.push([h.x-r[2]*.36,h.y-5,r[2]*.72,6.6])
+  };
+  for(const h of dawnHutDecorPlan())addHouse(h);
+  for(const h of (window.iskraHanExtraHomes?.().plan??[]))addHouse({...h,h:h.h*1.14});
+  for(const h of (window.iskraHanRightHomes?.().visible??[]))addHouse(h);
+  bodies.push([80.4,237.4,48.2,16.9]);
+  for(let i=0;i<30;i++)if(sourceEraOpen(i,1)&&(sourceEraGates[i]??0)<=1){
+   const [x,y]=worldSourceFoot(i),im=buildingArt(i),side=groundSourceSide(i,stage(i),true),g=im?.width?seatGeometry(im,x,y,side):null;
+   const w=g?.w??side,hh=g?.h??side;bodies.push([x-w*.31,y-Math.min(7,hh*.16),w*.62,Math.min(7,hh*.16)+2.0])
+  }
+  for(const o of sceneryQueue){
+   const leaves=o.leaf?.firstForestBatch??(o.leaf?.source?[o.leaf]:[]);
+   for(const a of leaves)if(a.foot){const [x,y]=uxy(a.foot);if(x>35&&x<190&&y>180)trunks.push([x,y])}
+   if(!o.leaf&&!o.valley&&Number.isFinite(o.x)&&Number.isFinite(o.y))trunks.push([o.x,o.y])
+  }
+  for(const [,x,y,w,h,fx,fy] of historicTreeSlots??[])trunks.push(uxy([fx,fy]));
+  const river=riverCourse.map(([x,y,w])=>[x*W/1536,y*H/1024,w*W/1536]);
+  const clear=(x,y)=>{
+   if(x<41||x>186||y<187||y>326)return false;
+   if(bodies.some(b=>x>b[0]-.9&&x<b[0]+b[2]+.9&&y>b[1]-.9&&y<b[1]+b[3]+.9))return false;
+   if(trunks.some(p=>Math.hypot(x-p[0],(y-p[1])*1.15)<3.15))return false;
+   for(let j=1;j<river.length;j++)if(sceneryPointSegment(x,y,river[j-1],river[j])<Math.max(river[j-1][2],river[j][2])+2.0)return false;
+   return true
+  };
+  const walkClear=(a,b)=>{
+   const n=Math.max(1,Math.ceil(Math.hypot(a[0]-b[0],a[1]-b[1])/1.35));
+   for(let i=0;i<=n;i++){const f=i/n;if(!clear(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f))return false}return true
+  };
+  const lanes=valleyRoadPaths().concat(base.paths??[],(routes??[]).map(r=>r.route).filter(p=>p?.length>1));
+  const cottage=window.iskraHanExtraHomes?.().plan?.find(a=>a.id===0);
+  const target=[nearPoint(guide[0],lanes,p=>p[0]<84&&p[1]<231&&clear(...p)),
+   nearPoint(guide[1],lanes,p=>p[0]>136&&p[1]<228&&clear(...p)),
+   cottage?[cottage.x,cottage.y+3.1]:nearPoint(guide[2],lanes,p=>p[0]<81&&p[1]>259&&clear(...p)),
+   nearPoint(guide[3],lanes,p=>p[0]>115&&p[0]<177&&p[1]>278&&clear(...p))];
+  function route(start,goal){
+   if(!goal||!clear(...start)||!clear(...goal))return null;
+   const step=2.1,h=p=>Math.hypot(p[0]-goal[0],p[1]-goal[1]),open=[{p:start,ix:0,iy:0,cost:0,total:h(start)}],seen=new Map([['0,0',0]]);
+   let end=null;
+   for(let k=0;open.length&&k<2800;k++){
+    open.sort((a,b)=>a.total-b.total);const n=open.shift(),id=n.ix+','+n.iy;if(n.cost>(seen.get(id)??Infinity)+1e-5)continue;
+    if(h(n.p)<step*1.8&&walkClear(n.p,goal)){end=n;break}
+    for(const dx of [-1,0,1])for(const dy of [-1,0,1]){
+     if(!dx&&!dy)continue;const ix=n.ix+dx,iy=n.iy+dy,p=[start[0]+ix*step,start[1]+iy*step],id=ix+','+iy;
+     if(!walkClear(n.p,p))continue;
+     const cost=n.cost+step*Math.hypot(dx,dy);if(cost>=(seen.get(id)??Infinity))continue;seen.set(id,cost);open.push({p,ix,iy,cost,total:cost+1.09*h(p),parent:n})
+    }
+   }
+   if(!end)return null;
+   const pts=[goal];for(let n=end;n;n=n.parent)pts.push(n.p);pts.reverse();
+   // Shorten jagged grid runs only if the entire connecting segment is safe.
+   const smooth=[pts[0]];for(let i=0;i<pts.length-1;){let j=i+1;while(j+1<pts.length&&walkClear(pts[i],pts[j+1]))j++;smooth.push(pts[j]);i=j}
+   // Supply native painter and walkers with dense registered samples.
+   const path=[];for(let i=1;i<smooth.length;i++){const a=smooth[i-1],b=smooth[i],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/1.5));for(let j=0;j<n;j++){const f=j/n;path.push([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f])}}path.push(smooth.at(-1));
+   return Object.assign(path,{kind:'path',trailTraffic:3,hanMarketLane:true})
+  }
+  const paths=position.map((p,i)=>route(p,target[i])).filter(Boolean);
+  // Never route a walker through a building when terrain changes. Keep
+  // the plaza visible even if no safe connecting approach exists yet.
+  const entrance=Object.assign([[103.8,255.7],[104.2,263.3]],{kind:'path',trailTraffic:4,hanMarketLane:true,marketPlazaOnly:true});
+  const all=[...paths,entrance],local=[[85.1,259.4],[96.2,261],[105.2,262.3],[115.7,261],[124.1,258.5]],tables=[local.every((a,i)=>i===0||walkClear(local[i-1],a))?pathTable(local):null,...paths.map(pathTable)];
+  stats.plans++;roadBank=null;plan={key,paths,all,tables,target,safe:paths.every(p=>p.every((a,i)=>i===0||walkClear(p[i-1],a)))};return plan
+ }
+ window.visibleDawnHutTrails=function(){
+  const base=nativeTrails.apply(this,arguments);if(!active())return base;
+  const p=roadsPlan(base);if(roadBank?.base===base&&roadBank?.plan===p)return roadBank.out;
+  const out={...base,paths:[...(base.paths??[]),...p.all],geometry:(base.geometry??'')+'|han-market:'+p.all.flat(1).map(a=>a.join(',')).join(':')};
+  roadBank={base,plan:p,out};return out
+ };
+ const plazas=new Map();
+ function plazaShape(spread){
+  let p=plazas.get(spread);if(p)return p;
+  p=new Path2D();const cx=hanMarket.x,cy=251.6;
+  for(let j=0;j<68;j++){const a=j*Math.PI*2/68,n=1+.046*Math.sin(a*7+.9)+.033*Math.sin(a*13-1)+.022*Math.cos(a*19),x=cx+Math.cos(a)*25.9*spread*n,y=cy+Math.sin(a)*11.8*spread*n; j?p.lineTo(x,y):p.moveTo(x,y)}
+  p.closePath();plazas.set(spread,p);return p
+ }
+ function plaza(q,v,snow){
+  const soil=firstSoilPattern(q),season=v.a.key;
+  const tones={spring:'121,111,75',summer:'124,107,72',autumn:'133,111,75',winter:'153,152,138'};
+  const fill=(k,style,a)=>{q.globalAlpha=a;q.fillStyle=style;q.fill(plazaShape(k))};
+  q.save();
+  for(const [k,a] of [[1.21,.06],[1.13,.14],[1.06,.22]])fill(k,'rgb('+tones[season]+')',a*(1-.35*snow));
+  if(soil){
+   for(const [k,a] of [[1.08,.12],[1.0,.24],[.94,.39],[.85,.54],[.73,.34]])fill(k,soil,a*(1-.32*snow))
+  }else fill(.91,'rgb('+tones[season]+')',.59*(1-.33*snow));
+  if(snow>.01)fill(.97,'rgb(151,154,143)',.57*snow);
+  // Small matte patches of compacted soil and grains of gravel; baked once.
+  q.globalAlpha=1;q.clip(plazaShape(.94));
+  for(let j=0;j<45;j++){
+   const a=sceneryRandom(j,1028)*Math.PI*2,r=Math.sqrt(sceneryRandom(j,1034)),x=hanMarket.x+Math.cos(a)*24*r,y=251.6+Math.sin(a)*10*r,z=sceneryRandom(j,1039);
+   q.save();q.translate(x,y);q.scale(.6+1.2*z,.23+.43*z);
+   const p=q.createRadialGradient(0,0,0,0,0,1);p.addColorStop(0,z>.5?'#b9a17c40':'#5a493044');p.addColorStop(1,'#907d6100');
+   q.globalAlpha=1-.6*snow;q.fillStyle=p;q.fillRect(-1,-1,2,2);q.restore()
+  }
+  q.restore();stats.plazaBakes++
+ }
+ // Render directly into the actual native Han hut trail raster, before
+ // its roads and native tree/snow masking; no independent screen overlay.
+ window.iskraHanMarketPlazaPaint=(q,v,snow)=>{if(active()&&plan)plaza(q,v,snow)};
+ hanHutTrailRaster.key='';troddenPathLayers.delete('han-hut-paths');
+ const people=Array.from({length:6},(_,j)=>({j:2000+j,hanExtraAppearance:j&1,alpha:1,moving:false,nightHidden:false,initialized:false}));
+ function visitorPose(p,i,t,table){
+  if(i<2){
+   // Shopkeepers stand at the two front counters. A new direction every
+   // several seconds keeps them alive without sliding a static pose.
+   p.x=i===0?94.2:120.1;p.y=i===0?256.1:256.4;p.yaw64=(Math.floor(t/(8+i*2))%3===0?(i===0?16:48):32);p.moving=false;p.trailStep=0;return p
+  }
+  if(!table?.len)return null;
+  const speed=4.2+.22*(i%3),travel=table.len/speed,wait=8.5+i*.62,outer=1.6+i*.20,period=wait+travel+outer+travel;
+  const elapsed=t+i*7.13,loop=Math.floor(elapsed/period),phase=elapsed-loop*period;
+  let d=0,sign=0,total=loop*2*table.len;
+  if(phase<wait){d=0;total+=0}
+  else if(phase<wait+travel){d=(phase-wait)*speed;sign=1;total+=d}
+  else if(phase<wait+travel+outer){d=table.len;total+=table.len}
+  else {d=Math.max(0,table.len-(phase-wait-travel-outer)*speed);sign=-1;total+=2*table.len-d}
+  p.moving=!!sign;onRoute(table,d,sign,p);
+  p.yaw64=sign?unisAngle(p.xDir,p.yDir):d<1?0:(p.yaw64??32);
+  p.trailStep=total/Math.max(3,walkerSceneH(p.y)*.86);
+  if(i>=4){
+   if(!p.initialized){p.nightHidden=darkness>.52;p.initialized=true}
+   if(darkness>.52&&d>table.len-1.6&&!p.moving)p.nightHidden=true;
+   if(darkness<.36&&d>table.len-1.6&&!p.moving)p.nightHidden=false;
+   if(p.nightHidden)return null
+  }return p
+ }
+ window.queueHanMarket=function(v,flood,add){
+  const r=nativeMarketQueue.apply(this,arguments);
+  if(!active()||flood||!window.iskraHanExtraWalker)return r;
+  // Same terrain plan as the visible road layer, already baked by the time
+  // ground-depth actors are queued. No per-frame pathfinding or new assets.
+  if(!plan)window.visibleDawnHutTrails();
+  const t=performance.now()/1000;
+  let visible=0;
+  for(let i=0;i<people.length;i++){
+   // In a blizzard only the sheltered stall keepers remain.
+   if(i>=2&&streetSheltering())continue;
+   const p=visitorPose(people[i],i,t,plan?.tables[i-2]);if(!p)continue;
+   const x=p.x,y=p.y,h=walkerSceneH(y);visible++;
+   add(y,'han-market-visitor-'+i,()=>{
+    if(window.iskraHanExtraWalker(p,x,y,h,p.yaw64)){stats.draws++;if(p.moving){stats.walking++;stampTroddenSnow(p,x,y,h)}else stats.standing++}
+   },2)
+  }
+  if(darkness>.52)stats.nightVisitors=visible;else stats.dayVisitors=visible;
+  return r
+ };
+ window.iskraHanMarketLife=()=>({...stats,active:active(),safe:plan?.safe??false,paths:plan?.paths.map(p=>({length:p.length,start:p[0],end:p.at(-1)}))??[],positions:people.map(p=>({x:p.x,y:p.y,moving:p.moving,hidden:p.nightHidden}))});
+},{once:true});
