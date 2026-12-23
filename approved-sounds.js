@@ -766,3 +766,46 @@ document.addEventListener('DOMContentLoaded',()=>{
  map.addEventListener('click',e=>{if(performance.now()-lastHit<400){e.preventDefault();e.stopImmediatePropagation();return}claim(e)},true)
  map.addEventListener('mousemove',e=>{if(hit(e)){map.style.cursor='pointer';map.title=record.claimed?'Круги на полях':'Осмотреть необычный рисунок'}})
 },{once:true})
+// ISKRA_CROPPED_FOREGROUND_CROWNS_V1. Large deciduous trees seated beyond
+// the lower edge: only their upper crowns enter the playable meadow.
+// Use the original seasonal alpine photo atlas, baked wind motion and
+// existing twilight/light grade, not new artwork or composited sprites.
+document.addEventListener('DOMContentLoaded',function(){
+ if(typeof window.queueDetachedTerrainTrees!=='function'||typeof window.paintAtlasTreeLayers!=='function')return
+ const original=window.queueDetachedTerrainTrees
+ // Native terrain coordinates (1536 × 1024). Keep the central road exit
+ // clear and leave all visible ground contacts, building meters and HUD
+ // in front of this narrow decorative strip untouched.
+ const crowns=[
+  {species:5,x:248,y:962,side:236}, // lime, left of the well road
+  {species:3,x:510,y:968,side:250}, // oak, between the farm and the left foreground tree
+  {species:8,x:1392,y:964,side:266} // willow, below the right field
+ ].map(({species,x,y,side},id)=>Object.freeze({id,species,foot:[x,y+side-2],rect:[x-side/2,y,side,side]}))
+ function paintCrown(v,c,flood){
+  const [x,y,w,h]=c.rect,[fx,fy]=c.foot,rootX=fx-x,rootY=fy-y
+  const a=workAlpineTile(v.a.key,c.species,w,h,rootX,rootY),blend=isEarthBlend(v),b=blend?workAlpineTile(v.b.key,c.species,w,h,rootX,rootY):null
+  if(!a)return
+  const lean=!calamityReduced()&&!flood?treeWindLean(fx*W/1536)*.92:0
+  const alpha=ctx.globalAlpha
+  ctx.save()
+  try{
+   if(flood)clipFloodBuilding(flood,fy*H/1024,fx*W/1536,45)
+   ctx.scale(W/1536,H/1024)
+   const render=(im,art,opacity)=>{
+    if(!im||opacity<=.001)return
+    ctx.globalAlpha=alpha*opacity
+    const lit=moonlitTreeOriginal(im,darkness*.64)
+    paintAtlasTreeLayers(ctx,im,lit,c.rect,...atlasTreeFoot(c.foot,c.rect,lean,art.key==='winter'))
+   }
+   render(a,v.a,b?1-v.t:1);if(b)render(b,v.b,v.t)
+  }finally{ctx.restore()}
+ }
+ window.queueDetachedTerrainTrees=function(v,flood,city,add){
+  original.apply(this,arguments)
+  if(city||!historicalEarth()||!workAlpineReady()||typeof add!=='function')return
+  // Feet are >180 native px below the canvas. All existing sunlight/moon
+  // casts run downhill from the feet, so neither the projected silhouette
+  // nor contact can cross the viewport. No invisible masks are submitted.
+  for(const c of crowns)add(c.foot[1]*H/1024,'near-cropped-crown-'+c.id,()=>paintCrown(v,c,flood),6)
+ }
+},{once:true})
