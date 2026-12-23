@@ -27279,10 +27279,47 @@ function hanStaticSurface(w,h){
  const c=new OffscreenCanvas(w,h)
  return {c,q:c.getContext('2d')}
 }
+
+// ISKRA_HAN_WINDOW_PLANE_V22. Stable full-night apertures are retained as
+// one physical-resolution SCREEN layer. House bodies, depth order, moving
+// figures, lights at dawn/dusk and flood clipping remain on the native path.
+const hanStaticRuns={bank:new Map(),seen:new Set(),bytes:0,owner:null,capture:null,stats:{hits:0,bakes:0,raw:0,drawsAvoided:0,barriers:0}}
+function hanStaticRunsClear(){const b=hanStaticRuns;for(const e of b.bank.values())for(const p of e.layers)p.image.close?.();b.bank.clear();b.seen.clear();b.bytes=0;b.owner=null;b.failedKey=null}
+function hanStaticRunsReady(){return !window.iskraStaticRunsOptOut&&!decorGLShadowOptIn&&epoch===1&&s.c.world===0&&darkness>=.99&&quakeView[2]===1&&lastEvent!==2&&!activeFlood()&&typeof OffscreenCanvas==='function'}
+function hanStaticRunsDraw(records){
+ if(!records.length)return;
+ const m=ctx.getTransform(),alpha=ctx.globalAlpha,op=ctx.globalCompositeOperation;
+ ctx.setTransform(1,0,0,1,0,0);for(const a of records){ctx.globalAlpha=a.alpha;ctx.globalCompositeOperation=a.op;ctx.drawImage(a.image,a.x,a.y)}
+ ctx.globalAlpha=alpha;ctx.globalCompositeOperation=op;ctx.setTransform(m)
+}
+function hanStaticRunsBarrier(){const b=hanStaticRuns,r=b.capture;if(r){b.failed=true;b.failedKey=b.key;b.stats.barriers++;hanStaticRunsDraw(r);r.length=0;b.capture=null}}
+function hanStaticRunsRecord(image,x,y){const r=hanStaticRuns.capture;if(!r)return false;r.push({image,x,y,alpha:ctx.globalAlpha,op:ctx.globalCompositeOperation});return true}
+function hanStaticRunsFinish(records){
+ const b=hanStaticRuns,s=b.stats;if(!records||b.failed)return;
+ if(records.length<3||records.some(a=>a.op!=='screen')){b.failedKey=b.key;s.raw++;hanStaticRunsDraw(records);return}
+ const key=b.key,x=Math.max(0,Math.min(...records.map(r=>r.x))),y=Math.max(0,Math.min(...records.map(r=>r.y))),w=Math.min(map.width,Math.max(...records.map(r=>r.x+r.image.width)))-x,h=Math.min(map.height,Math.max(...records.map(r=>r.y+r.image.height)))-y,area=w*h;
+ if(w<=0||h<=0||area>450000){b.failedKey=key;s.raw++;hanStaticRunsDraw(records);return}
+ let image;try{const c=new OffscreenCanvas(w,h),q=c.getContext('2d');q.globalCompositeOperation='screen';for(const a of records){q.globalAlpha=a.alpha;q.drawImage(a.image,a.x-x,a.y-y)}image=c.transferToImageBitmap()}catch{b.failedKey=key;s.raw++;hanStaticRunsDraw(records);return}
+ const layers=[{image,x,y,alpha:1,op:'screen'}],bytes=area*4;
+ for(const e of b.bank.values())for(const p of e.layers)p.image.close?.();b.bank.clear();b.bytes=bytes;
+ b.bank.set(key,{layers,bytes,contacts:records.length});s.bakes++;s.drawsAvoided+=records.length-1;hanStaticRunsDraw(layers)
+}
+function hanStaticWindowBegin(){
+ const b=hanStaticRuns;if(b.owner!==s.c){hanStaticRunsClear();b.owner=s.c}
+ const m=ctx.getTransform();if(m.b||m.c||m.a<=0||m.d<=0||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return 0;
+ let key=[map.width,map.height,m.a,m.d,m.e,m.f,+ctx.imageSmoothingEnabled,ctx.imageSmoothingQuality].join('/');
+ for(let i=0;i<hanHutEmissionCount;i++){const r=hanHutEmissionRecords[i];key+='|'+[dawnLightImageId(r.glow),...r.dest,r.alpha].join(',')}
+ if(b.failedKey===key)return 0;
+ const e=b.bank.get(key);if(e){b.stats.hits++;b.stats.drawsAvoided+=e.contacts-1;hanStaticRunsDraw(e.layers);return 2}
+ if(!b.seen.has(key)){b.seen.clear();b.seen.add(key);b.stats.raw++;return 0}
+ b.key=key;b.capture=[];b.failed=false;return 1
+}
+function hanStaticRunsEnd(){const b=hanStaticRuns,records=b.capture;b.capture=null;if(records)hanStaticRunsFinish(records)}
+window.iskraStaticRunStats=()=>({...hanStaticRuns.stats,bytes:hanStaticRuns.bytes,entries:hanStaticRuns.bank.size})
 function hanStaticPhysical(im,dst,src=null,owner=im){
  if(!im)return
  const m=ctx.getTransform()
- const draw=()=>src?ctx.drawImage(im,...src,...dst):ctx.drawImage(im,...dst)
+ const draw=()=>{hanStaticRunsBarrier();return src?ctx.drawImage(im,...src,...dst):ctx.drawImage(im,...dst)}
  // Filter and transformed screen effects retain the original renderer.
  if(m.b||m.c||m.a<=0||m.d<=0||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY||typeof OffscreenCanvas!=='function'){hanStaticStats.fallback++;return draw()}
  const [x,y,w,h]=dst,left=Math.floor(m.a*x+m.e)-1,top=Math.floor(m.d*y+m.f)-1
@@ -27299,7 +27336,7 @@ function hanStaticPhysical(im,dst,src=null,owner=im){
   while(hanStaticRaster.size>=400||hanStaticRasterPixels+width*height>2400000){
    if(!hanStaticRaster.size)break
    const first=hanStaticRaster.keys().next().value,drop=hanStaticRaster.get(first)
-   hanStaticRaster.delete(first);hanStaticRasterPixels-=drop.width*drop.height;drop.bitmap?.close()
+   hanStaticRunsBarrier();hanStaticRaster.delete(first);hanStaticRasterPixels-=drop.width*drop.height;drop.bitmap?.close()
   }
   const {c,q}=hanStaticSurface(width,height)
   q.imageSmoothingEnabled=ctx.imageSmoothingEnabled;q.imageSmoothingQuality=ctx.imageSmoothingQuality
@@ -27307,6 +27344,7 @@ function hanStaticPhysical(im,dst,src=null,owner=im){
   const bitmap=typeof c.transferToImageBitmap==='function'?c.transferToImageBitmap():null
   row={image:bitmap||c,bitmap,width,height};hanStaticRaster.set(key,row);hanStaticRasterPixels+=width*height;hanStaticStats.misses++
  }
+ if(hanStaticRunsRecord(row.image,left,top))return
  ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(row.image,left,top);ctx.setTransform(m)
 }
 function hanStaticPair(a,b,mix,dst){
@@ -27359,7 +27397,7 @@ function hanStaticRim(im,dst,parts){
   for(const p of parts){q.globalAlpha=Math.round(p.a*255)/255;q.drawImage(im,...p.src,tx,ty,dw,dh)}
   const bitmap=c.transferToImageBitmap?.();row={image:bitmap||c,bitmap};hanStaticRims.set(k,row);hanStaticStats.rimMisses++
  }
- ctx.globalAlpha=1;ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(row.image,left,top);ctx.setTransform(m)
+ hanStaticRunsBarrier();ctx.globalAlpha=1;ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(row.image,left,top);ctx.setTransform(m)
 }
 function hanStaticCast(im,m,ray,lunar,soft,dst){
  hanStaticContactMasks.add(m.contactEdge)
@@ -28827,6 +28865,7 @@ function draw(ms,animate=true,deferredWorld=false){
 }
 function drawWorldFrame(ms,animate){
  if((epoch!==1||s.c.world!==0)&&hanNightSourcePlane.owner)hanNightSourcePlaneRelease()
+ if((epoch!==1||s.c.world!==0)&&hanStaticRuns.owner)hanStaticRunsClear()
  if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeDecorLRU.size||landscapeSourceLRU.size)landscapeDecorClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
  if((epoch>1||s.c.world!==0)&&cloudDensityWorker)cloudDensityDispose();
  if((epoch!==1||s.c.world!==0)&&marketPhysicalFrames.size)clearMarketPhysicalFrames()
@@ -29117,7 +29156,8 @@ function hanRelightBody(frame,body,x,y,authoredRim=false,poseRevision=null){
   if(prev&&prev.frame===frame&&prev.plate===plate&&prev.x===x&&prev.y===y&&prev.rev===rev){hanSourceRelightReadyStats.hits++;return prev.out}
   const lane=(hanSourceRelightLanes.get(body)??0)^1;hanSourceRelightLanes.set(body,lane)
   const {c,q}=hanRearSurface(body,x,y,w,h,false,1+lane)
-  q.clearRect(0,0,w,h);q.drawImage(frame,0,0,w,h);q.globalCompositeOperation='source-atop';q.drawImage(plate,0,0);q.globalCompositeOperation='source-over'
+  // ISKRA_SOURCE_COPY_V22: one full-surface replacement instead of clear + draw.
+  if(window.iskraSourceCopyOptOut!==true&&darkness<.18){q.globalCompositeOperation='copy';q.drawImage(frame,0,0,w,h)}else{q.clearRect(0,0,w,h);q.drawImage(frame,0,0,w,h)}q.globalCompositeOperation='source-atop';q.drawImage(plate,0,0);q.globalCompositeOperation='source-over'
   if(use)hanSourceRelightReady.set(body,{frame,plate,x,y,rev,out:c});else hanSourceRelightReady.delete(body)
   hanSourceRelightReadyStats.draws++;hanSourceRelightStats.draws++;return c
  }
@@ -29259,6 +29299,7 @@ const hanHutEmissionRecords=[]
 let hanHutEmissionCount=0
 function paintHanHutNightWindows(flood){
  if(epoch!==1||s.c.world||darkness<.18)return
+ const batch=!flood&&hanStaticRunsReady()&&hanHutEmissionCount>=3?hanStaticWindowBegin():0;if(batch===2)return;
  ctx.save();ctx.globalCompositeOperation='screen'
  for(let i=0;i<hanHutEmissionCount;i++){
   const r=hanHutEmissionRecords[i]
@@ -29266,7 +29307,7 @@ function paintHanHutNightWindows(flood){
   ctx.globalAlpha=r.alpha*.91;hanStaticPhysical(r.glow,r.dest)
   ctx.restore()
  }
- ctx.restore()
+ ctx.restore();if(batch===1)hanStaticRunsEnd()
 }
 function drawHanHut(v,flood,id,x,y,h,phase,uncovered=false){
  if(window.iskraHanPhotorealDraw?.(v,flood,id,x,y,h,phase,uncovered))return;
