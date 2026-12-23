@@ -3122,7 +3122,7 @@ function acquire(season,mobile){
  const bad=()=>{r.failed=true;r.retry=performance.now()+4000};
  base.onerror=atlas.onerror=bad;
  base.onload=atlas.onload=()=>{if(base.naturalWidth&&atlas.naturalWidth)r.readyAt=performance.now()};
- const stem='han-saw-baked-'+season+'-',retry=previous?'?retry='+Math.floor(Date.now()/1000):'';
+ const stem='han-saw-baked-'+season+'-',retry=previous?'?edge=2&retry='+Math.floor(Date.now()/1000):'?edge=2';
  base.src=stem+'base-v1.webp'+retry;
  atlas.src=stem+(mobile?'atlas-mobile-v1.webp':'atlas-v1.webp')+retry;
  return r
@@ -3689,14 +3689,14 @@ document.addEventListener('DOMContentLoaded',()=>{
  window.iskraDistantHanCityStats=()=>({ready,visible:shown,cache:tiles.size,atlas:source.map(a=>[a.naturalWidth,a.naturalHeight]),box,windows:windowPoints.length});
 },{once:true});
 
-;/* ISKRA_HAN_TERRACOTTA_WONDER_PHOTO_V5: photoreal generated deep excavation of life-size Qin warriors, 
+;/* ISKRA_HAN_TERRACOTTA_WONDER_PHOTO_V7_GROUNDED: photoreal generated deep excavation of life-size Qin warriors, 
    an authentic deep-trench layout and five authentic horse chariots, four construction stages; dematted grass edges.
    Two directional light plates and snow per stage, cached seasonal and lunar
    tones, registered native wonder hit and bonus. No extra production bonus. */
 document.addEventListener('DOMContentLoaded',()=>{
- const ID=64,box={x:300,y:117,w:100,h:48},CW=600,CH=300,anchors=[[1,26.494,13.93,1.615],[1,23.116,19.8,1.979],[1,19.989,25.235,2.317],[1,33.409,13.93,1.615],[1,31.407,19.8,1.979],[1,29.553,25.235,2.317],[1,39.557,13.93,1.615],[1,38.52,19.8,1.979],[1,37.559,25.235,2.317],[2,46.519,13.93,1.615],[2,46.278,19.8,1.979],[2,46.055,25.235,2.317],[2,53.493,13.93,1.615],[2,54.506,19.8,1.979],[2,55.445,25.235,2.317],[2,59.494,13.93,1.615],[2,61.593,19.8,1.979],[2,63.536,25.235,2.317],[3,65.852,13.93,1.615],[3,69.036,19.8,1.979],[3,71.985,25.235,2.317],[3,72.113,13.93,1.615],[3,76.287,19.8,1.979],[3,80.152,25.235,2.317]],frontHeight=6.00497,frontY=146.80000;
+ const ID=64,box={x:296,y:113,w:108,h:56},CW=648,CH=350,anchors=[[1,30.494,17.93,1.615],[1,27.116,23.8,1.979],[1,23.989,29.235,2.317],[1,37.409,17.93,1.615],[1,35.407,23.8,1.979],[1,33.553,29.235,2.317],[1,43.557,17.93,1.615],[1,42.52,23.8,1.979],[1,41.559,29.235,2.317],[2,50.519,17.93,1.615],[2,50.278,23.8,1.979],[2,50.055,29.235,2.317],[2,57.493,17.93,1.615],[2,58.506,23.8,1.979],[2,59.445,29.235,2.317],[2,63.494,17.93,1.615],[2,65.593,23.8,1.979],[2,67.536,29.235,2.317],[3,69.852,17.93,1.615],[3,73.036,23.8,1.979],[3,75.985,29.235,2.317],[3,76.113,17.93,1.615],[3,80.287,23.8,1.979],[3,84.152,29.235,2.317]],frontHeight=6.00497,frontY=146.80000;
  const native=monuments,nativeLights=paintHanGreatWallLights,nativeIcon=landmarkIcon;
- const files=['han-terracotta-spring-v5.webp','han-terracotta-summer-v5.webp','han-terracotta-autumn-v5.webp','han-terracotta-winter-v5.webp','han-terracotta-rim-autumn-v5.webp','han-terracotta-rim-winter-v5.webp'];
+ const files=['han-terracotta-spring-v7.webp','han-terracotta-summer-v7.webp','han-terracotta-autumn-v7.webp','han-terracotta-winter-v7.webp','han-terracotta-rim-autumn-v7.webp','han-terracotta-rim-winter-v7.webp'];
  let bank=[],ready=false,shown=false,stage=-1,frames=0,lightStats=[],lastLightAt=-Infinity,lights=[];
  const tileCache=new Map(),sourceCache=new Map(),torchCache=new Map(),decoded=new WeakSet(),seasons=['spring','summer','autumn','winter'];
  function request(i){
@@ -3779,7 +3779,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const f=clamp01((darkness-.29)/.58);if(f<.005)return r;
   ctx.save();for(let i=0;i<3;i++){ctx.globalAlpha=f*(.91+.08*Math.sin(t*(3+i*.72)+i*2));ctx.drawImage(rgbaTorch(stage,i),box.x,box.y,box.w,box.h)}ctx.restore();return r
  };
- landmarkIcon=function(id){if(id===ID)return '<span class="portrait" style="background:url(han-terracotta-icon-v5.webp) center/contain no-repeat"></span>';return nativeIcon.apply(this,arguments)};
+ landmarkIcon=function(id){if(id===ID)return '<span class="portrait" style="background:url(han-terracotta-icon-v7.webp) center/contain no-repeat"></span>';return nativeIcon.apply(this,arguments)};
  window.iskraTerracottaStats=()=>({ready,visible:shown,stage,frames,cache:tileCache.size,source:bank.map(im=>im?[im.naturalWidth,im.naturalHeight]:null),lanes:[0,3,6,9][stage]??0,frontHeight,frontY,nativeHuman:walkerSceneH(frontY),torches:anchors.filter(a=>a[0]<=stage).length,lightStats,box});
 },{once:true});
 
@@ -3991,7 +3991,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  function acquire(k){
   let a=images.get(k);if(a&&(!a.failed||performance.now()<a.retry))return a.ready&&a.im.complete&&a.im.naturalWidth?a.im:null;
   const im=new Image();im.decoding='async';a={im,ready:false,failed:false};images.set(k,a);const fail=()=>{if(images.get(k)===a){a.failed=true;a.retry=performance.now()+6000}};im.onerror=fail;
-  im.src=root+k+'-v2.webp';im.decode().then(()=>{if(images.get(k)===a&&im.complete&&im.naturalWidth)a.ready=true;else fail()}).catch(fail);return null;
+  im.src=root+k+'-v2.webp'+(k==='base'?'?edge=2':'');im.decode().then(()=>{if(images.get(k)===a&&im.complete&&im.naturalWidth)a.ready=true;else fail()}).catch(fail);return null;
  }
  function acquireSet(night=false){
   const q=mobileMeadow.matches?'mobile':'desktop';
@@ -4246,7 +4246,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  const sizes=[[192,136],[96,68],[96,68]],dimensions=[[1536,544],[768,272],[768,816]];
  function load(){
   if(pack&&decoded===pack&&pack.every((im,i)=>im.complete&&im.naturalWidth===dimensions[i][0]&&im.naturalHeight===dimensions[i][1])){diag.ready=true;return true}
-  if(!pack&&performance.now()>=retryAt){const next=['houses','windows','rims'].map(name=>{const im=new Image();im.decoding='async';im.src='han-photoreal-homes-'+name+'-v2.webp';return im});pack=next;decoded=null;diag.ready=false;
+  if(!pack&&performance.now()>=retryAt){const next=['houses','windows','rims'].map(name=>{const im=new Image();im.decoding='async';im.src='han-photoreal-homes-'+name+(name==='windows'?'-v3.webp':'-v2.webp');return im});pack=next;decoded=null;diag.ready=false;
    Promise.all(next.map(im=>im.decode())).then(()=>{if(pack===next&&next.every((im,i)=>im.complete&&im.naturalWidth===dimensions[i][0]&&im.naturalHeight===dimensions[i][1]))decoded=next;else if(pack===next){pack=null;retryAt=performance.now()+7000}}).catch(()=>{if(pack===next){pack=null;retryAt=performance.now()+7000}})
   }return false
  }
@@ -4274,7 +4274,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(flood)floodDecorRipples(flood,x,y,dst,im,null,17);
   ctx.save();clipFloodBuilding(flood,y,x,17);pair(0,s,j,dst);rims(j,s,x,y,dst);
   const mix=seasonEase(clamp01((darkness-.17)/.67));if(mix>.005){
-   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha*=mix;pair(1,s,j,dst);ctx.restore();
+   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha*=mix;pair(1,s,j,dst);if(!uncovered&&(id===4||id===11))pair(1,s,j,dst);ctx.restore();
    // Only uncovered windows enter native after-dark emission, as previously.
    if(uncovered){const glow=crop(1,s.t>.5?s.b:s.a,j),rec=hanHutEmissionRecords[hanHutEmissionCount]??(hanHutEmissionRecords[hanHutEmissionCount]={});hanHutEmissionCount++;rec.glow=glow;rec.x=x;rec.y=y;rec.dest=dst;rec.alpha=mix}
    diag.windows++;
