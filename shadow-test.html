@@ -36855,23 +36855,54 @@ function paintCloudLensFlare(t,weights,night,q,sun){
  q.restore()
 }
 
-// A short glow travels out along the actual cloud texture, clipped to the sky.
+
+// ISKRA_CLOUD_LIGHTNING_V2: brief, cloud-masked light from several branches.
 let thunderCloudMask
+function thunderFlashStrength(p){
+ const age=p.age
+ return age<.025? .76+.24*age/.025 : (1-clamp01((age-.025)/.195))**1.25
+}
 function paintThunderCloudGlow(q,t,weights,night,sky){
  if(weights[5]<.05||visualWeatherTarget()!==5)return
  const p=thunderStrikePose(t);if(!p)return
- const age=p.age/.19,fade=(1-age)**.65,center=p.x+p.drift*.6,radius=75+150*age
+ const age=p.age/.22,fade=thunderFlashStrength(p)
  const mask=thunderCloudMask??=(Object.assign(document.createElement('canvas'),{width:W,height:96}))
  const c=mask.getContext('2d');c.globalCompositeOperation='source-over';c.clearRect(0,0,W,96)
- const g=c.createRadialGradient(center,37,2,center,37,radius)
- g.addColorStop(0,'rgba(228,240,255,.92)');g.addColorStop(.28,'rgba(184,210,255,.7)');g.addColorStop(.65,'rgba(147,179,232,.33)');g.addColorStop(1,'rgba(140,173,255,0)')
- c.fillStyle=g;c.fillRect(0,0,W,96)
+ // The strike first blooms inside its main cloud and smaller connected cells.
+ for(const node of p.art.hot){
+  const [x,y,power]=node,r=(48+age*78)*power
+  const g=c.createRadialGradient(x,y,1,x,y,r)
+  g.addColorStop(0,'rgba(255,230,237,.99)')
+  g.addColorStop(.14,'rgba(253,197,225,.86)')
+  g.addColorStop(.47,'rgba(183,139,201,.57)')
+  g.addColorStop(1,'rgba(167,142,213,0)')
+  c.globalAlpha=power;c.fillStyle=g;c.fillRect(x-r,y-r,2*r,2*r)
+ }
+ c.globalAlpha=1
  q.save();q.clip(sky);q.globalCompositeOperation='screen';const a=q.globalAlpha
- q.globalAlpha=a*fade*weights[5]*(night>.55?.25:.12);q.drawImage(mask,0,0)
+ q.globalAlpha=a*fade*weights[5]*(night>.55?.43:.26);q.drawImage(mask,0,0)
  if(skyRaster?.cv){
   c.globalCompositeOperation='destination-in';c.drawImage(skyRaster.cv,0,0,W,96);c.globalCompositeOperation='source-over'
-  q.globalAlpha=a*fade*weights[5]*(night>.55?.92:.64);q.drawImage(mask,0,0)
+  q.globalAlpha=a*fade*weights[5]*(night>.55?1:.74);q.drawImage(mask,0,0)
  }
+ q.restore()
+}
+// A separate exposure pulse brightens already-rendered landscape pixels and
+// retains grass/building colors. Nothing is re-rendered or relit per object.
+function paintThunderMeadowFlash(q,t,weights,night){
+ if(weights[5]<.05||visualWeatherTarget()!==5)return
+ const p=thunderStrikePose(t);if(!p||p.age<.021)return
+ const rise=clamp01((p.age-.021)/.026),fall=(1-clamp01((p.age-.047)/.165))**1.38
+ const f=rise*fall*weights[5]*(night>.5?1:.52)
+ if(f<.004)return
+ q.save()
+ const light=q.createLinearGradient(0,35,0,H)
+ light.addColorStop(0,'rgba(175,168,190,0)')
+ light.addColorStop(.17,'rgba(188,190,207,.94)')
+ light.addColorStop(.52,'rgba(183,194,191,.93)')
+ light.addColorStop(1,'rgba(155,164,159,.83)')
+ q.globalCompositeOperation='color-dodge';q.globalAlpha=f*.93;q.fillStyle=light;q.fillRect(0,35,W,H-35)
+ q.globalCompositeOperation='screen';q.globalAlpha=f*.14;q.fillStyle=light;q.fillRect(0,35,W,H-35)
  q.restore()
 }
 function paintMovingClouds(t,weights,night,q=ctx){
@@ -37158,32 +37189,76 @@ function paintGroundHail(t,night){
  const amount=weatherMixAt()[hailWeatherCode]
  if(amount>.004)paintHail(t,night,amount,true)
 }
-// Keep each discharge on a fixed path for its whole flash; advance to a
-// different, non-adjacent part of the valley on each eleven-second cycle.
+
+// Build deterministic bifurcating electrical channels once per strike.
+// Predominantly cloud-to-cloud; one in nine is a distant ground discharge.
+let thunderArtCache
+function thunderStrikeArt(cycle){
+ if(thunderArtCache?.cycle===cycle)return thunderArtCache
+ let rng=(Math.imul(cycle+5,0x9e3779b9)>>>0)||17
+ const r=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296}
+ const paths=[],hot=[]
+ const jag=(a,b,depth,amp)=>{
+  if(!depth)return [a,b]
+  const dx=b[0]-a[0],dy=b[1]-a[1],d=Math.hypot(dx,dy)||1
+  const n=(r()-.5)*amp,m=[(a[0]+b[0])/2-dy/d*n,(a[1]+b[1])/2+dx/d*n]
+  const l=jag(a,m,depth-1,amp*.47),rr=jag(m,b,depth-1,amp*.47)
+  return l.slice(0,-1).concat(rr)
+ }
+ const makePath=pts=>{const p=new Path2D();p.moveTo(...pts[0]);for(const x of pts.slice(1))p.lineTo(...x);return p}
+ const poly=(anchors,depth,amp)=>{
+  let pts=[]
+  for(let i=1;i<anchors.length;i++)pts=pts.concat(jag(anchors[i-1],anchors[i],depth,amp).slice(i>1?1:0))
+  return pts
+ }
+ const ground=((cycle%9)+9)%9===6
+ const y0=17+r()*10,center=135+r()*125,left=7+r()*40,right=350+r()*50
+ const anchors=[[left,8+r()*17],[left+28,12+r()*20],[93,8+r()*24],[center-36,16+r()*20],[center,y0],[center+45,6+r()*25],[right-31,10+r()*24],[right,5+r()*25]]
+ for(let k=1;k<anchors.length;k++){
+  const core=Math.sin(Math.PI*(k-.5)/(anchors.length-1))**.45
+  const main=jag(anchors[k-1],anchors[k],4,17)
+  paths.push({path:makePath(main),width:.27+.53*core,alpha:.31+.69*core,ground:false})
+ }
+ for(let i=1;i<7;i++){
+  const origin=anchors[i],dir=i%2?1:-1,dx=(dir*22)+(r()-.5)*72
+  const dy=dir*(12+r()*28),end=[origin[0]+dx,origin[1]+dy]
+  const mid=[origin[0]+dx*.46+(r()-.5)*9,origin[1]+dy*.53]
+  const branch=poly([origin,mid,end],3,8)
+  paths.push({path:makePath(branch),width:.29+r()*.13,alpha:.40+r()*.31,ground:false})
+  if(i%2===0){const f=branch[Math.floor(branch.length*.48)],g=[f[0]+(r()-.5)*45,f[1]+dir*(5+r()*14)]
+   paths.push({path:makePath(jag(f,g,3,5)),width:.17,alpha:.30,ground:false})}
+  if(i===2||i===4||i===6)hot.push([origin[0],origin[1],.77+r()*.23])
+ }
+ if(ground){
+  const a=anchors[4],end=[a[0]+(r()-.5)*85,120+r()*22]
+  const g=poly([a,[a[0]+(r()-.5)*30,40],[end[0]+(r()-.5)*26,83],end],5,19)
+  paths.push({path:makePath(g),width:.91,alpha:1,ground:true})
+  for(const k of [.27,.48,.65]){const pt=g[Math.floor((g.length-1)*k)],end2=[pt[0]+(r()>.5?1:-1)*(20+r()*48),pt[1]+13+r()*32]
+   paths.push({path:makePath(jag(pt,end2,4,12)),width:.31,alpha:.58,ground:true})}
+  hot.push([a[0],a[1],1]);thunderArtCache={cycle,paths,hot,ground,x:end[0],y:end[1]}
+ }else thunderArtCache={cycle,paths,hot,ground,x:center,y:y0}
+ return thunderArtCache
+}
 function thunderStrikePose(t){
  const cycle=Math.floor(t/11),age=t-11*cycle
- if(age>=.19)return null
- const hash=i=>((Math.imul(i^0x9e3779b9,0x45d9f3b)>>>0)%997)/997
- const lane=(cycle*3+2)%8
- return {cycle,age,x:34+lane*47+(hash(cycle*17)-.5)*18,y:120+hash(cycle*29+7)*34,
-  drift:(hash(cycle*31+1)-.5)*37}
+ if(age>=.22)return null
+ const art=thunderStrikeArt(cycle);return {cycle,age,art,x:art.x,y:art.y}
 }
 function paintThunderStrike(t,night){
- const p=thunderStrikePose(t)
- if(!p)return
+ const p=thunderStrikePose(t);if(!p)return
  soundThunderStrike(p)
- const quiet=calamityReduced(),{cycle,age,x,y,drift}=p,base=ctx.globalAlpha
- const fade=(1-age/.19)**.54
- ctx.save();ctx.globalAlpha=base*fade
- if(!quiet)glow(x,y*.49,110,115,'#d7eaff'+(night>.55?'89':'68'))
- else glow(x,y*.55,43,51,'#bbcfe831')
- ctx.beginPath();ctx.moveTo(x+drift,0)
- for(let i=1;i<=12;i++){
-  const u=i/12
-  const fork=i===12?0:Math.sin(i*8+cycle*.739)*(2+3*Math.sin(u*Math.PI))
-  ctx.lineTo(x+drift*(1-u)+fork,y*u)
+ const a=ctx.globalAlpha,fade=thunderFlashStrength(p),quiet=calamityReduced(),sky=s.c.world===0?earthSkyPath():null
+ ctx.save();ctx.lineJoin='round';ctx.lineCap='round'
+ for(const line of p.art.paths){
+  ctx.save();if(!line.ground&&sky)ctx.clip(sky)
+  const v=a*fade*line.alpha
+  if(!quiet){
+   ctx.globalAlpha=v*.12;ctx.lineWidth=line.width*5.2;ctx.strokeStyle='#e99eff';ctx.stroke(line.path)
+   ctx.globalAlpha=v*.36;ctx.lineWidth=line.width*2.15;ctx.strokeStyle='#f9c5e0';ctx.stroke(line.path)
+  }
+  ctx.globalAlpha=v;ctx.lineWidth=line.width;ctx.strokeStyle='#fff7fb';ctx.stroke(line.path)
+  ctx.restore()
  }
- ctx.strokeStyle=quiet?'#dceafe8c':'#f3f8ff';ctx.lineWidth=quiet?.52:.76;ctx.lineJoin='round';ctx.stroke()
  ctx.restore()
 }
 function paintWeatherParticles(t,w,night,amount,dryAir){
@@ -37230,6 +37305,7 @@ function paintAutumnGroundLeaves(t,dryAir){
 function weatherVeil(t){
  const weights=weatherMixAt(),night=clamp01(darkness)
  for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherAtmosphere(t,w,night,weights[w])
+ paintThunderMeadowFlash(ctx,t,weights,night)
  paintMovingClouds(t,weights,night)
  // Wet weather suppresses the ordinary dry-air streaks.
  const rain=weights[3]+weights[4]+weights[5]+weights[hailWeatherCode]+weights[wetSnowCode]+weights[snowShowerCode]+weights[freezingRainCode]
