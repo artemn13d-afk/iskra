@@ -4558,7 +4558,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v8.js?v=1"></script>
+<script src="./event-lab-addon-v9.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -14635,7 +14635,8 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
  // into the existing cast transform, so the complete contact/cast pass
  // uses one saved context rather than a nested save per light.
  if(!window.iskraActorShadowMatrixOptOut&&epoch===1&&s.c.world===0&&kind==='human'){
-  const matrix=ctx.getTransform();ctx.save();ctx.filter='none';let cast=0,transformed=false
+  const matrix=ctx.getTransform(),oldFilter=ctx.filter,manual=window.iskraHanWarStateOptOut!==true&&mobileMeadow.matches;
+  if(!manual)ctx.save();if(oldFilter!=='none')ctx.filter='none';let cast=0,transformed=false
   try{
    for(const light of lights){
     const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));if(a<.002)continue
@@ -14644,10 +14645,10 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
     if(m.src)ctx.drawImage(m.c,...m.src,dx-m.pad*kw,dy-m.pad*kh,m.src[2]*kw,m.src[3]*kh);else ctx.drawImage(m.c,dx-m.pad*kw,dy-m.pad*kh,m.c.width*kw,m.c.height*kh)
     ctx.globalAlpha*=.68;ctx.drawImage(root,-footW*.56,-h*.16,footW*1.12,h*.21);cast=Math.max(cast,a)
    }
-   if(transformed)ctx.setTransform(matrix)
+   if(transformed){ctx.setTransform(matrix);transformed=false}
    ctx.globalAlpha=opacity*worldShadowDensity*((.44-.11*seasonEase(clamp01(cast/.18)))+.12*snow)*(1-.32*darkness)
    ctx.drawImage(root,x-footW*.5,y-footH*.47,footW,footH)
-  }finally{ctx.restore()}
+  }finally{if(manual){if(transformed)ctx.setTransform(matrix);ctx.globalAlpha=opacity;if(oldFilter!=='none')ctx.filter=oldFilter}else ctx.restore()}
   return true
  }
  ctx.save();ctx.translate(x,y);ctx.filter='none'
@@ -31715,7 +31716,10 @@ function paintTribeWeapon(a,h,t){
  ctx.restore()
 }
 function paintTribeWarActor(a,t,flood){
- const h=a.height||(a.peace?tribePlacementHeight(a.y):tribeActorHeight(a.y));ctx.save();ctx.globalAlpha*=a.alpha;clipFloodBuilding(flood,a.y,a.x)
+ const h=a.height||(a.peace?tribePlacementHeight(a.y):tribeActorHeight(a.y));
+ const manual=window.iskraHanWarStateOptOut!==true&&mobileMeadow.matches&&epoch===1&&!flood&&!a.peace;
+ const oldAlpha=ctx.globalAlpha,oldStroke=ctx.strokeStyle,oldFill=ctx.fillStyle,oldWidth=ctx.lineWidth;
+ if(!manual)ctx.save();ctx.globalAlpha*=a.alpha;clipFloodBuilding(flood,a.y,a.x)
  let painted=false
  if(!a.peace&&epoch===0){
   const yaw=(Math.atan2(a.yDir,a.xDir)*32/Math.PI+64)%64
@@ -31731,7 +31735,7 @@ function paintTribeWarActor(a,t,flood){
   ctx.lineWidth=Math.max(.22,h*.035);ctx.strokeStyle='#59422b';ctx.beginPath();ctx.moveTo(x,a.y-h*.22);ctx.lineTo(x,y-h*.25);ctx.stroke()
   ctx.fillStyle=a.peace?'#bd9b58':a.team?'#873b29':'#b39a60';ctx.beginPath();ctx.moveTo(x,y-h*.25);ctx.lineTo(x+h*.45*aspect,y-h*.19+Math.sin(t*7)*h*.045);ctx.lineTo(x,y+h*.04);ctx.fill()
  }}
- ctx.restore()
+ if(manual){ctx.globalAlpha=oldAlpha;ctx.strokeStyle=oldStroke;ctx.fillStyle=oldFill;ctx.lineWidth=oldWidth}else ctx.restore()
 }
 function paintGroundDepth(t,ms,flood,historic){
  mammothTapTargets.length=0
