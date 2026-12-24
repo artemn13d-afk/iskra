@@ -14630,7 +14630,7 @@ function firstPose(role,yaw,x,y,h,frame=dawnTick,rx=aspect,shadow=true,variant=n
  if(!sheet){
   // Hold a neighbouring loaded view during a turn, never drop the load.
   let found=false
-  const reach=role==='pack'&&mountainParty?.packArt==='pack'?32:8
+  const reach=variant?.weapon||role==='pack'&&mountainParty?.packArt==='pack'?32:8
   for(let d=1;d<=reach&&!found;d++)for(const sign of [-1,1]){
    const view=(yaw+d*sign+64)%64,near=firstViews.get(role+(view>>3))
    if(firstViewReady(near)){yaw=view;sheet=near;found=true;break}
@@ -22451,6 +22451,39 @@ function earlyVisualSide(i){
 const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
 // An immutable facade-emission tile per native seasonal crop. It is not a
 // new geometry/light source; only the real door and window areas survive.
+// ISKRA_DAWN_ROOF_PERSPECTIVE_V1 — user-surveyed roof axes. The two
+// existing crops had +0.11/+0.07 ridge slopes (down to the right), while
+// the marked target slopes are approximately -0.19/-0.25. Vertical shear
+// -0.32 brings their long axes into the camera's ground plane. Vertical
+// posts, the original scale, ground-foot anchor, texture and alpha survive.
+const dawnHutPerspectiveCache=new WeakMap(),dawnHutPerspectiveAudit={bakes:0,hits:0};
+function dawnHutPerspectiveSpec(id,w,h,pivot=null){
+ if(epoch!==0||s.c.world!==0||window.iskraDawnHutPerspectiveOptOut||id!==0&&id!==4)return null
+ const shear=-.32,fx=pivot??(id===0?86:91),pad=Math.ceil(Math.abs(shear)*Math.max(fx,w-fx))+2
+ return {id,shear,fx,pad,w,h}
+}
+function dawnHutPerspectiveFrame(im,id,pivot=null){
+ if(!im?.width||!im?.height)return im
+ const p=dawnHutPerspectiveSpec(id,im.width,im.height,pivot);if(!p)return im
+ const k=id+'/'+p.fx;let bank=dawnHutPerspectiveCache.get(im);if(!bank){bank=new Map();dawnHutPerspectiveCache.set(im,bank)}
+ const hit=bank.get(k);if(hit){dawnHutPerspectiveAudit.hits++;return hit}
+ // Rasterize once at native scale. Padding allows the original silhouette
+ // to project outside the old tile while preventing cropped roof/pavement.
+ const c=detachedTreeCanvas(p.w,p.h+2*p.pad),g=c.getContext('2d');g.imageSmoothingQuality='high'
+ g.setTransform(1,p.shear,0,1,0,p.pad-p.shear*p.fx);g.drawImage(im,0,0);g.resetTransform()
+ c.dawnHutProjection=p
+ if(im.cityGeneratorFoot){const f=im.cityGeneratorFoot;c.cityGeneratorFoot={...f,y:f.y+p.pad+p.shear*(f.x-p.fx)}}
+ if(im.iskraHutConstructionPhoto)c.iskraHutConstructionPhoto=true
+ bank.set(k,c);dawnHutPerspectiveAudit.bakes++;return c
+}
+function dawnHutPerspectiveRect(dst,id,w,h,pivot=null){
+ const p=dawnHutPerspectiveSpec(id,w,h,pivot);if(!p)return dst
+ const scale=dst[3]/h
+ return [dst[0],dst[1]-p.pad*scale,dst[2],dst[3]+2*p.pad*scale]
+}
+function dawnHutConstructionPivot(body){return body.cityGeneratorFoot?.x??body.width*.5}
+function dawnHutProjectedPoints(points,raw){const p=raw.dawnHutProjection;return p?points.map(([x,y])=>[x,y+p.pad+p.shear*(x-p.fx)]):points}
+window.iskraDawnHutPerspectiveStats=()=>({...dawnHutPerspectiveAudit,active:epoch===0&&!s.c.world&&!window.iskraDawnHutPerspectiveOptOut,shear:-.32,ids:[0,4,13,14]})
 const dawnResidentialLampCache=new WeakMap(),dawnResidentialEmit=[],dawnResidentialNightStats={tiles:0,draws:0,queued:0};let dawnResidentialEmitCount=0
 function dawnResidentialLamp(body,id,mirror){
  if(!body?.width||!body?.height)return null
@@ -22474,7 +22507,7 @@ function queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror){
  const level=seasonEase(clamp01((darkness-.17)/.67));if(level<.005||window.iskraDawnResidentialNightOptOut)return
  const body=shadowableDecorCrop((isEarthBlend(v)&&v.t>.5?v.b:v.a).village,frame),glow=dawnResidentialLamp(body,id,mirror);if(!glow)return
  const rec=dawnResidentialEmit[dawnResidentialEmitCount]??(dawnResidentialEmit[dawnResidentialEmitCount]={});dawnResidentialEmitCount++
- rec.glow=glow;rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;dawnResidentialNightStats.queued++
+ rec.glow=dawnHutPerspectiveFrame(glow,id);rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;dawnResidentialNightStats.queued++
 }
 function paintDawnResidentialWindows(flood){
  if(epoch!==0||s.c.world||darkness<.18||!dawnResidentialEmitCount)return
@@ -22488,7 +22521,7 @@ window.iskraDawnResidentialNightStats=()=>({...dawnResidentialNightStats,active:
 function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null,uncovered=false){
  const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
- const dst=[x-w/2,y-h,w,h]
+ const dst=dawnHutPerspectiveRect([x-w/2,y-h,w,h],id,frame[2],frame[3])
  if(flood)floodBuildingRipples(flood,last/1000,x,y,w,id+31,x,floodAtlasContact(v.a.village,frame,dst))
  ctx.save();clipFloodBuilding(flood,y,x)
  if(flood||!historicalEarth())oval(x,y-1,w*.36,h*.105,'#352e1f37')
@@ -22499,7 +22532,8 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
    // Grade the authentic window emission in its native atlas coordinates,
    // then flip that prepared frame. The firstHut pass casts the world-space
    // sun rim *after* this so the sunlight never changes direction.
-   return mirror?wholeSeasonSprite(dawnHutReflected(im||shadowableDecorCrop(set.village,frame))):im?wholeSeasonSprite(im):[set.village,...frame]
+   const raw=im||shadowableDecorCrop(set.village,frame),projected=dawnHutPerspectiveFrame(raw,id)
+   return mirror?wholeSeasonSprite(dawnHutReflected(projected)):projected!==raw||im?wholeSeasonSprite(projected):[set.village,...frame]
   }
   firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
   if(shadowHutId!==null&&!activeFlood())paintDawnHutApronShadow(shadowHutId)
@@ -22512,10 +22546,10 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
   const tile=set=>{const im=tone!=='none'&&sceneTone(set.village,tone,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else paintSeasonRole(ctx,'village',frame,dst,v)
- const decorCrop=set=>{const im=shadowableDecorCrop(set.village,frame);return mirror?dawnHutReflected(im):im}
+ const decorCrop=set=>{const im=dawnHutPerspectiveFrame(shadowableDecorCrop(set.village,frame),id);return mirror?dawnHutReflected(im):im}
  if(!flood&&localGlazeAmount()>.015){const a=decorCrop(v.a),b=isEarthBlend(v)?decorCrop(v.b):null;paintLocalGlazeSprite(a,dst,b?1-v.t:1);if(b)paintLocalGlazeSprite(b,dst,v.t)}
- if(iskraFestiveArtActive()){const tile=set=>mirror?wholeSeasonSprite(decorCrop(set)):[set.village,...frame];festiveStaticMasked(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)}
- if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(decorCrop(v.a),{x:dst[0],y:dst[1],w,h},null,false,false,'hut:'+x+':'+y)
+ if(iskraFestiveArtActive()){const tile=set=>mirror||dawnHutPerspectiveSpec(id,frame[2],frame[3])?wholeSeasonSprite(decorCrop(set)):[set.village,...frame];festiveStaticMasked(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)}
+ if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(decorCrop(v.a),{x:dst[0],y:dst[1],w:dst[2],h:dst[3]},null,false,false,'hut:'+x+':'+y)
  ctx.restore();return true
 }
 const valleyHistory=[
@@ -28860,11 +28894,12 @@ function dawnHutCaster(raw,art,mirror){
  if(bank[+mirror]){dawnHutShadeStats.maskHits++;return bank[+mirror]}
  const c=document.createElement('canvas');c.width=raw.width;c.height=raw.height
  const q=c.getContext('2d')
- q.save();q.clip(dawnHutPolygon(spec.body,c.width,mirror))
+ q.save();q.clip(dawnHutPolygon(dawnHutProjectedPoints(spec.body,raw),c.width,mirror))
  q.drawImage(mirror?dawnHutReflected(raw):raw,0,0);q.restore()
  const [fx,fy,half]=spec.foot
- c.cityGeneratorFoot={x:mirror?c.width-fx:fx,y:fy,half}
- const receiver=dawnHutPolygon(spec.ground,c.width,mirror)
+ const p=raw.dawnHutProjection
+ c.cityGeneratorFoot={x:mirror?c.width-fx:fx,y:fy+(p?p.pad+p.shear*(fx-p.fx):0),half}
+ const receiver=dawnHutPolygon(dawnHutProjectedPoints(spec.ground,raw),c.width,mirror)
  const r={c,receiver,m:dawnSeatedShadowMask(c),mirror,art}
  bank[+mirror]=r;dawnHutShadeStats.masks++;return r
 }
@@ -29022,10 +29057,10 @@ function paintValleyDecorShadows(){
   const mirror=dawnHutMirrored(id)
   if(phase===4&&epoch===0){
    const art=dawnCottageSource(id),frame=valleyAtlas[art],width=h*frame[2]/frame[3]*Math.min(1,aspect)
-   const raw=shadowableDecorCrop(v.a.village,frame)
-   if(!paintDawnHutGroundCast(raw,[x-width/2,y-h,width,h],id,art,mirror,treeLights,diffuse,diffuseMix,treeNightSoft,snow))atlasHut(art,x,y,h,mirror)
+   const raw=dawnHutPerspectiveFrame(shadowableDecorCrop(v.a.village,frame),art),dst=dawnHutPerspectiveRect([x-width/2,y-h,width,h],art,frame[2],frame[3])
+   if(!paintDawnHutGroundCast(raw,dst,id,art,mirror,treeLights,diffuse,diffuseMix,treeNightSoft,snow))atlasHut(art,x,y,h,mirror)
   }else if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
-  else {const im=dawnHutConstruction(dawnCottageSource(id),v.a.key,phase);shadeHut(mirror?dawnHutReflected(im):im,dawnHutConstructionRect(x,y,w,h,im),epoch===0)}
+  else {const art=dawnCottageSource(id),im=dawnHutConstruction(art,v.a.key,phase),pivot=dawnHutConstructionPivot(im),body=dawnHutPerspectiveFrame(im,art,pivot),dst=dawnHutPerspectiveRect(dawnHutConstructionRect(x,y,w,h,im),art,im.width,im.height,pivot);shadeHut(mirror?dawnHutReflected(body):body,dst,epoch===0)}
  }
  // The same shadow projector as every house; seasonal art and the exact
  // shared ground anchor remain independent from the number of active towers.
@@ -30954,11 +30989,12 @@ function dawnHutConstruction(id,key,phase){
  dawnHutConstructionCache.set(tag,c);return c
 }
 function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood,mirror=false){
- const dest=dawnHutConstructionRect(x,y,w,h,dawnHutConstruction(id,v.a.key,phase))
+ const primary=dawnHutConstruction(id,v.a.key,phase),pivot=dawnHutConstructionPivot(primary)
+ const dest=dawnHutPerspectiveRect(dawnHutConstructionRect(x,y,w,h,primary),id,primary.width,primary.height,pivot)
  const band=sceneNightBand()
  const raw=art=>dawnHutConstruction(id,art.key,phase)
- const decor=art=>{const im=raw(art);return mirror?dawnHutReflected(im):im}
- const tile=art=>{const body=raw(art),lit=(band&&sceneTone(body,'archMoon:'+band*.80+':sharedNight'))||body;return wholeSeasonSprite(mirror?dawnHutReflected(lit):lit)}
+ const decor=art=>{const im=dawnHutPerspectiveFrame(raw(art),id,pivot);return mirror?dawnHutReflected(im):im}
+ const tile=art=>{const body=raw(art),lit=(band&&sceneTone(body,'archMoon:'+band*.80+':sharedNight'))||body,projected=dawnHutPerspectiveFrame(lit,id,pivot);return wholeSeasonSprite(mirror?dawnHutReflected(projected):projected)}
  const other=isEarthBlend(v)?tile(v.b):null
  firstHut(dest,tile(v.a),other,other?v.t:0)
  if(!flood&&localGlazeAmount()>.015){paintLocalGlazeSprite(decor(v.a),dest,other?1-v.t:1);if(other)paintLocalGlazeSprite(decor(v.b),dest,v.t)}
@@ -30992,11 +31028,11 @@ function queueDawnDecorHuts(v,flood,add){
    if(epoch===1){drawHanHut(v,flood,id,x,y,h,phase,depth===y);return}
    const artId=dawnCottageSource(id),mirror=dawnHutMirrored(id)
    if(flood){
-    if(phase<4){const im=dawnHutConstruction(artId,v.a.key,phase);floodDecorRipples(flood,x,y,dawnHutConstructionRect(x,y,w,h,im),mirror?dawnHutReflected(im):im,null,17)}
+    if(phase<4){const im=dawnHutConstruction(artId,v.a.key,phase),pivot=dawnHutConstructionPivot(im),projected=dawnHutPerspectiveFrame(im,artId,pivot),dst=dawnHutPerspectiveRect(dawnHutConstructionRect(x,y,w,h,im),artId,im.width,im.height,pivot);floodDecorRipples(flood,x,y,dst,mirror?dawnHutReflected(projected):projected,null,17)}
     else {
      const frame=valleyAtlas[artId],width=h*frame[2]/frame[3]*Math.min(1,aspect)
-     const im=mirror?dawnHutReflected(shadowableDecorCrop(v.a.village,frame)):v.a.village
-     floodDecorRipples(flood,x,y,[x-width/2,y-h,width,h],im,mirror?null:frame,17)
+     const raw=shadowableDecorCrop(v.a.village,frame),projected=dawnHutPerspectiveFrame(raw,artId),prepared=projected!==raw||mirror,im=mirror?dawnHutReflected(projected):prepared?projected:v.a.village,dst=dawnHutPerspectiveRect([x-width/2,y-h,width,h],artId,frame[2],frame[3])
+     floodDecorRipples(flood,x,y,dst,im,prepared?null:frame,17)
     }
    }
    ctx.save();clipFloodBuilding(flood,y,x,17)
@@ -31331,13 +31367,13 @@ function queueTribeTowers(v,flood,add){
  },3)
 }
 function paintTribeTowerFire(flood){
- tribeTowerRenderStats.arrows=0;if(flood||epoch>=2||s.c.world||!tribeKnown()||calamityReduced())return
+ tribeTowerRenderStats.arrows=0;if(flood||epoch>=2||s.c.world||!tribeKnown()||streetSheltering()||calamityReduced()||tribeWarRender.queued!==20)return
  const fight=life().tribe?.war?.fight;
- if(!fight||fight.elapsed<10||fight.elapsed>23)return
+ if(!fight||fight.elapsed<tribeEngageAt||fight.elapsed>=tribeRetreatAt)return
  // Purely graphical game projectiles. Existing battle probability already
  // accounts for intact towers; do not make a new battle outcome or actor.
  for(const site of tribeTowerScene())if(site.state===1){
-  const cycle=(fight.elapsed-10+site.i*.47)*.73,n=Math.floor(cycle),age=cycle-n;
+  const elapsed=fight.elapsed-tribeEngageAt-site.i*.16;if(elapsed<0)continue;const cycle=elapsed*.73,n=Math.floor(cycle),age=cycle-n;
   if(age<0||age>.67)continue
   const target=tribeWarActors[(n+site.i*3)%10];
   if(!target||target.alpha<.18||target.fall)continue
@@ -31350,44 +31386,156 @@ function paintTribeTowerFire(flood){
 }
 window.iskraTribeTowerStats=()=>({...tribeTowerRenderStats,sites:tribeTowerScene(),cells:tribeTowerTiles.size})
 
-// Keep the original 12s approach/11s clash/11s retreat economy. Only the
-// visual phase changes: one person leaves every 0.48s per army, interleaved.
-const tribeColumnTravel=7.20,tribeColumnStep=.48,tribeColumnInterleave=.24
-const tribeWarActorIds=Object.freeze(Array.from({length:20},(_,i)=>'tribe-war-'+i))
+// ISKRA_TRIBE_TWO_RANK_FORMATION_V1. Keep the 34s economy and
+// ordered 0.48s departures. Both armies establish an actual horizontal
+// infantry line and a distinct rear covering line before either shoots.
+const tribeColumnTravel=7.20,tribeColumnStep=.48,tribeColumnInterleave=.24;
+const tribeFormAt=12,tribeEngageAt=13.6,tribeContactAt=15.6,tribeRetreatAt=23;
+const tribeWarActorIds=Object.freeze(Array.from({length:20},(_,i)=>'tribe-war-'+i)); 
+const tribeDawnWarmViews=[['man',2],['man',6],['idle',2],['idle',6],['fallen',2],['fallen',6]];
+const tribeDawnWarm={key:'',next:0,at:0,wait:null,waitAt:0};
+function prewarmTribeDawnWar(d){
+ if(!firstSparkEconomy())return;
+ const w=tribeDawnWarm,now=performance.now(),key=s.c.world+':'+s.c.runs;
+ if(w.key!==key){w.key=key;w.next=0;w.at=0;w.wait=null}
+ const limit=d.war?.fight||d.trust<=0?6:2;
+ if(w.next>=limit||now-w.at<180)return;
+ const [role,view]=tribeDawnWarmViews[w.next++];w.at=now;firstStrip(role,view)
+}
+function tribeDawnBattleArtReady(){
+ if(!firstSparkEconomy())return true;
+ for(let i=0;i<8;i++)if(firstViewReady(firstViews.get('man'+i)))return true;
+ firstStrip('man',2);firstStrip('man',6);return false
+}
+const tribeWarFormationMemo=new WeakMap(),tribeFormationSlots=[-2,2,-1,1,0];
+function tribeWarFormation(routes){
+ let result=tribeWarFormationMemo.get(routes);if(result)return result;
+ // Stay inside the surveyed clearing but before the foreground willow (I)
+ // / house roof (II), so both rear lines remain visibly on the ground.
+ const end=routes[0].path.at(-1),cx=end[0]-(epoch===0?7.2:0),cy=end[1]-(epoch===0?4:6.0),h=tribeActorHeight(cy);
+ const spacing=Math.min(5.2,Math.max(3.4,h*1.32))*Math.max(.7,Math.min(1.25,aspect));
+ const front=Math.max(4.0,h*1.20),rear=front+Math.max(4.0,h*1.15),contact=Math.max(.65,h*.33);
+ const slots=[];
+ for(let n=0;n<20;n++){
+  const team=n<10,j=n%10,rank=j>=5,side=team?-1:1,route=routes[team?0:1];
+  const x=cx+spacing*tribeFormationSlots[j%5],y=cy+side*(rank?rear:front),fightY=rank?y:cy+side*contact;
+  const fan=Math.min(route.len*.86,Math.max(8,rear+5+Math.abs(end[1]-cy))),start=route.len-fan,p={};
+  onRoute(route,start,1,p);
+  slots.push({route,start,fan,x,y,fightY,rank,team,side,bx:p.x,by:p.y,vx:p.xDir,vy:p.yDir});
+ }
+ result={slots,cx,cy,spacing,front,rear,contact};tribeWarFormationMemo.set(routes,result);return result
+}
+// Walk on the same road centreline, then branch smoothly in the marked
+// clearing. The rear rank never has to pass through the infantry line.
+function tribeColumnPose(slot,progress,sign,a,y=slot.y,x=slot.x){
+ const d=slot.route.len*clamp01(progress);
+ if(d<=slot.start){onRoute(slot.route,d,sign,a);return}
+ const f=clamp01((d-slot.start)/Math.max(.0001,slot.fan)),u=1-f;
+ const dx=x-slot.bx,dy=y-slot.by,norm=Math.hypot(slot.vx/aspect,slot.vy)||1;
+ const control=Math.min(2.2,Math.hypot(dx/aspect,dy)*.26);
+ const px=slot.bx+slot.vx/norm*control,py=slot.by+slot.vy/norm*control;
+ a.x=u*u*slot.bx+2*u*f*px+f*f*x;
+ a.y=u*u*slot.by+2*u*f*py+f*f*y;
+ a.xDir=(2*u*(px-slot.bx)+2*f*(x-px))*sign;
+ a.yDir=(2*u*(py-slot.by)+2*f*(y-py))*sign
+}
+function tribeBattlePhase(age){return age<tribeFormAt?'arrival':age<tribeEngageAt?'formation':age<tribeContactAt?'advance':age<tribeRetreatAt?'clash':'retreat'}
+function tribeBattlePhaseLabel(age){const phase=tribeBattlePhase(age);return phase==='arrival'?'Отряды идут к полю боя':phase==='formation'?'Армии строятся в шеренги':phase==='advance'?'Схождение пехоты · стрелки ведут огонь':phase==='clash'?'Сражение':'Отряды возвращаются'}
 function queueTribeWarActors(t,ms,flood,enqueue=null){
- tribeWarRender.queued=tribeWarRender.drawn=0;tribeWarRender.frame++
+ const render=tribeWarRender;render.queued=render.drawn=render.shooters=render.melee=render.projectiles=0;render.phase='idle';render.frame++;
  if(!booted||epoch>=2||!tribeKnown()||s.c.world||flood||streetSheltering()||calamityReduced())return
  const w=life().tribe?.war;if(!w||(!w.fight&&!w.caravan)||!tribeHanReady())return
- const routes=tribeWarRoutesForScene(),f=w.fight,age=f?f.elapsed:35-w.caravan
- const count=f?20:4
+ const routes=tribeWarRoutesForScene(),f=w.fight,age=f?f.elapsed:35-w.caravan,formation=f?tribeWarFormation(routes):null;
+ const count=f?20:4;render.phase=f?tribeBattlePhase(age):'peace';
  for(let n=0;n<count;n++){
-  const a=tribeWarActors[n],enemy=f?n<10:n<3,j=f?n%10:n%3,route=routes[enemy?0:1],rank=f?Math.floor(j/5):0,index=f?2-j%5:j-1
-  let p,sign=1,clash=false,marching=true,alpha=1,blend=0
-  const fallen=!!(f&&age>=20&&(j===0||j===5)&&(f.win?enemy:!enemy));
-  if(!f){p=age<18?age/18:age<24?1:1-(age-24)/11;sign=age<24?1:-1;alpha=clamp01(Math.min(age*2,(35-age)*2))}
-  else {
-   const delay=j*tribeColumnStep+(enemy?0:tribeColumnInterleave)
-   if(age<12){const local=age-delay;if(local<0){a.alpha=0;continue}p=clamp01(local/tribeColumnTravel);alpha=clamp01(local/.34);marching=p<1}
-   else if(age<23){clash=true;p=1;marching=false}
-   else {const local=age-23-delay;p=1-clamp01(local/tribeColumnTravel);sign=-1;marching=local>0&&p>0;alpha=clamp01(Math.min((1-clamp01(local/tribeColumnTravel))/.05,(34-age)*2));if(alpha<=.02&&!fallen){a.alpha=0;continue}}
-   // Stay on the centreline until a few world units from the clearing.
-   const tail=Math.max(2.6,Math.min(5.5,tribeActorHeight(route.path.at(-1)[1])*1.2));const u=clamp01(1-(1-p)*route.len/tail);blend=u*u*(3-2*u)
+  const a=tribeWarActors[n],enemy=f?n<10:n<3,j=f?n%10:n%3;
+  let marching=true,alpha=1,clash=false,formed=false,shooting=false,fallen=false,rank=false;
+  if(!f){
+   // The existing peaceful caravan follows precisely the original route,
+   // pose, cargo and greeting; no fighting formation is applied to it.
+   const route=routes[enemy?0:1],index=j-1,p=age<18?age/18:age<24?1:1-(age-24)/11,sign=age<24?1:-1;
+   alpha=clamp01(Math.min(age*2,(35-age)*2));onRoute(route,route.len*clamp01(p),sign,a);
+   const h=tribeActorHeight(a.y);a.x+=h*(index*.27+(enemy?-.56:.56)*clamp01(p))*aspect;
+   a.y+=h*(index*.29+(enemy?-.17:.17));
+  }else{
+   const slot=formation.slots[n],delay=j*tribeColumnStep+(enemy?0:tribeColumnInterleave);
+   rank=slot.rank;fallen=age>=20&&(j===0||j===5)&&(f.win?enemy:!enemy);
+   if(age<tribeFormAt){
+    const local=age-delay;if(local<0){a.alpha=0;continue}
+    const p=clamp01(local/tribeColumnTravel);alpha=clamp01(local/.34);marching=p<1;formed=p>=1;
+    tribeColumnPose(slot,p,1,a)
+   }else if(age<tribeRetreatAt||fallen){
+    formed=true;marching=false;const runningAge=fallen?20:age;
+    const advance=seasonEase(clamp01((runningAge-tribeEngageAt)/(tribeContactAt-tribeEngageAt)));
+    // Shooters stand in the rear throughout. Only the two infantry lines
+    // converge toward the battlefield centre, then hold their own lanes.
+    a.x=slot.x;a.y=slot.y+(slot.fightY-slot.y)*advance;
+    if(!rank&&runningAge>=tribeContactAt){
+     const push=(1+Math.sin(runningAge*5+j*1.7))*tribeActorHeight(slot.fightY)*.068*seasonEase(clamp01((runningAge-tribeContactAt)/.35));
+     a.y-=slot.side*push;
+    }
+    marching=!fallen&&!rank&&age>=tribeEngageAt&&age<tribeContactAt;
+    clash=!fallen&&!rank&&age>=tribeContactAt;
+    shooting=!fallen&&rank&&age>=tribeEngageAt&&age<tribeRetreatAt;
+    if(fallen)alpha=clamp01((34-age)*2)
+   }else{
+    const local=age-tribeRetreatAt-delay,p=1-clamp01(local/tribeColumnTravel);
+    marching=local>0&&p>0;formed=local<=0;
+    alpha=clamp01(Math.min((1-clamp01(local/tribeColumnTravel))/.05,(34-age)*2));
+    if(alpha<=.02){a.alpha=0;continue}
+    const push=rank?0:(1+Math.sin(tribeRetreatAt*5+j*1.7))*tribeActorHeight(slot.fightY)*.068;
+    tribeColumnPose(slot,p,-1,a,slot.fightY-slot.side*push);
+   }
+   if(formed){a.xDir=0;a.yDir=age>=tribeRetreatAt&&!fallen?slot.side:-slot.side}
+   if(shooting)render.shooters++;if(clash)render.melee++;
   }
-  if(fallen){p=1;sign=0;marching=false;blend=1;alpha=clamp01((34-age)*2)}
-  onRoute(route,route.len*clamp01(p),sign,a)
-  const h=f?tribeActorHeight(route.path.at(-1)[1]):tribeActorHeight(a.y)
-  a.x+=(f?((enemy?-1:1)*(.58+(index+2)*.60)*h*blend):h*(index*.27+(enemy?-.56:.56)*clamp01(p)))*aspect;
-  a.y+=h*(f?((rank-.5)*.96+(enemy?-.08:.08))*blend:index*.29+(enemy?-.17:.17));
-  if(clash){const push=(1+Math.sin((fallen?20:age)*5+j*1.7))*h*.068;a.x+=(enemy?1:-1)*push*aspect;a.y+=(enemy?1:-1)*.45*push;a.xDir=enemy?1:-1;a.yDir=enemy?1:-1}
-  a.attack=clash&&!fallen;a.weapon=f?(epoch===0?(rank?'sling':'club'):(rank?'bow':'spear')):null;a.team=enemy;a.peace=!f;a.greet=!f&&age>=18&&age<24;a.fall=fallen;a.fallProgress=fallen?clamp01((age-20)/1.4):0;a.hanExtraAppearance=enemy?1:0;a.bow=a.greet?Math.sin((age-18)/6*Math.PI)**2:0;a.moving=!fallen&&!a.greet&&marching;a.alpha=alpha;
-  a.side=a.xDir<0?-1:1;a.walk=age*5.2+n*.37;a.gait=Math.floor(age*20)+n*7;a.yaw64=unisAngle(a.xDir,a.yDir)
-  a.height=tribeActorHeight(a.y);a.farmCargo=!f&&enemy&&!a.greet?(n%2?'grain':'wood'):null
-  if(a.alpha>.02){if(enqueue)enqueue(a.y,tribeWarActorIds[n],a);else pushMeadowTypedDepth(a.y,tribeWarActorIds[n],10,a,2);tribeWarRender.queued++}
+  a.formed=formed;a.shooting=shooting;a.attack=(clash||shooting)&&!fallen;
+  a.weapon=f?(epoch===0?(rank?'sling':'club'):(rank?'bow':'spear')):null;
+  a.team=enemy;a.peace=!f;a.greet=!f&&age>=18&&age<24;a.fall=fallen;
+  a.fallProgress=fallen?clamp01((age-20)/1.4):0;a.hanExtraAppearance=enemy?1:0;
+  a.bow=a.greet?Math.sin((age-18)/6*Math.PI)**2:0;a.moving=!fallen&&!a.greet&&marching;a.alpha=alpha;
+  a.side=formed?(enemy?1:-1):a.xDir<0?-1:1;a.walk=age*5.2+n*.37;
+  // The eight authored Han action poses run at 10 fps; each ranged shot
+  // has an eight-pose windup cycle, then a short pause. I uses the same
+  // timing with the existing weapon animation and independent sprite art.
+  const shotAge=age-tribeEngageAt-(j%5)*.11-(enemy?0:.16),shotPhase=shotAge<0?0:shotAge%1.35;
+  a.gait=shooting?Math.min(15,Math.floor(shotPhase*20)):Math.floor(age*20)+n*7;
+  a.yaw64=unisAngle(a.xDir,a.yDir);a.height=tribeActorHeight(a.y);
+  a.farmCargo=!f&&enemy&&!a.greet?(n%2?'grain':'wood'):null;
+  if(a.alpha>.02){if(enqueue)enqueue(a.y,tribeWarActorIds[n],a);else pushMeadowTypedDepth(a.y,tribeWarActorIds[n],10,a,2);render.queued++}
  }
+}
+function paintTribeRangedFire(flood){
+ tribeWarRender.projectiles=0;
+ if(flood||epoch>=2||s.c.world||streetSheltering()||calamityReduced()||tribeWarRender.queued!==20)return
+ const f=life().tribe?.war?.fight;
+ if(!f||f.elapsed<tribeEngageAt||f.elapsed>=tribeRetreatAt)return;
+ // Visual effects only, using the existing pooled 20 actors. A shot never
+ // changes odds, casualties, energy or any of the authoritative battle state.
+ ctx.save();ctx.lineCap='round';const opacity=ctx.globalAlpha;
+ for(let n=0;n<20;n++){
+  const a=tribeWarActors[n];if(!a.shooting||a.fall||a.alpha<.18)continue;
+  const j=n%10-5,elapsed=f.elapsed-tribeEngageAt-j*.11-(a.team?0:.16);
+  if(elapsed<0)continue;const phase=elapsed%1.35,release=.38,duration=.58;
+  if(phase<=release||phase>=release+duration)continue;
+  const base=a.team?10:0;let target=tribeWarActors[base+j];
+  if(target.fall||target.alpha<.18){target=tribeWarActors[base+(j+1)%5];if(target.fall||target.alpha<.18)continue}
+  const q=(phase-release)/duration,p=Math.max(0,q-.11),sx=a.x+a.side*a.height*.12*aspect,sy=a.y-a.height*.61,
+   ex=target.x,ey=target.y-target.height*.55,arc=Math.max(2.3,a.height*.87);
+  const x=sx+(ex-sx)*q,y=sy+(ey-sy)*q-arc*Math.sin(Math.PI*q),
+   px=sx+(ex-sx)*p,py=sy+(ey-sy)*p-arc*Math.sin(Math.PI*p);
+  ctx.strokeStyle=darkness>.5?'#b9b6ac':'#665033';ctx.fillStyle=darkness>.5?'#b5b4aa':'#6e6862';
+  ctx.globalAlpha=opacity*Math.min(1,q*5,(1-q)*5)*.94;
+  ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(x,y);ctx.lineWidth=epoch===0?.23:.39;ctx.stroke();
+  if(epoch===0){ctx.beginPath();ctx.arc(x,y,.28,0,Math.PI*2);ctx.fill()}
+  else{ctx.beginPath();ctx.arc(x,y,.16,0,Math.PI*2);ctx.fill()}
+  tribeWarRender.projectiles++;
+ }
+ ctx.restore()
 }
 function paintTribeWeapon(a,h,t){
  if(!a.weapon||a.fall)return
- const dir=a.xDir<0?-1:1,s=h,phase=a.attack?Math.sin(a.gait*.25):0
+ const dir=a.xDir<0?-1:a.xDir>0?1:a.side||1,s=h,phase=a.attack?Math.sin(a.gait*.25):0
  ctx.save();ctx.translate(a.x+dir*s*.19*aspect,a.y-s*.56);ctx.scale(aspect,1);ctx.lineCap='round';ctx.lineJoin='round'
  ctx.strokeStyle='#59422d';ctx.fillStyle='#59422d';ctx.lineWidth=Math.max(.22,s*.048)
  if(a.weapon==='club'){
@@ -31459,7 +31607,7 @@ function paintGroundDepth(t,ms,flood,historic){
  const sortedDepth=sortMeadowDepth(queue)
  meadowActorLighting=historic&&!flood?true:null
  for(const a of sortedDepth){dispatchMeadowDepth(a,t,ms,flood,historic,scene);if(flood)flushFloodWaterline()}
- paintTribeTowerFire(flood);
+ paintTribeRangedFire(flood);paintTribeTowerFire(flood);
  meadowSortState.order.length=0
  meadowActorLighting=null
 }
@@ -36476,6 +36624,7 @@ function tribeWarMoodCopy(){const m=tribeWarMood();return (m.war?'<br>Война
 function tribeWarFactor(i,permanent){return !permanent&&i>0&&booted&&epoch<2&&!offlineTick&&tribeKnown()&&life().tribe?.war?.recovery>0 ? .85 : 1}
 function tribeStartBattle(d,mode=0){
  const w=d.war;if(epoch>=2||w.fight||w.truce>0||!tribeHanReady())return false
+ if(epoch===0){prewarmTribeDawnWar(d);tribeDawnBattleArtReady()}
  const power=tribeArmyPower(d),weather=tribeBattleWeather(d),strength=power.own,foe=power.foe
  if(weather.halt)return false
  const chance=tribeBattleChance({own:strength,foe,mode},weather.own,weather.foe),roll=Math.random(),rate=power.rate
@@ -36488,7 +36637,7 @@ let tribeBattleResultFx=null
 function paintTribeBattleResult(){
  const r=tribeBattleResultFx;if(!r||epoch!==r.epoch||s.c.world!==0||s.c.runs!==r.run)return
  const age=(performance.now()-r.at)/1000;if(age>=6){tribeBattleResultFx=null;return}
- const anchor=tribeWarRoadBranches[epoch][0].at(-1),x=anchor[0],y=anchor[1]-15-Math.min(1,age)*2
+ const field=tribeWarFormation(tribeWarRoutesForScene()),x=field.cx,y=field.cy-15-Math.min(1,age)*2
  const f=Math.min(13,Math.max(7.5,12*W/Math.max(1,map.clientWidth))),opacity=clamp01(age/.25)*clamp01((6-age)/1.5)
  ctx.save();ctx.globalAlpha*=opacity;ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round'
  ctx.font='700 '+f+'px sans-serif';ctx.lineWidth=1.6;ctx.strokeStyle='#211c16';ctx.fillStyle=r.win?'#e4dc7b':'#ffb0a2';ctx.strokeText(r.win?'ПОБЕДА':'ПОРАЖЕНИЕ',x,y-f*.60);ctx.fillText(r.win?'ПОБЕДА':'ПОРАЖЕНИЕ',x,y-f*.60)
@@ -36516,6 +36665,13 @@ function tribeWarTick(d,dt){
  if(w.fight){
   const weather=tribeBattleWeather(d),f=w.fight
   if(weather.halt){w.fight=null;w.cooldown=90;d.extremeWait=90;w.notice=Math.min(1e9,w.notice+1);rememberHudEvent('Стихия прервала столкновение: обе стороны отступили без боевых потерь.');return true}
+  // A just-started cold I-era battle waits briefly for the first native
+  // animated pose rather than advancing invisible actors. No energy,
+  // elapsed battle phases, or odds are changed by the asset preparation.
+  if(epoch===0&&f.elapsed<=.001&&!tribeDawnBattleArtReady()){
+   const w=tribeDawnWarm,now=performance.now();if(w.wait!==f){w.wait=f;w.waitAt=now}
+   if(now-w.waitAt<7000)return false
+  }
   const elapsed=dt*weather.speed
   f.wOwn=(f.wOwn||0)+weather.own*elapsed;f.wFoe=(f.wFoe||0)+weather.foe*elapsed;f.wTime=(f.wTime||0)+elapsed
   f.elapsed+=elapsed;if(!f.locked){f.win=f.roll<tribeBattleChance(f,f.wOwn/Math.max(.001,f.wTime),f.wFoe/Math.max(.001,f.wTime));if(f.elapsed>=20)f.locked=true}
@@ -36606,7 +36762,7 @@ function tribeAidCopy(d){
 }
 function tribeTick(dt=0){
  if(!booted||!tribeKnown())return false
- const d=tribeState(),now=clockNow(),aid=tribeAidTick(d,dt),extreme=tribeWarTick(d,dt)||aid
+ const d=tribeState(),now=clockNow();prewarmTribeDawnWar(d);const aid=tribeAidTick(d,dt),extreme=tribeWarTick(d,dt)||aid
  if(d.pending||now<d.next)return extreme
  const id=++d.serial,kind=tribeTradeKind(id,d)
  // Freeze the terms when the message arrives. Production never re-prices
@@ -36642,7 +36798,7 @@ function tribeWarPanel(){
  const seconds=v=>Math.ceil(v),towers=tribeTowerStates(w),ready=tribeTowerReadyCount(w)
  let body='<p><b>Дозорные вышки:</b> '+w.defence+' / 3 построено · '+ready+' / 3 боеготово.</p><p>Каждая исправная вышка стреляет во время боя и увеличивает силу защитников на 32%. После каждого завершённого боя вышки требуют ремонта; повреждённые не участвуют.</p><p>Мнение жителей: '+economicModel().joy+'% счастья. Чем ниже счастье, тем слабее боевой дух. '+tribeWarMoodCopy()+'</p>'
  const power=tribeArmyPower(d),weather=tribeBattleWeather(d);body+='<p>Сила армии: ваша <b>'+fmt(power.own*100)+'</b> · соседи <b>'+fmt(power.foe*100)+'</b>. Погода: ваша ×'+ru.format(weather.own)+' · соседи ×'+ru.format(weather.foe)+(weather.halt?' · бой невозможен из-за стихии':'')+'.</p>'
- if(f)body+='<p><b>'+(f.mode?'Ответный поход':'Набег')+'</b> · '+(f.elapsed<12?'Отряды сближаются':f.elapsed<23?'Сражение':'Отряды возвращаются')+' · '+seconds(34-f.elapsed)+' с активной игры.</p>'
+ if(f)body+='<p><b>'+(f.mode?'Ответный поход':'Набег')+'</b> · '+tribeBattlePhaseLabel(f.elapsed)+' · '+seconds(34-f.elapsed)+' с активной игры.</p>'
  else if(w.truce>0)body+='<p>Перемирие · '+seconds(w.truce)+' с активной игры.</p>'
  else if(tribeWarActive(d))body+='<p><b>Война:</b> следующий набег через '+seconds(Math.max(w.cooldown,d.extremeWait))+' с. Поражение отнимает до 5% запасов (не более 90 с выработки) и снижает пассивный доход на 15% на 90 с.</p>'
  else if(d.trust<=-60)body+='<p>Соседи угрожают нападением. Можно договориться или укрепить поселение.</p>'
