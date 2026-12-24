@@ -4558,7 +4558,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v9.js?v=1"></script>
+<script src="./event-lab-addon-v10.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -9407,7 +9407,7 @@ const firstEraWeatherRelief=.60,firstEraWeatherStudies=Object.freeze({
 const firstWeatherReference=Object.freeze({
  0:'Ливень, метель и ледяной дождь ослабляют огонь.',
  1:'Ровный ветер помогает. Штиль, шторм и наледь снижают выработку.',
- 2:'Весеннее таяние снега: +30% выработки и быстрый поток. Дожди пополняют реку (до +20%). При засухе русло мелеет, отдача падает до 8%; при −15 °C вода замерзает, колесо и выработка останавливаются полностью. После потепления река оттаивает.',
+ 2:'Весеннее таяние снега: +30% выработки и быстрый поток. Дожди пополняют реку (до +20%). При засухе русло мелеет, отдача падает до 8%; при −15 °C (при сильном ветре свыше 6 м/с — уже при −10 °C) вода замерзает, колесо и выработка останавливаются полностью. После потепления река оттаивает.',
  3:'Кузница под крышей: обычная погода и смена сезона не меняют её доход.',
  4:'Летом заготавливать дрова легче. Зима и сильная непогода мешают. Во время лесного пожара заготовка прекращается полностью.',
  15:'Тёплое лето и влажная почва помогают урожаю. Зима, град и засуха вредят.',
@@ -22711,7 +22711,8 @@ function* riverSourceWork(art,preparedGround=null){
   cells[k]=(mask[b+3]>=104?1:0)|(mask[b+7]>=104?2:0)|
    (mask[b+stride+3]>=104?4:0)|(mask[b+stride+7]>=104?8:0)
  }
- const rowStarts=new Uint32Array(h+1),surfaceAlpha=art.key==='winter'?.60:.87
+ // ISKRA_RIVER_WINTER_FLOW_V2: the photographed snow banks remain fixed; open winter water has the full current alpha.
+ const rowStarts=new Uint32Array(h+1),surfaceAlpha=.87
  let minX=w,maxX=-1,minY=h,maxY=-1
  for(let k=0;k<w*h;k++){
   if(k&&k%(w*18)===0)yield
@@ -22749,8 +22750,10 @@ function renderRiverSample(src,season,phase,night,shore,warm){
  const dirtyEnd=Math.min(Math.max(rowEnd,src.oldRow),maxY+1)
  src.oldEnd=end;src.oldRow=rowEnd
  if(dirtyEnd<=minY||maxX<minX)return c
- const winter=season==='winter',pace={spring:10,summer:8,autumn:7,winter:4}[season]||8
- const drift=winter?6:11,omega=phase*Math.PI*2,flow=phase*pace
+ // Temperature/wind hydrology controls the shared animation clock. Never
+ // slow a flowing river merely because its landscape is winter.
+ const pace={spring:10,summer:8,autumn:7,winter:8}[season]||8
+ const drift=11,omega=phase*Math.PI*2,flow=phase*pace
  const waveSin=Math.sin(omega*3),waveCos=Math.cos(omega*3)
  const flowSin=Math.sin(flow*2*Math.PI),flowCos=Math.cos(flow*2*Math.PI)
  const tintR=1+warm*.095-night*.78,tintG=1+warm*.025-night*.72,tintB=1-warm*.095-night*.63
@@ -38060,7 +38063,10 @@ function drawLegacy(t){
   ctx.beginPath();ctx.moveTo(187,103);ctx.lineTo(220,77);ctx.lineTo(256,109);ctx.lineTo(224,94);ctx.lineTo(212,103);ctx.fill();ctx.restore()
  }
  if(p.ruin>=0)grounded(176+p.ruin,42,197,p.dug?18:30)
- if(score>=25&&!(epoch===1&&s.c.world===0)){
+ // ISKRA_REMOVE_DAWN_RIVAL_HAMLET_V1: the isolated eastern orange hut
+ // (legacy sprite 180) is no longer a map prop in the first two Earth eras.
+ // The score/rival/diplomacy state, all player huts and later-era props remain.
+ if(score>=25&&!(epoch<=1&&s.c.world===0)){
   ctx.save()
   if(historicalEarth())ctx.clip(rivalVillageTreeClip,'evenodd')
   const rivalId=180+Math.min([65,225,575].filter(x=>p.rival>=x).length,Math.floor(epoch/2))
@@ -39438,7 +39444,7 @@ function localGlazeFactor(i,at,permanent=false,era=epoch){
  if(permanent||era>1||s.c.world!==0)return 1
  const amount=localGlazeAmount(at)
  // Two consecutive, rare wet/inversion slots can lock the exposed mill
- // machinery, but ice on the river itself remains the independent -15C rule.
+ // machinery, but ice on the river itself follows independent temperature/wind hydrology.
  if((i===1||i===2)&&amount>=.985)return 0
  if(era===0)return 1 // all ordinary I-era weather penalties are already native
  return 1-({0:.08,1:.14,2:.18,4:.12,15:.16,16:.08}[i]??0)*amount
@@ -40037,8 +40043,11 @@ function windLean(x){
 // ISKRA_SHARED_SMOKE_WIND_V1. One field is sampled on the render clock,
 // regardless of a chimney's individual emission clock or the train's clock.
 const smokeWindState={t:null,strength:.34,drift:.34}
-function weatherWindStrength(air,disaster=lastEvent){
- if(window.iskraExtremeNordost?.())return -3.66;const dryWind=window.iskraDroughtWind?.()??0;if((air===7||air===5)&&dryWind>0)return dryWind;return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:air===grainWeatherCode?.45:.34
+// Shared strength and conversion for the HUD and river freezing. Historical
+// production samples use the same weather functions at their sampled time.
+function weatherWindMeters(strength){return Math.max(1,Math.round(2+11*Math.max(0,Math.abs(strength)-.20)))}
+function weatherWindStrength(air,disaster=lastEvent,at=clockNow()){
+ if(window.iskraExtremeNordost?.(at))return -3.66;const dryWind=window.iskraDroughtWind?.(at)??0;if((air===7||air===5)&&dryWind>0)return dryWind;return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:air===grainWeatherCode?.45:.34
 }
 function updateSmokeWind(t){
  const air=visibleAir(),s=smokeWindState
@@ -42277,7 +42286,7 @@ function weatherBriefAt(at=clockNow(),code=dominantWeatherVisual(),predict=false
  const northeasterly=code===12||(!predict&&lastEvent===NORDOST)
  const target=weatherWindStrength(code,northeasterly?NORDOST:-1)
  const actual=!predict&&smokeWindState.t!==null?smokeWindState.strength:target
- const wind=Math.max(1,Math.round(2+11*Math.max(0,Math.abs(actual)-.20)))
+ const wind=weatherWindMeters(actual)
  const dir=northeasterly||actual<-.22?'СВ':'З',gust=wind>=8?' · порывы до '+(wind+4)+' м/с':''
  const speed=(wind<=2?'Слабый':wind<=6?'Умеренный':'Сильный')+' · '+dir+', '+wind+' м/с'+gust
  const strength=extreme?'Экстремальная':ice||[4,5,9,14,snowShowerCode].includes(code)?'Сильная':[8,10,wetSnowCode,freezingRainCode,grainWeatherCode].includes(code)?'Умеренная':[3,13].includes(code)?'Слабая':'Нет осадков'
