@@ -11575,10 +11575,9 @@ const leftWindmillParts=()=>{
  leftWindmillArt={body,sail,frames:new Map()}
  return leftWindmillArt
 }
-const leftWindmillPose=(entry,key)=>{
- if(entry.frames.has(key))return entry.frames.get(key)
- const v=document.createElement('canvas');v.width=v.height=288
- const q=v.getContext('2d');q.drawImage(entry.body,0,0);q.save()
+// Single identical blade/hub pass for both the original and the snow roof.
+function renderLeftWindmillPose(q,entry,key,body=entry.body){
+ q.drawImage(body,0,0);q.save()
  q.translate(87,143);q.transform(.72,.37,0,.98,0,0)
  q.save();q.rotate(-.43+key*Math.PI/40)
  for(let i=0;i<4;i++){q.drawImage(entry.sail,-14,0);q.rotate(Math.PI/2)}
@@ -11588,8 +11587,57 @@ const leftWindmillPose=(entry,key)=>{
  grain.addColorStop(0,'#e1ba7b');grain.addColorStop(.43,'#a87544');grain.addColorStop(1,'#674127')
  q.fillStyle=grain;q.beginPath();q.ellipse(-.75,-.4,7.6,7.7,0,0,Math.PI*2);q.fill()
  q.fillStyle='#604126';q.beginPath();q.arc(-.9,-.6,3.2,0,Math.PI*2);q.fill();q.restore()
+}
+const leftWindmillPose=(entry,key)=>{
+ if(entry.frames.has(key))return entry.frames.get(key)
+ const v=document.createElement('canvas');v.width=v.height=288
+ renderLeftWindmillPose(v.getContext('2d'),entry,key)
  Object.assign(v,{isBuildingVariant:true,atelier:entry.body.atelier,windmillFlow:windmillFrames[0].flow,cityGeneratorFoot:entry.body.cityGeneratorFoot,bottom:entry.body.bottom,groundShadowBody:entry.body,windmillLightPose:key})
  entry.frames.set(key,v);return v
+}
+// ISKRA_DAWN_WINDMILL_AUTHORED_SNOW_V1. Original roof/body alpha and
+// ground caster stay fixed. Only the registered photographic snow layer
+// is mixed before the exact rotor render; no new snow on warm seasons.
+const dawnWindmillSnowImage=new Image(),dawnWindmillSnowRows=new Map()
+let dawnWindmillSnowNext=0,dawnWindmillSnowRevision=0,dawnWindmillSnowLoading=false
+const dawnWindmillSnowStats={loads:0,bodyBakes:0,poseBakes:0,hits:0,evicted:0}
+window.iskraDawnWindmillSnowStats=()=>({...dawnWindmillSnowStats,ready:dawnWindmillSnowImage.naturalWidth===288&&dawnWindmillSnowImage.naturalHeight===288,revision:dawnWindmillSnowRevision,rows:[...dawnWindmillSnowRows].map(([snow,row])=>({snow,poses:row.poses.size})),bytes:[...dawnWindmillSnowRows.values()].reduce((n,r)=>n+(1+r.poses.size)*288*288*4,0)})
+function requestDawnWindmillSnow(){
+ if(dawnWindmillSnowImage.complete&&dawnWindmillSnowImage.naturalWidth===288&&dawnWindmillSnowImage.naturalHeight===288)return true
+ if(!dawnWindmillSnowLoading&&performance.now()>=dawnWindmillSnowNext){
+  dawnWindmillSnowLoading=true;dawnWindmillSnowImage.decoding='async';dawnWindmillSnowImage.onload=()=>{dawnWindmillSnowLoading=false;if(dawnWindmillSnowImage.naturalWidth===288&&dawnWindmillSnowImage.naturalHeight===288){if(!dawnWindmillSnowRevision){dawnWindmillSnowRevision=1;dawnWindmillSnowStats.loads++}}else dawnWindmillSnowNext=Infinity}
+  dawnWindmillSnowImage.onerror=()=>{dawnWindmillSnowLoading=false;dawnWindmillSnowNext=performance.now()+8000}
+  dawnWindmillSnowImage.src='dawn-windmill-snow-v1.webp'
+ }
+ return false
+}
+function releaseDawnWindmillSnowRow(row){
+ // The ordinary source-input LRU stores strong references to a few raw poses.
+ // Remove only these authored winter entries; pending grade jobs keep any
+ // local object alive until their own native publication/cancellation.
+ for(const c of row.poses.values()){
+  const pixels=houseInputCache.get(c);if(pixels){houseInputArea-=pixels.length/4;houseInputCache.delete(c)}
+  sourceRecessFields.delete(c)
+ }
+ dawnWindmillSnowStats.evicted++
+}
+function clearDawnWindmillSnowRows(){for(const row of dawnWindmillSnowRows.values())releaseDawnWindmillSnowRow(row);dawnWindmillSnowRows.clear()}
+function leftWindmillSnowPose(im,snow){
+ const entry=leftWindmillArt,pose=im?.windmillLightPose,step=Math.max(0,Math.min(8,Math.round(snow*8)))
+ if(!entry||!step||!Number.isInteger(pose)||im.groundShadowBody!==entry.body||!requestDawnWindmillSnow())return im
+ let row=dawnWindmillSnowRows.get(step)
+ if(!row){
+  const body=document.createElement('canvas');body.width=body.height=288
+  const q=body.getContext('2d');q.drawImage(entry.body,0,0)
+  q.save();q.globalCompositeOperation='source-atop';q.globalAlpha=step/8;q.drawImage(dawnWindmillSnowImage,0,0);q.restore()
+  row={body,poses:new Map()};dawnWindmillSnowStats.bodyBakes++
+  if(dawnWindmillSnowRows.size>=2){const [old,r]=dawnWindmillSnowRows.entries().next().value;dawnWindmillSnowRows.delete(old);releaseDawnWindmillSnowRow(r)}
+ }else dawnWindmillSnowRows.delete(step)
+ dawnWindmillSnowRows.set(step,row)
+ if(row.poses.has(pose)){dawnWindmillSnowStats.hits++;return row.poses.get(pose)}
+ const v=document.createElement('canvas');v.width=v.height=288
+ renderLeftWindmillPose(v.getContext('2d'),entry,pose,row.body)
+ row.poses.set(pose,v);dawnWindmillSnowStats.poseBakes++;return v
 }
 function windmillSprite(a){
  if(a===0){const art=leftWindmillParts();if(art)return leftWindmillPose(art,0)}
@@ -11992,14 +12040,15 @@ function houseLightSpec(im,i,nightOverride=null){
  // ISKRA_FARM_NIGHT_WINDOWS_V1: the timber farm has three authored lights,
  // not a circular floodlight across the soil and snow.
  const timberFarm=i===15&&im.atelier===375
+ const authoredWindmillSnow=first&&i===1&&snow>0&&Number.isInteger(im.windmillLightPose)&&im.groundShadowBody===leftWindmillArt?.body&&requestDawnWindmillSnow()
  const stoneMillNight=i===1&&im.atelier===151&&night>.16
  const naturalValleyNight=s.c.world===0&&epoch===0&&i!==0
  const underBlueWash=s.c.world===0&&epoch<5&&!naturalValleyNight
  const earthCityMoon=s.c.world===0&&epoch>=5&&night>0
  const south=s.c.world===0&&epoch>=5?southCityMaterial[i]:null
  const sun=first?0:Math.round((cycle.morning*.68-cycle.evening)*3)/3
- const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)+2*Number(earthCityMoon),south?1:0].join('/')
- return {key,im,i,season,next,shift,snow,night,timberFarm,stoneMillNight,naturalValleyNight,underBlueWash,earthCityMoon,south,sun}
+ const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)+2*Number(earthCityMoon),south?1:0,authoredWindmillSnow?Math.max(1,dawnWindmillSnowRevision):0].join('/')
+ return {key,im,i,season,next,shift,snow,night,timberFarm,stoneMillNight,naturalValleyNight,underBlueWash,earthCityMoon,south,sun,authoredWindmillSnow}
 }
 function houseLightGet(cache,key){
  const hit=cache?.get(key)
@@ -12132,7 +12181,7 @@ function* buildHouseLight(spec,cache,keep=true){
  const innerMask=naturalValleyNight&&night>.2?firstValleyWindowMask(im):null
  const innerPower=innerMask?.length?clamp01((night-.2)/.67):0
  yield
- const paintSource=timberFarm?timberFarmWinterArt(im,snow):im
+ const paintSource=timberFarm?timberFarmWinterArt(im,snow):spec.authoredWindmillSnow?leftWindmillSnowPose(im,snow):im
  const data=houseSourceFrame(q,paintSource,w,h),p=data.data
  yield
  const materialRecess=sourceSurfaceRecess(paintSource,p,w,h)
@@ -14267,7 +14316,7 @@ function syncDawnExclusiveArtLifetime(){
  for(const name of Object.keys(mammothAssets)){
   dropDawnExclusiveRaster(mammothAssets[name]);delete mammothAssets[name]
  }
- dawnTracks.clear();mammothTapTargets.length=0
+ clearDawnWindmillSnowRows();dawnTracks.clear();mammothTapTargets.length=0
  dawnTrades[0]={};dawnTrades[1]={}
  for(const canvas of dawnHutConstructionCache.values())dropDawnExclusiveRaster(canvas)
  dawnHutConstructionCache.clear()
