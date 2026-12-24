@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds-visual-weather-v2.js?v=1"></script>
+<script src="./approved-sounds-visual-temple-v1.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -27344,7 +27344,7 @@ function paint_drawValleyApproaches(q){
  if(!paths){paths=[];for(const [when,path,width] of valleyApproaches){
   if(epoch<when)continue;const p=new Path2D();p.moveTo(...path[0]);
   for(let i=1;i<path.length-1;i++){const a=path[i],b=path[i+1];p.quadraticCurveTo(...a,(a[0]+b[0])/2,(a[1]+b[1])/2)}p.lineTo(...path.at(-1));paths.push([p,width]);
- }landscapeApproaches.set(epoch,paths);landscapeCacheStats.pathBakes++}
+ }if(epoch===1){const trail=new Path2D();trail.moveTo(316,141);trail.quadraticCurveTo(312,149,300,150);trail.quadraticCurveTo(287,151,275,154);paths.push([trail,1.15])}landscapeApproaches.set(epoch,paths);landscapeCacheStats.pathBakes++}
  q.save();q.lineJoin='round';q.lineCap='round';q.strokeStyle='#9d825e79';
  for(const [p,width] of paths){q.lineWidth=width;q.stroke(p)}q.restore();landscapeCacheStats.pathDraws++
 }
@@ -27799,6 +27799,54 @@ function drawHanMarket(v,flood,base,alt){
  }
  ctx.restore()
 }
+// ISKRA_HAN_TEMPLE_V1 — ornamental Han-era shrine, depth-sorted with houses.
+const hanTemple={x:316.5,y:141,w:30,h:28.6,image:null,tiles:new Map(),glow:null,draws:0}
+function hanTempleTile(key){
+ if(epoch!==1||s.c.world!==0)return null
+ const v=hanTemple
+ if(!v.image){v.image=new Image();v.image.decoding='async';v.image.src='han-temple-atlas-v1.webp'}
+ const im=v.image;if(im.naturalWidth!==256||im.naturalHeight!==976)return null
+ const k=['spring','summer','autumn','winter'].indexOf(key);if(k<0)return null
+ if(!v.tiles.has(key)){const c=document.createElement('canvas');c.width=256;c.height=244;
+  c.getContext('2d').drawImage(im,0,k*244,256,244,0,0,256,244);c.cityGeneratorFoot={x:128,y:234,half:107};v.tiles.set(key,c)}
+ return v.tiles.get(key)
+}
+function hanTempleRect(){const {x,y,w,h}=hanTemple;return [x-w/2,y-h,w,h]}
+function hanTempleGlow(base){
+ const v=hanTemple;if(v.glow)return v.glow;
+ const c=document.createElement('canvas');c.width=base.width;c.height=base.height;const q=c.getContext('2d');
+ // Windows and doorway measured on the native cutout; local screen light
+ // only, no wash over the pagoda roof or the ground.
+ for(const [u,z,r,ry] of [[.205,.755,.035,.055],[.41,.77,.045,.086],[.575,.76,.024,.044],[.765,.56,.018,.036],[.765,.335,.017,.024]]){
+  const x=u*c.width,y=z*c.height,R=r*c.width;
+  const g=q.createRadialGradient(x,y,0,x,y,R*1.6);g.addColorStop(0,'#ffd991e8');g.addColorStop(.35,'#ffc677a8');g.addColorStop(1,'#ed933500')
+  q.fillStyle=g;q.beginPath();q.ellipse(x,y,R*1.6,ry*c.height*1.25,0,0,Math.PI*2);q.fill()
+ }
+ q.globalCompositeOperation='destination-in';q.drawImage(base,0,0);return v.glow=c
+}
+function drawHanTemple(v,flood,base,alt){
+ const dst=hanTempleRect(),{x,y}=hanTemple;
+ if(flood)floodDecorRipples(flood,x,y,dst,base,null,17)
+ ctx.save();clipFloodBuilding(flood,y,x,17);
+ const tone=hanStaticMeadowTone(true),resolve=im=>tone==='none'?im:sceneTone(im,tone)||im;
+ hanStaticPair(resolve(base),alt?resolve(alt):null,v.t,dst)
+ if(!flood&&localGlazeAmount()>.015)paintLocalGlazeSprite(base,dst)
+ ctx.restore();hanTemple.draws++
+}
+function queueHanTemple(v,flood,add){
+ const base=hanTempleTile(v.a.key);if(!base)return;
+ const alt=isEarthBlend(v)?hanTempleTile(v.b.key):null;
+ add(hanTemple.y,'han-temple',()=>drawHanTemple(v,flood,base,alt),3)
+}
+function paintHanTempleNightGlow(flood){
+ if(darkness<.18||flood)return;
+ const base=hanTempleTile(earthVisual().a.key);if(!base)return;
+ const dst=hanTempleRect(),n=seasonEase(clamp01((darkness-.17)/.67));
+ ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha*=n*.90;
+ hanStaticPhysical(hanTempleGlow(base),dst);ctx.restore()
+}
+window.iskraHanTemple=()=>({ready:!!hanTemple.image?.naturalWidth,draws:hanTemple.draws,tiles:hanTemple.tiles.size,rect:hanTempleRect(),era:epoch});
+
 function queueHanMarket(v,flood,add){
  const base=hanMarketTile(v.a.key)
  if(!base)return
@@ -28061,11 +28109,12 @@ function paintValleyDecorShadows(){
   const phase=dawnDecorHutPhase(id)
   if(!phase)continue
   if(epoch===1){const hu=hanHutFrame(id,v.a.key,phase);if(hu)shadeHut(hu,hanHutRect(x,y,h));continue}
-  if(phase===4)atlasHut(id,x,y,h)
-  else shadeHut(dawnHutConstruction(id,v.a.key,phase),[x-w*.61,y-h*.89,w*1.22,h*.98])
+  if(phase===4)atlasHut(dawnCottageSource(id),x,y,h)
+  else shadeHut(dawnHutConstruction(dawnCottageSource(id),v.a.key,phase),[x-w*.61,y-h*.89,w*1.22,h*.98])
  }
  const market=hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
+ const temple=hanTempleTile(v.a.key);if(temple)shadeHut(temple,hanTempleRect())
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue
   const g=seatGeometry(im,0,0,side),rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
@@ -29329,7 +29378,7 @@ function drawWorldFrame(ms,animate){
  paintGroundAbilityRings(ms,flood,historic)
  paintGroundHearthTapRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
- renderOccasion(t);weatherArt(t,true);lighting(t,flood);window.iskraQuakeGlowAfterLight?.();paintHanHutNightWindows(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
+ renderOccasion(t);weatherArt(t,true);lighting(t,flood);window.iskraQuakeGlowAfterLight?.();paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers
@@ -29745,6 +29794,54 @@ function drawHanHut(v,flood,id,x,y,h,phase,uncovered=false){
  }
  ctx.restore()
 }
+// ISKRA_DAWN_HUT_COPIES_V1: the arrow endpoints were surveyed on an 830x550
+// meadow-only screenshot. A copy has a unique scene identity but uses the
+// native atlas, seasonal lighting, construction phases and shadow of its type.
+const dawnCopiedHuts=Object.freeze([
+ {id:12,art:7,point:[464,284]},
+ {id:13,art:4,point:[464,384]},
+ {id:14,art:0,point:[465,430]}
+])
+function dawnCottageSource(id){return dawnCopiedHuts.find(h=>h.id===id)?.art??id}
+function dawnCopyTargets(chosen,roads){
+ const canPlace=(x,y,w,h)=>{
+  if(x<22||x>378||y<130||y>321)return false
+  // The actual Dawn dirt trails are narrower than the generic paved-street
+  // specification. Keep the house footprint (not the roof overhang) clear.
+  for(const path of roads){
+   const gap=(path.kind==='main'?3.2:1.55)*roadDepth(y)+w*.35+1.15
+   for(let j=1;j<path.length;j++)if(sceneryPointSegment(x,y,path[j-1],path[j])<gap)return false
+  }
+  for(const [i,[u,v]] of earthSourceAnchors.entries()){
+   if((appearanceStartEras[i]===0||sourceOnField(i))&&Math.abs(x-u*W/1536)<12+w*.46&&Math.abs(y-v*H/1024)<9+h*.27)return false
+  }
+  if(chosen.some(k=>Math.abs(k.x-x)<(k.w+w)*.42&&Math.abs(k.y-y)<Math.min(k.h,h)*.82))return false
+  return !sceneryQueue.some(({leaf,p,x:gx,y:gy,r})=>{
+   const dx=leaf?leaf.foot[0]*W/1536:gx,dy=leaf?leaf.foot[1]*H/1024:gy
+   if(leaf)return Math.abs(x-dx)<w*.36+2&&Math.abs(y-dy)<4.4
+   return Number.isFinite(dx)&&Number.isFinite(dy)&&!p&&r&&Math.abs(x-dx)<w*.36+2&&Math.abs(y-dy)<3.7
+  })
+ }
+ for(const copy of dawnCopiedHuts){
+  const original=chosen.find(h=>h.id===copy.art);if(!original)continue
+  const [px,py]=copy.point,tx=px*W/830,ty=py*H/550
+  const offsets=[[0,0]]
+  for(let dx=-24;dx<=28;dx+=3)for(let dy=-18;dy<=18;dy+=3)if(dx||dy)offsets.push([dx,dy])
+  offsets.sort((a,b)=>Math.hypot(a[0],a[1]*1.18)-Math.hypot(b[0],b[1]*1.18))
+  for(const [dx,dy] of offsets){
+   const x=tx+dx,y=ty+dy,scale=Math.max(.88,Math.min(1.43,Math.sqrt(roadDepth(y)/roadDepth(original.y))))
+   const w=original.w*scale,h=original.h*scale
+   if(!canPlace(x,y,w,h))continue
+   chosen.push({id:copy.id,artId:copy.art,x,y,w,h,reference:[tx,ty]})
+   break
+  }
+ }
+}
+window.iskraDawnHutStats=()=>{
+ const all=dawnHutDecorPlan()
+ return all.map(o=>({id:o.id,art:dawnCottageSource(o.id),x:o.x,y:o.y,reference:o.reference,w:o.w,h:o.h,phase:dawnDecorHutPhase(o.id),trail:dawnHutTrail(o,all).map(p=>p.slice())}))
+}
+
 let dawnDecorPlanKey='',dawnDecorPlan=[]
 function dawnHutDecorPlan(){
  if(s.c.world!==0||(epoch!==0&&!hanHutAtlasReady()))return []
@@ -29796,6 +29893,12 @@ function dawnHutDecorPlan(){
   }
   if(best)chosen.push(best)
  }
+ // The old cottages were visibly miniature next to Han windows. Match them
+ // within the existing terrain perspective, without changing source sizes.
+ if(epoch===0){
+  for(const hut of chosen){const scale=hut.id===1?1.40:1.43;hut.h*=scale;hut.w*=scale}
+  dawnCopyTargets(chosen,roads)
+ }
  // Match the near cottages' window scale to the upper row, without moving the lots.
  if(epoch===1){
   for(const hut of chosen){const scale=hut.id===0?1.23:hut.id===4?1.16:1;hut.h*=scale;hut.w*=scale}
@@ -29813,7 +29916,9 @@ function dawnHutDecorPlan(){
 }
 const dawnDecorHutMilestones={0:[80,115,160,220],1:[440,580,730,900],4:[1500,2000,2550,3200],7:[5400,6900,8700,11000]}
 function dawnDecorHutPhase(id,earned=s.sum){
- return (dawnDecorHutMilestones[epoch===1?hanCottageSource(id):id]??[]).reduce((stage,need)=>stage+(earned>=need),0)
+ const source=epoch===1?hanCottageSource(id):dawnCottageSource(id)
+ const scale=epoch===0&&source!==id?1.20:1
+ return (dawnDecorHutMilestones[source]??[]).reduce((stage,need)=>stage+(earned>=need*scale),0)
 }
 const dawnHutConstructionCache=new Map()
 function dawnHutConstruction(id,key,phase){
@@ -29903,20 +30008,104 @@ function queueDawnDecorHuts(v,flood,add){
   }
   add(depth,'dawn-decor-hut-'+id,()=>{
    if(epoch===1){drawHanHut(v,flood,id,x,y,h,phase,depth===y);return}
+   const artId=dawnCottageSource(id)
    if(flood){
-    if(phase<4)floodDecorRipples(flood,x,y,[x-w*.61,y-h*.89,w*1.22,h*.98],dawnHutConstruction(id,v.a.key,phase),null,17)
+    if(phase<4)floodDecorRipples(flood,x,y,[x-w*.61,y-h*.89,w*1.22,h*.98],dawnHutConstruction(artId,v.a.key,phase),null,17)
     else {
-     const frame=valleyAtlas[id],width=h*frame[2]/frame[3]*Math.min(1,aspect)
+     const frame=valleyAtlas[artId],width=h*frame[2]/frame[3]*Math.min(1,aspect)
      floodDecorRipples(flood,x,y,[x-width/2,y-h,width,h],v.a.village,frame,17)
     }
    }
    ctx.save();clipFloodBuilding(flood,y,x,17)
-   if(phase<4)drawDawnHutConstruction(v,id,x,y,w,h,phase,flood)
-   else valleyBuilding(id,x,y,h,null,1,v)
+   if(phase<4)drawDawnHutConstruction(v,artId,x,y,w,h,phase,flood)
+   else valleyBuilding(artId,x,y,h,null,1,v)
    ctx.restore()
   },3)
  }
 }
+// ISKRA_DAWN_HUT_TRAILS_FALLBACK_V1
+// The native shortest path tries only one road projection. A blocked road
+// endpoint need not make a whole cottage inaccessible: choose an alternate
+// safe connection without changing the existing successful routes.
+function dawnHutAlternateTrail(hut,all){
+ let approach=[hut.x,hut.y+1.6];const step=2.5
+ const trees=sceneryQueue.flatMap(o=>o.leaf?.firstForestBatch??(o.leaf?.foot?[o.leaf]:[])).filter(t=>t.foot).map(t=>uxy(t.foot))
+ const lots=earthSourceAnchors.flatMap((p,i)=>appearanceStartEras[i]===0||sourceOnField(i)?[uxy(p)]:[])
+ const blocked=(x,y)=>
+  trees.some(([u,v])=>Math.hypot(x-u,(y-v)*1.25)<2.7)||
+  lots.some(([u,v])=>Math.hypot(x-u,(y-v)*1.28)<9)||
+  all.some(o=>o.id!==hut.id&&Math.abs(x-o.x)<o.w*.52+1&&y>o.y-o.h*.80&&y<o.y+1.8)
+ // A freshly enlarged hut can have its central doorstep close to a root.
+ // Select a neighbouring front entrance rather than tread through it.
+ if(blocked(...approach)){
+  const doors=[];for(const dx of [0,-2,2,-4,4,-6,6])for(const dy of [1.6,2.5,3.8,5])doors.push([hut.x+dx,hut.y+dy])
+  doors.sort((a,b)=>Math.hypot(a[0]-hut.x,a[1]-hut.y-1.6)-Math.hypot(b[0]-hut.x,b[1]-hut.y-1.6))
+  const open=doors.find(p=>!blocked(...p));if(!open)return [];approach=open
+ }
+ const clear=(a,b)=>[.25,.5,.75,1].every(f=>!blocked(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f))
+ const possible=[],seen=new Set()
+ const add=(x,y,kind)=>{
+  if(x<20||x>380||y<123||y>326||blocked(x,y))return
+  const key=Math.round(x/step)+','+Math.round(y/step);if(seen.has(key))return
+  seen.add(key);possible.push({p:[x,y],distance:Math.hypot(x-approach[0],y-approach[1]),kind})
+ }
+ for(const path of streets)for(let i=1;i<path.length;i++){
+  const [x,y]=path[i-1],[u,v]=path[i],a=u-x,b=v-y
+  const f=clamp01(((approach[0]-x)*a+(approach[1]-y)*b)/(a*a+b*b||1))
+  add(x+a*f,y+b*f,path.kind)
+  add(u,v,path.kind)
+ }
+ possible.sort((a,b)=>a.distance-b.distance)
+ if(!possible.length)return []
+ // Select a spatially distributed collection of road joins. A single
+ // blocked side of the road will not consume the entire candidate set.
+ const goals=possible.slice(0,64)
+ const nearest=goals[0].distance,maxRadius=Math.min(145,nearest+55)
+ const heuristic=p=>{let best=Infinity;for(const g of goals)best=Math.min(best,Math.hypot(p[0]-g.p[0],p[1]-g.p[1]));return best}
+ // Most fallback sites can now connect directly along a safe segment.
+ for(const g of goals.slice(0,12)){
+  const n=Math.max(2,Math.ceil(g.distance/step)),path=[g.p],dx=approach[0]-g.p[0],dy=approach[1]-g.p[1]
+  let ok=true
+  for(let k=1;k<=n;k++){
+   const point=[g.p[0]+dx*k/n,g.p[1]+dy*k/n]
+   if(!clear(path.at(-1),point)){ok=false;break}
+   path.push(point)
+  }
+  if(ok)return path
+ }
+ const start={ix:0,iy:0,p:approach,cost:0,total:heuristic(approach)}
+ const open=[start],known=new Map([['0,0',0]])
+ let done=null,goal=null
+ for(let iteration=0;open.length&&iteration<4200;iteration++){
+  open.sort((a,b)=>b.total-a.total)
+  const k=open.pop()
+  if(k.cost>known.get(k.ix+','+k.iy)+.001)continue
+  for(const g of goals){
+   if(Math.hypot(k.p[0]-g.p[0],k.p[1]-g.p[1])<=step*1.6&&clear(k.p,g.p)){done=k;goal=g.p;break}
+  }
+  if(done)break
+  for(const dx of [-1,0,1])for(const dy of [-1,0,1]){
+   if(!dx&&!dy)continue
+   const ix=k.ix+dx,iy=k.iy+dy,p=[approach[0]+ix*step,approach[1]+iy*step]
+   if(Math.hypot(p[0]-approach[0],p[1]-approach[1])>maxRadius||p[0]<20||p[0]>380||p[1]<123||p[1]>326||!clear(k.p,p))continue
+   const key=ix+','+iy,cost=k.cost+step*Math.hypot(dx,dy)
+   if(known.has(key)&&known.get(key)<=cost)continue
+   known.set(key,cost);open.push({ix,iy,p,cost,total:cost+heuristic(p)*1.05,parent:k})
+  }
+ }
+ if(!done)return []
+ const path=[goal];for(let k=done;k;k=k.parent)path.push(k.p)
+ // A softly meandering footpath, with each modified segment revalidated
+ // against all trees, sources, and the complete row of cottages.
+ for(let i=2;i+2<path.length;i++){
+  const a=path[i-1],b=path[i+1],p=path[i],dx=b[0]-a[0],dy=b[1]-a[1],d=Math.hypot(dx,dy)
+  if(d<2.5)continue
+  const wave=Math.sin(i*.41+hut.id)*.48,q=[p[0]-dy/d*wave,p[1]+dx/d*wave]
+  if(clear(a,q)&&clear(q,b))path[i]=q
+ }
+ return path
+}
+
 const dawnHutTrailCache=new Map()
 function dawnHutTrail(hut,all){
  const approach=[hut.x,hut.y+1.6],key=[plotKey,hut.id,hut.x,hut.y,...all.flatMap(a=>[a.x,a.y])].join(':')
@@ -29971,8 +30160,9 @@ function dawnHutTrail(hut,all){
    if(!blocked(...q)&&legClear(a,q)&&legClear(q,b))path[i]=q
   }
  }
+ const connected=epoch===0&&s.c.world===0&&path.length<2?dawnHutAlternateTrail(hut,all):path
  if(dawnHutTrailCache.size>=24)dawnHutTrailCache.delete(dawnHutTrailCache.keys().next().value)
- dawnHutTrailCache.set(key,path);return path
+ dawnHutTrailCache.set(key,connected);return connected
 }
 function dawnDecorHutDestinations(){
  const all=dawnHutDecorPlan()
@@ -30078,6 +30268,7 @@ function paintGroundDepth(t,ms,flood,historic){
  if(historic){
   queueDawnDecorHuts(scene,flood,add)
   queueHanMarket(scene,flood,add)
+  queueHanTemple(scene,flood,add)
   paintSagaHomesteads(flood,add)
   queueMammothLife(add,flood,ms)
   if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++)
@@ -41151,7 +41342,7 @@ function mammothAtlas(name){
  return mammothAssets[name].naturalWidth?mammothAssets[name]:null
 }
 const mammothSession={last:null,clock:0,next:55,cycle:0,job:null,missing:-1,replaceAt:0,key:null,stamp:-1,entryAt:0,depart:null,lastPos:[]}
-const mammothTrailHome=()=>dawnHutDecorPlan().filter(h=>dawnDecorHutPhase(h.id)===4).sort((a,b)=>b.x-a.x)[0]??null
+const mammothTrailHome=()=>dawnHutDecorPlan().filter(h=>h.id===dawnCottageSource(h.id)&&dawnDecorHutPhase(h.id)===4).sort((a,b)=>b.x-a.x)[0]??null
 const mammothDirection=(dx,dy,fallback=0)=>Math.hypot(dx,dy)<.018?fallback:((Math.round(Math.atan2(dy,dx)/Math.PI*4)+8)%8)
 function mammothHerdPose(clock,i){
  const m=mammothMembers[i],loop=clock/58+m.phase,a=loop*Math.PI*2
@@ -41167,7 +41358,29 @@ const mammothSeasonDays=[2,1,3,1],mammothVisitEdges=18
 const mammothVisitGap=24
 const mammothTapTargets=[]
 function mammothRewardStamp(n){return typeof n==='number'&&Number.isSafeInteger(n)&&n>=0?n:-1}
+// ISKRA_MAMMOTH_ONE_CALENDAR_YEAR_V1. Unlike the faster legacy life.year
+// counters, the visible calendar has 5 sky-days per season / 4 seasons.
+// Its own game clock is also used for the durable life.start on each prestige.
+function mammothYearStart(anchor){
+ const born=life()?.start
+ // Valid local saves have life.start set by lifeTemplate and restored by
+ // restoreLegacy. The archive/calendar fallback only serves legacy saves.
+ return Number.isFinite(born)&&born>0?Math.max(anchor,born):Math.max(anchor,archive()?.calendar||anchor)
+}
+function mammothYearReady(at=clockNow(),anchor=seasonClockAnchor(at)){
+ return epoch===0&&s.c.world===0&&at-mammothYearStart(anchor)>=4*seasonSpan
+}
+function mammothYearProgress(at=clockNow(),anchor=seasonClockAnchor(at)){
+ const started=mammothYearStart(anchor),year=4*seasonSpan,elapsed=Math.max(0,at-started)
+ return {ready:epoch===0&&s.c.world===0&&elapsed>=year,started,elapsed,year}
+}
+window.iskraMammothYearStats=()=>{
+ const p=mammothYearProgress()
+ return {...p,gameDays:p.elapsed/celestialDayMS,remainingMs:Math.max(0,p.year-p.elapsed),run:s.c.runs,visit:mammothVisitAt()}
+}
+
 function mammothVisitAt(at=clockNow(),season=climate(),anchor=seasonClockAnchor(at)){
+ if(!mammothYearReady(at,anchor))return null
  const day=Math.floor((at-anchor)/celestialDayMS),slot=((day%5)+5)%5,block=Math.floor(day/5)
  const offset=Math.floor(sceneryRandom(block,63+season)*5)
  // Summer is the rarest: one visit day every second five-day block.
@@ -41412,6 +41625,12 @@ function queueMammothLife(add,flood,ms){
  const st=mammothSession,key=s.c.world+':'+epoch+':'+s.c.runs
  if(st.key!==key){Object.assign(st,{key,last:null,clock:0,next:54,cycle:0,job:null,missing:-1,replaceAt:0,stamp:-1,entryAt:0,depart:null,lastPos:[]})}
  if(epoch!==0||s.c.world!==0||!s.l[1]||document.hidden||vkHidden||overlayPause){st.last=null;return}
+ if(!mammothYearReady()){
+  if(st.clock||st.job||st.depart||st.lastPos.length){
+   Object.assign(st,{last:null,clock:0,next:54,cycle:0,job:null,missing:-1,replaceAt:0,stamp:-1,entryAt:0,depart:null,lastPos:[]})
+  }else st.last=null
+  mammothTapTargets.length=0;return
+ }
  const visit=mammothVisitAt()
  // Keep an already-started hunt drawing its return, but never start one
  // before the herd is in the glade or when there is too little daylight left.
