@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds-ridge-v2.js?v=1"></script>
+<script src="./approved-sounds-bake-v1.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -14756,7 +14756,7 @@ const hanEra2=(()=>{
  // Native RGBA 320×352, never shrink or quantize the lighting beyond the
  // authored recipe. No cache for continuously changing actors/light/snow.
  const hanReadySourceStats={hits:0,misses:0,stores:0,evicted:0,sent:0,dedup:0,peakBytes:0}
- const hanReadySourceCacheBudget=2*1024*1024
+ const hanReadySourceCacheBudget=(navigator.deviceMemory>=4&&!window.iskraAheadBakeOptOut?22:2)*1024*1024
  function hanWorkerCompositeKey(id,time,o,z){
   const n=((Math.floor(time*20+1e-6)%160)+160)%160
   const sceneNight=o.sceneOwnsNight===true,night=o.night<=.004?0:o.night,snow=o.snow>0?o.snow:0
@@ -14764,7 +14764,7 @@ const hanEra2=(()=>{
   if(id==='forge'&&z.forge){
    const seq=forgeSmoothMeta.sequence,k=seq[(time%seq.length+seq.length)%seq.length]
    // Forge uses exact authored poses and last-pose dedup; avoid retaining 39 large GPU bitmaps.
-   return {key:['forge',k,night,snow].join('/'),keep:false}
+   return {key:['forge',k,night,snow].join('/'),keep:!window.iskraAheadBakeOptOut&&navigator.deviceMemory>=4&&night===0&&snow===0}
   }
   if(id==='river'&&z.river)return {key:['river',n,o.season,night].join('/'),keep:false}
   if(id==='mill'&&z.mill){
@@ -14859,7 +14859,15 @@ function riverDraw(time,opt){
 self.onmessage=e=>{const d=e.data;
  try{
   if(d.kind==='init'){render=mainCreate(d.images,canvas);farm=farmCreate?farmCreate(d.images,canvas):null;self.postMessage({kind:'ready'});return}
-  if(d.kind==='forge'){forge={...d.data,output:canvas(320,352)};self.postMessage({kind:'forgeReady'});return}
+  if(d.kind==='forge'){forge={...d.data,output:canvas(320,352)};self.postMessage({kind:'forgeReady'});
+   if(d.prebake){const owner=forge,poses=[...new Set(owner.shape.sequence)],opts={night:0,snow:0};let index=0;
+    function warmForge(){if(forge!==owner)return;const answers=[],transfers=[],until=performance.now()+4;
+     do{const k=poses[index++],t=owner.shape.sequence.indexOf(k),c=forgeDraw(t,opts),bitmap=c.transferToImageBitmap();
+      answers.push({id:'forge',time:t,serial:0,options:opts,key:['forge',k,0,0].join('/'),keep:true,bitmap});transfers.push(bitmap)
+     }while(index<poses.length&&performance.now()<until&&answers.length<2);
+     self.postMessage({kind:'bakedForge',answers},transfers);if(index<poses.length)setTimeout(warmForge,15);
+    }setTimeout(warmForge,100)
+   }return}
   if(d.kind==='mill'){const p=d.data,small=canvas(75,67),q=small.getContext('2d',{willReadFrequently:true}),result=canvas(320,352),g=result.getContext('2d');g.imageSmoothingQuality='high';q.putImageData(p.cleanBase,0,0);const patch=q.createImageData(p.w,p.h);patch.data.set(p.tiles[0]);const filmCount=Math.ceil(p.period*120/1000),film=new Array(filmCount),owner=mill={...p,small,q,result,g,patch,last:-1,filmCount,film};let frame=0;
    function warm(){if(mill!==owner)return;const until=performance.now()+4;
     do{const j=frame++,pos=j*p.period/filmCount,i=p.ends.findIndex(x=>pos<x),from=p.ends[i-1]??0,u=(pos-from)/(p.ends[i]-from),n=p.tiles.length,a=p.tiles[(i+n-1)%n],b=p.tiles[i],c=p.tiles[(i+1)%n],d=p.tiles[(i+2)%n],wa=(1-u)**3/6,wd=u**3/6,wc=(1+3*u+3*u*u-3*u*u*u)/6,wb=1-wa-wc-wd;
@@ -14894,6 +14902,7 @@ self.onmessage=e=>{const d=e.data;
    if(d.kind==='millReady'){z.mill=true;return}
    if(d.kind==='millFilmReady'){z.millFilmReady=true;return}
    if(d.kind==='riverReady'){z.river=true;return}
+   if(d.kind==='bakedForge'){for(const r of d.answers){if(z.composites.has(r.key))r.bitmap.close();else hanReadyWorkerStore(z,r)}return}
    if(d.kind!=='frames')return
    z.busy=false
    for(const r of d.answers){
@@ -14928,7 +14937,7 @@ self.onmessage=e=>{const d=e.data;
      Promise.all([createImageBitmap(pack.base),createImageBitmap(pack.motion),createImageBitmap(ice),null]).then(([base,motion,snow,erase])=>{
       const list=[base,motion,snow,erase].filter(Boolean)
       if(hanWorker!==z){list.forEach(v=>v.close());return}
-      z.worker.postMessage({kind:'forge',data:{base,motion,snow,erase,meta:asset.meta,shape:forgeSmoothMeta}},list)
+      z.worker.postMessage({kind:'forge',prebake:!window.iskraAheadBakeOptOut&&navigator.deviceMemory>=4,data:{base,motion,snow,erase,meta:asset.meta,shape:forgeSmoothMeta}},list)
      }).catch(()=>{z.forgeLoading=false})
     }
    }
