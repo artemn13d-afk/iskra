@@ -22477,39 +22477,6 @@ function earlyVisualSide(i){
 const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
 // An immutable facade-emission tile per native seasonal crop. It is not a
 // new geometry/light source; only the real door and window areas survive.
-// ISKRA_DAWN_ROOF_PERSPECTIVE_V1 — user-surveyed roof axes. The two
-// existing crops had +0.11/+0.07 ridge slopes (down to the right), while
-// the marked target slopes are approximately -0.19/-0.25. Vertical shear
-// -0.32 brings their long axes into the camera's ground plane. Vertical
-// posts, the original scale, ground-foot anchor, texture and alpha survive.
-const dawnHutPerspectiveCache=new WeakMap(),dawnHutPerspectiveAudit={bakes:0,hits:0};
-function dawnHutPerspectiveSpec(id,w,h,pivot=null){
- if(epoch!==0||s.c.world!==0||window.iskraDawnHutPerspectiveOptOut||id!==0&&id!==4)return null
- const shear=-.32,fx=pivot??(id===0?86:91),pad=Math.ceil(Math.abs(shear)*Math.max(fx,w-fx))+2
- return {id,shear,fx,pad,w,h}
-}
-function dawnHutPerspectiveFrame(im,id,pivot=null){
- if(!im?.width||!im?.height)return im
- const p=dawnHutPerspectiveSpec(id,im.width,im.height,pivot);if(!p)return im
- const k=id+'/'+p.fx;let bank=dawnHutPerspectiveCache.get(im);if(!bank){bank=new Map();dawnHutPerspectiveCache.set(im,bank)}
- const hit=bank.get(k);if(hit){dawnHutPerspectiveAudit.hits++;return hit}
- // Rasterize once at native scale. Padding allows the original silhouette
- // to project outside the old tile while preventing cropped roof/pavement.
- const c=detachedTreeCanvas(p.w,p.h+2*p.pad),g=c.getContext('2d');g.imageSmoothingQuality='high'
- g.setTransform(1,p.shear,0,1,0,p.pad-p.shear*p.fx);g.drawImage(im,0,0);g.resetTransform()
- c.dawnHutProjection=p
- if(im.cityGeneratorFoot){const f=im.cityGeneratorFoot;c.cityGeneratorFoot={...f,y:f.y+p.pad+p.shear*(f.x-p.fx)}}
- if(im.iskraHutConstructionPhoto)c.iskraHutConstructionPhoto=true
- bank.set(k,c);dawnHutPerspectiveAudit.bakes++;return c
-}
-function dawnHutPerspectiveRect(dst,id,w,h,pivot=null){
- const p=dawnHutPerspectiveSpec(id,w,h,pivot);if(!p)return dst
- const scale=dst[3]/h
- return [dst[0],dst[1]-p.pad*scale,dst[2],dst[3]+2*p.pad*scale]
-}
-function dawnHutConstructionPivot(body){return body.cityGeneratorFoot?.x??body.width*.5}
-function dawnHutProjectedPoints(points,raw){const p=raw.dawnHutProjection;return p?points.map(([x,y])=>[x,y+p.pad+p.shear*(x-p.fx)]):points}
-window.iskraDawnHutPerspectiveStats=()=>({...dawnHutPerspectiveAudit,active:epoch===0&&!s.c.world&&!window.iskraDawnHutPerspectiveOptOut,shear:-.32,ids:[0,4,13,14]})
 const dawnResidentialLampCache=new WeakMap(),dawnResidentialEmit=[],dawnResidentialNightStats={tiles:0,draws:0,queued:0};let dawnResidentialEmitCount=0
 function dawnResidentialLamp(body,id,mirror){
  if(!body?.width||!body?.height)return null
@@ -22533,7 +22500,7 @@ function queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror){
  const level=seasonEase(clamp01((darkness-.17)/.67));if(level<.005||window.iskraDawnResidentialNightOptOut)return
  const body=shadowableDecorCrop((isEarthBlend(v)&&v.t>.5?v.b:v.a).village,frame),glow=dawnResidentialLamp(body,id,mirror);if(!glow)return
  const rec=dawnResidentialEmit[dawnResidentialEmitCount]??(dawnResidentialEmit[dawnResidentialEmitCount]={});dawnResidentialEmitCount++
- rec.glow=dawnHutPerspectiveFrame(glow,id);rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;dawnResidentialNightStats.queued++
+ rec.glow=glow;rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;dawnResidentialNightStats.queued++
 }
 function paintDawnResidentialWindows(flood){
  if(epoch!==0||s.c.world||darkness<.18||!dawnResidentialEmitCount)return
@@ -22547,7 +22514,7 @@ window.iskraDawnResidentialNightStats=()=>({...dawnResidentialNightStats,active:
 function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null,uncovered=false){
  const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
- const dst=dawnHutPerspectiveRect([x-w/2,y-h,w,h],id,frame[2],frame[3])
+ const dst=[x-w/2,y-h,w,h]
  if(flood)floodBuildingRipples(flood,last/1000,x,y,w,id+31,x,floodAtlasContact(v.a.village,frame,dst))
  ctx.save();clipFloodBuilding(flood,y,x)
  if(flood||!historicalEarth())oval(x,y-1,w*.36,h*.105,'#352e1f37')
@@ -22558,8 +22525,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
    // Grade the authentic window emission in its native atlas coordinates,
    // then flip that prepared frame. The firstHut pass casts the world-space
    // sun rim *after* this so the sunlight never changes direction.
-   const raw=im||shadowableDecorCrop(set.village,frame),projected=dawnHutPerspectiveFrame(raw,id)
-   return mirror?wholeSeasonSprite(dawnHutReflected(projected)):projected!==raw||im?wholeSeasonSprite(projected):[set.village,...frame]
+   return mirror?wholeSeasonSprite(dawnHutReflected(im||shadowableDecorCrop(set.village,frame))):im?wholeSeasonSprite(im):[set.village,...frame]
   }
   firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
   if(shadowHutId!==null&&!activeFlood())paintDawnHutApronShadow(shadowHutId)
@@ -22572,10 +22538,10 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
   const tile=set=>{const im=tone!=='none'&&sceneTone(set.village,tone,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else paintSeasonRole(ctx,'village',frame,dst,v)
- const decorCrop=set=>{const im=dawnHutPerspectiveFrame(shadowableDecorCrop(set.village,frame),id);return mirror?dawnHutReflected(im):im}
+ const decorCrop=set=>{const im=shadowableDecorCrop(set.village,frame);return mirror?dawnHutReflected(im):im}
  if(!flood&&localGlazeAmount()>.015){const a=decorCrop(v.a),b=isEarthBlend(v)?decorCrop(v.b):null;paintLocalGlazeSprite(a,dst,b?1-v.t:1);if(b)paintLocalGlazeSprite(b,dst,v.t)}
- if(iskraFestiveArtActive()){const tile=set=>mirror||dawnHutPerspectiveSpec(id,frame[2],frame[3])?wholeSeasonSprite(decorCrop(set)):[set.village,...frame];festiveStaticMasked(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)}
- if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(decorCrop(v.a),{x:dst[0],y:dst[1],w:dst[2],h:dst[3]},null,false,false,'hut:'+x+':'+y)
+ if(iskraFestiveArtActive()){const tile=set=>mirror?wholeSeasonSprite(decorCrop(set)):[set.village,...frame];festiveStaticMasked(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)}
+ if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(decorCrop(v.a),{x:dst[0],y:dst[1],w,h},null,false,false,'hut:'+x+':'+y)
  ctx.restore();return true
 }
 const valleyHistory=[
@@ -28978,12 +28944,11 @@ function dawnHutCaster(raw,art,mirror){
  if(bank[+mirror]){dawnHutShadeStats.maskHits++;return bank[+mirror]}
  const c=document.createElement('canvas');c.width=raw.width;c.height=raw.height
  const q=c.getContext('2d')
- q.save();q.clip(dawnHutPolygon(dawnHutProjectedPoints(spec.body,raw),c.width,mirror))
+ q.save();q.clip(dawnHutPolygon(spec.body,c.width,mirror))
  q.drawImage(mirror?dawnHutReflected(raw):raw,0,0);q.restore()
  const [fx,fy,half]=spec.foot
- const p=raw.dawnHutProjection
- c.cityGeneratorFoot={x:mirror?c.width-fx:fx,y:fy+(p?p.pad+p.shear*(fx-p.fx):0),half}
- const receiver=dawnHutPolygon(dawnHutProjectedPoints(spec.ground,raw),c.width,mirror)
+ c.cityGeneratorFoot={x:mirror?c.width-fx:fx,y:fy,half}
+ const receiver=dawnHutPolygon(spec.ground,c.width,mirror)
  const r={c,receiver,m:dawnSeatedShadowMask(c),mirror,art}
  bank[+mirror]=r;dawnHutShadeStats.masks++;return r
 }
@@ -29141,10 +29106,10 @@ function paintValleyDecorShadows(){
   const mirror=dawnHutMirrored(id)
   if(phase===4&&epoch===0){
    const art=dawnCottageSource(id),frame=valleyAtlas[art],width=h*frame[2]/frame[3]*Math.min(1,aspect)
-   const raw=dawnHutPerspectiveFrame(shadowableDecorCrop(v.a.village,frame),art),dst=dawnHutPerspectiveRect([x-width/2,y-h,width,h],art,frame[2],frame[3])
-   if(!paintDawnHutGroundCast(raw,dst,id,art,mirror,treeLights,diffuse,diffuseMix,treeNightSoft,snow))atlasHut(art,x,y,h,mirror)
+   const raw=shadowableDecorCrop(v.a.village,frame)
+   if(!paintDawnHutGroundCast(raw,[x-width/2,y-h,width,h],id,art,mirror,treeLights,diffuse,diffuseMix,treeNightSoft,snow))atlasHut(art,x,y,h,mirror)
   }else if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
-  else {const art=dawnCottageSource(id),im=dawnHutConstruction(art,v.a.key,phase),pivot=dawnHutConstructionPivot(im),body=dawnHutPerspectiveFrame(im,art,pivot),dst=dawnHutPerspectiveRect(dawnHutConstructionRect(x,y,w,h,im),art,im.width,im.height,pivot);shadeHut(mirror?dawnHutReflected(body):body,dst,epoch===0)}
+  else {const im=dawnHutConstruction(dawnCottageSource(id),v.a.key,phase);shadeHut(mirror?dawnHutReflected(im):im,dawnHutConstructionRect(x,y,w,h,im),epoch===0)}
  }
  // The same shadow projector as every house; seasonal art and the exact
  // shared ground anchor remain independent from the number of active towers.
@@ -31074,12 +31039,11 @@ function dawnHutConstruction(id,key,phase){
  dawnHutConstructionCache.set(tag,c);return c
 }
 function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood,mirror=false){
- const primary=dawnHutConstruction(id,v.a.key,phase),pivot=dawnHutConstructionPivot(primary)
- const dest=dawnHutPerspectiveRect(dawnHutConstructionRect(x,y,w,h,primary),id,primary.width,primary.height,pivot)
+ const dest=dawnHutConstructionRect(x,y,w,h,dawnHutConstruction(id,v.a.key,phase))
  const band=sceneNightBand()
  const raw=art=>dawnHutConstruction(id,art.key,phase)
- const decor=art=>{const im=dawnHutPerspectiveFrame(raw(art),id,pivot);return mirror?dawnHutReflected(im):im}
- const tile=art=>{const body=raw(art),lit=(band&&sceneTone(body,'archMoon:'+band*.80+':sharedNight'))||body,projected=dawnHutPerspectiveFrame(lit,id,pivot);return wholeSeasonSprite(mirror?dawnHutReflected(projected):projected)}
+ const decor=art=>{const im=raw(art);return mirror?dawnHutReflected(im):im}
+ const tile=art=>{const body=raw(art),lit=(band&&sceneTone(body,'archMoon:'+band*.80+':sharedNight'))||body;return wholeSeasonSprite(mirror?dawnHutReflected(lit):lit)}
  const other=isEarthBlend(v)?tile(v.b):null
  firstHut(dest,tile(v.a),other,other?v.t:0)
  if(!flood&&localGlazeAmount()>.015){paintLocalGlazeSprite(decor(v.a),dest,other?1-v.t:1);if(other)paintLocalGlazeSprite(decor(v.b),dest,v.t)}
@@ -31113,11 +31077,11 @@ function queueDawnDecorHuts(v,flood,add){
    if(epoch===1){drawHanHut(v,flood,id,x,y,h,phase,depth===y);return}
    const artId=dawnCottageSource(id),mirror=dawnHutMirrored(id)
    if(flood){
-    if(phase<4){const im=dawnHutConstruction(artId,v.a.key,phase),pivot=dawnHutConstructionPivot(im),projected=dawnHutPerspectiveFrame(im,artId,pivot),dst=dawnHutPerspectiveRect(dawnHutConstructionRect(x,y,w,h,im),artId,im.width,im.height,pivot);floodDecorRipples(flood,x,y,dst,mirror?dawnHutReflected(projected):projected,null,17)}
+    if(phase<4){const im=dawnHutConstruction(artId,v.a.key,phase);floodDecorRipples(flood,x,y,dawnHutConstructionRect(x,y,w,h,im),mirror?dawnHutReflected(im):im,null,17)}
     else {
      const frame=valleyAtlas[artId],width=h*frame[2]/frame[3]*Math.min(1,aspect)
-     const raw=shadowableDecorCrop(v.a.village,frame),projected=dawnHutPerspectiveFrame(raw,artId),prepared=projected!==raw||mirror,im=mirror?dawnHutReflected(projected):prepared?projected:v.a.village,dst=dawnHutPerspectiveRect([x-width/2,y-h,width,h],artId,frame[2],frame[3])
-     floodDecorRipples(flood,x,y,dst,im,prepared?null:frame,17)
+     const im=mirror?dawnHutReflected(shadowableDecorCrop(v.a.village,frame)):v.a.village
+     floodDecorRipples(flood,x,y,[x-width/2,y-h,width,h],im,mirror?null:frame,17)
     }
    }
    ctx.save();clipFloodBuilding(flood,y,x,17)
