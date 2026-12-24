@@ -4532,7 +4532,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
  <legend>Случайный плейлист</legend>
  <p id="musicShuffleHint" style="margin:0 0 7px" role="status"></p>
  <div id="musicShuffleTracks" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:5px 9px;max-height:min(28vh,190px);overflow:auto"></div>
-</fieldset><div class="audio-setting"><label for="musicVolume">Громкость музыки</label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"><button type="button" class="audio-switch" id="musicEnabledSwitch" role="switch" aria-label="Музыка" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><div class="audio-setting"><label for="effectsVolume">Громкость эффектов</label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"><button type="button" class="audio-switch" id="effectsEnabledSwitch" role="switch" aria-label="Звуковые эффекты" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
+</fieldset><div class="audio-setting"><label for="musicVolume">Громкость музыки</label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"><button type="button" class="audio-switch" id="musicEnabledSwitch" role="switch" aria-label="Музыка" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><div class="audio-setting"><label for="effectsVolume">Громкость эффектов</label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"><button type="button" class="audio-switch" id="effectsEnabledSwitch" role="switch" aria-label="Звуковые эффекты" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><p style="margin:8px 0"><button id="cinematicGradeToggle" type="button" aria-pressed="true" title="Естественный цвет поляны и ночного освещения в I и II эпохах">Естественные цвета: вкл.</button></p><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
 <dialog id="board" aria-labelledby="boardLabel">
 <div id="boardTop"><h2 id="boardLabel">Все объекты</h2><output id="cash"></output><button class="menu-close" id="boardClose" type="button" aria-label="Закрыть список объектов">×</button></div>
 <div id="barTools"><span>Покупка</span><div id="lots" role="group" aria-label="Количество уровней"><button type="button" data-qty="1">×1</button><button type="button" data-qty="10">×10</button><button type="button" data-qty="25">×25</button><button type="button" data-qty="100">×100</button><button type="button" data-qty="next" title="Остановиться на ближайшем улучшении">До апгрейда</button></div>
@@ -23566,22 +23566,26 @@ function resetValleyPlateScreen(){
  if(p.canvas&&(p.canvas.width||p.canvas.height)){p.canvas.width=0;p.canvas.height=0}
  p.plate=p.matrix=null;p.valid=false
 }
-function paintValleyPlate(plate,next,t){
+function paintValleyPlate(plate,next,t,visual=null){
+ const grade=cinematicGradeOn()&&visual?cinematicSeasonFilter(visual.a.key):'none'
  if(!(firstSparkEconomy()||epoch===1&&historicalEarth())||!plate?.width||next||quakeView[2]!==1||lastEvent===2||
   ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'){
+  if(grade!=='none')return paintOpaqueSeason(ctx,cinematicTerrainTile(plate,visual.a.key),next?cinematicTerrainTile(next,visual.b.key):null,t)
   return paintOpaqueSeason(ctx,plate,next,t)
  }
+ releaseCinematicTerrain()
  const p=valleyPlateScreen,m=ctx.getTransform(),w=map.width,h=map.height
  if(!p.canvas){p.canvas=document.createElement('canvas');p.draw=p.canvas.getContext('2d')}
  const c=p.canvas,q=p.draw
  if(c.width!==w||c.height!==h){c.width=w;c.height=h;p.valid=false}
  const old=p.matrix
- if(!p.valid||p.plate!==plate||
+ if(!p.valid||p.plate!==plate||p.grade!==grade||
   !old||m.a!==old.a||m.b!==old.b||m.c!==old.c||m.d!==old.d||m.e!==old.e||m.f!==old.f){
   q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,w,h)
   q.setTransform(m);q.imageSmoothingEnabled=true;q.imageSmoothingQuality='high'
-  paintOpaqueSeason(q,plate,null,0)
-  p.plate=plate;p.matrix=m;p.valid=true
+  q.filter=grade;paintOpaqueSeason(q,plate,null,0);q.filter='none'
+  if(grade!=='none')cinematicGradeState.bakes++
+  p.plate=plate;p.grade=grade;p.matrix=m;p.valid=true
  }
  ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(c,0,0);ctx.restore()
 }
@@ -23868,6 +23872,60 @@ window.iskraMeadowAssetStats=()=>{
  return {era:epoch+1,season:v.a.key,terrain:v.a.terrain?.src??null,rawSupport:v.a.rawSupport?.src??null,riverSupport:v.a.riverSupport?.src??null,
  plateReady:!!r?.plate?.naturalWidth,displayed:r?.plate?.src??null,oldRasterRequests:performance.getEntriesByType('resource').filter(x=>/\/(?:seasons\.webp|valley-terrain\.webp)(?:\?|$)/.test(x.name)).map(x=>x.name)}
 }
+// ISKRA_CINEMATIC_GRADE_V2 — fixed, seasonal natural film colors on
+// the preexisting opaque terrain raster. Preserve all object sprites, emitters,
+// sky effects, weather and UI exactly. The existing native night multiply/
+// screen pass supplies the blue-hour palette; no extra final canvas pass.
+const cinematicGradeState={key:'',filter:'none',updates:0,bakes:0,fallbackBakes:0,day:0,snow:0,bytes:0}
+const cinematicTerrainTiles=new Map()
+try{if(window.iskraCinematicGradeOptOut==null)window.iskraCinematicGradeOptOut=localStorage.getItem('iskraCinematicGradeDisabled')==='1'}catch{}
+const cinematicGradeToggle=document.getElementById('cinematicGradeToggle')
+function refreshCinematicGradeToggle(){
+ if(!cinematicGradeToggle)return
+ const on=!window.iskraCinematicGradeOptOut
+ cinematicGradeToggle.setAttribute('aria-pressed',String(on))
+ cinematicGradeToggle.textContent='Естественные цвета: '+(on?'вкл.':'выкл.')
+}
+if(cinematicGradeToggle)cinematicGradeToggle.onclick=()=>{
+ window.iskraCinematicGradeOptOut=!window.iskraCinematicGradeOptOut
+ try{localStorage.setItem('iskraCinematicGradeDisabled',window.iskraCinematicGradeOptOut?'1':'0')}catch{}
+ refreshCinematicGradeToggle()
+}
+refreshCinematicGradeToggle()
+function cinematicGradeOn(){return epoch<=1&&s.c.world===0&&!window.iskraCinematicGradeOptOut}
+function cinematicSeasonFilter(season){
+ return season==='winter'?'saturate(.63) sepia(.095) contrast(.96)':'saturate(.82) sepia(.035) contrast(.985)'
+}
+function releaseCinematicTerrain(){
+ if(!cinematicTerrainTiles.size)return
+ for(const tile of cinematicTerrainTiles.values())tile.width=tile.height=0
+ cinematicTerrainTiles.clear();cinematicGradeState.bytes=0
+}
+function syncCinematicGrade(v=null){
+ const o=cinematicGradeState,on=cinematicGradeOn()&&!!v
+ const key=on?v.a.key+'/' +(v.b?.key??v.a.key):'off'
+ o.day=1-clamp01(darkness);o.snow=on?winterBlend(v):0
+ if(key===o.key)return
+ o.key=key;o.filter=on?cinematicSeasonFilter(v.a.key):'none';o.updates++
+ if(!on)releaseCinematicTerrain()
+}
+function cinematicTerrainTile(im,season){
+ if(!im?.width||!cinematicGradeOn())return im
+ const o=cinematicGradeState,found=cinematicTerrainTiles.get(im)
+ if(found){cinematicTerrainTiles.delete(im);cinematicTerrainTiles.set(im,found);return found}
+ // During a seasonal crossfade or quake the old renderer bypasses the screen
+ // cache. Color each immutable source once, keep only the current two plates,
+ // and release both when the stable-screen path resumes. No draw-time filters.
+ while(cinematicTerrainTiles.size>=2){
+  const n=cinematicTerrainTiles.keys().next().value,t=cinematicTerrainTiles.get(n)
+  cinematicTerrainTiles.delete(n);o.bytes-=4*t.width*t.height;t.width=t.height=0
+ }
+ const c=document.createElement('canvas');c.width=im.width;c.height=im.height
+ const q=c.getContext('2d',{alpha:false})
+ q.filter=cinematicSeasonFilter(season);q.drawImage(im,0,0);q.filter='none'
+ cinematicTerrainTiles.set(im,c);o.bytes+=c.width*c.height*4;o.fallbackBakes++;return c
+}
+window.iskraCinematicGradeStats=()=>({...cinematicGradeState})
 function drawValleyTerrain(t){
  const requested=earthVisual(),async=mobileGroundAsync(),modern=!s.c.world
  const prepared=modern?modernValleyFrame(requested,async):null
@@ -23877,7 +23935,7 @@ function drawValleyTerrain(t){
  const alt=prepared?prepared.alt:isEarthBlend(v)?leafCleanTerrain(v.b):null
  setEarthSkyScene(v)
  const plate=prepared?.plate??base,next=prepared?prepared.next:alt
- paintValleyPlate(plate,next,v.t)
+ syncCinematicGrade(v);paintValleyPlate(plate,next,v.t,v)
  if(modern)paintLocalGlazeGround(plate,next,v.t)
  paintHanLongji(v)
  if(!modern&&!dawnFX.active())paintForegroundWind(base,alt,v.t)
@@ -30282,6 +30340,7 @@ function draw(ms,animate=true,deferredWorld=false){
  }
 }
 function drawWorldFrame(ms,animate){
+ if(!cinematicGradeOn()&&cinematicGradeState.key!=='off')syncCinematicGrade(null)
  if((epoch!==1||s.c.world!==0)&&hanNightSourcePlane.owner)hanNightSourcePlaneRelease()
  if((epoch!==1||s.c.world!==0)&&hanStaticRuns.owner)hanStaticRunsClear()
  if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeDecorLRU.size||landscapeSourceLRU.size)landscapeDecorClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
@@ -35914,16 +35973,17 @@ function lighting(t,flood=null){
  if(earth&&epoch<=1){
   // Preserve reflectance and detail on snowy slopes, grass and roofs in both early eras.
   ctx.globalCompositeOperation='multiply'
-  grad.addColorStop(0,'#101e37');grad.addColorStop(.21,'#45618a')
-  grad.addColorStop(.39,'#535962');grad.addColorStop(.62,'#60656e');grad.addColorStop(1,'#525760')
+  const cinematic=cinematicGradeOn()
+  grad.addColorStop(0,cinematic?'#09182e':'#101e37');grad.addColorStop(.21,cinematic?'#345277':'#45618a')
+  grad.addColorStop(.39,cinematic?'#47515d':'#535962');grad.addColorStop(.62,cinematic?'#60686d':'#60656e');grad.addColorStop(1,cinematic?'#525a60':'#525760')
   ctx.fillStyle=grad;ctx.fillRect(0,0,W,H)
   ctx.globalCompositeOperation='screen'
   const blue=ctx.createLinearGradient(0,0,0,H)
-  blue.addColorStop(0,'#020510');blue.addColorStop(.25,'#0b172a')
-  blue.addColorStop(.54,'#000');blue.addColorStop(1,'#000')
-  // Screen over opaque ground with black is a no-op below the last
-  // non-black stop. Do not send that half of the canvas to the compositor.
-  ctx.fillStyle=blue;ctx.fillRect(0,0,W,Math.ceil(H*.54)+2)
+  blue.addColorStop(0,cinematic?'#02040c':'#020510');blue.addColorStop(.25,cinematic?'#071120':'#0b172a')
+  blue.addColorStop(.54,cinematic?'#070a13':'#000');blue.addColorStop(.77,cinematic?'#070b19':'#000');blue.addColorStop(1,cinematic?'#050917':'#000')
+  // Use the existing screen pass for the pale cool ambient meadow light.
+  // Local fire and window illumination is still drawn independently afterwards.
+  ctx.fillStyle=blue;ctx.fillRect(0,0,W,cinematic?H:Math.ceil(H*.54)+2)
   const {moon,phase}=skyObjectPose(clockNow()),veil=skyWeatherVisibility()
   ctx.save()
   const sky=rainbowSkyPath()
