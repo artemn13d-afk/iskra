@@ -4526,7 +4526,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa3.js?v=1"></script>
+<script src="./wa4.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -28553,6 +28553,13 @@ function paintValleyDecorShadows(){
   }else if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
   else {const im=dawnHutConstruction(dawnCottageSource(id),v.a.key,phase);shadeHut(mirror?dawnHutReflected(im):im,dawnHutConstructionRect(x,y,w,h,im),epoch===0)}
  }
+ // The same shadow projector as every house; seasonal art and the exact
+ // shared ground anchor remain independent from the number of active towers.
+ tribeTowerRenderStats.shadows=0;
+ for(const site of tribeTowerScene()){
+  const art=tribeTowerTile(site.state,winterBlend(v)>.5)||tribeTowerTile(site.state,false)
+  if(art){shadeHut(art,tribeTowerRect(site),true);tribeTowerRenderStats.shadows++}
+ }
  const market=hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
  paintHanTempleGroundShadow(v,skyLights,opacity,snow)
@@ -30770,6 +30777,86 @@ function tribeActorHeight(y){
  const u=clamp01((y-forest)/(upperValley-forest));
  return walkerSceneH(y)*(.24+.76*u*u*(3-2*u))
 }
+// ISKRA_TRIBE_WATCHTOWER_VISUAL_V1. Two historical tower styles, identical
+// pivots across intact / damaged and snow-free / snowy authored sprite sheets.
+const tribeTowerLots=Object.freeze([
+ [[119,133],[161,130],[162,147]],
+ [[118,151],[159,144],[171,140]]
+]);
+const tribeTowerTiles=new Map(),tribeTowerSheets=[null,null];
+const tribeTowerRenderStats={drawn:0,shadows:0,arrows:0,built:0,ready:0};
+function tribeTowerTile(state,snow=false){
+ const index=Number(snow),key=epoch+':'+state+':'+index;
+ if(tribeTowerTiles.has(key))return tribeTowerTiles.get(key);
+ if(epoch>1||!state)return null;
+ if(!tribeTowerSheets[index]){
+  const im=tribeTowerSheets[index]=new Image();
+  im.decoding='async';im.src=index?'tribe-watchtowers-winter-v1.webp':'tribe-watchtowers-v1.webp'
+ }
+ const im=tribeTowerSheets[index];
+ if(!im.naturalWidth||im.naturalWidth!==512||im.naturalHeight!==512)return null;
+ const c=document.createElement('canvas');c.width=c.height=256;
+ c.getContext('2d').drawImage(im,epoch*256,(state===2?256:0),256,256,0,0,256,256);
+ c.cityGeneratorFoot={x:128,y:225,half:56};
+ tribeTowerTiles.set(key,c);return c
+}
+function tribeTowerScene(){
+ if(!booted||epoch>=2||s.c.world!==0||!tribeKnown())return [];
+ const states=tribeTowerStates(life().tribe?.war??tribeWarBlank()),sites=[];
+ for(let i=0;i<3;i++)if(states[i]){
+  const [x,y]=tribeTowerLots[epoch][i];
+  sites.push({i,x,y,h:Math.max(7.5,tribeActorHeight(y)*2.65),state:states[i]})
+ }
+ return sites
+}
+function tribeTowerRect(site){
+ const scale=site.h/200,w=256*scale*Math.min(1,aspect),h=256*scale;
+ return [site.x-w*.5,site.y-h*225/256,w,h]
+}
+function queueTribeTowers(v,flood,add){
+ tribeTowerRenderStats.drawn=0;const sites=tribeTowerScene()
+ tribeTowerRenderStats.built=sites.length;tribeTowerRenderStats.ready=sites.filter(a=>a.state===1).length;
+ for(const site of sites)add(site.y,'tribe-watchtower-'+site.i,()=>{
+  const base=tribeTowerTile(site.state,false),snow=tribeTowerTile(site.state,true);
+  if(!base&&!snow)return;
+  const winter=clamp01(winterBlend(v)),raw=base??snow,dst=tribeTowerRect(site),night=sceneNightBand();
+  const grade=im=>{
+   if(!im)return null
+   const tint=night?'archMoon:'+night*(epoch===0?.8:.45)+':tribeTower':epoch===1?hanStaticMeadowTone(true):'none';
+   return tint==='none'?im:sceneTone(im,tint)||im
+  };
+  if(flood)floodDecorRipples(flood,site.x,site.y,dst,raw,null,21+site.i)
+  ctx.save();clipFloodBuilding(flood,site.y,site.x,21)
+  const left=grade(base??snow),right=base&&snow?grade(snow):null
+  if(epoch===0)firstHut(dst,wholeSeasonSprite(left),right?wholeSeasonSprite(right):null,winter)
+  else {
+   const a=hanRelightBody(left,base??snow,site.x,site.y,false,0),b=right?hanRelightBody(right,snow,site.x,site.y,false,0):null
+   seasonalSprite(ctx,wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,winter,dst)
+  }
+  if(!flood){paintLocalGlazeSprite(winter>.5?snow??raw:raw,dst);if(objectSnowDepth()>.024)paintObjectSnowBank(raw,{x:dst[0],y:dst[1],w:dst[2],h:dst[3]})}
+  ctx.restore();tribeTowerRenderStats.drawn++
+ },3)
+}
+function paintTribeTowerFire(flood){
+ tribeTowerRenderStats.arrows=0;if(flood||epoch>=2||s.c.world||!tribeKnown()||calamityReduced())return
+ const fight=life().tribe?.war?.fight;
+ if(!fight||fight.elapsed<10||fight.elapsed>23)return
+ // Purely graphical game projectiles. Existing battle probability already
+ // accounts for intact towers; do not make a new battle outcome or actor.
+ for(const site of tribeTowerScene())if(site.state===1){
+  const cycle=(fight.elapsed-10+site.i*.47)*.73,n=Math.floor(cycle),age=cycle-n;
+  if(age<0||age>.67)continue
+  const target=tribeWarActors[(n+site.i*3)%10];
+  if(!target||target.alpha<.18||target.fall)continue
+  const f=clamp01(age/.67),aX=site.x,aY=site.y-site.h*.70,bX=target.x,bY=target.y-tribeActorHeight(target.y)*.65;
+  const x=aX+(bX-aX)*f,y=aY+(bY-aY)*f-4*Math.sin(Math.PI*f);
+  const x0=aX+(bX-aX)*Math.max(0,f-.09),y0=aY+(bY-aY)*Math.max(0,f-.09)-4*Math.sin(Math.PI*Math.max(0,f-.09));
+  ctx.save();ctx.globalAlpha*=Math.sin(Math.PI*f)*.9;ctx.lineCap='round';ctx.strokeStyle=darkness>.5?'#c5b7a3':'#62482b';ctx.lineWidth=.39;
+  ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x,y);ctx.stroke();ctx.restore();tribeTowerRenderStats.arrows++
+ }
+}
+window.iskraTribeTowerStats=()=>({...tribeTowerRenderStats,sites:tribeTowerScene(),cells:tribeTowerTiles.size})
+
 function queueTribeWarActors(t,ms,flood,enqueue=null){
  tribeWarRender.queued=tribeWarRender.drawn=0;tribeWarRender.frame++
  if(!booted||epoch>=2||!tribeKnown()||s.c.world||flood||streetSheltering()||calamityReduced())return
@@ -30856,6 +30943,7 @@ function paintGroundDepth(t,ms,flood,historic){
  animateGuest(t,add)
  if(historic){
   queueDawnDecorHuts(scene,flood,add)
+  queueTribeTowers(scene,flood,add)
   queueHanMarket(scene,flood,add)
   queueHanTemple(scene,flood,add)
   paintSagaHomesteads(flood,add)
@@ -30869,6 +30957,7 @@ function paintGroundDepth(t,ms,flood,historic){
  const sortedDepth=sortMeadowDepth(queue)
  meadowActorLighting=historic&&!flood?true:null
  for(const a of sortedDepth){dispatchMeadowDepth(a,t,ms,flood,historic,scene);if(flood)flushFloodWaterline()}
+ paintTribeTowerFire(flood);
  meadowSortState.order.length=0
  meadowActorLighting=null
 }
@@ -35481,11 +35570,11 @@ function lifeTemplate(){return {start:clockNow(),strain:-1,mutated:false,artifac
 // ISKRA_NEIGHBOUR_DIPLOMACY_V1 — one pending optional bargain per run.
 // friend remains the native treaty/alliance tier (0,2,3). Relations measure
 // willingness to deal, not another production multiplier.
-const tribeWarBlank=()=>({declared:false,defence:0,truce:0,recovery:0,cooldown:0,serial:0,fight:null,last:null,caravan:0,notice:0,seenNotice:0})
+const tribeWarBlank=()=>({declared:false,defence:0,towers:[0,0,0],truce:0,recovery:0,cooldown:0,serial:0,fight:null,last:null,caravan:0,notice:0,seenNotice:0})
 const tribeBlank=()=>({trust:0,serial:0,next:0,pending:null,last:'',extremeWait:45,extremeCount:0,extremeLast:null,war:tribeWarBlank(),readSerial:0,history:[],memory:{},tradeRep:0,economy:{eps:0,reserve:0,level:0,era:0},aid:{wait:0,pending:null,last:null}})
 const tribeBound=(v,l,h)=>Math.max(l,Math.min(h,v))
-const tribeActions=['help','fair','greed','refuse','demand','paid','denied','war','tribute','peace','fortify','counter','victory','defeat','askAid','receiveAid','denyAid']
-const tribeActionNames={help:'Помощь соседям',fair:'Честная сделка',greed:'Невыгодная для соседей сделка',refuse:'Отказ',demand:'Требование соседей',paid:'Требование выполнено',denied:'Требование отклонено',war:'Объявление войны',tribute:'Выплата дани',peace:'Перемирие',fortify:'Укрепление поселения',counter:'Ответный поход',victory:'Победа',defeat:'Поражение',askAid:'Просьба о помощи',receiveAid:'Соседи прислали помощь',denyAid:'Соседи отказали в помощи'}
+const tribeActions=['help','fair','greed','refuse','demand','paid','denied','war','tribute','peace','fortify','repairTower','counter','victory','defeat','askAid','receiveAid','denyAid']
+const tribeActionNames={help:'Помощь соседям',fair:'Честная сделка',greed:'Невыгодная для соседей сделка',refuse:'Отказ',demand:'Требование соседей',paid:'Требование выполнено',denied:'Требование отклонено',war:'Объявление войны',tribute:'Выплата дани',peace:'Перемирие',fortify:'Строительство дозорной вышки',repairTower:'Ремонт дозорной вышки',counter:'Ответный поход',victory:'Победа',defeat:'Поражение',askAid:'Просьба о помощи',receiveAid:'Соседи прислали помощь',denyAid:'Соседи отказали в помощи'}
 function tribeRemember(d,action){
  if(!tribeActions.includes(action))return
  d.memory??={};d.history??=[]
@@ -35522,6 +35611,10 @@ function normalizeTribe(v){
  const w=v.war
  if(w&&typeof w==='object'){
   const z=d.war;z.declared=w.declared===true;z.defence=Number.isInteger(w.defence)?tribeBound(w.defence,0,3):0
+  // Save migration: the old permanent protection becomes the corresponding
+  // number of intact towers. New saves preserve each tower's own condition.
+  z.towers=Array.isArray(w.towers)?[0,1,2].map(i=>[0,1,2].includes(w.towers[i])?w.towers[i]:0):[0,1,2].map(i=>i<z.defence?1:0);
+  z.defence=z.towers.filter(Boolean).length
   for(const [k,max] of [['truce',600],['recovery',90],['cooldown',480],['caravan',35]])if(Number.isFinite(w[k]))z[k]=tribeBound(w[k],0,max)
   z.serial=Number.isSafeInteger(w.serial)?tribeBound(w.serial,0,1e9):0;z.notice=Number.isSafeInteger(w.notice)?tribeBound(w.notice,0,1e9):0;z.seenNotice=Number.isSafeInteger(w.seenNotice)?tribeBound(w.seenNotice,0,z.notice):0
   const f=w.fight
@@ -35600,10 +35693,17 @@ function tribeEconomyTick(d,dt){
  if(e.reserve>=upkeep){e.reserve-=upkeep;e.level++;e.eps=Math.min(1e80,e.eps*1.12)}
 }
 function tribeExchangeEnergy(d,change){const e=tribeEconomy(d);e.reserve=tribeBound(e.reserve+change,0,1e85)}
+// ISKRA_TRIBE_WATCHTOWER_ECONOMY_V1: 0 no tower, 1 operational, 2 damaged.
+function tribeTowerStates(w){
+ if(!Array.isArray(w.towers))w.towers=[0,1,2].map(i=>i<(w.defence||0)?1:0);
+ return w.towers
+}
+const tribeTowerReadyCount=w=>tribeTowerStates(w).filter(v=>v===1).length;
+const tribeTowerCost=(d,i,repair=false)=>Math.ceil(tribeWarRate()*(repair?[75,150,240]:[150,300,480])[i]);
 function tribeArmyPower(d){
  const support=tribeBound(economicModel().joy,0,100),rate=tribeWarRate(),enemyRate=tribeEconomy(d).eps
  const art=typeof tribeArtifactPower==='function'?tribeArtifactPower():1
- const own=Math.pow(rate,.32)*(1+d.war.defence*.32+(life().friend===3?.18:0))*(.8+.4*support/100)*art
+ const own=Math.pow(rate,.32)*(1+tribeTowerReadyCount(d.war)*.32+(life().friend===3?.18:0))*(.8+.4*support/100)*art
  const foe=Math.pow(enemyRate,.32)*(1+Math.min(12,d.economy.level)*.035+Math.abs(d.trust)*.003)
  return {own,foe,rate,enemyRate,support,art}
 }
@@ -35615,7 +35715,7 @@ function tribeBattleWeather(d,code=visibleAir(),event=lastEvent){
  const drought=active&&event===DROUGHT_EVENT?.76:1
  const base=Math.max(.35,common*tempFactor*drought)
  const relief=typeof tribeArtifactWeatherRelief==='function'?tribeArtifactWeatherRelief():0
- const local=Math.min(.40,d.war.defence*.045+relief)
+ const local=Math.min(.40,tribeTowerReadyCount(d.war)*.045+relief)
  const own=base+(1-base)*local,foe=base+(1-base)*.035
  return {own,foe,halt:!!disaster||streetSheltering(),weather:weatherBriefTypes[code]?.[1]??'Нет',speed:Math.max(.45,(own+foe)*.5)}
 }
@@ -35627,7 +35727,7 @@ const tribeWarState=()=>{const d=tribeState();return d.war??=tribeWarBlank()}
 const tribeWarActive=d=>epoch<2&&(d.trust===-100||d.war.declared&&d.trust<=-60)
 const tribeWarCost=(action,d)=>{
  const rate=tribeWarRate()
- return Math.ceil(rate*(action==='tribe-tribute'?45:action==='tribe-peace'?90:action==='tribe-fortify'?[65,130,220][d.war.defence]??220:35))
+ return Math.ceil(rate*(action==='tribe-tribute'?45:action==='tribe-peace'?90:action==='tribe-fortify'?[150,300,480][d.war.defence]??480:35))
 }
 function tribeWarMood(permanent=false){
  if(permanent||!booted||epoch>=2||offlineTick||!tribeKnown())return {war:0,loss:0}
@@ -35652,6 +35752,9 @@ function tribeBattleFinish(d){
  let amount=0
  if(f.win){amount=Math.floor(Math.min(tribeEconomy(d).reserve,f.rate*(f.mode?60:35)));add(amount);tribeExchangeEnergy(d,-amount)}
  else{amount=Math.max(0,Math.floor(Math.min(s.e*.05,f.rate*90)));s.e=Math.max(0,s.e-amount);tribeExchangeEnergy(d,amount);w.recovery=90}
+ let damaged=0;const towers=tribeTowerStates(w)
+ for(let i=0;i<3;i++)if(towers[i]===1){towers[i]=2;damaged++}
+ if(damaged)rememberHudEvent('После боя повреждено вышек: '+damaged+'. Для участия в следующем бою нужен ремонт.');
  w.last={win:f.win,amount,mode:f.mode};tribeRemember(d,f.win?'victory':'defeat');w.notice=Math.min(1e9,w.notice+1);w.fight=null;w.cooldown=480;d.extremeWait=480
  d.extremeCount=Math.min(1e9,d.extremeCount+1);d.extremeLast={kind:f.win?1:-1,amount}
  rememberHudEvent(tribeName()+': '+(f.win?(f.mode?'Ответный поход успешен.':'Набег отражён.'):(f.mode?'Ответный поход не удался.':'Защитники отступили.'))+' '+(f.win?'+':'−')+fmt(amount)+' ϟ'+(f.win?'':' · выработка −15% на 90 с'))
@@ -35684,7 +35787,7 @@ function tribeWarTick(d,dt){
  }
  return false
 }
-function tribeWarCommand(act){
+function tribeWarCommand(act,i=-1){
  if(epoch>=2||!tribeKnown())return false
  const d=tribeState(),w=d.war??=tribeWarBlank(),cost=tribeWarCost(act,d)
  if(act==='tribe-declare'){
@@ -35692,9 +35795,17 @@ function tribeWarCommand(act){
   w.declared=true;d.trust=Math.max(-100,d.trust-10);tribeRemember(d,'war');d.extremeWait=Math.min(d.extremeWait,45)
   rememberHudEvent(tribeName()+': объявлена война.');return true
  }
- if(act==='tribe-fortify'){
-  if(d.trust>-60||w.defence>=3||w.fight||s.e<cost)return false
-  s.e-=cost;w.defence++;tribeRemember(d,'fortify');rememberHudEvent('Поселение укреплено · уровень '+w.defence+'/3');return true
+ if(act==='tribe-fortify'||act==='tribe-tower-repair'){
+  if(w.fight)return false
+  const towers=tribeTowerStates(w),repair=act==='tribe-tower-repair',want=repair?2:0
+  const slot=Number.isInteger(i)&&i>=0&&i<3?i:towers.indexOf(want)
+  if(slot<0||towers[slot]!==want||(!repair&&slot!==towers.indexOf(0)))return false
+  const price=tribeTowerCost(d,slot,repair)
+  if(!Number.isFinite(price)||s.e<price)return false
+  s.e-=price;towers[slot]=1;w.defence=towers.filter(Boolean).length;
+  tribeRemember(d,repair?'repairTower':'fortify');
+  rememberHudEvent('Дозорная вышка №'+(slot+1)+': '+(repair?'отремонтирована':'построена')+' · '+fmt(price)+' ϟ');
+  return true
  }
  if(act==='tribe-tribute'||act==='tribe-peace'){
   if(d.trust>-60||w.fight||w.truce>0||s.e<cost)return false
@@ -35781,9 +35892,8 @@ function tribePanel(){
 function tribeWarPanel(){
  if(epoch>=2||!tribeKnown())return ''
  const d=tribeState(),w=d.war??=tribeWarBlank(),f=w.fight
- if(d.trust>-60&&!w.declared&&!w.truce&&!w.recovery&&!f&&!w.last)return ''
- const seconds=v=>Math.ceil(v)
- let body='<p><b>Защита поселения:</b> '+w.defence+' / 3. Укрепления повышают вероятность победы, но не гарантируют её.</p><p>Мнение жителей: '+economicModel().joy+'% счастья. Чем ниже счастье, тем слабее боевой дух. '+tribeWarMoodCopy()+'</p>'
+ const seconds=v=>Math.ceil(v),towers=tribeTowerStates(w),ready=tribeTowerReadyCount(w)
+ let body='<p><b>Дозорные вышки:</b> '+w.defence+' / 3 построено · '+ready+' / 3 боеготово.</p><p>Каждая исправная вышка стреляет во время боя и увеличивает силу защитников на 32%. После каждого завершённого боя вышки требуют ремонта; повреждённые не участвуют.</p><p>Мнение жителей: '+economicModel().joy+'% счастья. Чем ниже счастье, тем слабее боевой дух. '+tribeWarMoodCopy()+'</p>'
  const power=tribeArmyPower(d),weather=tribeBattleWeather(d);body+='<p>Сила армии: ваша <b>'+fmt(power.own*100)+'</b> · соседи <b>'+fmt(power.foe*100)+'</b>. Погода: ваша ×'+ru.format(weather.own)+' · соседи ×'+ru.format(weather.foe)+(weather.halt?' · бой невозможен из-за стихии':'')+'.</p>'
  if(f)body+='<p><b>'+(f.mode?'Ответный поход':'Набег')+'</b> · '+(f.elapsed<12?'Отряды сближаются':f.elapsed<23?'Сражение':'Отряды возвращаются')+' · '+seconds(34-f.elapsed)+' с активной игры.</p>'
  else if(w.truce>0)body+='<p>Перемирие · '+seconds(w.truce)+' с активной игры.</p>'
@@ -35792,8 +35902,12 @@ function tribeWarPanel(){
  if(w.recovery)body+='<p>После столкновения: выработка −15% ещё '+seconds(w.recovery)+' с активной игры.</p>'
  if(w.last)body+='<p>Последнее столкновение: '+(w.last.win?'победа +':'поражение −')+fmt(w.last.amount)+' ϟ.</p>'
  let actions=''
+ for(let i=0;i<3;i++){
+  const state=towers[i],repair=state===2,price=state===1?0:tribeTowerCost(d,i,repair)
+  body+='<p><b>Вышка '+(i+1)+'</b>: '+(state===1?'исправна':repair?'повреждена · не действует':'не построена')+(state===1?'':' · '+(repair?'ремонт':'строительство')+' '+fmt(price)+' ϟ')+'.</p>'
+  if(repair||state===0&&i===towers.indexOf(0))actions+=button((repair?'Ремонт вышки ':'Построить вышку ')+''+(i+1)+' · '+fmt(price)+' ϟ',repair?'tribe-tower-repair':'tribe-fortify',i,!!f||s.e<price)
+ }
  if(d.trust<=-60&&!f){
-  if(w.defence<3){const n=tribeWarCost('tribe-fortify',d);actions+=button('Укрепить · '+fmt(n)+' ϟ','tribe-fortify',0,s.e<n)}
   if(!w.truce){
    const tribute=tribeWarCost('tribe-tribute',d),peace=tribeWarCost('tribe-peace',d)
    actions+=button('Дань · '+fmt(tribute)+' ϟ · +20 к отношениям','tribe-tribute',0,s.e<tribute)+button('Перемирие · '+fmt(peace)+' ϟ · +30','tribe-peace',0,s.e<peace)
@@ -37090,7 +37204,7 @@ function terrainIcon(i){
 const card=(title,body,action='')=>'<article><div><strong>'+title+'</strong><div>'+body+'</div></div>'+action+'</article>'
 const timer=a=>'<small data-end="'+a.end+'">'+(a.end<=clockNow()?'Готово':waitTime(a.end-clockNow()))+'</small>'
 function command(act,i){
- if(['tribe-declare','tribe-fortify','tribe-tribute','tribe-peace','tribe-counter'].includes(act)){tick();if(tribeWarCommand(act)){save();render()}panel();return}
+ if(['tribe-declare','tribe-fortify','tribe-tower-repair','tribe-tribute','tribe-peace','tribe-counter'].includes(act)){tick();if(tribeWarCommand(act,i)){save();render()}panel();return}
  if(['tribe-accept','tribe-refuse','tribe-self'].includes(act)){tick();if(tribeRespond(act,i)){save();render()}panel();return}
  if(act==='news-trip'){const row=newsTripRows[i];if(row)openNewsExpedition(row);return}
  if(act==='trip-default'){newsTripSelected=null;book(2);return}
