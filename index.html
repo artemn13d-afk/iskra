@@ -15430,7 +15430,7 @@ const hanEra2=(()=>{
  // ISKRA_HAN_READY_SOURCE_FRAMES_V21 — exact complete source poses.
  // Native RGBA 320×352, never shrink or quantize the lighting beyond the
  // authored recipe. No cache for continuously changing actors/light/snow.
- const hanReadySourceStats={hits:0,misses:0,stores:0,evicted:0,sent:0,dedup:0,peakBytes:0}
+ const hanReadySourceStats={hits:0,misses:0,stores:0,evicted:0,sent:0,dedup:0,peakBytes:0,nightCanonical:0,nightDedup:0,nightSent:0,nightBySource:{},workerJobs:0,workerAnswers:0,workerAnswerPixels:0,workerBySource:{}}
  const hanReadySourceCacheBudget=(navigator.deviceMemory>=4&&!window.iskraAheadBakeOptOut?22:2)*1024*1024
  function hanWorkerCompositeKey(id,time,o,z){
   const n=((Math.floor(time*20+1e-6)%160)+160)%160
@@ -15439,20 +15439,20 @@ const hanEra2=(()=>{
   if(id==='forge'&&z.forge){
    const seq=forgeSmoothMeta.sequence,k=seq[(time%seq.length+seq.length)%seq.length]
    // Forge uses exact authored poses and last-pose dedup; avoid retaining 39 large GPU bitmaps.
-   return {key:['forge',k,night,snow].join('/'),keep:!window.iskraAheadBakeOptOut&&navigator.deviceMemory>=4&&night===0&&snow===0}
+   return {canonical:true,key:['forge',k,night,snow].join('/'),keep:!window.iskraAheadBakeOptOut&&navigator.deviceMemory>=4&&night===0&&snow===0}
   }
-  if(id==='river'&&z.river)return {key:['river',n,o.season,night].join('/'),keep:false}
+  if(id==='river'&&z.river)return {canonical:true,key:['river',n,o.season,night].join('/'),keep:false}
   if(id==='mill'&&z.mill){
    // During warmup the original continuous interpolation is retained. The
    // exact mill phase is sufficient; only the baked film uses discrete poses.
    const period=hanWorkerMill?.period,ms=o.millMs??time*1000,pos=period?(ms%period+period)%period:ms
    const frame=z.millFilmReady&&period?Math.round(pos*Math.ceil(period*120/1000)/period)%Math.ceil(period*120/1000):pos
-   return {key:['mill',z.millFilmReady?1:0,frame].join('/'),keep:false}
+   return {canonical:true,key:['mill',z.millFilmReady?1:0,frame].join('/'),keep:false}
   }
   if(id==='well'&&sceneNight){
    const m=o.wellMs??0,k=m>=0&&m<560?Math.floor(m/40):-1
    // Han.create: well has no lamps/actors and ignores sunX/time with wellMs.
-   return {key:['well',o.season,!!o.green,snow,k].join('/'),keep:snowStable&&k===-1}
+   return {canonical:true,key:['well',o.season,!!o.green,snow,k].join('/'),keep:snowStable&&k===-1}
   }
   if(id==='farm'&&hanWorkerFarm&&sceneNight){
    // Farm artist recipe: invisible worker = static farm, winter retains
@@ -15460,10 +15460,10 @@ const hanEra2=(()=>{
    const phase=x=>((x%1)+1)%1,sm=x=>Math.max(0,Math.min(1,x))**2*(3-2*Math.max(0,Math.min(1,x)))
    const winter=o.season==='winter',t=phase(time/(winter?40:36))*(winter?40:36)
    if(!winter&&(t<8||t>=8+2.65+4.2+.8+2.65))
-    return {key:['farm',o.season,snow,0].join('/'),keep:snowStable}
+    return {canonical:true,key:['farm',o.season,snow,0].join('/'),keep:snowStable}
    if(winter&&(t<8||t>=26.8)){
     const clear=t<8?.43-.28*sm(t/8):1-.57*sm((t-26.8)/13.2),k=Math.max(0,Math.min(16,Math.round(clear*16)))
-    return {key:['farm',o.season,snow,k].join('/'),keep:false}
+    return {canonical:true,key:['farm',o.season,snow,k].join('/'),keep:false}
    }
   }
   return {key:[id,time,o.season,o.night,o.snow,o.millMs,o.sunX,o.wellMs].join('/'),keep:false}
@@ -15487,7 +15487,7 @@ const hanEra2=(()=>{
   r.cached=true;z.composites.set(r.key,r);z.compositeBytes+=size;hanReadySourceStats.stores++
   hanReadySourceStats.peakBytes=Math.max(hanReadySourceStats.peakBytes,z.compositeBytes)
  }
- window.iskraHanReadySourceStats=()=>({...hanReadySourceStats,bytes:hanWorker?.compositeBytes??0,entries:hanWorker?.composites.size??0,bySource:hanWorker?[...hanWorker.composites.values()].reduce((a,r)=>(a[r.id]=(a[r.id]||0)+1,a),{}):{}})
+ window.iskraHanReadySourceStats=()=>({...hanReadySourceStats,nightBySource:Object.fromEntries(Object.entries(hanReadySourceStats.nightBySource).map(([k,v])=>[k,{...v}])),workerBySource:Object.fromEntries(Object.entries(hanReadySourceStats.workerBySource).map(([k,v])=>[k,{...v}])),bytes:hanWorker?.compositeBytes??0,entries:hanWorker?.composites.size??0,bySource:hanWorker?[...hanWorker.composites.values()].reduce((a,r)=>(a[r.id]=(a[r.id]||0)+1,a),{}):{}})
  function releaseHanWorker(){
   const z=hanWorker;if(!z)return
   z.worker.terminate();const images=new Set([...z.results.values(),...z.composites.values(),...z.retired].map(r=>r.bitmap))
@@ -15581,6 +15581,7 @@ self.onmessage=e=>{const d=e.data;
    if(d.kind!=='frames')return
    z.busy=false
    for(const r of d.answers){
+    const c=hanReadySourceStats.workerBySource[r.id]??=( {jobs:0,answers:0,pixels:0} ),pixels=r.bitmap.width*r.bitmap.height;hanReadySourceStats.workerAnswers++;hanReadySourceStats.workerAnswerPixels+=pixels;c.answers++;c.pixels+=pixels;
     const old=z.results.get(r.id);if(old&&old.serial>r.serial){r.bitmap.close();continue}
     z.results.set(r.id,r);if(frames[r.id])frames[r.id].tick=-Infinity
     hanReadyWorkerStore(z,r)
@@ -15599,6 +15600,7 @@ self.onmessage=e=>{const d=e.data;
  function hanWorkerFlush(z){
   if(hanWorker!==z||z.busy||!z.pending.size||!z.ready)return
   const batch=[...z.pending.values()];z.pending.clear();z.busy=true
+  for(const r of batch){hanReadySourceStats.workerJobs++;const c=hanReadySourceStats.workerBySource[r.id]??=( {jobs:0,answers:0,pixels:0} );c.jobs++}
   z.worker.postMessage({kind:'draw',batch})
  }
  function hanWorkerFrame(id,time,options){
@@ -15632,16 +15634,26 @@ self.onmessage=e=>{const d=e.data;
    }
    if(!z.river)return null
   }else if(!['saw','mine','farm','well'].includes(id))return null
-  // Extra ready poses are enabled in stable daylight only; measured night FPS regressed.
-  const enabled=window.iskraHanReadySourceOptOut!==true&&darkness<.18
-  const spec=enabled?hanWorkerCompositeKey(id,time,options,z):{key:[time,options.season,options.night,options.snow,options.millMs,options.sunX,options.wellMs].join('/'),keep:false}
-  const key=spec.key,last=z.sent.get(id),ready=enabled&&z.composites.get(key)
+  // ISKRA_HAN_NIGHT_SOURCE_LAST_FRAME_V1. Keep the existing daylight-only
+  // retained-pose bank (night retention previously regressed performance).
+  // At night, proven exact source recipes may reuse ONLY the current frame.
+  // No new night bitmap bank; dynamic worker poses/light values keep all
+  // their original parameters, including worker-visible farm shadows.
+  const day=window.iskraHanReadySourceOptOut!==true&&darkness<.18
+  const nightEligible=!day&&window.iskraHanReadySourceOptOut!==true&&window.iskraHanNightDedupOptOut!==true&&(id==='well'||id==='farm')
+  const canon=day||nightEligible?hanWorkerCompositeKey(id,time,options,z):null
+  const night=!!(nightEligible&&canon?.canonical),enabled=day||night
+  const spec=enabled?canon:{key:[time,options.season,options.night,options.snow,options.millMs,options.sunX,options.wellMs].join('/'),keep:false}
+  if(night)spec.keep=false
+  const ns=night?(hanReadySourceStats.nightBySource[id]??=( {keys:0,reused:0,sent:0} )):null
+  if(ns){ns.keys++;hanReadySourceStats.nightCanonical++}
+  const key=spec.key,last=z.sent.get(id),ready=day&&z.composites.get(key)
   if(ready){z.composites.delete(key);z.composites.set(key,ready);z.sent.set(id,key);z.pending.delete(id);hanReadySourceStats.hits++;return ready.bitmap}
   if(enabled&&spec.keep)hanReadySourceStats.misses++
   const current=z.results.get(id)
-  if(enabled&&current?.key===key){z.sent.set(id,key);z.pending.delete(id);hanReadySourceStats.dedup++;return current.bitmap}
+  if(enabled&&current?.key===key){z.sent.set(id,key);z.pending.delete(id);hanReadySourceStats.dedup++;if(ns){ns.reused++;hanReadySourceStats.nightDedup++}return current.bitmap}
   if(last!==key){
-   hanReadySourceStats.sent++
+   hanReadySourceStats.sent++;if(ns){ns.sent++;hanReadySourceStats.nightSent++}
    z.sent.set(id,key);z.pending.set(id,{id,time,options:{...options},serial:++hanRequestSerial,key,keep:spec.keep})
    if(!z.scheduled){z.scheduled=true;queueMicrotask(()=>{z.scheduled=false;hanWorkerFlush(z)})}
   }
