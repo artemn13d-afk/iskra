@@ -9996,7 +9996,7 @@ function paintSagaHomesteads(flood,add=null){
   if(!epoch)firstBacklight(seatGeometry(im,0,0,w,w),-1,q=>drawTonedSprite(q,im,0,0,320,320,sceneBrightness(1+sceneNightBand()*.38)),x,y,dawnLightArtKey(im,sceneNightBand()))
   else drawSeated(ctx,im,0,0,w,w,'normal',id+40,sceneBrightness(1+sceneNightBand()*.38))
   if(darkness>.18)glow(0,-w*.31,w*.24,w*.17,'rgba(255,157,58,'+darkness*.45+')')
-  if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(im,seatGeometry(im,0,0,w))
+  if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(im,seatGeometry(im,0,0,w),null,false,false,'homestead:'+x+':'+y)
   ctx.restore()
  }
  for(const [k,id,x,y,w] of sagaHomesteadPlots){
@@ -11139,13 +11139,14 @@ function buildingMoonBounce(p,j,amount=1){
  const lift=amount*support*(17+.25*l)*(1-.56*warm)
  p[j]+=lift*.84;p[j+1]+=lift*1.04;p[j+2]+=lift*1.33
 }
-function dawnHutFirelight(q,id,level){
- const openings={
+const dawnResidentialOpenings={
   0:[[54,79,22,17],[138,90,8,7]],
   1:[[76,122,10,22]],
   4:[[43,106,10,16],[109,100,3,6],[124,98,3,6],[138,95,3,6]],
   7:[[69,75,15,20],[136,67,4,6],[152,64,4,6]]
- }[id]
+ }
+function dawnHutFirelight(q,id,level){
+ const openings=dawnResidentialOpenings[id]
  if(!openings)return
  q.save()
  q.globalCompositeOperation='source-atop'
@@ -11188,10 +11189,21 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
   }
   else if(resident){frame=q.getImageData(0,0,width,height);residentMoonRemember(resident,frame.data.slice())}
   const requestedMix=+filter.split(':')[1]
-  const localMix=filter.includes(':dawnHut:')||filter.endsWith(':sharedNight')?requestedMix*.5625:requestedMix
+  // Residential geometry is already shaded by the global night multiply.
+  // Retain the authentic wood/thatch colour instead of applying a second
+  // near-black grade. The modest local moon tone only cools material.
+  const localMix=filter.includes(':dawnHut:')?requestedMix*(filter.endsWith(':residentialV2')?.22:.5625):filter.endsWith(':sharedNight')?requestedMix*.5625:requestedMix
   moonSurface(q,width,height,localMix,filter.endsWith(':native'),architecture,frame)
  }
- if(filter.includes(':dawnHut:'))dawnHutFirelight(q,+filter.split(':')[3],+filter.split(':')[1]/.80)
+ if(filter.includes(':dawnHut:')){
+  const level=+filter.split(':')[1]/.80
+  // Cold sky fill on upper surfaces; clip to the original silhouette.
+  q.save();q.globalCompositeOperation='source-atop';q.globalAlpha=filter.endsWith(':residentialV2')?.10*level:0
+  const sky=q.createLinearGradient(0,0,width*.15,height*.85)
+  sky.addColorStop(0,'rgba(161,187,223,.72)');sky.addColorStop(.58,'rgba(128,156,196,.20)');sky.addColorStop(1,'rgba(128,156,196,0)')
+  q.fillStyle=sky;q.fillRect(0,0,width,height);q.restore()
+  dawnHutFirelight(q,+filter.split(':')[3],level)
+ }
  sceneToneTiles.set(key,c);sceneTonePixels+=area
  return c
 }
@@ -13679,6 +13691,61 @@ function paintChimneyColumn(q,g,native,m,t,night,count=6,seed=0){
  q.drawImage(a,g.x+(m.x-w*.5)*sx,g.y+(m.y-w*.81)*sy,w*sx,w*.84*sy)
  q.globalAlpha=opacity
 }
+// ISKRA_DAWN_FARM_CHIMNEY_V1. The left vent in the native 320px
+// timber farm is at (119,33); the second vent is not smoking in the reference.
+// No plume is put on the chimneyless Han farm. Rasterize each soft texture
+// once, never include the animated smoke in source pose/backlight/shadow keys.
+const dawnFarmSmokeTextures=Array.from({length:5},()=>[])
+const dawnFarmSmokeStats={frames:0,draws:0,tiles:0,x:0,y:0,wind:0}
+function dawnFarmSmokeTile(tone,shape){
+ const row=dawnFarmSmokeTextures[tone]
+ if(row[shape])return row[shape]
+ const tile=document.createElement('canvas');tile.width=tile.height=48
+ const q=tile.getContext('2d'),n=tone/4
+ const rgb=[Math.round(190-80*n),Math.round(191-73*n),Math.round(193-65*n)]
+ const core=[Math.round(163-51*n),Math.round(166-46*n),Math.round(170-35*n)]
+ const feather=[Math.round(226-106*n),Math.round(226-97*n),Math.round(225-84*n)]
+ // Asymmetric overlapping feathered lobes; transparent all around.
+ const lobes=shape===0?[[23,23,20,.82],[17,28,12,.32],[31,17,13,.44]]:
+  shape===1?[[24,24,19,.78],[17,19,14,.32],[30,31,13,.37]]:
+  [[23,23,18,.80],[31,26,13,.49],[17,32,12,.28],[21,12,10,.26]]
+ for(let j=0;j<lobes.length;j++){
+  const [x,y,r,a]=lobes[j],g=q.createRadialGradient(x,y,0,x,y,r)
+  g.addColorStop(0,'rgba('+core+','+a+')')
+  g.addColorStop(.38,'rgba('+rgb+','+a*.71+')')
+  g.addColorStop(.75,'rgba('+feather+','+a*.18+')')
+  g.addColorStop(1,'rgba('+feather+',0)')
+  q.fillStyle=g;q.fillRect(x-r,y-r,r*2,r*2)
+ }
+ dawnFarmSmokeStats.tiles++;return row[shape]=tile
+}
+function drawDawnFarmSmoke(q,g,t){
+ const tone=Math.round(clamp01(darkness)*4),a=dawnFarmSmokeTile(tone,0),b=dawnFarmSmokeTile(tone,1),c=dawnFarmSmokeTile(tone,2)
+ const quiet=cityGeneratorMotionPreference.matches,phase=quiet?.38:t/4.15
+ const wind=smokeWindTravel(t,1,1),gust=clamp01((Math.abs(wind)-.6)/2.3)
+ const snow=clamp01(winterBlend()),air=visibleAir(),wet=air===3||air===4||air===5||air===10||air===15||air===17
+ const strength=(.63+.29*snow)*(wet?.84:1)*(1-.18*gust)
+ const sx=g.w/320,sy=g.h/320,alpha=q.globalAlpha
+ const x=119,y=33
+ dawnFarmSmokeStats.frames++;dawnFarmSmokeStats.x=g.x+x*sx;dawnFarmSmokeStats.y=g.y+y*sy;dawnFarmSmokeStats.wind=wind
+ // 9 analytic particles in stable slots: no per-frame array or raster,
+ // and a continuous phase with smooth fade-in/out, not popping clouds.
+ for(let j=8;j>=0;j--){
+  const u=phase+j/9,f=u-Math.floor(u),e=f**.83
+  const dx=wind*36*f*(.25+.75*f)+(quiet?0:Math.sin(f*9.7-t*.92)*5.5*e)
+  const dy=(67+12*snow)*(1-.39*gust)*e
+  const spread=clamp01((e-.32)/.68),w=(9+24*e)*(1+.40*spread)*(1+.12*gust),h=(15+18*e)*(1-.13*gust)
+  const slot=((Math.floor(u)+j)%3+3)%3,tex=slot===0?a:slot===1?b:c
+  q.globalAlpha=alpha*strength*clamp01(f*32)*(1-f)**.83
+  q.drawImage(tex,g.x+(x+dx-w*.5)*sx,g.y+(y-dy-h*.53)*sy,w*sx,h*sy)
+ }
+ // Dense, narrow, persistent base joins the actual vent without blank gaps.
+ q.globalAlpha=alpha*strength*.77
+ q.drawImage(a,g.x+(x-4.5)*sx,g.y+(y-10.5)*sy,9*sx,12*sy)
+ q.globalAlpha=alpha
+ dawnFarmSmokeStats.draws+=10
+}
+window.iskraDawnFarmSmokeStats=()=>({...dawnFarmSmokeStats})
 function drawWorkshopChimney(q,g,art,t){
  const m=art.workshopChimney;if(!m)return
  paintChimneyColumn(q,g,320,m,t,darkness,7)
@@ -14931,6 +14998,7 @@ function placeHouse(i,x,y,side,t){
   const flame=i===3&&im.atelier===315?paintForgeFirebox:i===17?(im.atelier===140?paintFirstKilnFire:im.atelier===141?paintTripleKilnFire:null):null
   if(flame)recordWorkshopFlame(flame,g,x,y)
  }
+ if(dawn&&i===15&&im.atelier===375)drawDawnFarmSmoke(ctx,g,t)
  if(im.workshopChimney)drawWorkshopChimney(ctx,g,im,t)
  if(i===6)drawLocalSteam(ctx,g,im,t)
  if(i===2&&im.waterMillFlow)drawMillWater(ctx,g,im.atelier-120,t,darkness,winterBlend())
@@ -22381,7 +22449,43 @@ function earlyVisualSide(i){
  return (28+16*clamp01((earthSourceAnchors[i][1]-390)/565))/fill*scale*hanSourceScale
 }
 const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
-function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null){
+// An immutable facade-emission tile per native seasonal crop. It is not a
+// new geometry/light source; only the real door and window areas survive.
+const dawnResidentialLampCache=new WeakMap(),dawnResidentialEmit=[],dawnResidentialNightStats={tiles:0,draws:0,queued:0};let dawnResidentialEmitCount=0
+function dawnResidentialLamp(body,id,mirror){
+ if(!body?.width||!body?.height)return null
+ let variants=dawnResidentialLampCache.get(body);if(!variants){variants=[];dawnResidentialLampCache.set(body,variants)}
+ if(variants[+mirror])return variants[+mirror]
+ const openings=dawnResidentialOpenings[id];if(!openings)return null
+ const c=detachedTreeCanvas(body.width,body.height),g=c.getContext('2d')
+ for(const [x,y,w,h] of openings){
+  // A small amber aperture and feathered local material spill, no floating
+  // full-building glow. Wider doors remain soft rather than solid yellow.
+  g.save();g.translate(x,y);g.scale(w,h)
+  const light=g.createRadialGradient(0,.15,0,0,.15,1.48)
+  light.addColorStop(0,'rgba(255,199,103,.78)');light.addColorStop(.32,'rgba(255,167,61,.64)')
+  light.addColorStop(.62,'rgba(250,126,37,.22)');light.addColorStop(1,'rgba(240,110,24,0)')
+  g.fillStyle=light;g.fillRect(-1.5,-1.4,3,3.2);g.restore()
+ }
+ g.globalCompositeOperation='destination-in';g.drawImage(body,0,0);g.globalCompositeOperation='source-over'
+ variants[+mirror]=mirror?dawnHutReflected(c):c;dawnResidentialNightStats.tiles++;return variants[+mirror]
+}
+function queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror){
+ const level=seasonEase(clamp01((darkness-.17)/.67));if(level<.005||window.iskraDawnResidentialNightOptOut)return
+ const body=shadowableDecorCrop((isEarthBlend(v)&&v.t>.5?v.b:v.a).village,frame),glow=dawnResidentialLamp(body,id,mirror);if(!glow)return
+ const rec=dawnResidentialEmit[dawnResidentialEmitCount]??(dawnResidentialEmit[dawnResidentialEmitCount]={});dawnResidentialEmitCount++
+ rec.glow=glow;rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;dawnResidentialNightStats.queued++
+}
+function paintDawnResidentialWindows(flood){
+ if(epoch!==0||s.c.world||darkness<.18||!dawnResidentialEmitCount)return
+ // Match the native Han uncovered-house post-light pass so warm openings
+ // are not darkened a second time by the global meadow multiply.
+ ctx.save();ctx.globalCompositeOperation='screen'
+ for(let j=0;j<dawnResidentialEmitCount;j++){const r=dawnResidentialEmit[j];ctx.save();clipFloodBuilding(flood,r.y,r.x,17);ctx.globalAlpha=r.alpha*.73;ctx.drawImage(r.glow,...r.dest);ctx.restore();dawnResidentialNightStats.draws++}
+ ctx.restore()
+}
+window.iskraDawnResidentialNightStats=()=>({...dawnResidentialNightStats,active:epoch===0&&!s.c.world,queuedCurrent:dawnResidentialEmitCount,darkness})
+function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null,uncovered=false){
  const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
  const dst=[x-w/2,y-h,w,h]
@@ -22391,7 +22495,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
  const band=sceneNightBand()
  if(!epoch&&!s.c.world){
   const tile=set=>{
-   const im=band&&sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id,...frame)
+   const im=band&&sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id+(window.iskraDawnResidentialNightOptOut?'':':residentialV2'),...frame)
    // Grade the authentic window emission in its native atlas coordinates,
    // then flip that prepared frame. The firstHut pass casts the world-space
    // sun rim *after* this so the sunlight never changes direction.
@@ -22399,6 +22503,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
   }
   firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
   if(shadowHutId!==null&&!activeFlood())paintDawnHutApronShadow(shadowHutId)
+  if(uncovered)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror)
  }else if(band){
   const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*(epoch===1&&s.c.world===0?.45:.63),...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
@@ -22410,7 +22515,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
  const decorCrop=set=>{const im=shadowableDecorCrop(set.village,frame);return mirror?dawnHutReflected(im):im}
  if(!flood&&localGlazeAmount()>.015){const a=decorCrop(v.a),b=isEarthBlend(v)?decorCrop(v.b):null;paintLocalGlazeSprite(a,dst,b?1-v.t:1);if(b)paintLocalGlazeSprite(b,dst,v.t)}
  if(iskraFestiveArtActive()){const tile=set=>mirror?wholeSeasonSprite(decorCrop(set)):[set.village,...frame];festiveStaticMasked(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)}
- if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(decorCrop(v.a),{x:dst[0],y:dst[1],w,h})
+ if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(decorCrop(v.a),{x:dst[0],y:dst[1],w,h},null,false,false,'hut:'+x+':'+y)
  ctx.restore();return true
 }
 const valleyHistory=[
@@ -24214,7 +24319,7 @@ function urbanBuilding(i,x,y,baked,t,flood=null,ms=performance.now()){
   if(flood)floodBuildingRipples(flood,t,x,y,targets[i][2],i,x,floodSourceContact(i,art,x,y,side,sourceUpgradeLift(i,ms)))
   ctx.save();clipFloodBuilding(flood,y,x);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
   const lift=sourceUpgradeLift(i,ms);if(lift!==1)ctx.scale(lift,lift)
-  placeHouse(i,0,0,side,t);sourceMechanism(i,stage(i),art,0,0,side,side,t);if(art&&!flood&&objectSnowDepth()>.024)paintObjectSnowBank(art.fieldBody??art,seatGeometry(art.fieldBody??art,0,0,side));ctx.restore();return
+  placeHouse(i,0,0,side,t);sourceMechanism(i,stage(i),art,0,0,side,side,t);if(art&&!flood&&objectSnowDepth()>.024)paintObjectSnowBank(art.fieldBody??art,seatGeometry(art.fieldBody??art,0,0,side),null,false,false,'source:'+i);ctx.restore();return
  }
  const mini=cityMiniLots[i],side=mini?cityMiniWidth(i,w):w
  const art=mini?cityMiniArt(i):buildingArt(i);if(!art)return
@@ -24253,7 +24358,7 @@ function urbanBuilding(i,x,y,baked,t,flood=null,ms=performance.now()){
   frost(art,0,0,side,side,null,palette)
  }
  sourceMechanism(i,stage(i),art,0,0,side,side,t)
- if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(art,seatGeometry(art,0,0,side))
+ if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(art,seatGeometry(art,0,0,side),null,false,false,'source:'+i)
  ctx.restore()
  if(mini&&cityMiniPlanting[i]){
   // A thin foreground strip slides over the foot, but obeys normal depth and flood.
@@ -30123,7 +30228,7 @@ function drawWorldFrame(ms,animate){
  if((epoch!==1||s.c.world!==0)&&marketPhysicalFrames.size)clearMarketPhysicalFrames()
  syncActorMaskEra()
  if(epoch!==1||s.c.world!==0)hanRickshaw.releaseMasks()
- bakedTreeRenderFrame++;bakedTreeShadowLeases.clear();bakedTreeBank.required.clear();bakedTreeBank.families.clear();hanHutEmissionCount=0;beginDawnLightFrame()
+ bakedTreeRenderFrame++;bakedTreeShadowLeases.clear();bakedTreeBank.required.clear();bakedTreeBank.families.clear();hanHutEmissionCount=0;dawnResidentialEmitCount=0;beginDawnLightFrame()
  if(epoch!==1||s.c.world!==0||!mobileMeadow.matches)hanEra2.releaseWorker()
  if(firstSparkEconomy()&&(s.l[1]>0||s.l[15]>0))warmFirstFarmBaked(darkness);else releaseFirstFarmBaked()
  if((epoch!==1||s.c.world!==0)&&hanRearPool.size){hanRearPool.clear();hanRearPoolBytes=0;hanSourceRelightReady=new WeakMap()}
@@ -30191,7 +30296,7 @@ function drawWorldFrame(ms,animate){
  paintGroundAbilityRings(ms,flood,historic)
  paintGroundHearthTapRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
- renderOccasion(t);weatherArt(t,true);lighting(t,flood);window.iskraQuakeGlowAfterLight?.();paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();paintTribeBattleResult();ctx.restore();return true
+ renderOccasion(t);weatherArt(t,true);lighting(t,flood);window.iskraQuakeGlowAfterLight?.();paintDawnResidentialWindows(flood);paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();paintTribeBattleResult();ctx.restore();return true
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers
@@ -30857,7 +30962,7 @@ function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood,mirror=false){
  const other=isEarthBlend(v)?tile(v.b):null
  firstHut(dest,tile(v.a),other,other?v.t:0)
  if(!flood&&localGlazeAmount()>.015){paintLocalGlazeSprite(decor(v.a),dest,other?1-v.t:1);if(other)paintLocalGlazeSprite(decor(v.b),dest,v.t)}
- if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(decor(v.a),{x:dest[0],y:dest[1],w:dest[2],h:dest[3]})
+ if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(decor(v.a),{x:dest[0],y:dest[1],w:dest[2],h:dest[3]},null,false,false,'hut:'+x+':'+y)
 }
 function queueDawnDecorHuts(v,flood,add){
  for(const {id,x,y,w,h} of dawnHutDecorPlan()){
@@ -30896,7 +31001,7 @@ function queueDawnDecorHuts(v,flood,add){
    }
    ctx.save();clipFloodBuilding(flood,y,x,17)
    if(phase<4)drawDawnHutConstruction(v,artId,x,y,w,h,phase,flood,mirror)
-   else valleyBuilding(artId,x,y,h,null,1,v,mirror,id)
+   else valleyBuilding(artId,x,y,h,null,1,v,mirror,id,depth===y)
    ctx.restore()
   },3)
  }
@@ -31221,7 +31326,7 @@ function queueTribeTowers(v,flood,add){
    const a=hanRelightBody(left,base??snow,site.x,site.y,false,0),b=right?hanRelightBody(right,snow,site.x,site.y,false,0):null
    seasonalSprite(ctx,wholeSeasonSprite(a),b?wholeSeasonSprite(b):null,winter,dst)
   }
-  if(!flood){paintLocalGlazeSprite(winter>.5?snow??raw:raw,dst);if(objectSnowDepth()>.024)paintObjectSnowBank(raw,{x:dst[0],y:dst[1],w:dst[2],h:dst[3]})}
+  if(!flood){paintLocalGlazeSprite(winter>.5?snow??raw:raw,dst);if(objectSnowDepth()>.024)paintObjectSnowBank(raw,{x:dst[0],y:dst[1],w:dst[2],h:dst[3]},null,false,false,'watchtower:'+site.i)}
   ctx.restore();tribeTowerRenderStats.drawn++
  },3)
 }
@@ -31466,8 +31571,8 @@ function paintSourceContactSnow(i,id,x,y,w,h){
  if(hearth)body=body&&hearthWoodTile(body)
  else if(i===1)body=body?.fieldBody??body
  else if(i===4&&dawnFX.active())body=dawnFX.wood()||body
- if(hearth)paintRootSnowBank(x,y,w*.55,w*.32)
- else if(body)paintObjectSnowBank(body,seatGeometry(body,x,y,w,h))
+ if(hearth)paintRootSnowBank(x,y,w*.55,w*.32,null,'source:'+i)
+ else if(body)paintObjectSnowBank(body,seatGeometry(body,x,y,w,h),null,false,false,'source:'+i)
 }
 function paintSourceGroundSnowLayer(ms){
  const drift=objectSnowDepth()>.024,cold=epoch===1&&hanEra2.winterNow()
@@ -34371,6 +34476,7 @@ function tickBlizzardStreets(ms){
  const b=blizzardStreet,key=s.c.world+':'+epoch+':'+s.c.runs
  if(b.key!==key){
   grainSnowAccum=0
+  resetSnowBankDisplay();snowBankDisplay.key=key;
   Object.assign(b,{key,last:ms,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0,burial:0,banks:0,bankWind:1,pathDirty:null,pathTrailBounds:null})
   troddenPathLayers.clear();Object.assign(troddenPathMask,{c:null,key:'',tick:'',trail:null,owner:null,stamp:0,cover:0})
   hanRoadGeometryCache.clear();hanHutTrailRaster.canvas=null;hanHutTrailRaster.key=''
@@ -34425,13 +34531,75 @@ function tickBlizzardStreets(ms){
 // ISKRA_NATIVE_SNOW_BANK_TEXTURE_V1
 // ISKRA_SEAMLESS_SNOW_APRON_V1
 const snowBankArt=new WeakMap()
+// ISKRA_SNOW_BANK_CONTINUOUS_TRANSITION_V1. A sampled palette, discrete
+// accumulation stage, seasonal silhouette and wind change are new *targets*,
+// not an instruction to replace a visible sprite instantly. Immutable native
+// banks are retained; only a transient crossfade is composited.
+const snowBankDisplay={key:'',sites:new Map(),scratch:null,changes:0,blends:0,interrupts:0};
+const snowBankFadeMS=220;
+function resetSnowBankDisplay(){
+ const d=snowBankDisplay;d.key=blizzardStreet.key;d.sites.clear()
+}
+function snowBankMixFrames(a,b,f){
+ if(f<=0)return a;if(f>=1)return b;
+ const d=snowBankDisplay,c=d.scratch??=document.createElement('canvas'),y0=Math.min(a.y0,b.y0);
+ const ax=(a.y0-y0)*90,bx=(b.y0-y0)*90,h=Math.ceil(Math.max(a.c.height+ax,b.c.height+bx));
+ if(c.width!==152||c.height!==h){c.width=152;c.height=h}
+ const q=c.getContext('2d');q.clearRect(0,0,c.width,c.height);
+ // Premultiplied linear mixing avoids the translucency dip produced by
+ // drawing two partly transparent sprites on top of one another.
+ q.globalCompositeOperation='copy';q.globalAlpha=1-f;q.drawImage(a.c,0,ax);
+ q.globalCompositeOperation='lighter';q.globalAlpha=f;q.drawImage(b.c,0,bx);
+ q.globalCompositeOperation='source-over';q.globalAlpha=1;
+ d.blends++;return {c,y0}
+}
+function snowBankDisplayFrame(key,target){
+ const d=snowBankDisplay,now=blizzardStreet.last??performance.now()
+ if(d.key!==blizzardStreet.key)resetSnowBankDisplay();
+ let r=d.sites.get(key);
+ if(!r||now-r.last>1600||now<r.last){
+  r={from:null,to:target,elapsed:0,last:now,snapshot:null};
+  d.sites.set(key,r);
+  // Fixed landscape in the first two eras. Bound long-lived late-world
+  // decorative keys without evicting any currently used visible instance.
+  if(d.sites.size>768){for(const [k,v] of d.sites)if(now-v.last>1600)d.sites.delete(k)}
+  return target;
+ }
+ // A slow mobile frame still advances at most a third of a tween.
+ // A tab resumed after the long inactivity guard uses a fresh target.
+ r.elapsed+=Math.min(72,Math.max(0,now-r.last));r.last=now;
+ if(r.to!==target){
+  let from=r.to;
+  if(r.from){
+   const f=seasonEase(clamp01(r.elapsed/snowBankFadeMS));
+   if(f<1){
+    const visible=snowBankMixFrames(r.from,r.to,f);
+    if(visible===r.from||visible===r.to)from=visible;
+    else{
+     // Rebase an interrupted tween from its actual displayed raster.
+     // The shared scratch is copied before any other bank may reuse it.
+     const c=r.snapshot??=document.createElement('canvas');
+     if(c.width!==visible.c.width||c.height!==visible.c.height){c.width=visible.c.width;c.height=visible.c.height}
+     const q=c.getContext('2d');q.globalCompositeOperation='copy';q.drawImage(visible.c,0,0);q.globalCompositeOperation='source-over';
+     from={c,y0:visible.y0};d.interrupts++;
+    }
+   }
+  }
+  r.from=from;r.to=target;r.elapsed=0;d.changes++;
+ }
+ if(!r.from)return r.to;
+ const t=clamp01(r.elapsed/snowBankFadeMS);
+ if(t>=1){r.from=null;return r.to}
+ return snowBankMixFrames(r.from,r.to,seasonEase(t))
+}
+window.iskraSnowBankTransitionStats=()=>({sites:snowBankDisplay.sites.size,changes:snowBankDisplay.changes,blends:snowBankDisplay.blends,interrupts:snowBankDisplay.interrupts});
 const snowBankRootRim=[[.20,.57],[.28,.63],[.42,.70],[.53,.84],[.65,.78],[.79,.72],[.87,.63]]
 const objectSnowDepth=()=>s.c.world===0?blizzardStreet.banks:0
 // Match the actual ground RGB before drawing buildings and their shadows.
  // Refresh only while old drift remains, in one small ground-color read.
 const snowBankPalette={q:null,p:null,ms:-Infinity,w:0,h:0,colors:new Map()}
 function captureSnowBankMeadow(ms,flood){
- if(flood||objectSnowDepth()<.024)return
+ if(flood||objectSnowDepth()<.024){if(snowBankDisplay.sites.size)snowBankDisplay.sites.clear();return}
  const b=snowBankPalette,w=map.width,h=map.height
  if(b.w===w&&b.h===h&&ms>=b.ms&&ms-b.ms<280)return
  if(!b.q){
@@ -34543,7 +34711,7 @@ function snowBankTexture(owner,rim,level,night,low,local,direction=blizzardStree
  if(cache.size>=(owner===snowBankRootRim?180:20))cache.delete(cache.keys().next().value)
  const result={c,y0};cache.set(key,result);return result
 }
-function paintObjectSnowBank(im,g,flood=null,low=false,root=false){
+function paintObjectSnowBank(im,g,flood=null,low=false,root=false,site=null){
  const depth=objectSnowDepth()
  if(depth<.024||flood||!g||!root&&!im?.width)return
  im=im?.groundShadowBody??im
@@ -34552,15 +34720,22 @@ function paintObjectSnowBank(im,g,flood=null,low=false,root=false){
  const step=Math.max(1,Math.min(12,Math.round(depth*12))),night=Math.round(clamp01(darkness)*3)
  const foot=Math.max(...rim.map(a=>a[1]))
  const local=groundRGBForBank(g.x,g.y+g.h*foot,g.w,g.h)
- const {c,y0}=snowBankTexture(owner,rim,step,night,low,local)
+ const target=snowBankTexture(owner,rim,step,night,low,local);
+ // All normal callers provide a stable world seat. The fallback covers
+ // generic future-civilization props without making sample RGB an identity.
+ const key=site??['seat',Math.round(g.x*8),Math.round(g.y*8),Math.round(g.w*8),Math.round(g.h*8),low?1:0].join(':');
+ const {c,y0}=snowBankDisplayFrame(key,target);
  const gx=g.w/115,gy=g.h/90
- ctx.save();ctx.globalAlpha*=Math.min(1,depth*8)*.96
- ctx.drawImage(c,g.x-18*gx,g.y+y0*g.h-25*gy,152*gx,76*gy)
+ // The old fixed threshold exposed ~19% bank alpha in one frame.
+ // Preserve the original settled alpha after a short natural onset ramp.
+ const onset=seasonEase(clamp01((depth-.024)/.045));
+ ctx.save();ctx.globalAlpha*=Math.min(1,depth*8)*.96*onset
+ ctx.drawImage(c,g.x-18*gx,g.y+y0*g.h-25*gy,152*gx,c.height*gy)
  ctx.restore()
 }
-function paintRootSnowBank(x,y,w,h,flood=null){
+function paintRootSnowBank(x,y,w,h,flood=null,site=null){
  if(objectSnowDepth()<.024||flood||w<.65||h<.55)return
- paintObjectSnowBank(null,{x:x-w*.48,y:y-h*.71,w,h},null,true,true)
+ paintObjectSnowBank(null,{x:x-w*.48,y:y-h*.71,w,h},null,true,true,site??'root:'+Math.round(x*8)+':'+Math.round(y*8))
 }
 function snowPathVisibility(){
  return 1-blizzardStreet.cover
@@ -34639,6 +34814,57 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
   if(name==='drawPlotEntrances')return JSON.stringify([epoch,Number(darkness>.55),Object.keys(cityPlotEntrances).filter(i=>s.l[i]&&!cityMiniLots[i]&&!connectedCityFootpaths.some(r=>r.i===Number(i)))])
   return null
  }
+ // ISKRA_PHOTO_WINTER_TRAILS_V1: compacted, dirty snow inside the existing road
+ // silhouettes. No new geometry: the current depth, curved routing mesh, cart
+ // lanes, tree cuts and door endpoints are retained exactly. Bake only cropped
+ // immutable path art; the existing dirty-snow mask remains the final pass.
+ const snowPathPhoto={bakes:0,mixes:0,pixels:0}
+ window.iskraSnowPathPhotoProfile=()=>({...snowPathPhoto,entries:[...troddenPathLayers.values()].filter(l=>l.winterArt).length,bytes:[...troddenPathLayers.values()].reduce((n,l)=>n+4*((l.winterArt?.width||0)*(l.winterArt?.height||0)+(l.winterMix?.width||0)*(l.winterMix?.height||0)),0)})
+ function snowPathPhotoWeight(){return s.c.world===0&&epoch<2&&!window.iskraSnowPathPhotoOptOut?Math.round(clamp01(winterBlend())*16)/16:0}
+ function snowPathPhotoHash(x,y){let v=Math.imul(x|0,374761393)+Math.imul(y|0,668265263)|0;v=Math.imul(v^(v>>>13),1274126177);return ((v^(v>>>16))>>>0)/4294967295}
+ function snowPathPhotoNoise(x,y){const X=Math.floor(x),Y=Math.floor(y),fx=x-X,fy=y-Y,s=fx*fx*(3-2*fx),t=fy*fy*(3-2*fy),a=snowPathPhotoHash(X,Y),b=snowPathPhotoHash(X+1,Y),c=snowPathPhotoHash(X,Y+1),d=snowPathPhotoHash(X+1,Y+1);return (a+(b-a)*s)*(1-t)+(c+(d-c)*s)*t}
+ function snowPathWinterArt(layer,B,w,h){
+  if(layer.winterArt)return layer.winterArt
+  const src=layer.raw,Wc=B.w,Hc=B.h,c=layer.winterArt=document.createElement('canvas');c.width=Wc;c.height=Hc
+  const p=c.getContext('2d',{willReadFrequently:true}),r=src.getContext('2d').getImageData(0,0,Wc,Hc),v=r.data,n=Wc*Hc
+  const a=new Uint8Array(n),horizontal=new Uint8Array(n),peak=new Uint8Array(n)
+  for(let i=0;i<n;i++)a[i]=v[4*i+3]
+  // The local peak makes faint minor footpaths and strong cart roads use
+  // the same natural shoulder profile. It does not create external pixels.
+  const rx=Math.max(2,Math.min(10,Math.round(w/W*.85))),ry=Math.max(2,Math.min(10,Math.round(h/H*.85)))
+  for(let y=0;y<Hc;y++)for(let x=0;x<Wc;x++){let m=0;for(let dx=Math.max(0,x-rx);dx<=Math.min(Wc-1,x+rx);dx++)m=Math.max(m,a[y*Wc+dx]);horizontal[y*Wc+x]=m}
+  for(let y=0;y<Hc;y++)for(let x=0;x<Wc;x++){let m=0;for(let dy=Math.max(0,y-ry);dy<=Math.min(Hc-1,y+ry);dy++)m=Math.max(m,horizontal[dy*Wc+x]);peak[y*Wc+x]=m}
+  for(let y=0;y<Hc;y++)for(let x=0;x<Wc;x++){
+   const i=y*Wc+x,k=i*4,alpha=a[i];if(alpha<2)continue
+   const X=(B.x+x)*W/w,Y=(B.y+y)*H/h,depth=clamp01((Y-115)/225),grain=snowPathPhotoHash(B.x+x,B.y+y),scuff=snowPathPhotoNoise(X/(.47+.40*depth),Y/(.38+.31*depth)),patch=snowPathPhotoNoise(X/(1.20+depth*.85),Y/(.86+depth*.55))
+   const relative=alpha/Math.max(1,peak[i]);const pack=seasonEase(clamp01((relative-.37)/.63));
+   // Soft white ridges are irregular, shallow, and stay inside the authored
+   // shoulder. Small blue-grey recesses alternate with dirty compressed ice.
+   const x0=Math.max(0,x-1),x1=Math.min(Wc-1,x+1),y0=Math.max(0,y-1),y1=Math.min(Hc-1,y+1),gx=(a[y*Wc+x1]-a[y*Wc+x0])/255,gy=(a[y1*Wc+x]-a[y0*Wc+x])/255;
+   const edge=seasonEase(clamp01((relative-.10)/.30))*(1-seasonEase(clamp01((relative-.56)/.38))),rim=edge*clamp01(.15+scuff*1.12)*(.58+.42*patch),light=clamp01(.50+gx*.78-gy*.98),irregular=.60+.40*patch;
+   const luma=v[k]*.2126+v[k+1]*.7152+v[k+2]*.0722,oldGrain=(luma-145)*.17,grit=(grain-.5)*27+(scuff-.5)*58+(patch-.5)*29;
+   const hollow=seasonEase(clamp01((scuff-.63)/.32))*pack*(.45+.55*depth),base=133+oldGrain+grit-25*hollow;
+   const color=[base+8,base+5,base+1],snow=[198+27*light,206+25*light,211+22*light],shade=(1-light)*19*rim;
+   for(let j=0;j<3;j++)v[k+j]=Math.round(color[j]*(1-rim*.80)+snow[j]*(rim*.80)-shade)
+   // Keep the topology and feathered outer extent intact while making narrow
+   // paths read as irregular compacted snow instead of wide flat tan paint.
+   v[k+3]=Math.round(alpha*(.52+.48*pack)*(.66+.34*irregular)+alpha*rim*.10)
+  }
+  p.putImageData(r,0,0);snowPathPhoto.bakes++;snowPathPhoto.pixels+=n;return c
+ }
+ function snowPathPhotoDrop(layer){
+  if(!layer)return
+  if(layer.winterArt){layer.winterArt.width=0;layer.winterArt.height=0;layer.winterArt=null}
+  if(layer.winterMix){layer.winterMix.width=0;layer.winterMix.height=0;layer.winterMix=null}
+  layer.winterMixWeight=null;layer.photoWeight=null
+ }
+ function snowPathPhotoSource(layer,B,w,h,weight){
+  if(weight<=0)return layer.raw
+  const art=snowPathWinterArt(layer,B,w,h);if(weight>=1)return art
+  let c=layer.winterMix;if(!c){c=layer.winterMix=document.createElement('canvas');c.width=B.w;c.height=B.h}
+  if(layer.winterMixWeight!==weight){const q=c.getContext('2d');q.clearRect(0,0,B.w,B.h);q.globalAlpha=1-weight;q.drawImage(layer.raw,0,0);q.globalCompositeOperation='lighter';q.globalAlpha=weight;q.drawImage(art,0,0);q.globalAlpha=1;q.globalCompositeOperation='source-over';layer.winterMixWeight=weight;snowPathPhoto.mixes++}
+  return c
+ }
  // ISKRA_CROPPED_SNOW_PATH_CACHE_V1: preserve original alpha/texture, exclude transparent surface.
  const snowPathOpt={calls:0,hits:0,bakes:0,mixes:0,dirtyMixes:0,dirtySkips:0,mixPixels:0,fullMixPixels:0,fullPixels:0,cropPixels:0,bytes:0,byName:{}}
  window.iskraSnowPathProfile=()=>({...snowPathOpt,byName:Object.fromEntries(Object.entries(snowPathOpt.byName).map(([k,v])=>[k,{...v}])),bytes:[...troddenPathLayers.values()].reduce((n,l)=>n+(l.c?.width||0)*(l.c?.height||0)*4+(l.raw?.width||0)*(l.raw?.height||0)*4,0)})
@@ -34656,14 +34882,16 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
   }catch{return {x:0,y:0,w,h}}
  }
  function paintSnowPath(q,name,paint,original=null){
-  const mask=snowPathClearance(),opacity=snowPathVisibility(),d=snowPathOpt.byName[name]??=( {calls:0,hits:0,bakes:0,mixes:0,crop:0,full:0} )
+  const mask=snowPathClearance(),opacity=snowPathVisibility(),photoWeight=snowPathPhotoWeight(),d=snowPathOpt.byName[name]??=( {calls:0,hits:0,bakes:0,mixes:0,crop:0,full:0} )
   snowPathOpt.calls++;d.calls++;const profile=window.iskraSnowPathTiming===true,started=profile?performance.now():0
-  if(!mask&&(original||blizzardStreet.cover<.005||opacity<.005)){
+  if(!photoWeight&&!mask&&(original||blizzardStreet.cover<.005||opacity<.005)){
+   if(!window.iskraSnowPathPhotoOptOut&&troddenPathLayers.get(name)?.winterArt)snowPathPhotoDrop(troddenPathLayers.get(name))
    if(opacity<.005)return
    q.save();q.globalAlpha*=opacity
    if(original)q.drawImage(original,0,0,W,H);else paint(q)
    q.restore();return
   }
+  if(!mask&&opacity<.005)return
   let layer=troddenPathLayers.get(name)
   if(!layer){layer={c:document.createElement('canvas')};troddenPathLayers.set(name,layer)}
   const w=original?.width??map.width,h=original?.height??map.height,artKey=original?null:snowPathArtKey(name,layer,mask??{tick:blizzardStreet.key+'/'+Math.floor(blizzardStreet.last/110)})
@@ -34674,6 +34902,8 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
    if(!original){raw.width=w;raw.height=h;const p=raw.getContext('2d');p.scale(w/W,h/H);paint(p)}
    const bounds=snowPathBounds(raw)
    layer.prepared=true;layer.w=w;layer.h=h;layer.source=original;layer.artKey=artKey;layer.key=null;layer.bounds=bounds
+   // Source or route replacement invalidates the immutable winter variant.
+   snowPathPhotoDrop(layer)
    snowPathOpt.bakes++;d.bakes++
    if(bounds){
     const B=bounds,c=layer.raw??=document.createElement('canvas');c.width=B.w;c.height=B.h
@@ -34683,8 +34913,10 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
    }else{if(layer.raw){layer.raw.width=1;layer.raw.height=1}layer.c.width=1;layer.c.height=1}
   }
   const B=layer.bounds,c=layer.c;if(!B)return
+  if(photoWeight!==layer.photoWeight){layer.key=null;layer.photoWeight=photoWeight}
+  const source=snowPathPhotoSource(layer,B,w,h,photoWeight)
   const mixStart=profile?performance.now():0;if(profile)d.prepareMs=(d.prepareMs||0)+mixStart-started
-  if(!mask){q.save();q.globalAlpha*=opacity;q.drawImage(layer.raw,B.x*W/w,B.y*H/h,B.w*W/w,B.h*H/h);q.restore();snowPathOpt.hits++;d.hits++;return}
+  if(!mask){q.save();q.globalAlpha*=opacity;q.drawImage(source,B.x*W/w,B.y*H/h,B.w*W/w,B.h*H/h);q.restore();snowPathOpt.hits++;d.hits++;return}
   if(layer.key!==mask.key||layer.trail!==mask.trail){
    // Stable cover changes only along the new footstep/previous trail pixels.
    // Fallback to the whole authored crop when topology, cover or owner changes,
@@ -34700,7 +34932,7 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
    if(cw>0&&ch>0){
     const r=c.getContext('2d');r.setTransform(1,0,0,1,0,0)
     if(dirty){r.save();r.beginPath();r.rect(x,y,cw,ch);r.clip();snowPathOpt.dirtyMixes++}
-    r.clearRect(x,y,cw,ch);r.drawImage(layer.raw,x,y,cw,ch,x,y,cw,ch)
+    r.clearRect(x,y,cw,ch);r.drawImage(source,x,y,cw,ch,x,y,cw,ch)
     r.globalCompositeOperation='destination-in'
     r.drawImage(mask.c,-B.x,-B.y,w,h);r.globalCompositeOperation='source-over'
     if(dirty)r.restore()
@@ -35435,7 +35667,7 @@ window.iskraNightGradeAudit=()=>({
  early:earlyMeadowOwnsNight(),darkness,
  stoneFuel:1-(earlyMeadowOwnsNight()?.14:.48)*sceneNightBand(),
  woodcutter:1-.14*darkness,ordinaryEarlyHouse:1-.14*darkness,
- dawnCottageMoonMix:.45*sceneNightBand(),dawnCottageFireMix:sceneNightBand(),
+ dawnCottageMoonMix:.176*sceneNightBand(),dawnCottageFireMix:sceneNightBand(),
  horseMoonMix:sceneNightBand()*meadowLocalNightScale(1,.22),
  genericCarriage:1-meadowLocalNightScale(.46,.20)*sceneNightBand(),
  hanNativeSourceSceneOwnsNight:true,riverEarlySeparateNightGrade:0,
@@ -37955,7 +38187,7 @@ function monuments(t,city=false){
   ctx.save();ctx.beginPath();ctx.rect(-26,-h*f,52,h*f+3);ctx.clip();drawSeated(ctx,im,0,0,h,h,'normal',id+91,tone);ctx.restore()
  }
  if(earth&&im&&objectSnowDepth()>.024&&!activeFlood()){
-  ctx.save();ctx.translate(0,stone?0:-3.4);paintObjectSnowBank(im,box,null,true);ctx.restore()
+  ctx.save();ctx.translate(0,stone?0:-3.4);paintObjectSnowBank(im,box,null,true,false,'hearth-stone');ctx.restore()
  }
  if(a&&!stone){
   for(let j=-18;j<=18;j+=9)line(j,0,j,-40,'#59422e',.58)
