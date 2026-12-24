@@ -10980,7 +10980,7 @@ if(r.dataset.a!=a||r.dataset.era!=epoch||r.dataset.land!=s.c.world){buildingThum
  syncMillIntroHelp()
 }
 const dawnDepthStableImages=new WeakSet();
-const W=400,H=340,ctx=map.getContext('2d',window.iskraOpaqueMapOptOut?undefined:{alpha:false})
+const W=400,H=340;let ctx=map.getContext('2d',window.iskraOpaqueMapOptOut?undefined:{alpha:false})
 // ISKRA_WORLD_SHADOW_DENSITY_V2: opacity only; no changes to projection or softness.
 const worldShadowDensity=1.20
 const mobileMeadow=matchMedia('(pointer:coarse)')
@@ -31971,6 +31971,96 @@ function dispatchDawnDepthPlates(records,t,ms,flood,historic,scene){
  }finally{ctx.drawImage=raw;for(const [n,f] of replaced)ctx[n]=f}
 }
 
+// ISKRA_WAR_DEPTH_ATLAS_V1: render consecutive soldier records on a
+// separate transparent atlas, then composite each group at its original
+// depth position. Never move a warrior across any non-war depth record.
+window.iskraWarPlaneOptOut=new URLSearchParams(location.search).get('warplane')!=='1';window.iskraWarPlaneBitmapOptOut=new URLSearchParams(location.search).get('warbitmap')!=='1';
+const warPlane={atlas:null,w:0,h:0,slots:[],stats:{frames:0,groups:0,actors:0,drawsAvoided:0,pixels:0,prepMs:0,composeMs:0,skips:0}};
+window.iskraWarPlaneStats=()=>({...warPlane.stats,width:warPlane.w,height:warPlane.h});
+function dispatchWarPlane(records,t,ms,flood,historic,scene){
+ const p=warPlane,st=p.stats;
+ if(window.iskraWarPlaneOptOut||epoch!==0||s.c.world||!historic||flood||lastEvent===2||quakeView[2]!==1||
+    !window.iskraDawnDepthPlateOptOut||typeof OffscreenCanvas!=='function'||ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return false;
+ const main=ctx,m=main.getTransform();
+ if(m.b||m.c||m.a<=0||m.d<=0)return false;
+ const groups=p.slots;groups.length=0;const lights=valleyKeyLights().filter(a=>a.alpha>.002);
+ for(let i=0;i<records.length;){
+  const first=records[i];if(first.kind!==10||first.payload.peace){i++;continue}
+  let l=Infinity,u=Infinity,r=-Infinity,d=-Infinity,j=i;
+  for(;j<records.length&&records[j].kind===10&&!records[j].payload.peace;j++){
+   const a=records[j].payload,h=a.height||tribeActorHeight(a.y);
+   // Conservative footprint covers the prone pose, weapon, flag, cast
+   // shadow at maximum solar reach and its blurred foot contact.
+   // Generic native human cell/fallen rectangle and weapon/flag margins;
+   // expand only in directions of real, active projected lights. Use the
+   // same padded-mask geometry as paintMeadowActorShadow (7px max pad).
+   let xmin=-h*.96*aspect,xmax=h*.96*aspect,ymin=-h*1.40,ymax=h*.32;
+   const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect);
+   for(const light of lights){
+    const soft=lightShadowCover(light.soft,solarCloudCoverAt(a.x,a.y));
+    if(valleyCastCover(light.alpha*shadeLightVisibility(soft,solarCloudCoverAt(a.x,a.y)))<.002)continue;
+    const ray=dawnShadowDirection(light,a.x,a.y,rx,ry),xx=h*1.04*aspect,lo=-h*1.52,hi=h*.45;
+    for(const sy of [lo,hi]){
+     const sx=-ray.x*rx*sy,ty=-ray.y*ry*sy;
+     xmin=Math.min(xmin,sx-xx);xmax=Math.max(xmax,sx+xx);ymin=Math.min(ymin,ty);ymax=Math.max(ymax,ty);
+    }
+   }
+   l=Math.min(l,Math.floor(m.a*(a.x+xmin)+m.e)-6);r=Math.max(r,Math.ceil(m.a*(a.x+xmax)+m.e)+6);
+   u=Math.min(u,Math.floor(m.d*(a.y+ymin)+m.f)-6);d=Math.max(d,Math.ceil(m.d*(a.y+ymax)+m.f)+6);
+  }
+  l=Math.max(0,l);u=Math.max(0,u);r=Math.min(map.width,r);d=Math.min(map.height,d)
+  if(r<=l||d<=u)return false
+  groups.push({first:i,end:j,l,u,w:r-l,h:d-u,x:0,y:0});i=j;
+ }
+ if(!groups.length)return false;
+ // Pack all depth runs into one atlas, with 1px guard and no resampling
+ // of the resulting device pixels during composition.
+ let maxW=0,pixelSum=0;
+ for(const g of groups){maxW=Math.max(maxW,g.w+2);pixelSum+=g.w*g.h;}
+ const width=Math.min(2048,Math.max(256,2**Math.ceil(Math.log2(Math.max(maxW,Math.sqrt(pixelSum))))));
+ let x=1,y=1,row=0;
+ for(const g of groups){
+  if(g.w+2>width)return false;
+  if(x+g.w+1>width){x=1;y+=row+2;row=0}
+  g.x=x;g.y=y;x+=g.w+2;row=Math.max(row,g.h);
+ }
+ const height=Math.max(128,2**Math.ceil(Math.log2(y+row+1)));
+ if(height>2048||width*height>1048576){st.skips++;return false}
+ if(!p.atlas||p.w<width||p.h<height||p.w*p.h>width*height*4){
+  p.atlas=new OffscreenCanvas(width,height);p.w=width;p.h=height;
+ }
+ const q=p.atlas.getContext('2d');const start=performance.now();
+ q.setTransform(1,0,0,1,0,0);q.globalAlpha=1;q.globalCompositeOperation='source-over';q.filter='none';q.clearRect(0,0,width,height);
+ q.imageSmoothingEnabled=main.imageSmoothingEnabled;q.imageSmoothingQuality=main.imageSmoothingQuality;
+ q.lineCap=main.lineCap;q.lineJoin=main.lineJoin;q.lineWidth=main.lineWidth;
+ q.fillStyle=main.fillStyle;q.strokeStyle=main.strokeStyle;
+ try{
+  ctx=q;
+  for(const g of groups){
+   q.save();q.setTransform(1,0,0,1,0,0);q.beginPath();q.rect(g.x,g.y,g.w,g.h);q.clip();
+   q.setTransform(m.a,m.b,m.c,m.d,m.e+g.x-g.l,m.f+g.y-g.u);
+   for(let j=g.first;j<g.end;j++)dispatchMeadowDepth(records[j],t,ms,flood,historic,scene);
+   q.restore();
+  }
+ }finally{ctx=main}
+ // Transfer the completed atlas once; subsequent main-canvas draws can
+ // sample the immutable bitmap rather than flushing a live canvas.
+ let atlasSource=p.atlas,bitmap=null;
+ if(window.iskraWarPlaneBitmapOptOut!==true)try{bitmap=p.atlas.transferToImageBitmap();atlasSource=bitmap}catch{}
+ st.prepMs+=performance.now()-start;
+ let gi=0,ct=0;
+ for(let i=0;i<records.length;){
+  const g=groups[gi];
+  if(g&&g.first===i){
+   const at=performance.now(),saved=main.getTransform();
+   main.setTransform(1,0,0,1,0,0);main.drawImage(atlasSource,g.x,g.y,g.w,g.h,g.l,g.u,g.w,g.h);main.setTransform(saved);
+   ct+=performance.now()-at;st.actors+=g.end-g.first;st.drawsAvoided+=Math.max(0,g.end-g.first-1);
+   i=g.end;gi++;
+  }else{dispatchMeadowDepth(records[i++],t,ms,flood,historic,scene)}
+ }
+ if(bitmap)bitmap.close();st.frames++;st.groups+=groups.length;st.pixels+=pixelSum;st.composeMs+=ct;return true;
+}
+
 function paintGroundDepth(t,ms,flood,historic){
  mammothTapTargets.length=0
  dawnTick=Math.floor(ms/50);dawnSun=historic&&!epoch?firstSun():null
@@ -32008,7 +32098,7 @@ function paintGroundDepth(t,ms,flood,historic){
  }
  const sortedDepth=sortMeadowDepth(queue)
  meadowActorLighting=historic&&!flood?true:null
- dispatchDawnDepthPlates(sortedDepth,t,ms,flood,historic,scene);
+ if(!dispatchWarPlane(sortedDepth,t,ms,flood,historic,scene))dispatchDawnDepthPlates(sortedDepth,t,ms,flood,historic,scene);
  paintTribeRangedFire(flood);paintTribeTowerFire(flood);
  meadowSortState.order.length=0
  meadowActorLighting=null
@@ -45419,11 +45509,14 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   const p={active:true,frames:[],layers:Object.create(null),long:[],loafWorst:null,loafSupported:false,last:0,start:performance.now(),lastText:'',peak:0};window.iskraLocalPerf=p;
   const box=document.createElement('section');box.id='iskraLocalPerfPanel';box.setAttribute('aria-label','Локальный профайлер');
   box.style.cssText='position:fixed;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));z-index:2147482000;max-width:min(310px,46vw);color:#e6f4f7;background:#14212ded;border:1px solid #6f9fa8;border-radius:8px;box-shadow:0 2px 9px #0008;font:11px/1.35 monospace;padding:7px;pointer-events:auto;user-select:text';
-  box.innerHTML='<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <span><button id="perfPlates" title="Экспериментальное объединение совместимых слоёв I эпохи" style="font-size:10px;padding:2px 4px;margin-right:4px">Слои</button><button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></span></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button><button id="perfWarAB" style="font-size:10px;padding:3px" title="Одинаковая фаза выхода бойцов, поочередное отключение только визуальных компонентов">A/B бойцов</button></div><div id="perfWarABResult" style="white-space:pre-wrap;margin-top:4px;color:#ffe1a0"></div></div>';
+  box.innerHTML='<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <span><button id="perfPlates" title="Экспериментальное объединение совместимых слоёв I эпохи" style="font-size:10px;padding:2px 4px;margin-right:4px">Слои</button><button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></span></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button><button id="perfWarAB" style="font-size:10px;padding:3px" title="Одинаковая фаза выхода бойцов, поочередное отключение только визуальных компонентов">A/B бойцов</button></div><div style="margin-top:4px"><button id="perfWarPlane" style="font-size:10px;padding:3px" title="Экспериментальная отрисовка бойцов на отдельном атласе без изменения глубины">Бойцы: Canvas</button></div><div id="perfWarABResult" style="white-space:pre-wrap;margin-top:4px;color:#ffe1a0"></div></div>';
   document.body.append(box);const pre=box.querySelector('#perfReadout'),body=box.querySelector('#perfBody'),stop=box.querySelector('#perfStop');
   box.querySelector('#perfFold').onclick=()=>{body.hidden=!body.hidden;box.querySelector('#perfFold').textContent=body.hidden?'+':'−'};
   const reset=()=>{p.frames.length=0;p.layers=Object.create(null);p.long.length=0;p.loafWorst=null;p.last=0;p.start=performance.now();p.peak=0};
-  const plates=box.querySelector('#perfPlates');const plateLabel=()=>{plates.textContent=window.iskraDawnDepthPlateOptOut?'Слои: выкл':'Слои: вкл'};plateLabel();plates.onclick=()=>{window.iskraDawnDepthPlateOptOut=!window.iskraDawnDepthPlateOptOut;if(window.iskraDawnDepthPlateOptOut)dawnDepthPlateReset();plateLabel();reset();frameCount=0;};
+  const plates=box.querySelector('#perfPlates');const planeButton=box.querySelector('#perfWarPlane');const planeLabel=()=>{planeButton.textContent=window.iskraWarPlaneOptOut?'Бойцы: общий Canvas':'Бойцы: отдельный Canvas'};
+  const plateLabel=()=>{plates.textContent=window.iskraDawnDepthPlateOptOut?'Слои: выкл':'Слои: вкл'};plateLabel();planeLabel();
+  plates.onclick=()=>{if(run)return;window.iskraDawnDepthPlateOptOut=!window.iskraDawnDepthPlateOptOut;if(!window.iskraDawnDepthPlateOptOut)window.iskraWarPlaneOptOut=true;if(window.iskraDawnDepthPlateOptOut)dawnDepthPlateReset();plateLabel();planeLabel();reset();frameCount=0;};
+  planeButton.onclick=()=>{if(run)return;window.iskraWarPlaneOptOut=!window.iskraWarPlaneOptOut;if(!window.iskraWarPlaneOptOut){window.iskraDawnDepthPlateOptOut=true;dawnDepthPlateReset()}plateLabel();planeLabel();reset();frameCount=0;};
   box.querySelector('#perfReset').onclick=reset;stop.onclick=()=>{p.active=!p.active;p.last=0;stop.textContent=p.active?'Стоп':'Старт';if(p.active)reset()};
   box.querySelector('#perfCopy').onclick=async()=>{try{await navigator.clipboard.writeText(p.lastText);box.querySelector('#perfCopy').textContent='Готово'}catch{const sel=getSelection(),r=document.createRange();r.selectNodeContents(pre);sel.removeAllRanges();sel.addRange(r)}};
   const wrap=(name,fn)=>function(...a){if(!p.active)return fn.apply(this,a);const t=performance.now();try{return fn.apply(this,a)}finally{const r=p.layers[name]??={total:0,max:0,n:0};const dt=performance.now()-t;r.total+=dt;r.max=Math.max(r.max,dt);r.n++}};
@@ -45455,7 +45548,8 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const worst=p.loafWorst,loaf=worst?['Самый долгий кадр '+n(worst.duration)+' мс; блокировка '+n(worst.blocking),'Рендер '+n(worst.render)+'; стиль/разметка '+n(worst.layout),...worst.scripts.map(a=>a.name.slice(0,38)+' '+n(a.duration)+' мс; layout '+n(a.layout)+(a.file?' ['+a.file.slice(0,22)+':'+a.position+']':''))]:p.loafSupported?['Длинный кадр: нет данных']:['Атрибуция длинного кадра недоступна'];
     const plate=window.iskraDawnDepthPlateOptOut?[]:(()=>{const v=window.iskraDawnDepthPlateStats();return ['Слои: '+(v.reason||'ожидание кадра')+'; кадров '+v.frames,'Серий '+(v.candidates||0)+'; '+v.hits+' попаданий / '+v.bakes+' запеканий','Сокращено drawImage: '+v.drawsAvoided+'; '+n(v.bytes/1048576)+' МБ','Темнота '+n((v.light||0)*100)+'%; смена сезона '+n((v.seasonMix||0)*100)+'%']})();
     const wa=window.iskraWarArtStats?.(),war=epoch===0&&wa?['Атлас бойцов: '+wa.ready+' готово; '+wa.enemyHits+' враги / '+wa.attackHits+' позы','Резерв: '+wa.enemyFallback+' враги / '+wa.attackFallback+' позы', 'Готовые ячейки: '+wa.cropHits+' попаданий / '+(wa.rowCopies+wa.cellCopies)+' копий']:[];
-    const text=[head,...plate,...war,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
+    const wp=window.iskraWarPlaneOptOut?[]:(()=>{const v=iskraWarPlaneStats();return ['Canvas бойцов: '+v.frames+' кадров; '+v.groups+' групп','Сборка: '+n(v.prepMs/Math.max(1,v.frames))+' мс; перенос '+n(v.composeMs/Math.max(1,v.frames))+' мс']})();
+    const text=[head,...plate,...war,...wp,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
   // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
   // Pause the battle clock at the same arrival phase for every sample.
   // The queued records, depth order, terrain, weather and all other actors
@@ -45467,10 +45561,10 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   paintMeadowActorShadow=function(...a){if(run?.mode==='noShadow'&&inFighter)return true;return abShadow.apply(this,a)};
   window.iskraActorDraw=function(...a){if(run?.mode==='noBody'&&inFighter)return;return abBody.apply(this,a)};
   tribeWarTick=function(...a){if(run&&a[0]?.war?.fight===run.fight)return false;return abTick.apply(this,a)};
-  const schedule=['full','off','noShadow','noBody','noBody','noShadow','off','full'];
-  const labels={full:'Всё',off:'Без рендера бойцов',noShadow:'Без теней бойцов',noBody:'Без спрайтов бойцов'};
+  const schedule=['full','plane','off','noShadow','noBody','noBody','noShadow','off','plane','full'];
+  const labels={full:'Обычный Canvas',plane:'Отдельный Canvas',off:'Без рендера бойцов',noShadow:'Без теней бойцов',noBody:'Без спрайтов бойцов'};
   function finish(msg){
-   const r=run;if(!r)return;run=null;ab.textContent='A/B бойцов';if(r.fight)r.fight.elapsed=r.originalAge;
+   const r=run;if(!r)return;run=null;ab.textContent='A/B бойцов';window.iskraWarPlaneOptOut=r.originalPlane;window.iskraDawnDepthPlateOptOut=r.originalPlates;plateLabel();planeLabel();if(r.fight)r.fight.elapsed=r.originalAge;
    const lines=Object.keys(labels).map(k=>{const a=r.samples[k]||[],d=a.map(x=>x.dt),c=a.map(x=>x.cpu),sum=d.reduce((v,x)=>v+x,0);return labels[k]+': '+(d.length&&sum>0?n(1000*d.length/sum)+' FPS; кадр '+n(quant(d,.5))+'; CPU '+n(quant(c,.5))+'; n='+d.length:'нет данных')});
    result.textContent=(msg||'A/B завершён (одна фаза выхода)')+'\n'+lines.join('\n');p.lastText+='\n'+result.textContent;
   }
@@ -45479,7 +45573,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
    if(epoch!==0||tribeState().war.fight!==r.fight){finish('Тест остановлен: сцена изменилась');return abFrame.apply(this,a)}
    const t=performance.now(),index=Math.floor((t-r.start)/3500);
    if(index>=schedule.length){finish('A/B завершён (одна фаза выхода)');return abFrame.apply(this,a)}
-   r.mode=schedule[index];r.fight.elapsed=5.5+((t-r.start)%3500)/3500*.65;
+   r.mode=schedule[index];window.iskraWarPlaneOptOut=r.mode!=='plane';window.iskraDawnDepthPlateOptOut=true;r.fight.elapsed=5.5+((t-r.start)%3500)/3500*.65;
    try{return abFrame.apply(this,a)}finally{
     const dt=r.last?t-r.last:0,offset=(t-r.start)%3500;
     if(r.index===index&&offset>=800&&dt>0&&document.visibilityState==='visible')(r.samples[r.mode]??=[]).push({dt,cpu:performance.now()-t});
@@ -45492,7 +45586,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
    if(epoch!==0){result.textContent='Тест предназначен для I эпохи.';return}
    const fight=tribeState().war.fight;
    if(!fight){result.textContent='Сначала запустите «Набег / война».';return}
-   run={fight,originalAge:fight.elapsed,start:performance.now(),last:0,index:-1,mode:'full',samples:Object.create(null)};
+   run={fight,originalAge:fight.elapsed,originalPlane:window.iskraWarPlaneOptOut,originalPlates:window.iskraDawnDepthPlateOptOut,start:performance.now(),last:0,index:-1,mode:'full',samples:Object.create(null)};
    ab.textContent='Стоп A/B';result.textContent='Прогрев…';
   };
   addEventListener('visibilitychange',()=>{if(document.hidden&&run)finish('Тест прерван: вкладка скрыта')});
