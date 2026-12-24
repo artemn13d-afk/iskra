@@ -12031,7 +12031,15 @@ function timberFarmWinterArt(im,snow){
 const sourceRecessFields=new WeakMap(),sourceSurfaceTiles=new Map()
 let sourceSurfacePixels=0
 const sourceSurfaceLimit=3200000
+// ISKRA_SOURCE_AO_SLICES_V1: identical cached native material field.
+// The asynchronous source light builder may yield between 12 rows; the
+// existing direct source recolour still runs the same exact worker to end.
 function sourceSurfaceRecess(im,p,w,h){
+ const work=sourceSurfaceRecessWork(im,p,w,h);let r;
+ do{r=work.next()}while(!r.done)
+ return r.value
+}
+function* sourceSurfaceRecessWork(im,p,w,h){
  const old=sourceRecessFields.get(im)
  if(old&&old.length===w*h)return old
  const field=new Uint8Array(w*h),light=new Uint8Array(w*h)
@@ -12040,6 +12048,7 @@ function sourceSurfaceRecess(im,p,w,h){
  const radius=Math.max(2,Math.min(7,Math.round(Math.min(w,h)*.016)))
  const outer=radius*2,alpha=205,at=(a,b,k)=>p[4*a+3]>alpha&&p[4*b+3]>alpha?Math.min(light[a],light[b])-light[k]:0
  for(let y=outer;y<h-outer;y++)for(let x=outer;x<w-outer;x++){
+  if(x===outer&&y>outer&&(y-outer)%12===0)yield
   const k=y*w+x,j=k*4,l=light[k]
   if(p[j+3]<216||l>181)continue
   const dr=radius*w
@@ -12253,7 +12262,7 @@ function* buildHouseLight(spec,cache,keep=true){
  const paintSource=timberFarm?timberFarmWinterArt(im,snow):spec.authoredWindmillSnow?leftWindmillSnowPose(im,snow):im
  const data=houseSourceFrame(q,paintSource,w,h),p=data.data
  yield
- const materialRecess=sourceSurfaceRecess(paintSource,p,w,h)
+ const materialRecess=yield* sourceSurfaceRecessWork(paintSource,p,w,h)
  const mat=plotSurfaces[i],hot=mat==='fire',hearth=i===0&&im.atelier===300
  const [sat,soil,hold]=plotPalettes[mat]
  const palette=[[8,15,4],[12,13,2],[23,11,2],[7,13,23]]
@@ -32173,7 +32182,7 @@ function queueMillMap(){
 }
 // ISKRA_HEARTH_PROMPT_V1 — anchor text to the full swept canvas pointer, not to the sprite's center.
 let hearthPrompt=null,hearthButtonGuide=null,hearthPromptPending=false,hearthPromptLast=0
-function hideHearthPrompt(){if(hearthPrompt)hearthPrompt.hidden=true;if(hearthButtonGuide)hearthButtonGuide.hidden=true}
+function hideHearthPrompt(){if(hearthPrompt&&!hearthPrompt.hidden)hearthPrompt.hidden=true;if(hearthButtonGuide&&!hearthButtonGuide.hidden)hearthButtonGuide.hidden=true}
 function layoutHearthButtonGuide(){
  const r=collect.getBoundingClientRect()
  if(!r.width||!r.height||collect.hidden||r.bottom<0||r.top>innerHeight){if(hearthButtonGuide)hearthButtonGuide.hidden=true;return}
@@ -32212,11 +32221,16 @@ function syncMillIntroHelp(){
  if(!shouldShowFirstHearthArrow())hideHearthPrompt();else if(!hearthPrompt||hearthPrompt.hidden||performance.now()-hearthPromptLast>500){hearthPromptLast=performance.now();queueHearthPrompt()}
  const shown=millMapLearning()
  document.body.classList.toggle('mill-intro-active',shown)
- if(!shown){millMapConfirm=false;if(millIntroHelp)millIntroHelp.hidden=true}
+ if(!shown){millMapConfirm=false;if(millIntroHelp&&!millIntroHelp.hidden)millIntroHelp.hidden=true}
  else if(!millIntroHelp||millIntroHelp.hidden||performance.now()-millMapLast>350){millMapLast=performance.now();queueMillMap()}
- document.body.classList.toggle('first-tap-learning',firstTapLearning())
- const hintState=[firstTapLearning(),s.e,rows[1].hidden,modal.open,board.open,innerWidth,innerHeight].join('/')
- if(hintState!==firstTapHintState){firstTapHintState=hintState;if(firstTapHint||firstTapLearning()&&s.e>0)queueFirstTapExplanation()}
+ const teaching=firstTapLearning()
+ document.body.classList.toggle('first-tap-learning',teaching)
+ // ISKRA_HIDDEN_TUTORIAL_LAYOUT_V1: no layout-dependent viewport or
+ // changing energy reads after the tutorial is complete or skipped.
+ // The queued original callback still checks the live tutorial state.
+ if(!teaching){if(firstTapHint&&!firstTapHint.hidden)hideFirstTapExplanation();firstTapHintState='';return}
+ const hintState=[true,s.e,rows[1].hidden,modal.open,board.open,innerWidth,innerHeight].join('/')
+ if(hintState!==firstTapHintState){firstTapHintState=hintState;if(firstTapHint||s.e>0)queueFirstTapExplanation()}
 }
 window.addEventListener('resize',()=>{if(millIntroHelp&&!millIntroHelp.hidden)queueMillMap()},{passive:true})
 window.addEventListener('resize',()=>{if(firstTapHint)queueFirstTapExplanation()},{passive:true})
