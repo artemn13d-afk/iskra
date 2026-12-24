@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds-visual-temple-v1.js?v=1"></script>
+<script src="./approved-sounds-visual-temple-v2.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -6737,19 +6737,19 @@ function bonusRareCelebration(){
 star.onclick=ev=>{
  let now=clockNow();if(star.hidden||starRewardBlocked()||!s.appear||now>=s.appear+rareStarLifetime()||rareStarTypes[s.prize]&&!ev?.isTrusted)return
  const x=s.x,y=s.y,manual=ev?.isTrusted===true
- tick();s.appear=0;star.hidden=true;if(manual&&!rareStarTypes[s.prize])soundFX('bonus_star',7)
+ tick();s.appear=0;star.hidden=true
  if(rareStarTypes[s.prize]){
-  if(showRareStar(s.prize,now)){bonusBurst(x,y,'rare',rareStarTypes[s.prize].name);bonusRareCelebration()}
+  if(showRareStar(s.prize,now)){if(manual)playBonusClaimSound(y);bonusBurst(x,y,'rare',rareStarTypes[s.prize].name);bonusRareCelebration()}
   save();render();return
  }
  if(s.prize===0){
   const amount=Math.ceil(Math.max(60*income(),30*tap())),label='+'+fmt(amount)+' ϟ'
   add(amount)
-  if(manual){bonusBurst(x,y,'energy',label);offerStarAd({amount},now);showBonusLesson({amount})}else pop(label,W*.36,H*.44)
+  if(manual){playBonusClaimSound(y);bonusBurst(x,y,'energy',label);offerStarAd({amount},now);showBonusLesson({amount})}else pop(label,W*.36,H*.44)
  }else{
   s.effect=s.prize;s.starMultiplier=starRollMultiplier(s.effect);const duration=starDuration(s.effect,s.starMultiplier);s.until=now+duration
   if(manual){
-   bonusBurst(x,y,s.effect===1?'click':'production',starRewardLabel(s.effect,s.starMultiplier))
+   playBonusClaimSound(y);bonusBurst(x,y,s.effect===1?'click':'production',starRewardLabel(s.effect,s.starMultiplier))
    offerStarAd({effect:s.effect,multiplier:s.starMultiplier,duration,originalUntil:s.until},now);showBonusLesson({effect:s.effect})
   }
  }
@@ -9411,6 +9411,9 @@ function setSoundLoop(slot,name,depth=1,gain=1,phase=0){
 function soundPlan(w,part,season,clock){return window.IskraSoundPlan?.(w,part,season,clock)||{}}
 function syncMillEffect(){
  if(!soundAvailable()){soundReset();return}
+ // Warm the tiny approved one-shot after a normal audio gesture. Decoding
+ // never makes sound; successful manual claims alone issue buffer sources.
+ if(!soundBuffers.has('bonus_star')&&!pendingSound.has('bonus_star'))loadSound('bonus_star');
  const earth=s.c.world===0,ice=earth?activeFirstIce():null,weather=earth?visualWeatherTarget():-1
  const frozen=earth&&epoch===0&&(!!ice&&firstIceShare(ice)>=firstIceMillStop||localGlazeAmount()>=.985)
  const phase=millRotorClock.visual
@@ -9452,6 +9455,12 @@ document.getElementById('musicEnabledSwitch').onclick=()=>{
  const enable=!musicEnabled
  if(enable&&musicVolume===0){musicVolume=1;setSoundPref('music',musicVolume);soundUI();soundtrack?.volume()}
  rememberMusic(enable);if(enable)startMusic();syncMillEffect()
+}
+function playBonusClaimSound(y){
+ // Only the three successful manual star claim branches call this helper.
+ // The captured depth follows the bonus's real, on-screen scene position.
+ if(soundAutomating||offlineTick||offlineAbilityCast)return;
+ soundWorld('bonus_star',{y:H*clamp01(y/100)},1.05);
 }
 function soundWorld(id,point,gain=1,opt={}){
  if(!soundAvailable()||!Object.hasOwn(approvedSoundData,id)||opt.loop)return
@@ -10804,6 +10813,12 @@ function residentMoonAlbedo(id){
 const sceneNightBand=()=>Math.round(darkness*20)/20
 const sceneBrightness=k=>k===1?'none':'brightness('+k+')'
 // Moonlight on cached sprite surfaces. Keep opacity and light sources independent.
+// ISKRA_NO_DUPLICATE_NIGHT_GRADE_V1 — separate near-material grade from
+// the later shared atmosphere. Native city/night assets use their own scene
+// and are not passed through the historical meadow's global night lighting.
+const meadowOwnsNight=()=>s.c.world===0&&!urbanEnabled()
+const earlyMeadowOwnsNight=()=>s.c.world===0&&epoch<=1
+const meadowLocalNightScale=(nativeScale,sharedScale)=>meadowOwnsNight()?sharedScale:nativeScale
 function moonSurface(q,w,h,mix=1,native=false,architecture=false,frame=q.getImageData(0,0,w,h)){
  const p=frame.data
  for(let j=0;j<p.length;j+=4){
@@ -10878,7 +10893,9 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
    frame=residentMoonScratch;frame.data.set(rgba)
   }
   else if(resident){frame=q.getImageData(0,0,width,height);residentMoonRemember(resident,frame.data.slice())}
-  moonSurface(q,width,height,+filter.split(':')[1],filter.endsWith(':native'),architecture,frame)
+  const requestedMix=+filter.split(':')[1]
+  const localMix=filter.includes(':dawnHut:')||filter.endsWith(':sharedNight')?requestedMix*.5625:requestedMix
+  moonSurface(q,width,height,localMix,filter.endsWith(':native'),architecture,frame)
  }
  if(filter.includes(':dawnHut:'))dawnHutFirelight(q,+filter.split(':')[3],+filter.split(':')[1]/.80)
  sceneToneTiles.set(key,c);sceneTonePixels+=area
@@ -11885,7 +11902,7 @@ function* buildHouseLight(spec,cache,keep=true){
   q.fillStyle=g;q.fillRect(-1.3,-1.3,2.6,2.6);q.restore()
  }
  if(!im.observatoryPart&&!im.fieldTower&&vergeAtlas.naturalWidth){
-  q.save();q.filter='brightness('+(1-.72*night)+') saturate(.76)'
+  q.save();q.filter='brightness('+(1-(naturalValleyNight?.18:.72)*night)+') saturate(.76)'
   placeVerge(q,i,f,p,season,night,1-shift)
   if(shift)placeVerge(q,i,f,p,next,night,shift)
   q.restore()
@@ -16513,7 +16530,7 @@ function paintWagon(p,size){
  const tile=wagonTile(yaw,Math.floor((p.wagonTravel||0)*16/horseWagonScale)%16,style)
  const z=size*horseWagonScale/100
  ctx.save();ctx.translate(p.x,p.y);ctx.scale(aspect,1)
- drawTonedCrop(ctx,tile,0,0,tile.width,tile.height,-72*z,-88*z,144*z,120*z,darkness>.16?'moon:'+sceneNightBand():'none')
+ drawTonedCrop(ctx,tile,0,0,tile.width,tile.height,-72*z,-88*z,144*z,120*z,darkness>.16?'moon:'+sceneNightBand()*meadowLocalNightScale(1,.22):'none')
  ctx.restore()
 }
 const cargoWalkAtlasFiles={"grain":"iskra-carry-v3-grain.webp","water":"iskra-carry-v3-water.webp","pail":"iskra-carry-v3-pail.webp","flour":"iskra-carry-v3-flour.webp","bread":"iskra-carry-v3-bread.webp"}
@@ -21838,7 +21855,7 @@ function earlyVisualSide(i){
  return (28+16*clamp01((earthSourceAnchors[i][1]-390)/565))/fill*scale*hanSourceScale
 }
 const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
-function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null){
+function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false){
  const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
  const dst=[x-w/2,y-h,w,h]
@@ -21847,19 +21864,26 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null){
  if(flood||!historicalEarth())oval(x,y-1,w*.36,h*.105,'#352e1f37')
  const band=sceneNightBand()
  if(!epoch&&!s.c.world){
-  const tile=set=>{const im=band&&sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
+  const tile=set=>{
+   const im=band&&sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id,...frame)
+   // Grade the authentic window emission in its native atlas coordinates,
+   // then flip that prepared frame. The firstHut pass casts the world-space
+   // sun rim *after* this so the sunlight never changes direction.
+   return mirror?wholeSeasonSprite(dawnHutReflected(im||shadowableDecorCrop(set.village,frame))):im?wholeSeasonSprite(im):[set.village,...frame]
+  }
   firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
  }else if(band){
-  const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*.63,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
+  const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*(epoch===1&&s.c.world===0?.45:.63),...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else if(epoch===1&&s.c.world===0){
   const tone=hanStaticMeadowTone(true)
   const tile=set=>{const im=tone!=='none'&&sceneTone(set.village,tone,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else paintSeasonRole(ctx,'village',frame,dst,v)
- if(!flood&&localGlazeAmount()>.015){const a=shadowableDecorCrop(v.a.village,frame),b=isEarthBlend(v)?shadowableDecorCrop(v.b.village,frame):null;paintLocalGlazeSprite(a,dst,b?1-v.t:1);if(b)paintLocalGlazeSprite(b,dst,v.t)}
- if(iskraFestiveArtActive())festiveStaticMasked(ctx,[v.a.village,...frame],isEarthBlend(v)?[v.b.village,...frame]:null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)
- if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(shadowableDecorCrop(v.a.village,frame),{x:dst[0],y:dst[1],w,h})
+ const decorCrop=set=>{const im=shadowableDecorCrop(set.village,frame);return mirror?dawnHutReflected(im):im}
+ if(!flood&&localGlazeAmount()>.015){const a=decorCrop(v.a),b=isEarthBlend(v)?decorCrop(v.b):null;paintLocalGlazeSprite(a,dst,b?1-v.t:1);if(b)paintLocalGlazeSprite(b,dst,v.t)}
+ if(iskraFestiveArtActive()){const tile=set=>mirror?wholeSeasonSprite(decorCrop(set)):[set.village,...frame];festiveStaticMasked(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)}
+ if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(decorCrop(v.a),{x:dst[0],y:dst[1],w,h})
  ctx.restore();return true
 }
 const valleyHistory=[
@@ -27520,6 +27544,16 @@ function shadowableDecorCrop(image,frame){
  c.width=w;c.height=h;c.getContext('2d').drawImage(image,x,y,w,h,0,0,w,h)
  bank.set(key,c);return c
 }
+// ISKRA_DAWN_HUT_MIRRORS_V1. Instance IDs, not shared atlas art IDs.
+const dawnHutMirrorFrames=new WeakMap(),dawnHutMirrorStats={bakes:0,hits:0}
+function dawnHutMirrored(id){return epoch===0&&s.c.world===0&&(id===4||id===12||id===14)}
+function dawnHutReflected(im){
+ if(!im?.width||!im?.height)return im
+ const hit=dawnHutMirrorFrames.get(im);if(hit){dawnHutMirrorStats.hits++;return hit}
+ const c=document.createElement('canvas');c.width=im.width;c.height=im.height
+ const q=c.getContext('2d');q.setTransform(-1,0,0,1,c.width,0);q.drawImage(im,0,0);q.resetTransform()
+ dawnHutMirrorFrames.set(im,c);dawnHutMirrorStats.bakes++;return c
+}
 function decorTreeShadeMask(im,rootX,rootY,soft=0){
  if(!im?.width||!im?.height)return null
  const landscape=epoch===1&&s.c.world===0,banks=landscape?landscapeTreeShadowBanks:treeShadowMasks
@@ -28094,10 +28128,10 @@ function paintValleyDecorShadows(){
   paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,fill))
   ctx.restore()
  }
- const atlasHut=(id,x,y,h)=>{
+ const atlasHut=(id,x,y,h,mirror=false)=>{
   const frame=valleyAtlas[id];if(!frame)return
-  const w=h*frame[2]/frame[3]*Math.min(1,aspect)
-  shadeHut(shadowableDecorCrop(v.a.village,frame),[x-w/2,y-h,w,h])
+  const w=h*frame[2]/frame[3]*Math.min(1,aspect),im=shadowableDecorCrop(v.a.village,frame)
+  shadeHut(mirror?dawnHutReflected(im):im,[x-w/2,y-h,w,h])
  }
  for(const p of sceneryQueue){
   // ISKRA_INTRO_TREE_RENDER_ONLY: simulation/layout still sees EVERY rooted tree.
@@ -28109,8 +28143,9 @@ function paintValleyDecorShadows(){
   const phase=dawnDecorHutPhase(id)
   if(!phase)continue
   if(epoch===1){const hu=hanHutFrame(id,v.a.key,phase);if(hu)shadeHut(hu,hanHutRect(x,y,h));continue}
-  if(phase===4)atlasHut(dawnCottageSource(id),x,y,h)
-  else shadeHut(dawnHutConstruction(dawnCottageSource(id),v.a.key,phase),[x-w*.61,y-h*.89,w*1.22,h*.98])
+  const mirror=dawnHutMirrored(id)
+  if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
+  else {const im=dawnHutConstruction(dawnCottageSource(id),v.a.key,phase);shadeHut(mirror?dawnHutReflected(im):im,[x-w*.61,y-h*.89,w*1.22,h*.98])}
  }
  const market=hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
@@ -28783,7 +28818,7 @@ const dawnFX=(()=>{
  function chop(t,x,y,w){
   const im=wood();if(!im)return false
   const g=seatGeometry(im,x,y,w,w)
-  if(darkness===1)drawFinishedSource(ctx,im,g.x,g.y,g.w,g.h,sceneBrightness(1-darkness*.38));else firstBacklight(g,4,q=>drawFinishedSource(q,im,0,0,320,320,sceneBrightness(1-darkness*.38)),x,y,dawnLightArtKey(im,Math.round(darkness*256)))
+  if(darkness===1)drawFinishedSource(ctx,im,g.x,g.y,g.w,g.h,sceneBrightness(1-darkness*.14));else firstBacklight(g,4,q=>drawFinishedSource(q,im,0,0,320,320,sceneBrightness(1-darkness*.14)),x,y,dawnLightArtKey(im,Math.round(darkness*256)))
   const stump=image('stump')
   const src=firstStrip('chop',0)?null:image('chopping')
   if(src&&!axeSheet){
@@ -29063,8 +29098,8 @@ function drawStoneCampfire(t,x,y,w,h,flood,worldX,worldY){
  if(im){
   const fuel=hearthFuelAtHeat(hearthWoodTile(im),heat),g=seatGeometry(fuel,x,y,w,h),light=sceneNightBand()
   // Stone silhouette alone seats the campfire; no synthetic oval.
-  if(!epoch&&!s.c.world&&darkness!==1)firstBacklight(g,0,q=>drawFinishedSource(q,fuel,0,0,320,320,sceneBrightness(1-.48*light)),x,y,dawnLightArtKey(fuel,light))
-  else drawFinishedSource(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-.48*light))
+  if(!epoch&&!s.c.world&&darkness!==1)firstBacklight(g,0,q=>drawFinishedSource(q,fuel,0,0,320,320,sceneBrightness(1-(earlyMeadowOwnsNight()?.14:.48)*light)),x,y,dawnLightArtKey(fuel,light))
+  else drawFinishedSource(ctx,fuel,g.x,g.y,g.w,g.h,sceneBrightness(1-(earlyMeadowOwnsNight()?.14:.48)*light))
   base=g.y+g.h*(im.atelier===300?.65:.74)
  }
  drawParticleHearth(t,x,base,w,h,flood,worldX,worldY)
@@ -29803,6 +29838,17 @@ const dawnCopiedHuts=Object.freeze([
  {id:14,art:0,point:[465,430]}
 ])
 function dawnCottageSource(id){return dawnCopiedHuts.find(h=>h.id===id)?.art??id}
+function dawnHutDoorApproach(hut){
+ if(!dawnHutMirrored(hut.id))return [hut.x,hut.y+1.6]
+ const art=dawnCottageSource(hut.id),frame=valleyAtlas[art]
+ // Actual centre of the doorway in the original 185px architectural
+ // crops: 0=56px, 4=45px, 7=68px. A flip reflects only the x coordinate.
+ const door=({0:56,4:45,7:68})[art]??frame[2]*.5
+ const w=hut.h*frame[2]/frame[3]*Math.min(1,aspect)
+ return [hut.x+w*(.5-door/frame[2]),hut.y+1.6]
+}
+window.iskraDawnHutMirrorStats=()=>({...dawnHutMirrorStats,active:epoch===0&&s.c.world===0,ids:dawnHutDecorPlan().filter(o=>dawnHutMirrored(o.id)).map(o=>({id:o.id,art:dawnCottageSource(o.id),approach:dawnHutDoorApproach(o)}))})
+
 function dawnCopyTargets(chosen,roads){
  const canPlace=(x,y,w,h)=>{
   if(x<22||x>378||y<130||y>321)return false
@@ -29970,17 +30016,16 @@ function dawnHutConstruction(id,key,phase){
  }
  dawnHutConstructionCache.set(tag,c);return c
 }
-function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood){
+function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood,mirror=false){
  const dest=[x-w*.61,y-h*.89,w*1.22,h*.98]
  const band=sceneNightBand()
- const tile=art=>{
-  const body=dawnHutConstruction(id,art.key,phase)
-  return wholeSeasonSprite((band&&sceneTone(body,'archMoon:'+band*.80))||body)
- }
+ const raw=art=>dawnHutConstruction(id,art.key,phase)
+ const decor=art=>{const im=raw(art);return mirror?dawnHutReflected(im):im}
+ const tile=art=>{const body=raw(art),lit=(band&&sceneTone(body,'archMoon:'+band*.80+':sharedNight'))||body;return wholeSeasonSprite(mirror?dawnHutReflected(lit):lit)}
  const other=isEarthBlend(v)?tile(v.b):null
  firstHut(dest,tile(v.a),other,other?v.t:0)
- if(!flood&&localGlazeAmount()>.015){paintLocalGlazeSprite(dawnHutConstruction(id,v.a.key,phase),dest,other?1-v.t:1);if(other)paintLocalGlazeSprite(dawnHutConstruction(id,v.b.key,phase),dest,v.t)}
- if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(dawnHutConstruction(id,v.a.key,phase),{x:dest[0],y:dest[1],w:dest[2],h:dest[3]})
+ if(!flood&&localGlazeAmount()>.015){paintLocalGlazeSprite(decor(v.a),dest,other?1-v.t:1);if(other)paintLocalGlazeSprite(decor(v.b),dest,v.t)}
+ if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(decor(v.a),{x:dest[0],y:dest[1],w:dest[2],h:dest[3]})
 }
 function queueDawnDecorHuts(v,flood,add){
  for(const {id,x,y,w,h} of dawnHutDecorPlan()){
@@ -30008,17 +30053,18 @@ function queueDawnDecorHuts(v,flood,add){
   }
   add(depth,'dawn-decor-hut-'+id,()=>{
    if(epoch===1){drawHanHut(v,flood,id,x,y,h,phase,depth===y);return}
-   const artId=dawnCottageSource(id)
+   const artId=dawnCottageSource(id),mirror=dawnHutMirrored(id)
    if(flood){
-    if(phase<4)floodDecorRipples(flood,x,y,[x-w*.61,y-h*.89,w*1.22,h*.98],dawnHutConstruction(artId,v.a.key,phase),null,17)
+    if(phase<4){const im=dawnHutConstruction(artId,v.a.key,phase);floodDecorRipples(flood,x,y,[x-w*.61,y-h*.89,w*1.22,h*.98],mirror?dawnHutReflected(im):im,null,17)}
     else {
      const frame=valleyAtlas[artId],width=h*frame[2]/frame[3]*Math.min(1,aspect)
-     floodDecorRipples(flood,x,y,[x-width/2,y-h,width,h],v.a.village,frame,17)
+     const im=mirror?dawnHutReflected(shadowableDecorCrop(v.a.village,frame)):v.a.village
+     floodDecorRipples(flood,x,y,[x-width/2,y-h,width,h],im,mirror?null:frame,17)
     }
    }
    ctx.save();clipFloodBuilding(flood,y,x,17)
-   if(phase<4)drawDawnHutConstruction(v,artId,x,y,w,h,phase,flood)
-   else valleyBuilding(artId,x,y,h,null,1,v)
+   if(phase<4)drawDawnHutConstruction(v,artId,x,y,w,h,phase,flood,mirror)
+   else valleyBuilding(artId,x,y,h,null,1,v,mirror)
    ctx.restore()
   },3)
  }
@@ -30028,7 +30074,7 @@ function queueDawnDecorHuts(v,flood,add){
 // endpoint need not make a whole cottage inaccessible: choose an alternate
 // safe connection without changing the existing successful routes.
 function dawnHutAlternateTrail(hut,all){
- let approach=[hut.x,hut.y+1.6];const step=2.5
+ let approach=dawnHutDoorApproach(hut);const step=2.5
  const trees=sceneryQueue.flatMap(o=>o.leaf?.firstForestBatch??(o.leaf?.foot?[o.leaf]:[])).filter(t=>t.foot).map(t=>uxy(t.foot))
  const lots=earthSourceAnchors.flatMap((p,i)=>appearanceStartEras[i]===0||sourceOnField(i)?[uxy(p)]:[])
  const blocked=(x,y)=>
@@ -30038,8 +30084,8 @@ function dawnHutAlternateTrail(hut,all){
  // A freshly enlarged hut can have its central doorstep close to a root.
  // Select a neighbouring front entrance rather than tread through it.
  if(blocked(...approach)){
-  const doors=[];for(const dx of [0,-2,2,-4,4,-6,6])for(const dy of [1.6,2.5,3.8,5])doors.push([hut.x+dx,hut.y+dy])
-  doors.sort((a,b)=>Math.hypot(a[0]-hut.x,a[1]-hut.y-1.6)-Math.hypot(b[0]-hut.x,b[1]-hut.y-1.6))
+  const doors=[];for(const dx of [0,-2,2,-4,4,-6,6])for(const dy of [0,.9,2.2,3.4])doors.push([approach[0]+dx,approach[1]+dy])
+  doors.sort((a,b)=>Math.hypot(a[0]-approach[0],a[1]-approach[1])-Math.hypot(b[0]-approach[0],b[1]-approach[1]))
   const open=doors.find(p=>!blocked(...p));if(!open)return [];approach=open
  }
  const clear=(a,b)=>[.25,.5,.75,1].every(f=>!blocked(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f))
@@ -30108,7 +30154,7 @@ function dawnHutAlternateTrail(hut,all){
 
 const dawnHutTrailCache=new Map()
 function dawnHutTrail(hut,all){
- const approach=[hut.x,hut.y+1.6],key=[plotKey,hut.id,hut.x,hut.y,...all.flatMap(a=>[a.x,a.y])].join(':')
+ const approach=dawnHutDoorApproach(hut),key=[plotKey,hut.id,hut.x,hut.y,...approach,...all.flatMap(a=>[a.x,a.y])].join(':')
  if(dawnHutTrailCache.has(key))return dawnHutTrailCache.get(key)
  let near=Infinity,join=null
  for(const path of streets)for(let i=1;i<path.length;i++){
@@ -34302,6 +34348,17 @@ function paintValleyIndoorLight(flood,ms){
  }
  ctx.restore()
 }
+window.iskraNightGradeAudit=()=>({
+ era:epoch+1,world:s.c.world,sharedMeadow:meadowOwnsNight(),
+ early:earlyMeadowOwnsNight(),darkness,
+ stoneFuel:1-(earlyMeadowOwnsNight()?.14:.48)*sceneNightBand(),
+ woodcutter:1-.14*darkness,ordinaryEarlyHouse:1-.14*darkness,
+ dawnCottageMoonMix:.45*sceneNightBand(),dawnCottageFireMix:sceneNightBand(),
+ horseMoonMix:sceneNightBand()*meadowLocalNightScale(1,.22),
+ genericCarriage:1-meadowLocalNightScale(.46,.20)*sceneNightBand(),
+ hanNativeSourceSceneOwnsNight:true,riverEarlySeparateNightGrade:0,
+ marketUsesWeatherTones:true,cityOwnsNight:urbanEnabled()
+})
 function lighting(t,flood=null){
  if(darkness<.001)return
  ctx.save();ctx.globalAlpha=darkness
@@ -35248,7 +35305,7 @@ const primitiveRivalFrontRoof=new Path2D('M21 160 L32 148 L46 136 L55 128 L65 12
 // tone as other valley houses, including the separately occluded front roof.
 function primitiveRivalTone(weights=weatherMixAt(),night=sceneNightBand()){
  const veil=.16*(weights[9]??0)+.10*(weights[14]??0)+.11*(weights[5]??0)+.07*(weights[2]??0)
- const band=Math.round(clamp01(night*.63+veil)*20)/20
+ const band=Math.round(clamp01(night*(earlyMeadowOwnsNight()?.45:.63)+veil)*20)/20
  return band?'archMoon:'+band:'none'
 }
 function drawPrimitiveRivalFrontRoof(x,y,w,tone='none'){
@@ -36386,7 +36443,7 @@ function monuments(t,city=false){
  const im=stone||(chinaVisuals[id]?chinaWonderCanvas(id):tile(wonderSpriteId(id)))
  const box=im?seatGeometry(im,0,stone?-1.4:0,stone?50:h,h):null
  if(im)meadowWonderHit={id,kind:'ground',x,y,sx:Math.min(1,aspect)*scale,sy:Math.min(1,1/aspect)*scale,box,im,clip:earth?wonderForestFootClip:null,minY:stone?box.y:-h*f,maxY:3}
- const tone=(city||stone)&&darkness>.04?'archMoon:'+sceneNightBand()*.70:'none'
+ const tone=(city||stone)&&darkness>.04?'archMoon:'+sceneNightBand()*(stone&&!city&&earlyMeadowOwnsNight()?.45:.70):'none'
  if(stone){
   ctx.save();ctx.beginPath();ctx.rect(-26,-h,52,h+3);ctx.clip()
   firstBacklight(box,90,q=>drawTonedSprite(q,stone,0,0,320,320,tone),x,y,dawnLightArtKey(stone,tone))
@@ -36969,7 +37026,7 @@ function carriage(p,id,t){
  let {x,y,face}=p,side=face==='right'||face==='left',sign=face==='left'?-1:1
  let im=trimmed(3,side?2:face==='back'?1:0,id),[h,w]=vehicleSize(id,y,side)
  if(!im)return
- ctx.save();ctx.translate(x,y);ctx.scale(aspect*sign,1);transitPaint(im,0,0,im.width,im.height,-w/2,-h,w,h,false,sceneBrightness(1-.46*sceneNightBand()));ctx.restore()
+ ctx.save();ctx.translate(x,y);ctx.scale(aspect*sign,1);transitPaint(im,0,0,im.width,im.height,-w/2,-h,w,h,false,sceneBrightness(1-meadowLocalNightScale(.46,.20)*sceneNightBand()));ctx.restore()
  ctx.save();ctx.translate(x,y);ctx.scale(aspect*sign,1)
  festiveMovingVehicleSmall(w,h,side,id)
  if(side&&p.moving&&id<4){
