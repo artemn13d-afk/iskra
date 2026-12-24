@@ -34896,6 +34896,56 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
   if(layer.winterMixWeight!==weight){const q=c.getContext('2d');q.clearRect(0,0,B.w,B.h);q.globalAlpha=1-weight;q.drawImage(layer.raw,0,0);q.globalCompositeOperation='lighter';q.globalAlpha=weight;q.drawImage(art,0,0);q.globalAlpha=1;q.globalCompositeOperation='source-over';layer.winterMixWeight=weight;snowPathPhoto.mixes++}
   return c
  }
+ // ISKRA_PHOTO_SUMMER_TRAILS_V1. The already-authored routing masks remain
+ // authoritative. Only the exposed summer dirt material is rebaked, inside
+ // its original alpha. Winter material and snow-clearance remain untouched.
+ const summerPathPhoto={bakes:0,mixes:0,pixels:0}
+ window.iskraSummerPathPhotoProfile=()=>({...summerPathPhoto,entries:[...troddenPathLayers.values()].filter(l=>l.summerArt).length,bytes:[...troddenPathLayers.values()].reduce((n,l)=>n+4*((l.summerArt?.width||0)*(l.summerArt?.height||0)+(l.summerMix?.width||0)*(l.summerMix?.height||0)),0)})
+ function snowPathSummerWeight(winter){
+  if(winter>0||s.c.world!==0||epoch>1||window.iskraSummerPathPhotoOptOut)return 0
+  const v=earthVisual();if(winterBlend(v)>.001)return 0
+  return Math.round(clamp01((v.a.key==='summer'?1-v.t:0)+(v.b.key==='summer'?v.t:0))*16)/16
+ }
+ function snowPathSummerArt(layer,B,w,h){
+  if(layer.summerArt)return layer.summerArt
+  const src=layer.raw,Wc=B.w,Hc=B.h,c=layer.summerArt=document.createElement('canvas');c.width=Wc;c.height=Hc
+  const p=c.getContext('2d',{willReadFrequently:true}),r=src.getContext('2d').getImageData(0,0,Wc,Hc),v=r.data,n=Wc*Hc
+  const a=new Uint8Array(n),horizontal=new Uint8Array(n),peak=new Uint8Array(n)
+  for(let i=0;i<n;i++)a[i]=v[4*i+3]
+  const rx=Math.max(2,Math.min(10,Math.round(w/W*.85))),ry=Math.max(2,Math.min(10,Math.round(h/H*.85)))
+  for(let y=0;y<Hc;y++)for(let x=0;x<Wc;x++){let m=0;for(let dx=Math.max(0,x-rx);dx<=Math.min(Wc-1,x+rx);dx++)m=Math.max(m,a[y*Wc+dx]);horizontal[y*Wc+x]=m}
+  for(let y=0;y<Hc;y++)for(let x=0;x<Wc;x++){let m=0;for(let dy=Math.max(0,y-ry);dy<=Math.min(Hc-1,y+ry);dy++)m=Math.max(m,horizontal[dy*Wc+x]);peak[y*Wc+x]=m}
+  for(let y=0;y<Hc;y++)for(let x=0;x<Wc;x++){
+   const i=y*Wc+x,k=i*4,alpha=a[i];if(alpha<2)continue
+   const X=(B.x+x)*W/w,Y=(B.y+y)*H/h,depth=clamp01((Y-115)/225),grain=snowPathPhotoHash(B.x+x+117,B.y+y+283),scuff=snowPathPhotoNoise(X/(.40+.40*depth)+191,Y/(.34+.31*depth)+85),patch=snowPathPhotoNoise(X/(1.30+depth*.75)+13,Y/(.88+depth*.65)+31)
+   const relative=alpha/Math.max(1,peak[i]),core=seasonEase(clamp01((relative-.37)/.63));
+   // Mineral grit is scale-aware and sparse. Stronger coarse mottling and
+   // small darker scuff recesses in the traveled center, no painted rails.
+   const oldLuma=v[k]*.2126+v[k+1]*.7152+v[k+2]*.0722,oldGrain=(oldLuma-145)*.26;
+   const pebble=grain>.92&&scuff>.29?(10+depth*18):grain<.07?-13:0;
+   const fine=(grain-.5)*17+(scuff-.5)*53+(patch-.5)*32+pebble;
+   const hollow=seasonEase(clamp01((scuff-.63)/.32))*core*(.40+.60*depth);
+   const base=149+oldGrain+fine-13*hollow,edge=(1-core),soft=clamp01(.55+.45*patch);
+   // Warm light earth, not orange paint. The lightly flattened edge remains
+   // translucent so the real grass of the meadow shows through between tufts.
+   v[k]=Math.round(base+26-edge*9);v[k+1]=Math.round(base-8+edge*2);v[k+2]=Math.round(base-39-edge*2)
+   v[k+3]=Math.round(alpha*(.64+.36*core)*(.77+.23*soft))
+  }
+  p.putImageData(r,0,0);summerPathPhoto.bakes++;summerPathPhoto.pixels+=n;return c
+ }
+ function snowPathSummerDrop(layer){
+  if(!layer)return
+  if(layer.summerArt){layer.summerArt.width=0;layer.summerArt.height=0;layer.summerArt=null}
+  if(layer.summerMix){layer.summerMix.width=0;layer.summerMix.height=0;layer.summerMix=null}
+  layer.summerMixWeight=null;layer.summerWeight=null
+ }
+ function snowPathSummerSource(layer,B,w,h,weight){
+  if(weight<=0)return layer.raw
+  const art=snowPathSummerArt(layer,B,w,h);if(weight>=1)return art
+  let c=layer.summerMix;if(!c){c=layer.summerMix=document.createElement('canvas');c.width=B.w;c.height=B.h}
+  if(layer.summerMixWeight!==weight){const q=c.getContext('2d');q.clearRect(0,0,B.w,B.h);q.globalAlpha=1-weight;q.drawImage(layer.raw,0,0);q.globalCompositeOperation='lighter';q.globalAlpha=weight;q.drawImage(art,0,0);q.globalAlpha=1;q.globalCompositeOperation='source-over';layer.summerMixWeight=weight;summerPathPhoto.mixes++}
+  return c
+ }
  // ISKRA_CROPPED_SNOW_PATH_CACHE_V1: preserve original alpha/texture, exclude transparent surface.
  const snowPathOpt={calls:0,hits:0,bakes:0,mixes:0,dirtyMixes:0,dirtySkips:0,mixPixels:0,fullMixPixels:0,fullPixels:0,cropPixels:0,bytes:0,byName:{}}
  window.iskraSnowPathProfile=()=>({...snowPathOpt,byName:Object.fromEntries(Object.entries(snowPathOpt.byName).map(([k,v])=>[k,{...v}])),bytes:[...troddenPathLayers.values()].reduce((n,l)=>n+(l.c?.width||0)*(l.c?.height||0)*4+(l.raw?.width||0)*(l.raw?.height||0)*4,0)})
@@ -34913,10 +34963,11 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
   }catch{return {x:0,y:0,w,h}}
  }
  function paintSnowPath(q,name,paint,original=null){
-  const mask=snowPathClearance(),opacity=snowPathVisibility(),photoWeight=snowPathPhotoWeight(),d=snowPathOpt.byName[name]??=( {calls:0,hits:0,bakes:0,mixes:0,crop:0,full:0} )
+  const mask=snowPathClearance(),opacity=snowPathVisibility(),photoWeight=snowPathPhotoWeight(),summerWeight=snowPathSummerWeight(photoWeight),d=snowPathOpt.byName[name]??=( {calls:0,hits:0,bakes:0,mixes:0,crop:0,full:0} )
   snowPathOpt.calls++;d.calls++;const profile=window.iskraSnowPathTiming===true,started=profile?performance.now():0
-  if(!photoWeight&&!mask&&(original||blizzardStreet.cover<.005||opacity<.005)){
+  if(!photoWeight&&!summerWeight&&!mask&&(original||blizzardStreet.cover<.005||opacity<.005)){
    if(!window.iskraSnowPathPhotoOptOut&&troddenPathLayers.get(name)?.winterArt)snowPathPhotoDrop(troddenPathLayers.get(name))
+   if(!window.iskraSummerPathPhotoOptOut&&troddenPathLayers.get(name)?.summerArt)snowPathSummerDrop(troddenPathLayers.get(name))
    if(opacity<.005)return
    q.save();q.globalAlpha*=opacity
    if(original)q.drawImage(original,0,0,W,H);else paint(q)
@@ -34934,7 +34985,7 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
    const bounds=snowPathBounds(raw)
    layer.prepared=true;layer.w=w;layer.h=h;layer.source=original;layer.artKey=artKey;layer.key=null;layer.bounds=bounds
    // Source or route replacement invalidates the immutable winter variant.
-   snowPathPhotoDrop(layer)
+   snowPathPhotoDrop(layer);snowPathSummerDrop(layer)
    snowPathOpt.bakes++;d.bakes++
    if(bounds){
     const B=bounds,c=layer.raw??=document.createElement('canvas');c.width=B.w;c.height=B.h
@@ -34944,8 +34995,12 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
    }else{if(layer.raw){layer.raw.width=1;layer.raw.height=1}layer.c.width=1;layer.c.height=1}
   }
   const B=layer.bounds,c=layer.c;if(!B)return
-  if(photoWeight!==layer.photoWeight){layer.key=null;layer.photoWeight=photoWeight}
-  const source=snowPathPhotoSource(layer,B,w,h,photoWeight)
+  if(photoWeight!==layer.photoWeight||summerWeight!==layer.summerWeight){layer.key=null;layer.photoWeight=photoWeight;layer.summerWeight=summerWeight}
+  // Active winter takes precedence and uses the exact winter source unchanged.
+  // Free idle seasonal variants instead of retaining both through the year.
+  if(!summerWeight&&layer.summerArt&&!window.iskraSummerPathPhotoOptOut){snowPathSummerDrop(layer);layer.summerWeight=0}
+  if(!photoWeight&&layer.winterArt&&!window.iskraSnowPathPhotoOptOut){snowPathPhotoDrop(layer);layer.photoWeight=0}
+  const source=summerWeight?snowPathSummerSource(layer,B,w,h,summerWeight):snowPathPhotoSource(layer,B,w,h,photoWeight)
   const mixStart=profile?performance.now():0;if(profile)d.prepareMs=(d.prepareMs||0)+mixStart-started
   if(!mask){q.save();q.globalAlpha*=opacity;q.drawImage(source,B.x*W/w,B.y*H/h,B.w*W/w,B.h*H/h);q.restore();snowPathOpt.hits++;d.hits++;return}
   if(layer.key!==mask.key||layer.trail!==mask.trail){
