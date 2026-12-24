@@ -45419,7 +45419,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   const p={active:true,frames:[],layers:Object.create(null),long:[],loafWorst:null,loafSupported:false,last:0,start:performance.now(),lastText:'',peak:0};window.iskraLocalPerf=p;
   const box=document.createElement('section');box.id='iskraLocalPerfPanel';box.setAttribute('aria-label','Локальный профайлер');
   box.style.cssText='position:fixed;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));z-index:2147482000;max-width:min(310px,46vw);color:#e6f4f7;background:#14212ded;border:1px solid #6f9fa8;border-radius:8px;box-shadow:0 2px 9px #0008;font:11px/1.35 monospace;padding:7px;pointer-events:auto;user-select:text';
-  box.innerHTML='<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <span><button id="perfPlates" title="Экспериментальное объединение совместимых слоёв I эпохи" style="font-size:10px;padding:2px 4px;margin-right:4px">Слои</button><button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></span></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button></div></div>';
+  box.innerHTML='<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <span><button id="perfPlates" title="Экспериментальное объединение совместимых слоёв I эпохи" style="font-size:10px;padding:2px 4px;margin-right:4px">Слои</button><button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></span></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button><button id="perfWarAB" style="font-size:10px;padding:3px" title="Одинаковая фаза выхода бойцов, поочередное отключение только визуальных компонентов">A/B бойцов</button></div><div id="perfWarABResult" style="white-space:pre-wrap;margin-top:4px;color:#ffe1a0"></div></div>';
   document.body.append(box);const pre=box.querySelector('#perfReadout'),body=box.querySelector('#perfBody'),stop=box.querySelector('#perfStop');
   box.querySelector('#perfFold').onclick=()=>{body.hidden=!body.hidden;box.querySelector('#perfFold').textContent=body.hidden?'+':'−'};
   const reset=()=>{p.frames.length=0;p.layers=Object.create(null);p.long.length=0;p.loafWorst=null;p.last=0;p.start=performance.now();p.peak=0};
@@ -45456,6 +45456,47 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const plate=window.iskraDawnDepthPlateOptOut?[]:(()=>{const v=window.iskraDawnDepthPlateStats();return ['Слои: '+(v.reason||'ожидание кадра')+'; кадров '+v.frames,'Серий '+(v.candidates||0)+'; '+v.hits+' попаданий / '+v.bakes+' запеканий','Сокращено drawImage: '+v.drawsAvoided+'; '+n(v.bytes/1048576)+' МБ','Темнота '+n((v.light||0)*100)+'%; смена сезона '+n((v.seasonMix||0)*100)+'%']})();
     const wa=window.iskraWarArtStats?.(),war=epoch===0&&wa?['Атлас бойцов: '+wa.ready+' готово; '+wa.enemyHits+' враги / '+wa.attackHits+' позы','Резерв: '+wa.enemyFallback+' враги / '+wa.attackFallback+' позы', 'Готовые ячейки: '+wa.cropHits+' попаданий / '+(wa.rowCopies+wa.cellCopies)+' копий']:[];
     const text=[head,...plate,...war,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
+  // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
+  // Pause the battle clock at the same arrival phase for every sample.
+  // The queued records, depth order, terrain, weather and all other actors
+  // remain untouched. Restore everything automatically, including on cancel.
+  const ab=box.querySelector('#perfWarAB'),result=box.querySelector('#perfWarABResult');
+  let run=null,inFighter=0;
+  const abActor=paintTribeWarActor,abShadow=paintMeadowActorShadow,abBody=window.iskraActorDraw||((...a)=>ctx.drawImage(...a)),abTick=tribeWarTick,abFrame=drawWorldFrame;
+  paintTribeWarActor=function(a,...rest){if(!run||a.peace)return abActor.call(this,a,...rest);if(run.mode==='off')return;inFighter++;try{return abActor.call(this,a,...rest)}finally{inFighter--}};
+  paintMeadowActorShadow=function(...a){if(run?.mode==='noShadow'&&inFighter)return true;return abShadow.apply(this,a)};
+  window.iskraActorDraw=function(...a){if(run?.mode==='noBody'&&inFighter)return;return abBody.apply(this,a)};
+  tribeWarTick=function(...a){if(run&&a[0]?.war?.fight===run.fight)return false;return abTick.apply(this,a)};
+  const schedule=['full','off','noShadow','noBody','noBody','noShadow','off','full'];
+  const labels={full:'Всё',off:'Без рендера бойцов',noShadow:'Без теней бойцов',noBody:'Без спрайтов бойцов'};
+  function finish(msg){
+   const r=run;if(!r)return;run=null;ab.textContent='A/B бойцов';if(r.fight)r.fight.elapsed=r.originalAge;
+   const lines=Object.keys(labels).map(k=>{const a=r.samples[k]||[],d=a.map(x=>x.dt),c=a.map(x=>x.cpu),sum=d.reduce((v,x)=>v+x,0);return labels[k]+': '+(d.length&&sum>0?n(1000*d.length/sum)+' FPS; кадр '+n(quant(d,.5))+'; CPU '+n(quant(c,.5))+'; n='+d.length:'нет данных')});
+   result.textContent=(msg||'A/B завершён (одна фаза выхода)')+'\n'+lines.join('\n');p.lastText+='\n'+result.textContent;
+  }
+  drawWorldFrame=function(...a){
+   const r=run;if(!r)return abFrame.apply(this,a);
+   if(epoch!==0||tribeState().war.fight!==r.fight){finish('Тест остановлен: сцена изменилась');return abFrame.apply(this,a)}
+   const t=performance.now(),index=Math.floor((t-r.start)/3500);
+   if(index>=schedule.length){finish('A/B завершён (одна фаза выхода)');return abFrame.apply(this,a)}
+   r.mode=schedule[index];r.fight.elapsed=5.5+((t-r.start)%3500)/3500*.65;
+   try{return abFrame.apply(this,a)}finally{
+    const dt=r.last?t-r.last:0,offset=(t-r.start)%3500;
+    if(r.index===index&&offset>=800&&dt>0&&document.visibilityState==='visible')(r.samples[r.mode]??=[]).push({dt,cpu:performance.now()-t});
+    if(r.index!==index){r.index=index;result.textContent='A/B '+(index+1)+'/'+schedule.length+': '+labels[r.mode]}
+    r.last=t;
+   }
+  };
+  ab.onclick=()=>{
+   if(run){finish('Тест прерван');return}
+   if(epoch!==0){result.textContent='Тест предназначен для I эпохи.';return}
+   const fight=tribeState().war.fight;
+   if(!fight){result.textContent='Сначала запустите «Набег / война».';return}
+   run={fight,originalAge:fight.elapsed,start:performance.now(),last:0,index:-1,mode:'full',samples:Object.create(null)};
+   ab.textContent='Стоп A/B';result.textContent='Прогрев…';
+  };
+  addEventListener('visibilitychange',()=>{if(document.hidden&&run)finish('Тест прерван: вкладка скрыта')});
+  box.querySelector('#perfCopy').addEventListener('click',()=>{if(result.textContent&&!run)p.lastText=pre.textContent+'\n'+result.textContent},true);
   setInterval(update,500);update();
  };
  addEventListener('load',begin,{once:true});if(document.readyState==='complete')begin();
