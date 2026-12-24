@@ -4526,7 +4526,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa6.js?v=1"></script>
+<script src="./wa7.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -10558,6 +10558,17 @@ function positionGuideCoach(){
    unlockCoach.style.setProperty('--valley-pointer-size',pointer+'px');unlockCoach.style.setProperty('--valley-pointer-x',(center-left)+'px');return
   }
  }
+ if(progressionCurrent.startsWith('neighbor')){
+  const tab=document.getElementById('tickerNeighbour'),target=tab?.getBoundingClientRect(),rail=tab?.closest('#ticker')?.getBoundingClientRect()
+  if(target?.width>0&&target.height>0&&rail?.width>0){
+   const minX=Math.max(6,rail.left+3),maxX=Math.min(vw-6,rail.right-3),width=Math.max(80,Math.min(330,maxX-minX))
+   const center=(target.left+target.right)/2,left=Math.round(Math.max(minX,Math.min(maxX-width,center-width/2))),pointer=vh<=380?27:38
+   unlockCoach.dataset.anchor='valley'
+   unlockCoach.style.setProperty('--coach-left',left+'px');unlockCoach.style.setProperty('--coach-width',width+'px')
+   unlockCoach.style.setProperty('--coach-bottom',Math.max(6,Math.round(vh-target.top+pointer+5))+'px')
+   unlockCoach.style.setProperty('--valley-pointer-size',pointer+'px');unlockCoach.style.setProperty('--valley-pointer-x',(center-left)+'px');tab.setAttribute('data-feature-hint','');return
+  }
+ }
  if(progressionCurrent==='valley'||progressionCurrent==='research'){
   const tab=document.getElementById(progressionCurrent==='research'?'pocketLab':'pocketMore'),target=tab?.getBoundingClientRect(),rail=tab?.closest('footer')?.getBoundingClientRect()
   if(target?.width>0&&target.height>0&&target.top>=90&&target.bottom<=vh+4&&rail?.width>0){
@@ -10624,6 +10635,9 @@ function paintProgressionUI(){
   ['valley',['pocketMore'],valley,'Долина','Вкладка «Долина» открывает сведения о цивилизации и новые возможности по мере развития.'],
   ['chronicle',['chronicle','mapFocusJournal'],chronicleGroupKnown(0),'Цивилизация','Откройте сводку о долине, жителях и условиях развития.'],
   ['expedition',['expeditionBadge'],expeditionSignalKnown()&&expeditionBadge.dataset.state!=='locked','Экспедиции','Отправьте отряд в разведку. После таймера здесь можно забрать находку.'],
+  ['neighbor',['tickerNeighbour'],tribeKnown(),'Соседи','За горами живут люди со своим характером. Они помнят помощь, честные сделки и обман. Отношения и сообщения доступны в этой кнопке.'],
+  ['neighbor-pacts',['tickerNeighbour'],tribeKnown(),'Развитие вместе','Совместное развитие даёт +10% к выработке. Торговый союз — до +15%, но при бедствиях у соседей часть бонуса теряется. Договор помогает обеим сторонам.'],
+  ['neighbor-war',['tickerNeighbour'],tribeKnown(),'Решения и последствия','Победа в войне даёт +30%, поражение −30% на 5 минут активной игры, без суммирования с договором. Помощь соседям может принести обещанное возмещение, но слово держат не все.'],
   ['tasks',['tasks'],!residentQuestsPaused&&Boolean(offer||story().quest>=0||story().saga),'Задания','Здесь хранятся поручения жителей и истории, начатые на поляне.'],
   ['events',['eventTrayToggle'],Boolean(sourceBuilt||hudUnread||activeFirstIce()),'События','Здесь остаются сообщения, цели и сведения о временных эффектах.'],
   ['time',['timeline'],Boolean(epoch>0||s.c.runs||archive().firstIce?.started||activeFirstIce()),'Время','Открылся раздел «Время». Здесь можно изучить ход развития цивилизации и новые возможности.'],
@@ -10632,7 +10646,7 @@ function paintProgressionUI(){
  ]
  let dirty=false
  for(const [key,ids,available,title,txt] of definitions){
-  const gated=key==='research'||key==='valley'||key==='time'||key==='chronicle'||key==='expedition'||key==='chronites'
+  const gated=key==='research'||key==='valley'||key==='time'||key==='chronicle'||key==='expedition'||key==='chronites'||key.startsWith('neighbor')
   if(!a.guided&&!gated)continue
   const was=a.opened.includes(key),show=full||(gated&&key!=='chronites'?!!available:was||available)
   for(const id of ids){
@@ -14433,6 +14447,10 @@ function firstStrip(role,octant){
 // silhouette using the same light and weather model as the seated sources.
 let meadowActorLighting=null
 const meadowActorMasks=new WeakMap()
+// Exact attack geometry key: RGB team recolouring never changes alpha.
+// A newly recreated body with the same native source cell and bend samples
+// can reuse the existing shadow even if its team tint or body LRU changed.
+const firstTribeShadowGeometry=new WeakMap()
 // All animation poses can remain resident. A shared, byte-bounded LRU limits
 // memory across walkers, animals, porters and expeditions, and is cleared by era.
 const meadowActorMaskLRU=new Map()
@@ -14511,13 +14529,15 @@ function takeShadowCanvas(w,h){
 }
 function evictShadow(bank){const key=bank.keys().next().value;releaseShadowCanvas(bank.get(key).c);bank.delete(key)}
 function meadowActorShadowMask(im,sx,sy,sw,sh,soft){
- let bank=meadowActorMasks.get(im)
- if(!bank){bank=new Map();meadowActorMasks.set(im,bank)}
+ const geo=!window.iskraDawnWarCellsOptOut&&firstTribeShadowGeometry.get(im),owner=geo?.owner??im
+ let bank=meadowActorMasks.get(owner)
+ if(!bank){bank=new Map();meadowActorMasks.set(owner,bank)}
  const softness=Math.round(soft*4),baked=window.iskraHanActionShadow?.(im,sx,sy,sw,sh,softness)||hanRickshawBakedMask(im,sx,sy,sw,sh,softness)
  if(baked)return baked
- const key=[sx,sy,sw,sh,softness].join(':')
+ const key=geo?'tribe:'+geo.key+':'+softness:[sx,sy,sw,sh,softness].join(':')
  if(bank.has(key)){
   const entry=bank.get(key);meadowActorMaskLRU.delete(entry);meadowActorMaskLRU.set(entry,true)
+  if(geo)firstTribeCellStats.sharedShadowHits++
   meadowActorMaskProfile.hit++;return entry
  }
  meadowActorMaskProfile.miss++
@@ -14607,20 +14627,31 @@ function firstTribeTeamRow(sheet,sy,sw,sh){
  return c
 }
 const firstTribeCells=new WeakMap()
-const firstTribeCellStats={hits:0,misses:0}
+const firstTribeCellStats={hits:0,misses:0,scratchBuilds:0,savedCanvases:0,sharedShadowHits:0}
+// One native intermediate per actual cell size, bounded to four sizes.
+// The two original raster passes remain unchanged; only allocation is reused.
+const firstTribeScratchBank=new Map()
+function firstTribeScratch(sw,sh){const key=sw+'/'+sh;let c=firstTribeScratchBank.get(key);if(c){firstTribeScratchBank.delete(key);firstTribeScratchBank.set(key,c);firstTribeCellStats.savedCanvases++;c.getContext('2d').clearRect(0,0,sw,sh);return c}
+ c=document.createElement('canvas');c.width=sw;c.height=sh;firstTribeScratchBank.set(key,c);firstTribeCellStats.scratchBuilds++;while(firstTribeScratchBank.size>4)firstTribeScratchBank.delete(firstTribeScratchBank.keys().next().value);return c}
 function firstTribeCell(sheet,sx,sy,sw,sh,variant){
  let map=firstTribeCells.get(sheet);if(!map){map=new Map();firstTribeCells.set(sheet,map)}
  const bow=variant.attack?Math.round((.5+.5*Math.sin((variant.gait||0)*.25))*6):variant.greet?Math.round(tribeBound(variant.bow||0,0,1)*6):0
- const key=[sx,sy,sw,sh,variant.team?1:0,bow,bow?(variant.side||1):0].join(':')
+ const legacy=window.iskraDawnWarCellsOptOut===true,geometry=[sx,sy,sw,sh,bow,bow?(variant.side||1):0].join(':'),key=geometry+':'+Number(!!variant.team)+':'+Number(legacy)
  if(map.has(key)){const c=map.get(key);map.delete(key);map.set(key,c);firstTribeCellStats.hits++;return c}
  const c=document.createElement('canvas');c.width=sw;c.height=sh;const q=c.getContext('2d')
  const team=variant.team?firstTribeTeamRow(sheet,sy,sw,sh):null
  if(team)q.drawImage(team,sx,0,sw,sh,0,0,sw,sh);else q.drawImage(sheet,sx,sy,sw,sh,0,0,sw,sh)
- if(bow){const base=document.createElement('canvas');base.width=sw;base.height=sh;base.getContext('2d').drawImage(c,0,0);q.clearRect(0,0,sw,sh)
+ if(bow){
+  // Preserve the original crop before the bend; direct source atlas
+  // cropping would sample adjacent transparent edge pixels differently.
+  const base=legacy?document.createElement('canvas'):firstTribeScratch(sw,sh)
+  if(legacy){base.width=sw;base.height=sh}
+  base.getContext('2d').drawImage(c,0,0);q.clearRect(0,0,sw,sh)
   const pivot=Math.floor(sh*.56),amount=bow/6,lean=(variant.side||1)*sw*.10*amount
   q.drawImage(base,0,pivot-1,sw,sh-pivot+1,0,pivot-1,sw,sh-pivot+1)
   q.save();q.translate(0,pivot);q.transform(1,0,-lean/Math.max(1,pivot),1-.10*amount,0,0);q.drawImage(base,0,0,sw,pivot+2,0,-pivot,sw,pivot+2);q.restore()
  }
+ firstTribeShadowGeometry.set(c,{owner:sheet,key:geometry})
  map.set(key,c);firstTribeCellStats.misses++;while(map.size>120)map.delete(map.keys().next().value);return c
 }
 window.iskraFirstTribeCellStats=firstTribeCellStats
@@ -36682,11 +36713,325 @@ function lifeTemplate(){return {start:clockNow(),strain:-1,mutated:false,artifac
 // ISKRA_NEIGHBOUR_DIPLOMACY_V1 — one pending optional bargain per run.
 // friend remains the native treaty/alliance tier (0,2,3). Relations measure
 // willingness to deal, not another production multiplier.
+// ISKRA_NEIGHBOUR_PERSONALITY_V2 — stable identity, hidden traits, remembered
+// actions and deterministic messages. No player-visible numeric personality.
+// A prestige makes a new settlement; advancing epochs does not reroll its neighbor.
+const tribeTraitKeys=['honesty','militarism','aggression','generosity','greed','prudence','forgiveness']
+const tribeProfiles=[
+ [82,25,25,76,23,48,80], // fair and generous
+ [75,37,35,45,38,78,60], // careful traders
+ [56,82,69,34,48,72,29], // proud martial settlement
+ [32,43,64,28,82,62,38], // acquisitive merchants
+ [61,56,30,44,43,86,35], // cautious, suspicious
+ [65,38,50,59,46,43,65]  // sociable, temperamental
+]
+function tribeHash(n,salt=0){
+ n=(Math.trunc(n)||0)>>>0;n^=Math.imul((Math.trunc(salt)||0)>>>0,0x9e3779b1)
+ n=Math.imul(n^(n>>>16),0x7feb352d);n=Math.imul(n^(n>>>15),0x846ca68b)
+ return (n^(n>>>16))>>>0
+}
+function tribeIdentity(start,seed,run,world=0){
+ // Hydrated start and story seed exist in legacy saves and survive reload.
+ // Use both halves of the clock rather than Date.now() or Math.random().
+ const t=Math.max(0,Number(start)||0)
+ return tribeHash(tribeHash(t,Math.floor(t/4294967296)),tribeHash(seed,run+world*101))||1
+}
+function tribePersonality(seed){
+ seed=(Number(seed)>>>0)||1
+ const profile=tribeProfiles[tribeHash(seed,11)%tribeProfiles.length],p={seed}
+ for(let i=0;i<tribeTraitKeys.length;i++)p[tribeTraitKeys[i]]=Math.max(14,Math.min(90,profile[i]+(tribeHash(seed,37+i)%23)-11))
+ return p
+}
+function tribePerson(d){return d.personality??(d.personality=tribePersonality(1))}
+function tribeUnit(d,id,salt=0){return tribeHash(tribePerson(d).seed,tribeHash(id,salt))/4294967296}
+const tribeRememberWeights={help:1.5,fair:1,paid:1,tribute:.8,peace:1.5,greed:-2,refuse:-.6,denied:-1,war:-2,counter:-1.6,jointPact:.8,tradePact:1,pactEnd:-.7,hardshipHelp:2}
+function tribeMemoryBias(d){
+ const p=tribePerson(d),history=d.history??[],memory=d.memory??{}
+ let recent=0,total=0
+ for(let i=history.length-1,age=0;i>=0&&age<18;i--,age++){
+  const w=tribeRememberWeights[history[i][0]]||0,weight=1-age/20
+  recent+=w*weight;total+=Math.abs(w)*weight
+ }
+ let lifetime=0,all=0
+ for(const [k,v] of Object.entries(tribeRememberWeights)){
+  const n=Math.log1p(memory[k]||0);lifetime+=v*n;all+=Math.abs(v)*n
+ }
+ let bias=.66*recent/(total+3)+.34*lifetime/(all+3)
+ if(bias<0)bias*=1.22-.009*p.forgiveness
+ return Math.max(-1,Math.min(1,bias))
+}
+function tribeTone(d){
+ const p=tribePerson(d),bias=tribeMemoryBias(d)
+ if(d.trust<=-35||d.trust<=-10&&bias<-.42&&p.aggression>65)return 3 // hard
+ if(d.trust>=65||d.trust>=25&&p.generosity>65&&bias>=0)return 2 // cordial
+ if(d.trust<0||bias<-.22||p.prudence>73)return 1 // guarded
+ if(p.greed>=65||p.honesty<45)return 4 // bargaining
+ return 0
+}
+function tribeMemoryEcho(d){
+ const m=d.memory??{},bias=tribeMemoryBias(d),recent=(d.history??[]).slice(-8).reverse()
+ if(bias<-.18)return 3
+ if(recent.some(x=>x[0]==='peace'||x[0]==='tribute'))return 4
+ if((m.help||0)>0&&bias>.1)return 1
+ if((m.fair||0)>0&&bias>=0)return 2
+ return 0
+}
+const tribeEchoes=['',' Мы помним, как вы делились запасами.',' Прежний обмен не подорвал нашего слова.',' Мы ещё не забыли прежних разногласий.',' Давайте не забывать о нашем недавнем соглашении.']
+const tribeToneLines=[
+ 'Таково наше предложение.','Надеемся, что в этот раз всё будет по договору.','Мы хотим, чтобы обеим сторонам стало легче.','Ответьте прямо. Мы не хотим новых споров.','Мы рассчитываем на выгодный обмен.'
+]
+const tribeContexts=[
+ '',
+ 'Жара высушила источники воды; запасы приходится беречь.',
+ 'После сильных дождей и разлива дорога требует восстановления.',
+ 'Мороз и снег отрезали часть путей. Нужно пережить холод.',
+ 'После стихии повреждены хранилища и жильё.'
+]
+const tribeVoicePools=[
+ [ // First era: help, trade, shared work, compensation
+  [['Пища для очага','У наших очагов осталось мало припасов. Можете поделиться?'],['Трудный сезон','Добыча не принесла достаточно пищи; нам нужны запасы.'],['Запасы на холод','Просим немного дров и пищи для семей.'],['Дары весны','Нашим собирателям не хватает семян и кореньев для следующего сезона.'],['Помощь путникам','Часть наших людей вернулась с пустыми корзинами. Просим поддержки.']],
+  [['Обмен у тропы','Наши люди готовы обменяться запасами и изделиями.'],['Посланник с дарами','У нас есть припасы, которыми можно обменяться на ваши.'],['Встреча за перевалом','Предлагаем встретиться и совершить обмен.'],['Редкие припасы','Собрали больше, чем нужно, и ищем подходящий обмен.'],['Договор у костра','Старшие предлагают обменять часть хозяйственных запасов.']],
+  [['Общее дело','Помогите восстановить источник чистой воды.'],['Переход через ручей','Нужны материалы, чтобы снова открыть тропу к ручью.'],['Навес перед холодом','Хотим укрепить общий навес для путников.'],['Починка кладовой','Просим помочь с запасами для ремонта хранилища.'],['Тропа между очагами','Тропу за перевалом завалило. Нужно собрать материалы для дороги.']],
+  [['Требование старших','Старшие требуют компенсации за прежние решения.'],['Спор о запасах','Соседи считают, что прежний обмен нанёс им ущерб.'],['Слово и долг','От нас ждут возмещения прежде, чем продолжить обмен.'],['Разговор у перевала','Мы пока не готовы забыть старые обиды и просим возместить ущерб.']]
+ ],
+ [ // Han
+  [['Рис для семей','В общине не хватает риса и сухих припасов. Просим поделиться.'],['Дрова для печей','Наши кладовые опустели; нужны уголь и древесина.'],['Запасы ремесленников','Старейшины просят поддержать семьи, занятые восстановлением хозяйства.'],['Семена для посева','Нам не хватает семян для новых рисовых грядок.'],['Помощь общине','Часть урожая потеряна; везти запасы издалека долго.']],
+  [['Купеческий караван','Наши купцы предлагают обменять партию товара.'],['Гости с рынка','Торговцы готовы встретиться с вашими мастерами у дороги.'],['Товары из мастерских','Есть излишки изделий и припасов — предлагаем обмен.'],['Послание купца','Купцы предлагают заключить договор на одну партию товаров.'],['Ряд на ярмарке','Нам есть что предложить вашим торговцам.']],
+  [['Оросительный канал','Помогите с материалами для ремонта канала.'],['Размытая дорога','Нужны припасы, чтобы восстановить дорогу к рынку.'],['Ремонт плотины','Наши земледельцы просят поддержать работы у воды.'],['Общий мост','Предлагаем помочь с переправой для караванов.'],['Кладовые общины','Старейшины просят помочь восстановить хозяйственные постройки.']],
+  [['Послание старейшин','Совет общины считает, что за прошлые решения нужна компенсация.'],['Спор купцов','Купцы требуют возместить убытки прежнего обмена.'],['Требование возмещения','Община не желает забывать прежний ущерб без компенсации.'],['Переговоры у заставы','Посланник просит сначала урегулировать давний спор.']]
+ ],
+ [ // Later existing settlements
+  [['Помощь поселению','У соседей не хватает продовольствия и материалов.'],['Резерв для семей','Поселение просит поддержать запасы на трудный период.'],['Поддержка мастерских','Не хватает материалов для восстановления работы.'],['Общие припасы','Соседи просят помочь в снабжении семей.'],['Трудности с поставками','Запасы иссякают, новые поставки ещё в пути.']],
+  [['Торговое соглашение','Соседи предлагают одну партию товаров.'],['Встречное предложение','Купцы предлагают согласовать взаимный обмен.'],['Обмен запасами','Поселение предлагает товар из своих резервов.'],['Новые поставки','Есть возможность обменяться товарами до следующей поставки.'],['Договор поставки','Соседи предлагают согласовать сделку.']],
+  [['Общее дело','Предлагаем совместно восстановить дорогу.'],['Ремонт коммуникаций','Соседям нужны материалы для восстановления инфраструктуры.'],['Поддержка работ','Предлагаем помочь с общими хозяйственными работами.'],['Переправа','Просим помочь с восстановлением перехода.'],['Хозяйственные постройки','Соседям не хватает материалов для ремонта.']],
+  [['Требование компенсации','Соседи считают, что прежние решения должны быть возмещены.'],['Спор о договоре','Поселение требует урегулировать прежний спор.'],['Возмещение ущерба','Представители соседей требуют компенсации.'],['Переговоры','Поселение предлагает сначала решить спор о прошлом ущербе.']]
+ ]
+]
+function tribePendingVoice(d,kind,id){
+ const context=window.iskraDroughtActive?.()&&(lastEvent===DROUGHT_EVENT||lastEvent===FOREST_FIRE_EVENT)?1:activeFlood()?2:activeFirstIce()||visibleAir()===freezingRainCode||snowWeatherCodes.includes(visibleAir())&&calendarClimate()===3?3:lastEvent===2||lastEvent===NORDOST?4:0
+ return {voice:Math.floor(tribeUnit(d,id,127)*5),tone:tribeTone(d),context,echo:tribeMemoryEcho(d)}
+}
+function tribeValidVoice(p,d){
+ return {voice:Number.isInteger(p.voice)&&p.voice>=0&&p.voice<5?p.voice:Math.floor(tribeUnit(d,p.id,127)*5),tone:Number.isInteger(p.tone)&&p.tone>=0&&p.tone<5?p.tone:tribeTone(d),context:Number.isInteger(p.context)&&p.context>=0&&p.context<5?p.context:0,echo:Number.isInteger(p.echo)&&p.echo>=0&&p.echo<5?p.echo:tribeMemoryEcho(d)}
+}
+const tribeReplyPools={
+ help:['Спасибо. Ваши запасы помогли нашим семьям.','Наши люди благодарны. Мы не забудем этот день.','Запасы приняты. Теперь жить станет немного легче.','Старшие благодарят вас за помощь.'],
+ fair:['Обмен прошёл по слову. Будем рады новой встрече.','Товар получен. Хорошая сделка для обеих сторон.','Договор исполнен. Спасибо вашим людям.','Мы убедились, что с вами можно договориться.'],
+ paid:['Компенсация принята. Дадим спору утихнуть.','Мы получили возмещение. Теперь можно снова разговаривать.','Долг погашен. Слово за вами и за нами.','Старшие приняли возмещение.'],
+ refuse:['Жаль. Нам придётся искать другой путь.','Мы услышали отказ. Не ожидали такого ответа.','Ваше решение принято, но оно нас не радует.','Будем справляться своими силами.'],
+ denied:['Мы не забыли этот спор. Ваш отказ ничего не решил.','Компенсации не будет? Нам придётся пересмотреть договорённости.','Старшие недовольны отказом.','Ваш отказ понят. Разговор пока закончен.'],
+ greed:['Мы приняли условия, но этот обмен сочли несправедливым.','Вы выиграли больше, чем обещал справедливый обмен. Мы это запомним.','Согласились на вашу цену, хотя она не устроила наших людей.','Товар получен, но доверять будущим предложениям будет труднее.'],
+ aidok:['Посылаем то, чем можем поделиться. Держитесь.','Наши люди уже несут запасы. Помните о нас.','Нашлись припасы. Надеемся, они пригодятся.','Соседи решили помочь и отправили запасы.'],
+ aidtrust:['Сегодня мы не готовы делиться запасами.','Пока нам трудно положиться на ваш народ.','Прошлые решения ещё не забыты. Сейчас помощи не будет.','Старшие решили не отправлять помощь.'],
+ aidreserve:['Нам самим едва хватает припасов.','Мы хотели помочь, но хранилища почти пусты.','Сейчас у нас нет лишних запасов.','Запасы скудны; попробуйте попросить позже.'],
+ aidwar:['Пока между нами конфликт, запасы не отправим.','Сначала нужно закончить спор между нашими людьми.','Мы не станем помогать при нынешней вражде.','Вернёмся к разговору, когда оружие умолкнет.'],
+ peace:['Сложим оружие. Пусть наши люди вернутся домой.','Перемирие принято. Дадим друг другу время.','Мы согласны прекратить столкновения на оговорённый срок.','Пусть вместо оружия снова говорят посланники.'],
+ tribute:['Дань получена. На время остановим набеги.','Условия приняты. Наши отряды пока не выйдут.','Запасы приняты. Теперь сделаем паузу в споре.','Старшие согласились на временную передышку.'],
+ war:['Слово мира потеряло силу. Наши отряды готовы.','Соседи узнали об объявлении войны.','Переговоры сорвались. Начинается вражда.','Теперь обе стороны ждут столкновения.']
+}
+function tribeReplyVoice(d,key,id,tone=tribeTone(d)){
+ return {key,voice:Math.floor(tribeUnit(d,id,219)*4),tone,echo:tribeMemoryEcho(d)}
+}
+function tribeReplyText(v){
+ const pool=tribeReplyPools[v?.key];if(!pool)return ''
+ const text=pool[v.voice%pool.length]??pool[0]
+ return text+(v.echo&&v.key!=='war'?tribeEchoes[v.echo]??'':'')
+}
+function tribeReadReply(v){
+ if(!v||!Object.hasOwn(tribeReplyPools,v.key)||!Number.isInteger(v.voice)||v.voice<0||v.voice>=4)return null
+ return {key:v.key,voice:v.voice,tone:Number.isInteger(v.tone)&&v.tone>=0&&v.tone<5?v.tone:0,echo:Number.isInteger(v.echo)&&v.echo>=0&&v.echo<5?v.echo:0}
+}
+function tribeRaidSeconds(d){
+ const p=tribePerson(d)
+ return Math.round(tribeBound(480-(p.militarism-50)*1.7-(p.aggression-50)*1.4+tribeMemoryBias(d)*50,340,620))
+}
+function tribeTruceSeconds(d,peace){
+ const p=tribePerson(d),bias=tribeMemoryBias(d)
+ return Math.round(tribeBound((peace?540:180)+(p.forgiveness-50)*(peace?1.8:.7)-(p.militarism-50)*(peace?1.3:.5)+bias*(peace?35:18),peace?400:120,peace?650:240))
+}
+function tribeAllianceSeconds(d){return Math.round(tribeBound(60+(tribePerson(d).generosity-50)*.24,48,72))}
+// ISKRA_NEIGHBOUR_STRATEGY_V1 — one mutually exclusive production effect,
+// active-time hardships, explicit pacts and saved promises. No offline debt,
+// no invisible energy deductions, no rerolling a promised response.
+const tribeStrategyBlank=()=>({pact:0,pactWait:0,result:0,resultLeft:0,disrupt:0,disruptFactor:1,hardshipWait:180,hardshipSerial:0,hardship:null,concession:null})
+function tribeStrategy(d){return d.strategy??(d.strategy=tribeStrategyBlank())}
+function normalizeTribeStrategy(v,recovery=0){
+ const x=tribeStrategyBlank()
+ if(!v||typeof v!=='object'){if(recovery>0){x.result=-1;x.resultLeft=Math.min(300,recovery)}return x}
+ x.pact=[0,1,2].includes(v.pact)?v.pact:0
+ for(const [k,max] of [['pactWait',180],['resultLeft',300],['disrupt',300],['hardshipWait',900]])if(Number.isFinite(v[k]))x[k]=tribeBound(v[k],0,max)
+ x.result=x.resultLeft&&[-1,1].includes(v.result)?v.result:0
+ x.disruptFactor=x.disrupt&&[.7,.8].includes(v.disruptFactor)?v.disruptFactor:1
+ x.hardshipSerial=Number.isSafeInteger(v.hardshipSerial)?tribeBound(v.hardshipSerial,0,1e9):0
+ const h=v.hardship
+ if(h&&Number.isSafeInteger(h.id)&&h.id===x.hardshipSerial&&[0,1,2,3].includes(h.kind)&&[1,2,3].includes(h.severity)&&Number.isFinite(h.left)&&h.left>0&&h.left<=180&&Number.isFinite(h.cost)&&h.cost>0&&h.cost<=1e86&&Number.isFinite(h.promised)&&h.promised>=h.cost&&h.promised<=1e86)x.hardship={id:h.id,kind:h.kind,severity:h.severity,left:h.left,cost:h.cost,promised:h.promised,assisted:h.assisted===true}
+ const c=v.concession
+ if(c&&Number.isSafeInteger(c.id)&&c.id>0&&c.id<=x.hardshipSerial&&['waiting','offer'].includes(c.state)&&[0,1,2].includes(c.decision)&&Number.isFinite(c.left)&&c.left>=0&&c.left<=120&&Number.isFinite(c.promised)&&c.promised>0&&c.promised<=1e86&&Number.isFinite(c.amount)&&c.amount>=0&&c.amount<=c.promised)
+  x.concession={id:c.id,state:c.state,decision:c.decision,left:c.left,promised:c.promised,amount:c.amount}
+ return x
+}
+const tribePactLabel=k=>k===2?'Торговый союз':k===1?'Совместное развитие':'Нет соглашения'
+function tribePactViable(d){
+ const x=tribeStrategy(d)
+ return x.pact>0&&d.trust>=(x.pact===2?30:20)&&!tribeWarActive(d)&&!d.war.fight
+}
+function tribePactPct(d){
+ const x=tribeStrategy(d)
+ if(!tribePactViable(d))return 0
+ return x.pact===1?10:15-([0,3,6,10][x.hardship?.severity??0]||0)
+}
+function tribeStrategyModifier(d){
+ const x=tribeStrategy(d)
+ if(x.resultLeft>0&&x.result)return x.result>0?1.30:.70
+ return 1+tribePactPct(d)/100
+}
+function tribeStrategyModifierLabel(d){
+ const x=tribeStrategy(d)
+ if(x.resultLeft>0&&x.result)return x.result>0?'Победа над соседями':'Поражение от соседей'
+ return tribePactLabel(x.pact)
+}
+function tribeNeighbourEffectiveEps(d){
+ const e=tribeEconomy(d),x=tribeStrategy(d)
+ const benefit=tribePactViable(d)?x.pact===2?1.15:1.10:1
+ return e.eps*benefit*(1-.08*(x.hardship?.severity??0))*(x.disrupt>0?x.disruptFactor:1)
+}
+function tribeDisrupt(d,left,factor){
+ const x=tribeStrategy(d)
+ if(x.disrupt<=0||factor<x.disruptFactor){x.disruptFactor=factor;x.disrupt=left}
+ else if(factor===x.disruptFactor)x.disrupt=Math.max(x.disrupt,left)
+ if(x.pact){x.pact=0;x.pactWait=180}
+}
+function tribeStrategyNotice(d,text){
+ d.war.notice=Math.min(1e9,d.war.notice+1)
+ rememberHudEvent(tribeName()+': '+text)
+ return true
+}
+const tribeHardshipNames=['Неурожай','Размытая переправа','Нехватка топлива','Повреждены постройки']
+const tribeHardshipDescriptions=[
+ 'На соседней стороне перевала плохой урожай. Запасы и выработка уменьшились.',
+ 'Разлив воды повредил дорогу и переправу. Переносить грузы стало трудно.',
+ 'Холод и ветер истощили запасы топлива. Часть работ остановилась.',
+ 'Стихия повредила хранилища и мастерские. Соседи восстанавливают хозяйство.'
+]
+function tribeHardshipKind(d,id){
+ const code=visibleAir(),season=calendarClimate()
+ if(activeFlood()||code===4||code===5)return 1
+ if(lastEvent===2||lastEvent===FOREST_FIRE_EVENT||lastEvent===NORDOST)return 3
+ if(season===3||snowWeatherCodes.includes(code)||code===freezingRainCode)return 2
+ if(window.iskraDroughtActive?.()||code===7)return 0
+ return Math.floor(tribeUnit(d,id,501)*4)
+}
+function tribeHardshipDraft(d,id,rate=tribeWarRate()){
+ const severity=1+Math.floor(tribeUnit(d,id,502)*3)
+ const cost=Math.max(8,Math.ceil(rate*(20+severity*7))),promised=Math.max(cost+1,Math.floor(cost*1.35))
+ return {id,kind:tribeHardshipKind(d,id),severity,left:90+severity*25,cost,promised,assisted:false}
+}
+function tribeStrategyTick(d,dt){
+ if(!Number.isFinite(dt)||dt<=0||offlineTick||document.hidden||overlayPause||modal.open||atlas.open||board.open)return false
+ dt=Math.min(2,dt)
+ const x=tribeStrategy(d);let changed=false
+ x.pactWait=Math.max(0,x.pactWait-dt)
+ if(x.resultLeft>0){x.resultLeft=Math.max(0,x.resultLeft-dt);if(!x.resultLeft){x.result=0;changed=true}}
+ if(x.disrupt>0){x.disrupt=Math.max(0,x.disrupt-dt);if(!x.disrupt){x.disruptFactor=1;changed=true}}
+ if(x.hardship){
+  x.hardship.left=Math.max(0,x.hardship.left-dt)
+  if(x.hardship.left===0){x.hardship=null;changed=tribeStrategyNotice(d,'Хозяйство восстановилось после трудностей.')}
+ }else if(!x.concession){
+  x.hardshipWait=Math.max(0,x.hardshipWait-dt)
+  if(x.hardshipWait===0){
+   const id=x.hardshipSerial=Math.min(1e9,x.hardshipSerial+1)
+   x.hardship=tribeHardshipDraft(d,id)
+   x.hardshipWait=360+Math.floor(tribeUnit(d,id,503)*240)
+   changed=tribeStrategyNotice(d,tribeHardshipNames[x.hardship.kind]+'. Выработка соседей временно снижена.')
+  }
+ }
+ const c=x.concession
+ if(c&&c.state==='waiting'){
+  c.left=Math.max(0,c.left-dt)
+  if(c.left===0){
+   if(c.decision===0){
+    const loss=Math.min(8,d.trust+100);d.trust=tribeBound(d.trust-loss,-100,100);tribeRemember(d,'promiseBroken');x.concession=null
+    changed=tribeStrategyNotice(d,'Посланник отказывается от обещанного возмещения. Доверие −'+loss+'.')
+   }else if(c.decision===2){
+    c.state='offer';changed=tribeStrategyNotice(d,'Соседи просят пересмотреть обещание: готовы вернуть '+fmt(c.amount)+' ϟ вместо '+fmt(c.promised)+' ϟ.')
+   }else if(tribeEconomy(d).reserve>=c.promised){
+    add(c.promised);tribeExchangeEnergy(d,-c.promised);x.concession=null;tribeRemember(d,'promiseKept')
+    changed=tribeStrategyNotice(d,'Мы помним, как вы помогли. Возвращаем обещанное · +'+fmt(c.promised)+' ϟ.')
+   }
+  }
+ }
+ return changed
+}
+function tribeStrategyCommand(act,id=0){
+ if(!tribeKnown())return false
+ const d=tribeState(),x=tribeStrategy(d)
+ if(['tribe-pact-coop','tribe-pact-trade','tribe-pact-end'].includes(act)){
+  if(x.pactWait>0||d.war.fight||tribeWarActive(d))return false
+  const want=act==='tribe-pact-coop'?1:act==='tribe-pact-trade'?2:0
+  if(x.pact===want||want===1&&d.trust<20||want===2&&(d.trust<45||tribeTradeRep(d)<0))return false
+  if(want===0){d.trust=tribeBound(d.trust-5,-100,100);tribeRemember(d,'pactEnd')}
+  else tribeRemember(d,want===1?'jointPact':'tradePact')
+  x.pact=want;x.pactWait=180
+  return tribeStrategyNotice(d,want===1?'Совместное развитие началось.':want===2?'Торговый союз заключён.':'Соглашение прекращено. Отношения снижены до 5 пунктов.')
+ }
+ if(act==='tribe-hardship-help'){
+  const h=x.hardship
+  if(!h||h.id!==id||h.assisted||x.concession||d.trust<=-60||tribeWarActive(d)||d.war.fight||s.e<h.cost)return false
+  s.e-=h.cost;tribeExchangeEnergy(d,h.cost);h.assisted=true
+  d.trust=tribeBound(d.trust+10,-100,100);tribeRemember(d,'hardshipHelp')
+  const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,h.id,507)
+  const keep=tribeBound(.20+p.honesty*.0075+(p.forgiveness-50)*.0015+bias*.08,.25,.96),bargain=tribeBound(.18+(p.greed-50)*.002,.08,.28)
+  const decision=u<keep?1:u<keep+bargain?2:0
+  const amount=decision===2?Math.max(1,Math.floor(h.promised*(.58+tribeUnit(d,h.id,508)*.28))):h.promised
+  x.concession={id:h.id,state:'waiting',decision,left:90,promised:h.promised,amount}
+  h.severity=Math.max(0,h.severity-1);h.left=Math.min(h.left,65)
+  if(!h.severity)x.hardship=null
+  return tribeStrategyNotice(d,'Соседи приняли помощь. Обещали вернуть '+fmt(h.promised)+' ϟ через 90 с активной игры.')
+ }
+ if(['tribe-promise-accept','tribe-promise-refuse'].includes(act)){
+  const c=x.concession
+  if(!c||c.state!=='offer'||c.id!==id)return false
+  if(act==='tribe-promise-accept'){
+   if(tribeEconomy(d).reserve<c.amount)return false
+   add(c.amount);tribeExchangeEnergy(d,-c.amount);tribeRemember(d,'promiseBargain')
+  }
+  x.concession=null
+  return tribeStrategyNotice(d,act==='tribe-promise-accept'?'Принято пересмотренное возмещение · +'+fmt(c.amount)+' ϟ.':'Вы отказались от пересмотренного возмещения.')
+ }
+ return false
+}
+function tribeStrategyCopy(d,buttonFn=button){
+ const x=tribeStrategy(d),pct=tribePactPct(d),wait=Math.ceil(x.pactWait)
+ let text='<p><b>Стратегия развития.</b> '+tribePactLabel(x.pact)+(x.pact&&!tribePactViable(d)?' · приостановлено из-за отношений или войны':'')+'. Совместное развитие +10%; торговый союз +15%, в трудный период у соседей бонус снижается до +5%. Оба соглашения повышают их приток запасов и ускоряют развитие. Действуют только во время активной игры.</p>'
+ if(x.resultLeft>0&&x.result)text+='<p><b>'+(x.result>0?'Победа · +30%':'Поражение · −30%')+'</b> к выработке источников (не к тапам) · ещё '+Math.ceil(x.resultLeft)+' с. Соглашения не суммируются с исходом войны.</p>'
+ else if(pct)text+='<p>Текущий бонус источников: <b>+'+pct+'%</b>.</p>'
+ if(x.disrupt>0)text+='<p>Развитие соседей замедлено: −'+Math.round((1-x.disruptFactor)*100)+'% выработки ещё '+Math.ceil(x.disrupt)+' с.</p>'
+ text+='<p>Невыгодная для соседей сделка замедляет их хозяйство на 20% на 90 с; победа в войне — на 30% на 300 с. При этом мирное соглашение прекращается.</p>'
+ if(wait)text+='<p>Смена соглашения через '+wait+' с активной игры.</p>'
+ let acts='',block=!!(wait||d.war.fight||tribeWarActive(d))
+ if(x.pact!==1)acts+=buttonFn('Совместное развитие · +10%','tribe-pact-coop',0,block||d.trust<20)
+ if(x.pact!==2)acts+=buttonFn('Торговый союз · +15% (от +5% при бедствии)','tribe-pact-trade',0,block||d.trust<45||tribeTradeRep(d)<0)
+ if(x.pact)acts+=buttonFn('Прекратить договор · отношения до −5','tribe-pact-end',0,block)
+ if(d.trust<20)text+='<p>Для совместного развития нужны отношения не ниже +20; для торгового союза +45 и неотрицательная торговая репутация.</p>'
+ else if(d.trust<45||tribeTradeRep(d)<0)text+='<p>Для торгового союза нужны отношения +45 и неотрицательная торговая репутация.</p>'
+ const h=x.hardship,c=x.concession
+ if(h){text+='<p><b>'+tribeHardshipNames[h.kind]+'.</b> '+tribeHardshipDescriptions[h.kind]+' Выработка соседей −'+h.severity*8+'% ещё '+Math.ceil(h.left)+' с активной игры.</p>'
+  if(!h.assisted&&!c&&d.trust>-60&&!tribeWarActive(d)){
+   text+='<p>Можно помочь и попросить возврат части с выгодой. Помощь уменьшит тяжесть бедствия, отношения до +10. Они обещают возвратить '+fmt(h.promised)+' ϟ через 90 с, но могут предложить меньшую сумму или отказаться. Характер и прошлые поступки влияют на ответ.</p>'
+   acts+=buttonFn('Помочь · −'+fmt(h.cost)+' ϟ · ожидается +'+fmt(h.promised),'tribe-hardship-help',h.id,s.e<h.cost||!!d.war.fight)
+  }
+ }
+ if(c){if(c.state==='waiting')text+='<p><b>Обещание возмещения:</b> '+fmt(c.promised)+' ϟ · '+(c.left>0?'ответ через '+Math.ceil(c.left)+' с активной игры':'соседи готовят ответ')+'.</p>'
+  else{text+='<p>Вместо '+fmt(c.promised)+' ϟ предложено '+fmt(c.amount)+' ϟ. Можно принять или отказаться без штрафа.</p>';acts+=buttonFn('Принять возврат +'+fmt(c.amount)+' ϟ','tribe-promise-accept',c.id,tribeEconomy(d).reserve<c.amount)+buttonFn('Отказаться от возврата','tribe-promise-refuse',c.id)}
+ }
+ return '<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><strong>Развиваться вместе или соперничать</strong><div>'+text+'</div></div>'+(acts?'<div class="tribeDiplomacyActions">'+acts+'</div>':'')+'</article>'
+}
+window.iskraTribeStrategyStats=()=>tribeKnown()?{...tribeStrategy(tribeState()),factor:tribeStrategyModifier(tribeState()),neighbourEps:tribeNeighbourEffectiveEps(tribeState())}:null
 const tribeWarBlank=()=>({declared:false,defence:0,towers:[0,0,0],truce:0,recovery:0,cooldown:0,serial:0,fight:null,last:null,caravan:0,notice:0,seenNotice:0})
-const tribeBlank=()=>({trust:0,serial:0,next:0,pending:null,last:'',extremeWait:45,extremeCount:0,extremeLast:null,war:tribeWarBlank(),readSerial:0,history:[],memory:{},tradeRep:0,economy:{eps:0,reserve:0,level:0,era:0},aid:{wait:0,pending:null,last:null}})
+const tribeBlank=(seed=1)=>({strategy:tribeStrategyBlank(),personality:tribePersonality(seed),trust:0,serial:0,next:0,pending:null,last:'',lastReply:null,extremeWait:45,extremeCount:0,extremeLast:null,war:tribeWarBlank(),readSerial:0,history:[],memory:{},tradeRep:0,economy:{eps:0,reserve:0,level:0,era:0},aid:{wait:0,pending:null,last:null}})
 const tribeBound=(v,l,h)=>Math.max(l,Math.min(h,v))
-const tribeActions=['help','fair','greed','refuse','demand','paid','denied','war','tribute','peace','fortify','repairTower','counter','victory','defeat','askAid','receiveAid','denyAid']
-const tribeActionNames={help:'Помощь соседям',fair:'Честная сделка',greed:'Невыгодная для соседей сделка',refuse:'Отказ',demand:'Требование соседей',paid:'Требование выполнено',denied:'Требование отклонено',war:'Объявление войны',tribute:'Выплата дани',peace:'Перемирие',fortify:'Строительство дозорной вышки',repairTower:'Ремонт дозорной вышки',counter:'Ответный поход',victory:'Победа',defeat:'Поражение',askAid:'Просьба о помощи',receiveAid:'Соседи прислали помощь',denyAid:'Соседи отказали в помощи'}
+const tribeActions=['help','fair','greed','refuse','demand','paid','denied','war','tribute','peace','fortify','repairTower','counter','victory','defeat','askAid','receiveAid','denyAid','jointPact','tradePact','pactEnd','hardshipHelp','promiseKept','promiseBargain','promiseBroken']
+const tribeActionNames={help:'Помощь соседям',fair:'Честная сделка',greed:'Невыгодная для соседей сделка',refuse:'Отказ',demand:'Требование соседей',paid:'Требование выполнено',denied:'Требование отклонено',war:'Объявление войны',tribute:'Выплата дани',peace:'Перемирие',fortify:'Строительство дозорной вышки',repairTower:'Ремонт дозорной вышки',counter:'Ответный поход',victory:'Победа',defeat:'Поражение',askAid:'Просьба о помощи',receiveAid:'Соседи прислали помощь',denyAid:'Соседи отказали в помощи',jointPact:'Совместное развитие',tradePact:'Торговый союз',pactEnd:'Прекращение соглашения',hardshipHelp:'Помощь при бедствии',promiseKept:'Соседи выполнили обещание',promiseBargain:'Пересмотрено обещание',promiseBroken:'Соседи нарушили обещание'}
 function tribeRemember(d,action){
  if(!tribeActions.includes(action))return
  d.memory??={};d.history??=[]
@@ -36697,8 +37042,9 @@ function tribeMemoryCopy(d){
  if(!total)return ''
  return '<p>Соседи помнят решений и событий: <b>'+total+'</b>. Помощь '+(m.help||0)+', честные сделки '+(m.fair||0)+', отказы '+((m.refuse||0)+(m.denied||0))+', обман '+(m.greed||0)+'.</p><p>Недавно: '+h.slice(-3).reverse().map(x=>tribeActionNames[x[0]]+' ('+(x[1]>0?'+':'')+x[1]+')').join(' · ')+'</p>'
 }
-function normalizeTribe(v){
- const d=tribeBlank();if(!v||typeof v!=='object')return d
+function normalizeTribe(v,identity=1){
+ const saved=Number.isSafeInteger(v?.personality?.seed)&&v.personality.seed>0&&v.personality.seed<=4294967295?v.personality.seed:identity
+ const d=tribeBlank(saved);if(!v||typeof v!=='object')return d
  d.trust=Number.isFinite(v.trust)?Math.round(tribeBound(v.trust,-100,100)):0
  d.serial=Number.isSafeInteger(v.serial)?tribeBound(v.serial,0,1e9):0
  d.tradeRep=Number.isFinite(v.tradeRep)?Math.round(tribeBound(v.tradeRep,-100,100)):0
@@ -36706,9 +37052,10 @@ function normalizeTribe(v){
  d.history=Array.isArray(v.history)?v.history.filter(x=>Array.isArray(x)&&x.length===3&&tribeActions.includes(x[0])&&Number.isFinite(x[1])&&Number.isFinite(x[2])).slice(-256):[]
  d.memory={};for(const k of tribeActions)if(Number.isSafeInteger(v.memory?.[k]))d.memory[k]=tribeBound(v.memory[k],0,1e9)
  d.next=Number.isFinite(v.next)?Math.max(0,Math.min(v.next,clockNow()+900000)):0
+ d.lastReply=tribeReadReply(v.lastReply)
  d.last=['Вы отказали. Соседи недовольны.','Соседи довольны обменом.','Соседи благодарят за помощь.','Соседи приняли компенсацию.','Вы получили выгоду, но соседи считают сделку несправедливой.'].includes(v.last)?v.last:''
  // Saved active-play countdown. Never advance on offline load.
- d.extremeWait=Number.isFinite(v.extremeWait)?tribeBound(v.extremeWait,0,480):45
+ d.extremeWait=Number.isFinite(v.extremeWait)?tribeBound(v.extremeWait,0,720):45
  d.extremeCount=Number.isSafeInteger(v.extremeCount)?tribeBound(v.extremeCount,0,1e9):0
  const ex=v.extremeLast
  if(ex&&[1,-1].includes(ex.kind)&&Number.isFinite(ex.amount)&&ex.amount>=0&&ex.amount<1e86)d.extremeLast={kind:ex.kind,amount:ex.amount}
@@ -36716,7 +37063,7 @@ function normalizeTribe(v){
  if(rawAid&&typeof rawAid==='object'){
   const a=d.aid;a.wait=Number.isFinite(rawAid.wait)?tribeBound(rawAid.wait,0,300):0
   if(rawAid.pending&&Number.isFinite(rawAid.pending.left)&&rawAid.pending.left>=0&&rawAid.pending.left<=8&&Number.isFinite(rawAid.pending.roll)&&rawAid.pending.roll>=0&&rawAid.pending.roll<=1)a.pending={left:rawAid.pending.left,roll:rawAid.pending.roll}
-  if(rawAid.last&&typeof rawAid.last.ok==='boolean'&&Number.isFinite(rawAid.last.amount)&&rawAid.last.amount>=0&&rawAid.last.amount<=1e85)a.last={ok:rawAid.last.ok,amount:rawAid.last.amount,reason:['trust','reserve','war','ok'].includes(rawAid.last.reason)?rawAid.last.reason:'trust'}
+  if(rawAid.last&&typeof rawAid.last.ok==='boolean'&&Number.isFinite(rawAid.last.amount)&&rawAid.last.amount>=0&&rawAid.last.amount<=1e85)a.last={ok:rawAid.last.ok,amount:rawAid.last.amount,reason:['trust','reserve','war','ok'].includes(rawAid.last.reason)?rawAid.last.reason:'trust',reply:tribeReadReply(rawAid.last.reply)}
  }
  const rawEcon=v.economy
  if(rawEcon&&Number.isFinite(rawEcon.eps)&&rawEcon.eps>=1&&rawEcon.eps<=1e80&&Number.isFinite(rawEcon.reserve)&&rawEcon.reserve>=0&&rawEcon.reserve<=1e85)d.economy={eps:rawEcon.eps,reserve:rawEcon.reserve,level:Number.isInteger(rawEcon.level)?tribeBound(rawEcon.level,0,1e6):0,era:Number.isInteger(rawEcon.era)?tribeBound(rawEcon.era,0,31):0}
@@ -36727,7 +37074,7 @@ function normalizeTribe(v){
   // number of intact towers. New saves preserve each tower's own condition.
   z.towers=Array.isArray(w.towers)?[0,1,2].map(i=>[0,1,2].includes(w.towers[i])?w.towers[i]:0):[0,1,2].map(i=>i<z.defence?1:0);
   z.defence=z.towers.filter(Boolean).length
-  for(const [k,max] of [['truce',600],['recovery',90],['cooldown',480],['caravan',35]])if(Number.isFinite(w[k]))z[k]=tribeBound(w[k],0,max)
+  for(const [k,max] of [['truce',650],['recovery',90],['cooldown',720],['caravan',35]])if(Number.isFinite(w[k]))z[k]=tribeBound(w[k],0,max)
   z.serial=Number.isSafeInteger(w.serial)?tribeBound(w.serial,0,1e9):0;z.notice=Number.isSafeInteger(w.notice)?tribeBound(w.notice,0,1e9):0;z.seenNotice=Number.isSafeInteger(w.seenNotice)?tribeBound(w.seenNotice,0,z.notice):0
   const f=w.fight
   if(f&&Number.isFinite(f.elapsed)&&f.elapsed>=0&&f.elapsed<34&&[0,1].includes(f.mode)&&Number.isFinite(f.own)&&Number.isFinite(f.foe)&&f.own>0&&f.foe>0&&Number.isFinite(f.roll)&&f.roll>=0&&f.roll<=1&&Number.isFinite(f.rate)&&f.rate>=1&&f.rate<=1e80&&typeof f.win==='boolean')
@@ -36735,11 +37082,12 @@ function normalizeTribe(v){
   const a=w.last;if(a&&typeof a.win==='boolean'&&Number.isFinite(a.amount)&&a.amount>=0&&a.amount<1e86&&[0,1].includes(a.mode))z.last={win:a.win,amount:a.amount,mode:a.mode}
  }
  const p=v.pending
- if(p&&Number.isSafeInteger(p.id)&&p.id===d.serial&&[0,1,2,3].includes(p.kind)&&Number.isFinite(p.cost)&&p.cost>0&&p.cost<1e86&&Number.isFinite(p.reward)&&p.reward>=0&&p.reward<1e86&&Number.isFinite(p.self)&&p.self>=p.reward&&p.self<1e86&&Number.isInteger(p.era)&&p.era>=0&&p.era<32)d.pending={id:p.id,kind:p.kind,cost:p.cost,reward:p.reward,self:p.self,era:p.era,goods:Number.isInteger(p.goods)&&p.goods>=0&&p.goods<15?p.goods:null,season:Number.isInteger(p.season)&&p.season>=0&&p.season<4?p.season:null}
+ if(p&&Number.isSafeInteger(p.id)&&p.id===d.serial&&[0,1,2,3].includes(p.kind)&&Number.isFinite(p.cost)&&p.cost>0&&p.cost<1e86&&Number.isFinite(p.reward)&&p.reward>=0&&p.reward<1e86&&Number.isFinite(p.self)&&p.self>=p.reward&&p.self<1e86&&Number.isInteger(p.era)&&p.era>=0&&p.era<32)d.pending={id:p.id,kind:p.kind,cost:p.cost,reward:p.reward,self:p.self,era:p.era,goods:Number.isInteger(p.goods)&&p.goods>=0&&p.goods<15?p.goods:null,season:Number.isInteger(p.season)&&p.season>=0&&p.season<4?p.season:null,...tribeValidVoice(p,d)}
+ d.strategy=normalizeTribeStrategy(v.strategy,d.war.recovery)
  return d
 }
 function tribeKnown(){return s.c.world===0&&archive().smokeNeighbourReply===true}
-function tribeState(){const p=life();return p.tribe??=tribeBlank()}
+function tribeState(){const p=life();return p.tribe??=tribeBlank(tribeIdentity(p.start,story().seed,s.c.runs,s.c.world))}
 const tribeLabel=t=>t===100?'Полное доверие':t===-100?'Вражда':t>=70?'Доверие':t>=30?'Дружелюбие':t<=-60?'Враждебность':t<=-25?'Недоверие':'Нейтральные'
 function tribeName(era=epoch){return era===0?'Соседнее племя':era===1?'Соседняя община':'Соседнее поселение'}
 const tribeVoices=[
@@ -36759,9 +37107,16 @@ const tribeGoods=Object.freeze([
 ])
 const tribeTradeRep=d=>Number.isFinite(d.tradeRep)?Math.round(tribeBound(d.tradeRep,-100,100)):0
 function tribeTradeKind(id,d){
- if(d.trust<=-25)return id%3===0&&(d.trust<=-35||((d.memory?.greed||0)>(d.memory?.fair||0)+1))?3:id%2?0:2
- const friendly=d.trust>=30&&tribeTradeRep(d)>-40
- return friendly&&id%3!==0?1:(id-1)%3
+ const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,id,61)
+ if(d.trust<=-25){
+  const eligible=d.trust<=-35||((d.memory?.greed||0)>(d.memory?.fair||0)+1)
+  const demand=tribeBound(.21+(p.aggression-50)*.004+(p.greed-50)*.002-bias*.13+Math.abs(d.trust+25)*.001,.08,.54)
+  if(eligible&&u<demand)return 3
+  return tribeUnit(d,id,62)<.48?0:2
+ }
+ const share=tribeBound(.32+Math.max(0,d.trust)*.0031+tribeTradeRep(d)*.0015+(p.greed-50)*.0018+(p.honesty-50)*.0013+bias*.08,.17,.81)
+ if(u<share)return 1
+ return tribeUnit(d,id,62)<.52?0:2
 }
 function tribeSeasonalGoods(){
  const e=Math.min(2,epoch),season=calendarClimate(),code=visibleAir()
@@ -36772,10 +37127,13 @@ function tribeSeasonalGoods(){
 }
 function tribeTradeTerms(d,kind,rate){
  const goods=kind===1?tribeSeasonalGoods():null,season=kind===1?calendarClimate():null
+ const p=tribePerson(d),bias=tribeMemoryBias(d)
  const scarcity=goods!==null&&goods>=12?1.12:1
- const cost=Math.max(8,Math.ceil(rate*(kind===1?12:kind===3?36:16)*scarcity))
- const rep=tribeTradeRep(d),reward=kind===1?Math.floor(cost*(1.15+.12*tribeBound(d.trust,-25,100)/100+.08*rep/100)):0
- const self=kind!==3&&d.trust>-25?Math.floor(cost*(kind===1?1.50:1.28)):reward
+ const pressure=kind===1?(p.greed-50)*.003:kind===3?(p.aggression-50)*.004+(p.greed-50)*.002:(p.prudence-50)*.002
+ const cost=Math.max(8,Math.ceil(rate*(kind===1?12:kind===3?36:16)*scarcity*tribeBound(1+pressure,.82,1.22)))
+ const rep=tribeTradeRep(d),factor=tribeBound(1.15+.12*tribeBound(d.trust,-25,100)/100+.08*rep/100+(p.honesty-50)*.0015-(p.greed-50)*.0013+bias*.055,1.025,1.43)
+ const reward=kind===1?Math.floor(cost*factor):0
+ const self=kind!==3&&d.trust>-25?Math.max(reward,Math.floor(cost*tribeBound((kind===1?1.50:1.28)+(p.generosity-50)*.0008-(p.prudence-50)*.0012,1.13,1.55))):reward
  return {cost,reward,self,goods,season}
 }
 function tribeTradeRepLabel(d){
@@ -36783,10 +37141,13 @@ function tribeTradeRepLabel(d){
  return '<p>Торговая репутация: <b>'+number+' / 100</b> · '+(rep>=30?'надёжный партнёр':rep<=-30?'ненадёжный торговец':'обычный торговец')+'. Честные сделки повышают награду за будущие обмены, обман снижает её.</p>'
 }
 function tribeOfferText(p){
- if(p.kind===3)return ['Требование соседей','Соседи считают, что поселение должно выплатить компенсацию за прежние решения. Они сами ужесточили условия отношений.']
- const v=tribeVoices[Math.min(2,p.era)]
- if(p.kind!==1||!Number.isInteger(p.goods)||!tribeGoods[p.goods])return [v[p.kind*2],v[p.kind*2+1]]
- return [v[2]+' · '+tribeGoods[p.goods],'Предлагают обменять партию товаров: '+tribeGoods[p.goods]+'. Стоимость и награда указаны в энергии.'+(p.goods>=12?' Товар особенно нужен из-за погоды.':'')]
+ const pool=tribeVoicePools[Math.min(2,p.era)][p.kind],line=pool[(p.voice??0)%pool.length]
+ let title=line[0],text=line[1]
+ if(p.kind===1&&Number.isInteger(p.goods)&&tribeGoods[p.goods]){title+=' · '+tribeGoods[p.goods];text+=' Товар: '+tribeGoods[p.goods]+'.'}
+ if(p.kind===3)text+=' Отношения уже ухудшились на 4 пункта при получении требования (до нижней границы).'
+ else if(p.context)text+=' '+tribeContexts[p.context]
+ text+=' '+tribeToneLines[p.tone??0]+tribeEchoes[p.echo??0]
+ return [title,text]
 }
 // ISKRA_TRIBE_WAR_V1 — active-play simulation; all outcomes and costs are saved before animation.
 const tribeWarRate=()=>Math.max(1,Math.min(1e80,steady()||0))
@@ -36800,7 +37161,7 @@ function tribeEconomyTick(d,dt){
  const e=tribeEconomy(d)
  if(!Number.isFinite(dt)||dt<=0||document.hidden||overlayPause)return
  if(e.era!==epoch){e.eps=Math.min(1e80,Math.max(e.eps*1.25,tribeWarRate()*.55));e.era=epoch}
- e.reserve=Math.min(1e85,e.reserve+e.eps*Math.min(2,dt))
+ e.reserve=Math.min(1e85,e.reserve+tribeNeighbourEffectiveEps(d)*Math.min(2,dt))
  const upkeep=e.eps*(180+Math.min(e.level,24)*5)
  if(e.reserve>=upkeep){e.reserve-=upkeep;e.level++;e.eps=Math.min(1e80,e.eps*1.12)}
 }
@@ -36813,7 +37174,7 @@ function tribeTowerStates(w){
 const tribeTowerReadyCount=w=>tribeTowerStates(w).filter(v=>v===1).length;
 const tribeTowerCost=(d,i,repair=false)=>Math.ceil(tribeWarRate()*(repair?[75,150,240]:[150,300,480])[i]);
 function tribeArmyPower(d){
- const support=tribeBound(economicModel().joy,0,100),rate=tribeWarRate(),enemyRate=tribeEconomy(d).eps
+ const support=tribeBound(economicModel().joy,0,100),rate=tribeWarRate(),enemyRate=tribeNeighbourEffectiveEps(d)
  const art=typeof tribeArtifactPower==='function'?tribeArtifactPower():1
  const own=Math.pow(rate,.32)*(1+tribeTowerReadyCount(d.war)*.32+(life().friend===3?.18:0))*(.8+.4*support/100)*art
  const foe=Math.pow(enemyRate,.32)*(1+Math.min(12,d.economy.level)*.035+Math.abs(d.trust)*.003)
@@ -36848,7 +37209,7 @@ function tribeWarMood(permanent=false){
  return {war:((tribeWarActive(d)&&!w.truce)||w.fight)?12:0,loss:w.recovery>0?18:0}
 }
 function tribeWarMoodCopy(){const m=tribeWarMood();return (m.war?'<br>Война: −'+m.war+' п. п. счастья.':'')+(m.loss?'<br>Последствия поражения: −'+m.loss+' п. п. счастья.':'')}
-function tribeWarFactor(i,permanent){return !permanent&&i>0&&booted&&epoch<2&&!offlineTick&&tribeKnown()&&life().tribe?.war?.recovery>0 ? .85 : 1}
+function tribeWarFactor(i,permanent){return !permanent&&i>0&&booted&&!offlineTick&&tribeKnown()&&life().tribe?tribeStrategyModifier(life().tribe):1}
 function tribeStartBattle(d,mode=0){
  const w=d.war;if(epoch>=2||w.fight||w.truce>0||!tribeHanReady())return false
  if(epoch===0){prewarmTribeDawnWar(d);tribeDawnBattleArtReady()}
@@ -36875,12 +37236,14 @@ function tribeBattleFinish(d){
  let amount=0
  if(f.win){amount=Math.floor(Math.min(tribeEconomy(d).reserve,f.rate*(f.mode?60:35)));add(amount);tribeExchangeEnergy(d,-amount)}
  else{amount=Math.max(0,Math.floor(Math.min(s.e*.05,f.rate*90)));s.e=Math.max(0,s.e-amount);tribeExchangeEnergy(d,amount);w.recovery=90}
+ const x=tribeStrategy(d);x.result=f.win?1:-1;x.resultLeft=300
+ if(f.win)tribeDisrupt(d,300,.7)
  let damaged=0;const towers=tribeTowerStates(w)
  for(let i=0;i<3;i++)if(towers[i]===1){towers[i]=2;damaged++}
  if(damaged)rememberHudEvent('После боя повреждено вышек: '+damaged+'. Для участия в следующем бою нужен ремонт.');
- w.last={win:f.win,amount,mode:f.mode};tribeBattleResultFx={epoch,run:s.c.runs,win:f.win,energy:(f.win?'+':'−')+fmt(amount)+' ϟ',at:performance.now()};tribeRemember(d,f.win?'victory':'defeat');w.notice=Math.min(1e9,w.notice+1);w.fight=null;w.cooldown=480;d.extremeWait=480
+ w.last={win:f.win,amount,mode:f.mode};tribeBattleResultFx={epoch,run:s.c.runs,win:f.win,energy:(f.win?'+':'−')+fmt(amount)+' ϟ',at:performance.now()};tribeRemember(d,f.win?'victory':'defeat');w.notice=Math.min(1e9,w.notice+1);w.fight=null;w.cooldown=tribeRaidSeconds(d);d.extremeWait=w.cooldown
  d.extremeCount=Math.min(1e9,d.extremeCount+1);d.extremeLast={kind:f.win?1:-1,amount}
- rememberHudEvent(tribeName()+': '+(f.win?(f.mode?'Ответный поход успешен.':'Набег отражён.'):(f.mode?'Ответный поход не удался.':'Защитники отступили.'))+' '+(f.win?'+':'−')+fmt(amount)+' ϟ'+(f.win?'':' · выработка −15% на 90 с'))
+ rememberHudEvent(tribeName()+': '+(f.win?(f.mode?'Ответный поход успешен.':'Набег отражён.'):(f.mode?'Ответный поход не удался.':'Защитники отступили.'))+' '+(f.win?'+':'−')+fmt(amount)+' ϟ'+(f.win?' · выработка +30% на 300 с':' · выработка −30% на 300 с'))
  return true
 }
 function tribeWarTick(d,dt){
@@ -36911,7 +37274,7 @@ function tribeWarTick(d,dt){
  if(d.trust===100&&!w.declared){
   d.extremeWait=Math.max(0,d.extremeWait-dt)
   if(d.extremeWait===0){
-   const amount=Math.floor(Math.min(tribeEconomy(d).reserve,tribeWarRate()*60));add(amount);tribeExchangeEnergy(d,-amount);d.extremeWait=300;d.extremeCount=Math.min(1e9,d.extremeCount+1);d.extremeLast={kind:1,amount};w.caravan=35;w.notice=Math.min(1e9,w.notice+1)
+   const amount=Math.floor(Math.min(tribeEconomy(d).reserve,tribeWarRate()*tribeAllianceSeconds(d)));add(amount);tribeExchangeEnergy(d,-amount);d.extremeWait=300;d.extremeCount=Math.min(1e9,d.extremeCount+1);d.extremeLast={kind:1,amount};w.caravan=35;w.notice=Math.min(1e9,w.notice+1)
    rememberHudEvent(tribeName()+': Союзники прислали запасы · +'+fmt(amount)+' ϟ');return true
   }
  }
@@ -36922,8 +37285,8 @@ function tribeWarCommand(act,i=-1){
  const d=tribeState(),w=d.war??=tribeWarBlank(),cost=tribeWarCost(act,d)
  if(act==='tribe-declare'){
   if(d.trust>-80||w.declared||w.truce||w.fight)return false
-  w.declared=true;d.trust=Math.max(-100,d.trust-10);tribeRemember(d,'war');d.extremeWait=Math.min(d.extremeWait,45)
-  rememberHudEvent(tribeName()+': объявлена война.');return true
+  w.declared=true;d.trust=Math.max(-100,d.trust-10);tribeStrategy(d).pact=0;tribeStrategy(d).pactWait=180;tribeRemember(d,'war');d.extremeWait=Math.min(d.extremeWait,45)
+  rememberHudEvent(tribeName()+': '+tribeReplyText(tribeReplyVoice(d,'war',d.memory.war||1)));return true
  }
  if(act==='tribe-fortify'||act==='tribe-tower-repair'){
   if(w.fight)return false
@@ -36939,8 +37302,8 @@ function tribeWarCommand(act,i=-1){
  }
  if(act==='tribe-tribute'||act==='tribe-peace'){
   if(d.trust>-60||w.fight||w.truce>0||s.e<cost)return false
-  s.e-=cost;tribeExchangeEnergy(d,cost);const peace=act==='tribe-peace';d.trust=Math.min(100,d.trust+(peace?30:20));w.truce=peace?600:180;w.declared=false;tribeRemember(d,peace?'peace':'tribute');d.extremeWait=Math.max(d.extremeWait,45)
-  rememberHudEvent(tribeName()+': '+(peace?'Заключено перемирие.':'Выплачена дань. Набеги прекращены на время.'));return true
+  s.e-=cost;tribeExchangeEnergy(d,cost);const peace=act==='tribe-peace';d.trust=Math.min(100,d.trust+(peace?30:20));w.truce=tribeTruceSeconds(d,peace);w.declared=false;tribeRemember(d,peace?'peace':'tribute');d.extremeWait=Math.max(d.extremeWait,45)
+  rememberHudEvent(tribeName()+': '+tribeReplyText(tribeReplyVoice(d,peace?'peace':'tribute',d.memory[peace?'peace':'tribute']||1))+' '+(peace?'Перемирие':'Передышка')+' · '+Math.ceil(w.truce)+' с.');return true
  }
  if(act==='tribe-counter'){
   if(!tribeWarActive(d)||w.fight||w.truce||w.cooldown||s.e<cost||!tribeHanReady()||tribeBattleWeather(d).halt)return false
@@ -36954,7 +37317,7 @@ function tribeRequestAid(){
  if(!booted||!tribeKnown()||epoch>=2)return false
  const d=tribeState(),a=tribeAidState(d)
  if(a.pending||a.wait>0)return false
- a.pending={left:8,roll:Math.random()};a.wait=300;tribeRemember(d,'askAid')
+ a.pending={left:8,roll:tribeUnit(d,(d.memory?.askAid||0)+1,201)};a.wait=300;tribeRemember(d,'askAid')
  rememberHudEvent(tribeName()+': просьба о помощи отправлена дымовым кольцом.')
  return true
 }
@@ -36965,15 +37328,19 @@ function tribeAidTick(d,dt){
  if(!a.pending)return false
  a.pending.left=Math.max(0,a.pending.left-dt);if(a.pending.left>0)return false
  const roll=a.pending.roll,t=d.trust,e=tribeEconomy(d),rate=tribeWarRate(),hostile=tribeWarActive(d)&&!d.war.truce
- const chance=tribeBound(.45+t*.006,.05,1)
+ const p=tribePerson(d),bias=tribeMemoryBias(d),chance=t===100?1:tribeBound(.45+t*.006+(p.generosity-50)*.004+(p.honesty-50)*.0015+bias*.13,.06,.98)
  let amount=0,reason=hostile?'war':t<=-25||roll>=chance?'trust':'reserve'
- if(!hostile&&t>-25&&roll<chance){amount=Math.floor(Math.min(e.reserve*.25,rate*(20+Math.max(0,t)*.4)));if(amount>=1)reason='ok'}
+ if(!hostile&&t>-25&&roll<chance){
+  const share=tribeBound(.25+(p.generosity-50)*.002-(p.prudence-50)*.001,.15,.34)
+  const gain=tribeBound(1+(p.generosity-50)*.005+bias*.12,.72,1.28)
+  amount=Math.floor(Math.min(e.reserve*share,rate*(20+Math.max(0,t)*.4)*gain));if(amount>=1)reason='ok'
+ }
  const ok=reason==='ok'
- a.pending=null;a.last={ok,amount,reason}
+ a.pending=null;a.last={ok,amount,reason,reply:tribeReplyVoice(d,ok?'aidok':reason==='war'?'aidwar':reason==='reserve'?'aidreserve':'aidtrust',d.memory?.askAid||1)}
  if(ok){
   tribeExchangeEnergy(d,-amount);add(amount);d.war.caravan=35;tribeRemember(d,'receiveAid')
-  rememberHudEvent(tribeName()+': соседям удалось прислать помощь · +'+fmt(amount)+' ϟ')
- }else{tribeRemember(d,'denyAid');rememberHudEvent(tribeName()+': '+(reason==='war'?'Отказ в помощи: конфликт.':reason==='reserve'?'Недостаточно запасов, чтобы помочь.':'Соседи отказались прислать помощь.'))}
+  rememberHudEvent(tribeName()+': '+tribeReplyText(a.last.reply)+' · +'+fmt(amount)+' ϟ')
+ }else{tribeRemember(d,'denyAid');rememberHudEvent(tribeName()+': '+tribeReplyText(a.last.reply))}
  d.war.notice=Math.min(1e9,d.war.notice+1)
  paintNeighbourBadge()
  return true
@@ -36981,22 +37348,23 @@ function tribeAidTick(d,dt){
 function tribeAidCopy(d){
  if(epoch>=2)return ''
  const a=tribeAidState(d)
- let text='<p><b>Просьба о помощи.</b> Задержите тап на костре или золотой кнопке и отпустите, чтобы отправить соседям дымовой сигнал. Ответ зависит от отношений и их запасов.</p>'
+ let text='<p><b>Просьба о помощи.</b> Задержите тап на костре или золотой кнопке и отпустите, чтобы отправить соседям дымовой сигнал. Ответ зависит от отношений, прежних поступков и их запасов.</p>'
  if(a.pending)text+='<p>Ждём ответ · '+Math.ceil(a.pending.left)+' с активной игры.</p>'
  else if(a.wait>0)text+='<p>Следующая просьба через '+Math.ceil(a.wait)+' с активной игры.</p>'
- if(a.last)text+='<p>Последний ответ: '+(a.last.ok?'помощь +'+fmt(a.last.amount)+' ϟ':a.last.reason==='war'?'отказ из-за конфликта':a.last.reason==='reserve'?'недостаточно запасов':'отказ')+'.</p>'
+ if(a.last)text+='<p>Последний ответ: '+(a.last.ok?'помощь +'+fmt(a.last.amount)+' ϟ':a.last.reason==='war'?'отказ из-за конфликта':a.last.reason==='reserve'?'недостаточно запасов':'отказ')+'. '+tribeReplyText(a.last.reply)+'</p>'
  return text
 }
 function tribeTick(dt=0){
- if(!booted||!tribeKnown())return false
+ if(!booted||!tribeKnown()||document.hidden||offlineTick||overlayPause)return false
  const d=tribeState(),now=clockNow();prewarmTribeDawnWar(d);const aid=tribeAidTick(d,dt),extreme=tribeWarTick(d,dt)||aid
- if(d.pending||now<d.next)return extreme
+ const strategy=tribeStrategyTick(d,dt)
+ if(d.pending||now<d.next)return extreme||strategy
  const id=++d.serial,kind=tribeTradeKind(id,d)
  // Freeze the terms when the message arrives. Production never re-prices
  // an offer, and repeatedly opening the panel cannot create new offers.
  const rate=Math.max(1,Math.min(1e80,steady()||0))
- d.pending={id,kind,era:epoch,...tribeTradeTerms(d,kind,rate)}
- const goods=tribeEconomy(d);if(kind===1&&goods.reserve+d.pending.cost<d.pending.reward){d.pending=null;d.next=now+60000;return extreme}
+ d.pending={id,kind,era:epoch,...tribeTradeTerms(d,kind,rate),...tribePendingVoice(d,kind,id)}
+ const goods=tribeEconomy(d);if(kind===1&&goods.reserve+d.pending.cost<d.pending.reward){d.pending=null;d.next=now+60000;return extreme||strategy}
  if(kind===3){d.trust=Math.max(-100,d.trust-4);tribeRemember(d,'demand')}
  rememberHudEvent(tribeName()+': '+tribeOfferText(d.pending)[0]+'. Послание ждёт ответа.')
  return true
@@ -37006,18 +37374,18 @@ function tribePanel(){
  const d=tribeState(),p=d.pending,t=d.trust,signed=t>0?'+'+t:String(t),friend=life().friend
  const makeCard=(title,body,actions='')=>'<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><strong>'+title+'</strong><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
  let copy='<b>'+tribeLabel(t)+'</b> · отношения '+signed+' / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')
- const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(e.eps)+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)
- if(d.last)copy+='<p>'+d.last+'</p>'
- if(t===100)copy+='<p><b>Помощь союзников:</b> каждые 5 минут активной игры соседи дарят энергию за 60 секунд текущей выработки. Следующая помощь через '+Math.ceil(d.extremeWait)+' с.</p>'
+ const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(tribeNeighbourEffectiveEps(d))+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)
+ if(d.lastReply)copy+='<p>'+tribeReplyText(d.lastReply)+'</p>';else if(d.last)copy+='<p>'+d.last+'</p>'
+ if(t===100)copy+='<p><b>Помощь союзников:</b> каждые 5 минут активной игры соседи дарят энергию до '+tribeAllianceSeconds(d)+' секунд текущей выработки, если хватает запасов. Следующая помощь через '+Math.ceil(d.extremeWait)+' с.</p>'
  if(epoch<2&&(t<=-60||d.war.declared||d.war.truce||d.war.recovery||d.war.fight))copy+='<p>Военное положение и способы переговоров — ниже.</p>'
  if(d.extremeLast)copy+='<p>Последнее особое событие: '+(d.extremeLast.kind===1?'получено +':'потеряно −')+fmt(d.extremeLast.amount)+' ϟ.</p>'
- if(!p)return makeCard(tribeName(),copy+'<p>Пока новых посланий нет.</p>')
+ if(!p)return makeCard(tribeName(),copy+'<p>Пока новых посланий нет.</p>')+tribeStrategyCopy(d)
  const [title,desc]=tribeOfferText(p),trade=p.kind===1,poor=s.e<p.cost||tribeEconomy(d).reserve+p.cost<p.reward
  const fair=p.kind===3?'Выплатить · −'+fmt(p.cost)+' ϟ · отношения +10':trade?'Обменять · −'+fmt(p.cost)+' / +'+fmt(p.reward)+' ϟ · отношения +8 · репутация +12':'Помочь · −'+fmt(p.cost)+' ϟ · отношения +14'
  const selfAllowed=d.trust>-25&&p.self>p.cost
- copy+='<p><b>'+title+'</b><br>'+desc+'</p><p>Послание не исчезнет, пока вы не ответите. Отношения меняются только после вашего решения.</p>'
+ copy+='<p><b>'+title+'</b><br>'+desc+'</p><p>Послание не исчезнет, пока вы не ответите. Новые условия не меняются, пока вы выбираете ответ.</p>'
  if(!selfAllowed)copy+='<p>Соседи пока не согласны на невыгодные сделки. Помощь вернёт доверие.</p>'
- return makeCard(tribeName(),copy,button(fair,'tribe-accept',p.id,poor)+button('Отказать · отношения −'+(p.kind===3?16:8),'tribe-refuse',p.id)+ (selfAllowed?button((trade?'Завысить цену':'Потребовать плату')+' · −'+fmt(p.cost)+' / +'+fmt(p.self)+' ϟ · отношения −24'+(trade?' · репутация −22':''),'tribe-self',p.id,poor||tribeEconomy(d).reserve+p.cost<p.self):''))
+ return makeCard(tribeName(),copy,button(fair,'tribe-accept',p.id,poor)+button('Отказать · отношения −'+(p.kind===3?16:8),'tribe-refuse',p.id)+ (selfAllowed?button((trade?'Завысить цену':'Потребовать плату')+' · −'+fmt(p.cost)+' / +'+fmt(p.self)+' ϟ · отношения −24'+(trade?' · репутация −22':'')+' · развитие соседей −20% / 90 с'+(tribeStrategy(d).pact?' · разрыв договора':''),'tribe-self',p.id,poor||tribeEconomy(d).reserve+p.cost<p.self):''))+tribeStrategyCopy(d)
 }
 function tribeWarPanel(){
  if(epoch>=2||!tribeKnown())return ''
@@ -37027,9 +37395,9 @@ function tribeWarPanel(){
  const power=tribeArmyPower(d),weather=tribeBattleWeather(d);body+='<p>Сила армии: ваша <b>'+fmt(power.own*100)+'</b> · соседи <b>'+fmt(power.foe*100)+'</b>. Погода: ваша ×'+ru.format(weather.own)+' · соседи ×'+ru.format(weather.foe)+(weather.halt?' · бой невозможен из-за стихии':'')+'.</p>'
  if(f)body+='<p><b>'+(f.mode?'Ответный поход':'Набег')+'</b> · '+tribeBattlePhaseLabel(f.elapsed)+' · '+seconds(34-f.elapsed)+' с активной игры.</p>'
  else if(w.truce>0)body+='<p>Перемирие · '+seconds(w.truce)+' с активной игры.</p>'
- else if(tribeWarActive(d))body+='<p><b>Война:</b> следующий набег через '+seconds(Math.max(w.cooldown,d.extremeWait))+' с. Поражение отнимает до 5% запасов (не более 90 с выработки) и снижает пассивный доход на 15% на 90 с.</p>'
+ else if(tribeWarActive(d))body+='<p><b>Война:</b> следующий набег через '+seconds(Math.max(w.cooldown,d.extremeWait))+' с. Поражение отнимает до 5% запасов (не более 90 с выработки). Победа даёт +30%, поражение −30% к выработке источников на 300 с активной игры, без суммирования с соглашениями.</p>'
  else if(d.trust<=-60)body+='<p>Соседи угрожают нападением. Можно договориться или укрепить поселение.</p>'
- if(w.recovery)body+='<p>После столкновения: выработка −15% ещё '+seconds(w.recovery)+' с активной игры.</p>'
+ if(w.recovery)body+='<p>Последствия поражения для настроения жителей: ещё '+seconds(w.recovery)+' с активной игры. Энергетический эффект показан в стратегии развития.</p>'
  if(w.last)body+='<p>Последнее столкновение: '+(w.last.win?'победа +':'поражение −')+fmt(w.last.amount)+' ϟ.</p>'
  let actions=''
  for(let i=0;i<3;i++){
@@ -37040,7 +37408,7 @@ function tribeWarPanel(){
  if(d.trust<=-60&&!f){
   if(!w.truce){
    const tribute=tribeWarCost('tribe-tribute',d),peace=tribeWarCost('tribe-peace',d)
-   actions+=button('Дань · '+fmt(tribute)+' ϟ · +20 к отношениям','tribe-tribute',0,s.e<tribute)+button('Перемирие · '+fmt(peace)+' ϟ · +30','tribe-peace',0,s.e<peace)
+   actions+=button('Дань · '+fmt(tribute)+' ϟ · +20 · '+tribeTruceSeconds(d,false)+' с','tribe-tribute',0,s.e<tribute)+button('Перемирие · '+fmt(peace)+' ϟ · +30 · '+tribeTruceSeconds(d,true)+' с','tribe-peace',0,s.e<peace)
    if(d.trust<=-80&&!w.declared)actions+=button('Объявить войну','tribe-declare',0)
    if(tribeWarActive(d)){const c=tribeWarCost('tribe-counter',d);actions+=button('Ответный поход · '+fmt(c)+' ϟ','tribe-counter',0,w.cooldown>0||s.e<c)}
   }
@@ -37058,11 +37426,13 @@ function tribeRespond(act,id){
  else return false
  if(p.kind===1&&act!=='tribe-refuse'&&!d.war.fight)d.war.caravan=35
  if(p.kind===1&&act!=='tribe-refuse')d.tradeRep=tribeBound(tribeTradeRep(d)+(act==='tribe-accept'?12:-22),-100,100)
- d.trust=tribeBound(d.trust+delta,-100,100);tribeRemember(d,act==='tribe-refuse'?(p.kind===3?'denied':'refuse'):act==='tribe-self'?'greed':p.kind===3?'paid':p.kind===1?'fair':'help');d.pending=null
+ const answer=act==='tribe-refuse'?(p.kind===3?'denied':'refuse'):act==='tribe-self'?'greed':p.kind===3?'paid':p.kind===1?'fair':'help'
+ d.lastReply=tribeReplyVoice(d,answer,p.id,p.tone);const natural=tribeReplyText(d.lastReply)
+ d.trust=tribeBound(d.trust+delta,-100,100);tribeRemember(d,answer);if(act==='tribe-self')tribeDisrupt(d,90,.8);d.pending=null
  // A single saved cooldown (5–10 minutes) prevents farming by reopening,
  // refusing, reloading or switching away. Neglect never affects trust.
  d.next=clockNow()+300000+Math.max(0,-d.trust)*3000
- d.last=msg;rememberHudEvent(tribeName()+': '+msg+' Отношения '+(d.trust>0?'+':'')+d.trust+'.')
+ d.last=msg;rememberHudEvent(tribeName()+': '+natural+' Отношения '+(d.trust>0?'+':'')+d.trust+'.')
  return true
 }
 window.iskraNeighbourStats=()=>({known:tribeKnown(),...tribeState(),friend:life().friend,now:clockNow(),era:epoch+1,run:s.c.runs})
@@ -37079,7 +37449,7 @@ function hydrate(obj,initial){
 }
 function restoreLegacy(c,b,raw,local){
  let m=c.long=hydrate(raw.long,legacyTemplate()),p=b.life=hydrate(local.life,lifeTemplate())
- p.tribe=normalizeTribe(local.life?.tribe)
+ p.tribe=normalizeTribe(local.life?.tribe,tribeIdentity(p.start,b.story.seed,c.runs,c.world))
  for(let [key,size] of [['relic',6],['visitors',guestTotal],['solved',8]])m[key]=[...new Set((Array.isArray(raw.long?.[key])?raw.long[key]:[]).filter(i=>Number.isInteger(i)&&i>=0&&i<size))]
  m.visitorOrder=normalizeGuestOrder(raw.long?.visitorOrder)
  let valid=(a,n)=>Array.isArray(a)?a.filter(row=>Array.isArray(row)&&row.length===n&&row.every(x=>Number.isFinite(x)&&x>=-1&&x<1e90)).slice(-60):[]
@@ -38335,6 +38705,7 @@ const card=(title,body,action='')=>'<article><div><strong>'+title+'</strong><div
 const timer=a=>'<small data-end="'+a.end+'">'+(a.end<=clockNow()?'Готово':waitTime(a.end-clockNow()))+'</small>'
 function command(act,i){
  if(['tribe-declare','tribe-fortify','tribe-tower-repair','tribe-tribute','tribe-peace','tribe-counter'].includes(act)){tick();if(tribeWarCommand(act,i)){save();render()}panel();return}
+ if(['tribe-pact-coop','tribe-pact-trade','tribe-pact-end','tribe-hardship-help','tribe-promise-accept','tribe-promise-refuse'].includes(act)){tick();if(tribeStrategyCommand(act,i)){save();render()}panel();return}
  if(['tribe-accept','tribe-refuse','tribe-self'].includes(act)){tick();if(tribeRespond(act,i)){save();render()}panel();return}
  if(act==='news-trip'){const row=newsTripRows[i];if(row)openNewsExpedition(row);return}
  if(act==='trip-default'){newsTripSelected=null;book(2);return}
@@ -42799,6 +43170,7 @@ function paintNeighbourBadge(){
 }
 tribeNeighbourButton.addEventListener('click',()=>{
  if(!tribeKnown())return
+ if(progressionCurrent.startsWith('neighbor'))dismissProgressionHint()
  const d=tribeState();d.readSerial=d.serial;d.war.seenNotice=d.war.notice;save();paintNeighbourBadge();book(0)
  requestAnimationFrame(()=>atlasBody.querySelector('.tribeDiplomacyCard')?.scrollIntoView({block:'start',behavior:'instant'}))
 })
