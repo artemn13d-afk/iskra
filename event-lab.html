@@ -4558,7 +4558,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v12.js?v=1"></script>
+<script src="./event-lab-addon-v13.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -9483,7 +9483,7 @@ function firstWeatherInfoContents(i,read=null){
  const d=firstWeatherDescription(i)
  if(!d)return ''
  const factor='<p><b data-trend="'+d.trend+'">Погода и сезон: '+d.text+'</b></p>'
- const current='<p>Текущий доход: <b>+'+(i?fmt(read?read.sparkCycle(i):sparkCycleEnergy(i))+' ϟ за цикл ('+fmt(firstSparkPeriod(i))+' с)':clickLabel(read?read.click():tap())+iskraInputText(' ϟ за клик'))+'</b>.</p>'+(activeFirstIce()?'<p data-trend="down">'+firstIceYieldLabel()+'</p>':'')
+ const current='<p>Текущий доход: <b>+'+(i?(firstSparkEconomy()?fmt(read?read.sparkCycle(i):sparkCycleEnergy(i))+' ϟ за цикл ('+fmt(firstSparkPeriod(i))+' с)':fmt(read?read.power(i):power(i),true)+' ϟ/сек'):clickLabel(read?read.click():tap())+iskraInputText(' ϟ за клик'))+'</b>.</p>'+(activeFirstIce()?'<p data-trend="down">'+firstIceYieldLabel()+'</p>':'')
  const notes=d.notes.length?'<ul>'+d.notes.map(t=>'<li>'+firstWeatherEscape(t)+'</li>').join('')+'</ul>':
   ''
  const reference=firstWeatherReference[i]?'<p>'+firstWeatherReference[i]+'</p>':''
@@ -11197,7 +11197,17 @@ const dawnResidentialOpenings={
   4:[[43,106,10,16],[109,100,3,6],[124,98,3,6],[138,95,3,6]],
   7:[[69,75,15,20],[136,67,4,6],[152,64,4,6]]
  }
-function dawnHutFirelight(q,id,level){
+// Keep the narrow, real opening bright without lighting the roof or wall.
+function dawnResidentialAperture(q,w,h,wide=false){
+ const r=wide?(w<=4?.90:.84):(w<=4?.72:.58)
+ const core=q.createRadialGradient(0,.08,0,0,.08,r)
+ core.addColorStop(0,'rgba(255,235,167,.99)')
+ core.addColorStop(.36,'rgba(255,188,77,.97)')
+ core.addColorStop(.72,'rgba(255,145,35,.77)')
+ core.addColorStop(1,'rgba(255,126,31,0)')
+ q.fillStyle=core;q.fillRect(-r,-r+.08,r*2,r*2)
+}
+function dawnHutFirelight(q,id,level,bright=false,wide=false){
  const openings=dawnResidentialOpenings[id]
  if(!openings)return
  q.save()
@@ -11210,7 +11220,7 @@ function dawnHutFirelight(q,id,level){
   glow.addColorStop(.38,'rgba(255,133,36,.55)')
   glow.addColorStop(.58,'rgba(247,112,30,.20)')
   glow.addColorStop(1,'rgba(247,112,30,0)')
-  q.fillStyle=glow;q.fillRect(-2,-2,4,4.2);q.restore()
+  q.fillStyle=glow;q.fillRect(-2,-2,4,4.2);if(bright)dawnResidentialAperture(q,w,h,wide);q.restore()
  }
  q.restore()
 }
@@ -11254,7 +11264,7 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
   const sky=q.createLinearGradient(0,0,width*.15,height*.85)
   sky.addColorStop(0,'rgba(161,187,223,.72)');sky.addColorStop(.58,'rgba(128,156,196,.20)');sky.addColorStop(1,'rgba(128,156,196,0)')
   q.fillStyle=sky;q.fillRect(0,0,width,height);q.restore()
-  dawnHutFirelight(q,+filter.split(':')[3],level)
+  dawnHutFirelight(q,+filter.split(':')[3],level,filter.includes(':brightWindows:'),filter.includes(':wideCore:'))
  }
  dawnDepthStableImages.add(c);sceneToneTiles.set(key,c);sceneTonePixels+=area
  return c
@@ -22578,40 +22588,42 @@ const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4]
 // An immutable facade-emission tile per native seasonal crop. It is not a
 // new geometry/light source; only the real door and window areas survive.
 const dawnResidentialLampCache=new WeakMap(),dawnResidentialEmit=[],dawnResidentialNightStats={tiles:0,draws:0,queued:0};let dawnResidentialEmitCount=0
-function dawnResidentialLamp(body,id,mirror){
+function dawnResidentialLamp(body,id,mirror,bright=false,mask=-1,coreOnly=false){
  if(!body?.width||!body?.height)return null
  let variants=dawnResidentialLampCache.get(body);if(!variants){variants=[];dawnResidentialLampCache.set(body,variants)}
- if(variants[+mirror])return variants[+mirror]
+ const key=bright?('b/'+(+mirror)+'/'+mask+'/'+(+coreOnly)):+mirror
+ if(variants[key])return variants[key]
  const openings=dawnResidentialOpenings[id];if(!openings)return null
  const c=detachedTreeCanvas(body.width,body.height),g=c.getContext('2d')
- for(const [x,y,w,h] of openings){
+ for(const [i,[x,y,w,h]] of openings.entries()){
+  if(mask>=0&&!(mask&(1<<i)))continue
   // A small amber aperture and feathered local material spill, no floating
   // full-building glow. Wider doors remain soft rather than solid yellow.
   g.save();g.translate(x,y);g.scale(w,h)
-  const light=g.createRadialGradient(0,.15,0,0,.15,1.48)
+  if(!coreOnly){const light=g.createRadialGradient(0,.15,0,0,.15,1.48)
   light.addColorStop(0,'rgba(255,199,103,.78)');light.addColorStop(.32,'rgba(255,167,61,.64)')
   light.addColorStop(.62,'rgba(250,126,37,.22)');light.addColorStop(1,'rgba(240,110,24,0)')
-  g.fillStyle=light;g.fillRect(-1.5,-1.4,3,3.2);g.restore()
+  g.fillStyle=light;g.fillRect(-1.5,-1.4,3,3.2)}if(bright)dawnResidentialAperture(g,w,h);g.restore()
  }
  g.globalCompositeOperation='destination-in';g.drawImage(body,0,0);g.globalCompositeOperation='source-over'
- variants[+mirror]=mirror?dawnHutReflected(c):c;dawnResidentialNightStats.tiles++;return variants[+mirror]
+ const result=mirror?dawnHutReflected(c):c;variants[key]=result;dawnResidentialNightStats.tiles++;return result
 }
-function queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror){
- const level=seasonEase(clamp01((darkness-.17)/.67));if(level<.005||window.iskraDawnResidentialNightOptOut)return
- const body=shadowableDecorCrop((isEarthBlend(v)&&v.t>.5?v.b:v.a).village,frame),glow=dawnResidentialLamp(body,id,mirror);if(!glow)return
+function queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright=false,mask=-1,coreOnly=false){
+ const level=seasonEase(clamp01((darkness-.17)/.67));if(level<.005||window.iskraDawnResidentialNightOptOut||mask===0)return
+ const body=shadowableDecorCrop((isEarthBlend(v)&&v.t>.5?v.b:v.a).village,frame),glow=dawnResidentialLamp(body,id,mirror,bright,mask,coreOnly);if(!glow)return
  const rec=dawnResidentialEmit[dawnResidentialEmitCount]??(dawnResidentialEmit[dawnResidentialEmitCount]={});dawnResidentialEmitCount++
- rec.glow=glow;rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;dawnResidentialNightStats.queued++
+ rec.glow=glow;rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;rec.bright=bright;rec.mask=mask;dawnResidentialNightStats.queued++
 }
 function paintDawnResidentialWindows(flood){
  if(epoch!==0||s.c.world||darkness<.18||!dawnResidentialEmitCount)return
  // Match the native Han uncovered-house post-light pass so warm openings
  // are not darkened a second time by the global meadow multiply.
  ctx.save();ctx.globalCompositeOperation='screen'
- for(let j=0;j<dawnResidentialEmitCount;j++){const r=dawnResidentialEmit[j];ctx.save();clipFloodBuilding(flood,r.y,r.x,17);ctx.globalAlpha=r.alpha*.73;ctx.drawImage(r.glow,...r.dest);ctx.restore();dawnResidentialNightStats.draws++}
+ for(let j=0;j<dawnResidentialEmitCount;j++){const r=dawnResidentialEmit[j];ctx.save();clipFloodBuilding(flood,r.y,r.x,17);ctx.globalAlpha=r.alpha*(r.bright?.95:.73);ctx.drawImage(r.glow,...r.dest);ctx.restore();dawnResidentialNightStats.draws++}
  ctx.restore()
 }
-window.iskraDawnResidentialNightStats=()=>({...dawnResidentialNightStats,active:epoch===0&&!s.c.world,queuedCurrent:dawnResidentialEmitCount,darkness})
-function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null,uncovered=false){
+window.iskraDawnResidentialNightStats=()=>({...dawnResidentialNightStats,active:epoch===0&&!s.c.world,queuedCurrent:dawnResidentialEmitCount,brightCurrent:dawnResidentialEmit.slice(0,dawnResidentialEmitCount).filter(r=>r.bright).map(r=>({x:r.x,y:r.y,mask:r.mask})),darkness})
+function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null,uncovered=false,visibleWindows=0){
  const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
  const dst=[x-w/2,y-h,w,h]
@@ -22620,8 +22632,9 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
  if(flood||!historicalEarth())oval(x,y-1,w*.36,h*.105,'#352e1f37')
  const band=sceneNightBand()
  if(!epoch&&!s.c.world){
+  const bright=!window.iskraDawnResidentialNightOptOut&&((id===4&&(shadowHutId===4||shadowHutId===13))||(id===0&&shadowHutId===14))
   const tile=set=>{
-   const im=band&&sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id+(window.iskraDawnResidentialNightOptOut?'':':residentialV2'),...frame)
+   const im=band&&sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id+(bright?':brightWindows'+(shadowHutId===4?':wideCore':''):'')+(window.iskraDawnResidentialNightOptOut?'':':residentialV2'),...frame)
    // Grade the authentic window emission in its native atlas coordinates,
    // then flip that prepared frame. The firstHut pass casts the world-space
    // sun rim *after* this so the sunlight never changes direction.
@@ -22629,7 +22642,8 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
   }
   firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
   if(shadowHutId!==null&&!activeFlood())paintDawnHutApronShadow(shadowHutId)
-  if(uncovered)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror)
+  if(uncovered)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright)
+  else if(bright&&visibleWindows)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,true,visibleWindows,true)
  }else if(band){
   const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*(epoch===1&&s.c.world===0?.45:.63),...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
@@ -31167,6 +31181,42 @@ function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood,mirror=false){
  if(!flood&&localGlazeAmount()>.015){paintLocalGlazeSprite(decor(v.a),dest,other?1-v.t:1);if(other)paintLocalGlazeSprite(decor(v.b),dest,v.t)}
  if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(decor(v.a),{x:dest[0],y:dest[1],w:dest[2],h:dest[3]},null,false,false,'hut:'+x+':'+y)
 }
+// Conservative native-aperture occlusion mask. A crown that intersects a
+// roof must not suppress a clearly exposed window. Only draw post-light if
+// its *entire* tight aperture lies outside subsequent foreground geometry.
+const dawnWindowVisibilityCache=new Map()
+function dawnVisibleWindows(art,x,y,h,mirror,depth){
+ const frame=valleyAtlas[art],openings=dawnResidentialOpenings[art]
+ if(!frame||!openings)return 0
+ const w=h*frame[2]/frame[3]*Math.min(1,aspect)
+ const key=[plotKey,W,H,art,x,y,h,+mirror,depth,sceneryQueue.length].join('/')
+ if(dawnWindowVisibilityCache.has(key))return dawnWindowVisibilityCache.get(key)
+ let mask=0
+ for(let i=0;i<openings.length;i++){
+  const [u,v,a,b]=openings[i],r=a<=4?.72:.58
+  const p=x-w/2+(mirror?frame[2]-u:u)*w/frame[2],q=y-h+(v+.08*b)*h/frame[3]
+  const l=p-(r*a+1)*w/frame[2],right=p+(r*a+1)*w/frame[2],t=q-(r*b+1)*h/frame[3],bottom=q+(r*b+1)*h/frame[3]
+  let blocked=false
+  for(const s of sceneryQueue){
+   if(s.y<depth)continue
+   if(!s.leaf){
+    if(!s.valley&&Number.isFinite(s.x)&&Math.abs(s.x-x)<w/2+8&&Math.abs(s.y-y)<h+9){blocked=true;break}
+    continue
+   }
+   for(const a of s.leaf.firstForestBatch??[s.leaf]){
+    if(!a.source||!a.foot)continue
+    const [sx,sy,sw,sh]=a.source,[fx,fy]=a.foot
+    const tx=(a.flip?2*fx-sx-sw:sx)*W/1536,ty=sy*H/1024,tw=sw*W/1536,th=sh*H/1024
+    const sway=tw*.32
+    if(l<tx+tw+sway&&right>tx-sway&&t<ty+th+1&&bottom>ty-1){blocked=true;break}
+   }
+   if(blocked)break
+  }
+  if(!blocked)mask|=1<<i
+ }
+ if(dawnWindowVisibilityCache.size>64)dawnWindowVisibilityCache.clear()
+ dawnWindowVisibilityCache.set(key,mask);return mask
+}
 function queueDawnDecorHuts(v,flood,add){
  for(const {id,x,y,w,h} of dawnHutDecorPlan()){
   const phase=dawnDecorHutPhase(id)
@@ -31191,9 +31241,10 @@ function queueDawnDecorHuts(v,flood,add){
     add(ay,'builder-'+id+'-'+side,()=>firstPose('build',side===1?35:61,ax,ay,walkerSceneH(ay),dawnTick+id*3+side*4),4)
    }
   }
+  const artId=dawnCottageSource(id),mirror=dawnHutMirrored(id)
+  const visibleWindows=epoch===0&&phase===4&&depth!==y&&((artId===4&&(id===4||id===13))||(artId===0&&id===14))?dawnVisibleWindows(artId,x,y,h,mirror,depth):0
   add(depth,'dawn-decor-hut-'+id,()=>{
    if(epoch===1){drawHanHut(v,flood,id,x,y,h,phase,depth===y);return}
-   const artId=dawnCottageSource(id),mirror=dawnHutMirrored(id)
    if(flood){
     if(phase<4){const im=dawnHutConstruction(artId,v.a.key,phase);floodDecorRipples(flood,x,y,dawnHutConstructionRect(x,y,w,h,im),mirror?dawnHutReflected(im):im,null,17)}
     else {
@@ -31204,7 +31255,7 @@ function queueDawnDecorHuts(v,flood,add){
    }
    ctx.save();clipFloodBuilding(flood,y,x,17)
    if(phase<4)drawDawnHutConstruction(v,artId,x,y,w,h,phase,flood,mirror)
-   else valleyBuilding(artId,x,y,h,null,1,v,mirror,id,depth===y)
+   else valleyBuilding(artId,x,y,h,null,1,v,mirror,id,depth===y,visibleWindows)
    ctx.restore()
   },3)
  }
@@ -31578,13 +31629,19 @@ const tribeDawnWarm={key:'',next:0,at:0,wait:null,waitAt:0};
 // Lossless WebP packs are requested only by range, at whichever native
 // source-cell size the existing resident renderer has selected.
 const dawnWarArtManifest={"small/attack/idle2":{"p":0,"a":0,"b":208516,"w":324,"h":495,"sw":23,"sh":51,"c":{"0:3:1":[2,2],"1:4:1":[29,2],"2:4:1":[56,2],"3:5:1":[83,2],"4:6:1":[110,2],"5:6:1":[137,2],"6:6:1":[164,2],"7:6:1":[191,2],"8:6:1":[218,2],"9:5:1":[245,2],"10:5:1":[272,2],"11:4:1":[299,2],"12:3:1":[2,57],"13:3:1":[29,57],"14:2:1":[56,57],"15:1:1":[83,57],"12:5:1":[110,57],"13:4:1":[137,57],"14:3:1":[164,57],"15:2:1":[191,57],"16:2:1":[218,57],"17:1:1":[245,57],"18:1:1":[272,57],"19:0:0":[299,57],"0:0:0":[2,112],"1:0:0":[29,112],"2:0:0":[56,112],"3:1:1":[83,112],"4:1:1":[110,112],"5:2:1":[137,112],"6:2:1":[164,112],"7:3:1":[191,112],"8:4:1":[218,112],"11:6:1":[245,112],"12:6:1":[272,112],"13:6:1":[299,112],"14:6:1":[2,167],"15:6:1":[29,167],"16:5:1":[56,167],"17:5:1":[83,167],"18:4:1":[110,167],"19:3:1":[137,167],"0:2:1":[164,167],"1:2:1":[191,167],"2:1:1":[218,167],"4:0:0":[245,167],"5:0:0":[272,167],"6:0:0":[299,167],"7:0:0":[2,222],"8:1:1":[29,222],"9:1:1":[56,222],"10:2:1":[83,222],"11:2:1":[110,222],"14:5:1":[137,222],"15:5:1":[164,222],"16:6:1":[191,222],"17:6:1":[218,222],"18:6:1":[245,222],"19:6:1":[272,222],"0:6:1":[299,222],"1:5:1":[2,277],"2:5:1":[29,277],"3:4:1":[56,277],"4:3:1":[83,277],"5:3:1":[110,277],"7:1:1":[137,277],"9:0:0":[164,277],"10:0:0":[191,277],"11:0:0":[218,277],"12:0:0":[245,277],"13:0:0":[272,277],"14:1:1":[299,277],"17:3:1":[2,332],"19:4:1":[29,332],"0:5:1":[56,332],"1:6:1":[83,332],"2:6:1":[110,332],"3:6:1":[137,332],"6:5:1":[164,332],"7:5:1":[191,332],"9:3:1":[218,332],"10:3:1":[245,332],"12:1:1":[272,332],"13:1:1":[299,332],"14:0:0":[2,387],"15:0:0":[29,387],"16:0:0":[56,387],"17:0:0":[83,387],"18:0:0":[110,387],"19:1:1":[137,387],"0:1:1":[164,387],"2:3:1":[191,387],"4:4:1":[218,387],"5:5:1":[245,387],"9:6:1":[272,387],"10:6:1":[299,387],"11:5:1":[2,442],"14:4:1":[29,442],"15:3:1":[56,442],"3:0:0":[83,442],"5:1:1":[110,442],"9:4:1":[137,442],"8:0:0":[164,442],"10:1:1":[191,442],"7:2:1":[218,442],"18:3:1":[245,442]}},"small/attack/idle6":{"p":0,"a":208516,"b":347872,"w":324,"h":504,"sw":23,"sh":52,"c":{"0:3:-1":[2,2],"1:4:-1":[29,2],"2:4:-1":[56,2],"3:5:-1":[83,2],"4:6:-1":[110,2],"5:6:-1":[137,2],"6:6:-1":[164,2],"7:6:-1":[191,2],"8:6:-1":[218,2],"9:5:-1":[245,2],"10:5:-1":[272,2],"11:4:-1":[299,2],"12:3:-1":[2,58],"13:3:-1":[29,58],"14:2:-1":[56,58],"15:1:-1":[83,58],"2:6:-1":[110,58],"3:6:-1":[137,58],"6:5:-1":[164,58],"7:5:-1":[191,58],"8:4:-1":[218,58],"9:3:-1":[245,58],"10:3:-1":[272,58],"11:2:-1":[299,58],"12:1:-1":[2,114],"13:1:-1":[29,114],"14:0:0":[56,114],"15:0:0":[83,114],"16:0:0":[110,114],"17:0:0":[137,114],"18:0:0":[164,114],"19:1:-1":[191,114],"0:1:-1":[218,114],"1:2:-1":[245,114],"2:3:-1":[272,114],"3:4:-1":[299,114],"4:4:-1":[2,170],"5:5:-1":[29,170],"9:6:-1":[56,170],"10:6:-1":[83,170],"11:5:-1":[110,170],"12:5:-1":[137,170],"13:4:-1":[164,170],"14:4:-1":[191,170],"15:3:-1":[218,170],"16:2:-1":[245,170],"17:1:-1":[272,170],"18:1:-1":[299,170],"19:0:0":[2,226],"0:0:0":[29,226],"1:0:0":[56,226],"2:0:0":[83,226],"3:0:0":[110,226],"4:1:-1":[137,226],"5:1:-1":[164,226],"6:2:-1":[191,226],"7:3:-1":[218,226],"9:4:-1":[245,226],"12:6:-1":[272,226],"13:6:-1":[299,226],"14:6:-1":[2,282],"15:6:-1":[29,282],"16:5:-1":[56,282],"17:5:-1":[83,282],"18:4:-1":[110,282],"19:4:-1":[137,282],"2:1:-1":[164,282],"3:1:-1":[191,282],"4:0:0":[218,282],"5:0:0":[245,282],"6:0:0":[272,282],"7:0:0":[299,282],"8:0:0":[2,338],"9:1:-1":[29,338],"10:1:-1":[56,338],"15:5:-1":[83,338],"17:6:-1":[110,338],"18:6:-1":[137,338],"19:6:-1":[164,338],"0:6:-1":[191,338],"1:6:-1":[218,338],"2:5:-1":[245,338],"5:3:-1":[272,338],"7:2:-1":[299,338],"8:1:-1":[2,394],"9:0:0":[29,394],"10:0:0":[56,394],"11:0:0":[83,394],"12:0:0":[110,394],"13:0:0":[137,394],"14:1:-1":[164,394],"17:3:-1":[191,394],"18:3:-1":[218,394],"0:5:-1":[245,394],"1:5:-1":[272,394],"12:2:-1":[299,394],"3:3:-1":[2,450],"11:6:-1":[29,450],"13:5:-1":[56,450],"17:2:-1":[83,450],"8:3:-1":[110,450],"16:6:-1":[137,450],"18:5:-1":[164,450],"1:3:-1":[191,450],"2:2:-1":[218,450],"15:4:-1":[245,450]}},"small/enemy/fallen0":{"p":0,"a":347872,"b":585664,"w":1040,"h":496,"sw":52,"sh":62},"small/enemy/fallen1":{"p":0,"a":585664,"b":817734,"w":820,"h":488,"sw":41,"sh":61},"small/enemy/fallen2":{"p":0,"a":817734,"b":1051142,"w":760,"h":480,"sw":38,"sh":60},"small/enemy/fallen3":{"p":0,"a":1051142,"b":1291560,"w":1040,"h":480,"sw":52,"sh":60},"small/enemy/fallen4":{"p":0,"a":1291560,"b":1529420,"w":1040,"h":496,"sw":52,"sh":62},"small/enemy/fallen5":{"p":0,"a":1529420,"b":1774908,"w":820,"h":504,"sw":41,"sh":63},"small/enemy/fallen6":{"p":0,"a":1774908,"b":2027132,"w":760,"h":512,"sw":38,"sh":64},"small/enemy/fallen7":{"p":0,"a":2027132,"b":2278606,"w":1040,"h":504,"sw":52,"sh":63},"small/enemy/idle0":{"p":0,"a":2278606,"b":2508606,"w":400,"h":416,"sw":20,"sh":52},"small/enemy/idle1":{"p":0,"a":2508606,"b":2767300,"w":460,"h":408,"sw":23,"sh":51},"small/enemy/idle2":{"p":0,"a":2767300,"b":3035002,"w":460,"h":408,"sw":23,"sh":51},"small/enemy/idle3":{"p":0,"a":3035002,"b":3276178,"w":400,"h":408,"sw":20,"sh":51},"small/enemy/idle4":{"p":0,"a":3276178,"b":3498566,"w":400,"h":416,"sw":20,"sh":52},"small/enemy/idle5":{"p":0,"a":3498566,"b":3780326,"w":460,"h":416,"sw":23,"sh":52},"small/enemy/idle6":{"p":0,"a":3780326,"b":4040416,"w":460,"h":416,"sw":23,"sh":52},"small/enemy/idle7":{"p":0,"a":4040416,"b":4273184,"w":400,"h":408,"sw":20,"sh":51},"small/enemy/man0":{"p":0,"a":4273184,"b":4524280,"w":580,"h":432,"sw":29,"sh":54},"small/enemy/man1":{"p":0,"a":4524280,"b":4797608,"w":560,"h":432,"sw":28,"sh":54},"small/enemy/man2":{"p":0,"a":4797608,"b":5066478,"w":540,"h":432,"sw":27,"sh":54},"small/enemy/man3":{"p":0,"a":5066478,"b":5318986,"w":580,"h":432,"sw":29,"sh":54},"small/enemy/man4":{"p":0,"a":5318986,"b":5566998,"w":580,"h":432,"sw":29,"sh":54},"small/enemy/man5":{"p":0,"a":5566998,"b":5825592,"w":560,"h":432,"sw":28,"sh":54},"small/enemy/man6":{"p":0,"a":5825592,"b":6075982,"w":540,"h":432,"sw":27,"sh":54},"small/enemy/man7":{"p":1,"a":0,"b":248968,"w":580,"h":432,"sw":29,"sh":54},"native/attack/idle2":{"p":1,"a":248968,"b":1330860,"w":852,"h":1413,"sw":67,"sh":153,"c":{"0:3:1":[2,2],"1:4:1":[73,2],"2:4:1":[144,2],"3:5:1":[215,2],"4:6:1":[286,2],"5:6:1":[357,2],"6:6:1":[428,2],"7:6:1":[499,2],"8:6:1":[570,2],"9:5:1":[641,2],"10:5:1":[712,2],"11:4:1":[783,2],"12:3:1":[2,159],"13:3:1":[73,159],"14:2:1":[144,159],"15:1:1":[215,159],"12:5:1":[286,159],"13:4:1":[357,159],"14:3:1":[428,159],"15:2:1":[499,159],"16:2:1":[570,159],"17:1:1":[641,159],"18:1:1":[712,159],"19:0:0":[783,159],"0:0:0":[2,316],"1:0:0":[73,316],"2:0:0":[144,316],"3:1:1":[215,316],"4:1:1":[286,316],"5:2:1":[357,316],"6:2:1":[428,316],"7:3:1":[499,316],"8:4:1":[570,316],"11:6:1":[641,316],"12:6:1":[712,316],"13:6:1":[783,316],"14:6:1":[2,473],"15:6:1":[73,473],"16:5:1":[144,473],"17:5:1":[215,473],"18:4:1":[286,473],"19:3:1":[357,473],"0:2:1":[428,473],"1:2:1":[499,473],"2:1:1":[570,473],"4:0:0":[641,473],"5:0:0":[712,473],"6:0:0":[783,473],"7:0:0":[2,630],"8:1:1":[73,630],"9:1:1":[144,630],"10:2:1":[215,630],"11:2:1":[286,630],"14:5:1":[357,630],"15:5:1":[428,630],"16:6:1":[499,630],"17:6:1":[570,630],"18:6:1":[641,630],"19:6:1":[712,630],"0:6:1":[783,630],"1:5:1":[2,787],"2:5:1":[73,787],"3:4:1":[144,787],"4:3:1":[215,787],"5:3:1":[286,787],"7:1:1":[357,787],"9:0:0":[428,787],"10:0:0":[499,787],"11:0:0":[570,787],"12:0:0":[641,787],"13:0:0":[712,787],"14:1:1":[783,787],"17:3:1":[2,944],"19:4:1":[73,944],"0:5:1":[144,944],"1:6:1":[215,944],"2:6:1":[286,944],"3:6:1":[357,944],"6:5:1":[428,944],"7:5:1":[499,944],"9:3:1":[570,944],"10:3:1":[641,944],"12:1:1":[712,944],"13:1:1":[783,944],"14:0:0":[2,1101],"15:0:0":[73,1101],"16:0:0":[144,1101],"17:0:0":[215,1101],"18:0:0":[286,1101],"19:1:1":[357,1101],"0:1:1":[428,1101],"2:3:1":[499,1101],"4:4:1":[570,1101],"5:5:1":[641,1101],"9:6:1":[712,1101],"10:6:1":[783,1101],"11:5:1":[2,1258],"14:4:1":[73,1258],"15:3:1":[144,1258],"3:0:0":[215,1258],"5:1:1":[286,1258],"9:4:1":[357,1258],"8:0:0":[428,1258],"10:1:1":[499,1258],"7:2:1":[570,1258],"18:3:1":[641,1258]}},"native/attack/idle6":{"p":1,"a":1330860,"b":2273158,"w":852,"h":1422,"sw":67,"sh":154,"c":{"0:3:-1":[2,2],"1:4:-1":[73,2],"2:4:-1":[144,2],"3:5:-1":[215,2],"4:6:-1":[286,2],"5:6:-1":[357,2],"6:6:-1":[428,2],"7:6:-1":[499,2],"8:6:-1":[570,2],"9:5:-1":[641,2],"10:5:-1":[712,2],"11:4:-1":[783,2],"12:3:-1":[2,160],"13:3:-1":[73,160],"14:2:-1":[144,160],"15:1:-1":[215,160],"2:6:-1":[286,160],"3:6:-1":[357,160],"6:5:-1":[428,160],"7:5:-1":[499,160],"8:4:-1":[570,160],"9:3:-1":[641,160],"10:3:-1":[712,160],"11:2:-1":[783,160],"12:1:-1":[2,318],"13:1:-1":[73,318],"14:0:0":[144,318],"15:0:0":[215,318],"16:0:0":[286,318],"17:0:0":[357,318],"18:0:0":[428,318],"19:1:-1":[499,318],"0:1:-1":[570,318],"1:2:-1":[641,318],"2:3:-1":[712,318],"3:4:-1":[783,318],"4:4:-1":[2,476],"5:5:-1":[73,476],"9:6:-1":[144,476],"10:6:-1":[215,476],"11:5:-1":[286,476],"12:5:-1":[357,476],"13:4:-1":[428,476],"14:4:-1":[499,476],"15:3:-1":[570,476],"16:2:-1":[641,476],"17:1:-1":[712,476],"18:1:-1":[783,476],"19:0:0":[2,634],"0:0:0":[73,634],"1:0:0":[144,634],"2:0:0":[215,634],"3:0:0":[286,634],"4:1:-1":[357,634],"5:1:-1":[428,634],"6:2:-1":[499,634],"7:3:-1":[570,634],"9:4:-1":[641,634],"12:6:-1":[712,634],"13:6:-1":[783,634],"14:6:-1":[2,792],"15:6:-1":[73,792],"16:5:-1":[144,792],"17:5:-1":[215,792],"18:4:-1":[286,792],"19:4:-1":[357,792],"2:1:-1":[428,792],"3:1:-1":[499,792],"4:0:0":[570,792],"5:0:0":[641,792],"6:0:0":[712,792],"7:0:0":[783,792],"8:0:0":[2,950],"9:1:-1":[73,950],"10:1:-1":[144,950],"15:5:-1":[215,950],"17:6:-1":[286,950],"18:6:-1":[357,950],"19:6:-1":[428,950],"0:6:-1":[499,950],"1:6:-1":[570,950],"2:5:-1":[641,950],"5:3:-1":[712,950],"7:2:-1":[783,950],"8:1:-1":[2,1108],"9:0:0":[73,1108],"10:0:0":[144,1108],"11:0:0":[215,1108],"12:0:0":[286,1108],"13:0:0":[357,1108],"14:1:-1":[428,1108],"17:3:-1":[499,1108],"18:3:-1":[570,1108],"0:5:-1":[641,1108],"1:5:-1":[712,1108],"12:2:-1":[783,1108],"3:3:-1":[2,1266],"11:6:-1":[73,1266],"13:5:-1":[144,1266],"17:2:-1":[215,1266],"8:3:-1":[286,1266],"16:6:-1":[357,1266],"18:5:-1":[428,1266],"1:3:-1":[499,1266],"2:2:-1":[570,1266],"15:4:-1":[641,1266]}},"native/enemy/fallen0":{"p":1,"a":2273158,"b":3698798,"w":3080,"h":1480,"sw":154,"sh":185},"native/enemy/fallen1":{"p":1,"a":3698798,"b":5102744,"w":2420,"h":1448,"sw":121,"sh":181},"native/enemy/fallen2":{"p":2,"a":0,"b":1429364,"w":2260,"h":1432,"sw":113,"sh":179},"native/enemy/fallen3":{"p":2,"a":1429364,"b":2890796,"w":3080,"h":1440,"sw":154,"sh":180},"native/enemy/fallen4":{"p":2,"a":2890796,"b":4323572,"w":3080,"h":1472,"sw":154,"sh":184},"native/enemy/fallen5":{"p":2,"a":4323572,"b":5856138,"w":2420,"h":1512,"sw":121,"sh":189},"native/enemy/fallen6":{"p":3,"a":0,"b":1553956,"w":2260,"h":1520,"sw":113,"sh":190},"native/enemy/fallen7":{"p":3,"a":1553956,"b":3055598,"w":3080,"h":1504,"sw":154,"sh":188},"native/enemy/idle0":{"p":3,"a":3055598,"b":4468026,"w":1180,"h":1232,"sw":59,"sh":154},"native/enemy/idle1":{"p":4,"a":0,"b":1635992,"w":1340,"h":1224,"sw":67,"sh":153},"native/enemy/idle2":{"p":4,"a":1635992,"b":3316248,"w":1340,"h":1224,"sw":67,"sh":153},"native/enemy/idle3":{"p":4,"a":3316248,"b":4815334,"w":1180,"h":1216,"sw":59,"sh":152},"native/enemy/idle4":{"p":5,"a":0,"b":1387002,"w":1180,"h":1232,"sw":59,"sh":154},"native/enemy/idle5":{"p":5,"a":1387002,"b":2959566,"w":1340,"h":1240,"sw":67,"sh":155},"native/enemy/idle6":{"p":5,"a":2959566,"b":4576636,"w":1340,"h":1232,"sw":67,"sh":154},"native/enemy/idle7":{"p":5,"a":4576636,"b":6029436,"w":1180,"h":1224,"sw":59,"sh":153},"native/enemy/man0":{"p":6,"a":0,"b":1541886,"w":1720,"h":1288,"sw":86,"sh":161},"native/enemy/man1":{"p":6,"a":1541886,"b":3227056,"w":1660,"h":1288,"sw":83,"sh":161},"native/enemy/man2":{"p":6,"a":3227056,"b":4930610,"w":1620,"h":1288,"sw":81,"sh":161},"native/enemy/man3":{"p":7,"a":0,"b":1555570,"w":1720,"h":1288,"sw":86,"sh":161},"native/enemy/man4":{"p":7,"a":1555570,"b":3071826,"w":1720,"h":1288,"sw":86,"sh":161},"native/enemy/man5":{"p":7,"a":3071826,"b":4678884,"w":1660,"h":1296,"sw":83,"sh":162},"native/enemy/man6":{"p":8,"a":0,"b":1618858,"w":1620,"h":1296,"sw":81,"sh":162},"native/enemy/man7":{"p":8,"a":1618858,"b":3141624,"w":1720,"h":1288,"sw":86,"sh":161}};
-const dawnWarArt={owner:null,slots:new Map(),pending:0,bytes:0,stats:{enemyHits:0,attackHits:0,enemyFallback:0,attackFallback:0,requests:0,failed:0,decoded:0,decodeMs:0,peakDecode:0,rowCopies:0,cellCopies:0,cropHits:0,cropMs:0}}
+const dawnWarArt={owner:null,slots:new Map(),pending:0,bytes:0,stats:{enemyHits:0,attackHits:0,enemyFallback:0,attackFallback:0,requests:0,failed:0,decoded:0,decodeMs:0,peakDecode:0,rowCopies:0,cellCopies:0,cropHits:0,cropMs:0,cropBitmap:0,cropCanvas:0,cropBitmapFailed:0}}
 const dawnWarBakedAttackImages=new WeakSet()
 window.iskraTribeBakedAttackImage=im=>dawnWarBakedAttackImages.has(im)
 window.iskraWarArtStats=()=>({...dawnWarArt.stats,ready:[...dawnWarArt.slots.values()].filter(r=>!!r.im).length,pending:dawnWarArt.pending,bytes:dawnWarArt.bytes})
+// ISKRA_DAWN_WAR_IMMUTABLE_CROPS_V1. Retire only after the current
+// synchronous render has finished; each immutable crop is owned by its atlas slot.
+function dawnWarArtRetire(r){
+ r.retired=true;const im=r.im,crops=r.crops;
+ if(im?.close||crops?.size)setTimeout(()=>{im?.close?.();if(crops)for(const c of crops.values())c?.close?.()},0)
+}
 function dawnWarArtReset(){
  const b=dawnWarArt;
- for(const r of b.slots.values()){r.retired=true;const im=r.im;if(im?.close)setTimeout(()=>im.close(),0)}
+ for(const r of b.slots.values())dawnWarArtRetire(r)
  b.owner=s.c;b.slots.clear();b.bytes=0;b.pending=0
 }
 function dawnWarArtRequest(key){
@@ -31610,8 +31667,7 @@ function dawnWarArtRequest(key){
    const bytes=w*h*4,limit=(mobileMeadow.matches?24:64)*1048576;
    while(b.bytes+bytes>limit){
     const old=[...b.slots.entries()].find(([k,v])=>k!==key&&v.im)
-    if(!old)break;const [k,v]=old;b.slots.delete(k);b.bytes-=v.bytes+(v.cropBytes||0);v.retired=true;
-    const image=v.im;if(image?.close)setTimeout(()=>image.close(),0)
+    if(!old)break;const [k,v]=old;b.slots.delete(k);b.bytes-=v.bytes+(v.cropBytes||0);dawnWarArtRetire(v)
    }
    r.im=im;r.bytes=bytes;r.crops=new Map();r.cropBytes=0;b.bytes+=bytes;b.stats.decoded++;const dt=performance.now()-at;b.stats.decodeMs+=dt;b.stats.peakDecode=Math.max(b.stats.peakDecode,dt)
    if(key.includes('/attack/'))dawnWarBakedAttackImages.add(im)
@@ -31624,17 +31680,34 @@ function dawnWarArtRequest(key){
 function dawnWarPreparedCrop(key,im,x,y,w,h,kind){
  const b=dawnWarArt,r=b.slots.get(key),id=[x,y,w,h].join(':');
  if(!r?.crops)return null
+ const bitmap=kind==='row'&&window.iskraDawnWarCropBitmapOptOut!==true&&typeof OffscreenCanvas==='function'&&typeof OffscreenCanvas.prototype.transferToImageBitmap==='function';
+ // Allow a genuine warmed A/B: neither mode can reuse the other's cached rows.
+ if(r.cropBitmapMode!==bitmap){
+  const old=r.crops;if(old.size)setTimeout(()=>{for(const c of old.values())c?.close?.()},0);
+  r.crops=new Map();b.bytes-=r.cropBytes;r.cropBytes=0;r.cropBitmapMode=bitmap;
+ }
  if(r.crops.has(id)){b.stats.cropHits++;return r.crops.get(id)}
- const at=performance.now(),c=document.createElement('canvas');c.width=w;c.height=h
- const q=c.getContext('2d',kind==='row'?{willReadFrequently:true}:undefined);
- q.drawImage(im,x,y,w,h,0,0,w,h);
- // The original stand-alone source row/cell clamps interpolation at its
- // own border. Preserve that exact raster boundary without recolour/bend.
+ const at=performance.now();let c=null;
+ // The old row canvas requested willReadFrequently even though all recolour
+ // is now offline. It forces a CPU-backed source back through drawImage.
+ // Keep the exact, independent crop boundary and integer-size blit, but
+ // publish the corresponding immutable texture instead of mutable canvas.
+ if(bitmap)try{
+  const o=new OffscreenCanvas(w,h),q=o.getContext('2d');
+  if(q){q.drawImage(im,x,y,w,h,0,0,w,h);c=o.transferToImageBitmap()}
+  if(c)b.stats.cropBitmap++;
+ }catch{b.stats.cropBitmapFailed++}
+ // Exact previous path, on unsupported browsers or A/B opt-out.
+ if(!c){
+  c=document.createElement('canvas');c.width=w;c.height=h
+  c.getContext('2d',kind==='row'?{willReadFrequently:true}:undefined).drawImage(im,x,y,w,h,0,0,w,h);
+  b.stats.cropCanvas++;
+ }
  r.crops.set(id,c);const bytes=w*h*4;r.cropBytes+=bytes;b.bytes+=bytes
  b.stats[kind==='row'?'rowCopies':'cellCopies']++;b.stats.cropMs+=performance.now()-at;
  const limit=(mobileMeadow.matches?24:64)*1048576;
  while(b.bytes>limit){const old=[...b.slots.entries()].find(([k,v])=>k!==key&&v.im);if(!old)break;
-  const [k,v]=old;b.slots.delete(k);b.bytes-=v.bytes+(v.cropBytes||0);v.retired=true;const image=v.im;if(image?.close)setTimeout(()=>image.close(),0)
+  const [k,v]=old;b.slots.delete(k);b.bytes-=v.bytes+(v.cropBytes||0);dawnWarArtRetire(v)
  }
  return c
 }
@@ -37441,7 +37514,7 @@ function tribeStrategyCommand(act,id=0){
   if(want===0){d.trust=tribeBound(d.trust-5,-100,100);tribeRemember(d,'pactEnd')}
   else tribeRemember(d,want===1?'jointPact':'tradePact')
   x.pact=want;x.pactWait=180
-  return tribeStrategyNotice(d,want===1?'Совместное развитие началось.':want===2?'Торговый союз заключён.':'Соглашение прекращено. Отношения снижены до 5 пунктов.')
+  return tribeStrategyNotice(d,want===1?'Совместное развитие началось.':want===2?'Торговый союз заключён.':'Соглашение прекращено. Отношения ухудшились на 5 пунктов (до нижней границы).')
  }
  if(act==='tribe-hardship-help'){
   const h=x.hardship
@@ -37480,7 +37553,7 @@ function tribeStrategyCopy(d,buttonFn=button){
  let acts='',block=!!(wait||d.war.fight||tribeWarActive(d))
  if(x.pact!==1)acts+=buttonFn('Совместное развитие · +10%','tribe-pact-coop',0,block||d.trust<20)
  if(x.pact!==2)acts+=buttonFn('Торговый союз · +15% (от +5% при бедствии)','tribe-pact-trade',0,block||d.trust<45||tribeTradeRep(d)<0)
- if(x.pact)acts+=buttonFn('Прекратить договор · отношения до −5','tribe-pact-end',0,block)
+ if(x.pact)acts+=buttonFn('Прекратить договор · отношения −5','tribe-pact-end',0,block)
  if(d.trust<20)text+='<p>Для совместного развития нужны отношения не ниже +20; для торгового союза +45 и неотрицательная торговая репутация.</p>'
  else if(d.trust<45||tribeTradeRep(d)<0)text+='<p>Для торгового союза нужны отношения +45 и неотрицательная торговая репутация.</p>'
  const h=x.hardship,c=x.concession
@@ -37641,7 +37714,7 @@ function tribeTowerStates(w){
  return w.towers
 }
 const tribeTowerReadyCount=w=>tribeTowerStates(w).filter(v=>v===1).length;
-const tribeTowerCost=(d,i,repair=false)=>Math.ceil(tribeWarRate()*(repair?[75,150,240]:[150,300,480])[i]);
+const tribeTowerCost=(d,i,repair=false,rate=tribeWarRate())=>Math.ceil(rate*(repair?[75,150,240]:[150,300,480])[i]);
 function tribeArmyPower(d){
  const support=tribeBound(economicModel().joy,0,100),rate=tribeWarRate(),enemyRate=tribeNeighbourEffectiveEps(d)
  const art=typeof tribeArtifactPower==='function'?tribeArtifactPower():1
@@ -37667,8 +37740,7 @@ function tribeBattleChance(f,own,foe){
 window.iskraTribeArmyStats=()=>tribeKnown()?{...tribeArmyPower(tribeState()),weather:tribeBattleWeather(tribeState()),economy:{...tribeEconomy(tribeState())}}:null
 const tribeWarState=()=>{const d=tribeState();return d.war??=tribeWarBlank()}
 const tribeWarActive=d=>epoch<2&&(d.trust===-100||d.war.declared&&d.trust<=-60)
-const tribeWarCost=(action,d)=>{
- const rate=tribeWarRate()
+const tribeWarCost=(action,d,rate=tribeWarRate())=>{
  return Math.ceil(rate*(action==='tribe-tribute'?45:action==='tribe-peace'?90:action==='tribe-fortify'?[150,300,480][d.war.defence]??480:35))
 }
 function tribeWarMood(permanent=false){
@@ -37871,7 +37943,7 @@ function tribeWarPanel(){
  let actions=''
  for(let i=0;i<3;i++){
   const state=towers[i],repair=state===2,price=state===1?0:tribeTowerCost(d,i,repair)
-  body+='<p><b>Вышка '+(i+1)+'</b>: '+(state===1?'исправна':repair?'повреждена · не действует':'не построена')+(state===1?'':' · '+(repair?'ремонт':'строительство')+' '+fmt(price)+' ϟ')+'.</p>'
+  body+='<p data-tribe-tower-row="'+i+'"><b>Вышка '+(i+1)+'</b>: '+(state===1?'исправна':repair?'повреждена · не действует':'не построена')+(state===1?'':' · '+(repair?'ремонт':'строительство')+' '+fmt(price)+' ϟ')+'.</p>'
   if(repair||state===0&&i===towers.indexOf(0))actions+=button((repair?'Ремонт вышки ':'Построить вышку ')+''+(i+1)+' · '+fmt(price)+' ϟ',repair?'tribe-tower-repair':'tribe-fortify',i,!!f||s.e<price)
  }
  if(d.trust<=-60&&!f){
@@ -37879,10 +37951,66 @@ function tribeWarPanel(){
    const tribute=tribeWarCost('tribe-tribute',d),peace=tribeWarCost('tribe-peace',d)
    actions+=button('Дань · '+fmt(tribute)+' ϟ · +20 · '+tribeTruceSeconds(d,false)+' с','tribe-tribute',0,s.e<tribute)+button('Перемирие · '+fmt(peace)+' ϟ · +30 · '+tribeTruceSeconds(d,true)+' с','tribe-peace',0,s.e<peace)
    if(d.trust<=-80&&!w.declared)actions+=button('Объявить войну','tribe-declare',0)
-   if(tribeWarActive(d)){const c=tribeWarCost('tribe-counter',d);actions+=button('Ответный поход · '+fmt(c)+' ϟ','tribe-counter',0,w.cooldown>0||s.e<c)}
+   if(tribeWarActive(d)){const c=tribeWarCost('tribe-counter',d);actions+=button('Ответный поход · '+fmt(c)+' ϟ'+(!tribeHanReady()?' · подготовка армии':weather.halt?' · стихия':''),'tribe-counter',0,w.cooldown>0||s.e<c||!tribeHanReady()||weather.halt)}
   }
  }
  return '<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><strong>Война и защита</strong><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
+}
+
+// ISKRA_TRIBE_PANEL_LIVE_V1 — income and weather keep changing with the
+// chronicle open, while its initial cards persist. Update only control state
+// and price text, never rebuild the panel, reset scroll or steal focus.
+function tribeUpdatePanelButtons(){
+ if(pane!==0||!tribeKnown())return;
+ const buttons=atlasBody.querySelectorAll('button[data-action^="tribe-"]');
+ if(!buttons.length)return;
+ const d=tribeState(),w=d.war,p=d.pending,x=tribeStrategy(d),e=tribeEconomy(d),towers=tribeTowerStates(w);
+ const reserve=e.reserve,war=tribeWarActive(d),f=w.fight,block=!!(x.pactWait||f||war);
+ let rate=null,weather=null,hanReady=null;
+ const currentRate=()=>rate??(rate=tribeWarRate());
+ const currentWeather=()=>weather??(weather=tribeBattleWeather(d));
+ const currentHanReady=()=>hanReady??(hanReady=tribeHanReady());
+ for(const b of buttons){
+  const act=b.dataset.action,id=Number(b.dataset.id);let off,text=null;
+  switch(act){
+   case 'tribe-accept': off=!p||id!==p.id||s.e<p.cost||reserve+p.cost<p.reward;break;
+   case 'tribe-refuse': off=!p||id!==p.id;break;
+   case 'tribe-self': off=!p||id!==p.id||d.trust<=-25||p.self<=p.cost||s.e<p.cost||reserve+p.cost<p.self;break;
+   case 'tribe-pact-coop': off=block||x.pact===1||d.trust<20;break;
+   case 'tribe-pact-trade': off=block||x.pact===2||d.trust<45||tribeTradeRep(d)<0;break;
+   case 'tribe-pact-end': off=block||!x.pact;break;
+   case 'tribe-hardship-help': {const h=x.hardship;off=!h||h.id!==id||h.assisted||!!x.concession||d.trust<=-60||war||!!f||s.e<h.cost;break;}
+   case 'tribe-promise-accept': {const c=x.concession;off=!c||c.state!=='offer'||c.id!==id||reserve<c.amount;break;}
+   case 'tribe-promise-refuse': {const c=x.concession;off=!c||c.state!=='offer'||c.id!==id;break;}
+   case 'tribe-declare':off=epoch>=2||d.trust>-80||w.declared||!!w.truce||!!f;break;
+   case 'tribe-fortify':case 'tribe-tower-repair':{
+    const repair=act==='tribe-tower-repair',want=repair?2:0,price=tribeTowerCost(d,id,repair,currentRate());
+    off=epoch>=2||!!f||towers[id]!==want||(!repair&&id!==towers.indexOf(0))||!Number.isFinite(price)||s.e<price;
+    text=(repair?'Ремонт вышки ':'Построить вышку ')+(id+1)+' · '+fmt(price)+' ϟ';break;
+   }
+   case 'tribe-tribute':case 'tribe-peace':{
+    const peace=act==='tribe-peace',cost=tribeWarCost(act,d,currentRate());
+    off=epoch>=2||d.trust>-60||!!f||w.truce>0||s.e<cost;
+    text=(peace?'Перемирие':'Дань')+' · '+fmt(cost)+' ϟ · '+(peace?'+30':'+20')+' · '+tribeTruceSeconds(d,peace)+' с';break;
+   }
+   case 'tribe-counter':{
+    const cost=tribeWarCost(act,d,currentRate()),ready=currentHanReady(),halt=currentWeather().halt;
+    off=epoch>=2||!war||!!f||!!w.truce||!!w.cooldown||s.e<cost||!ready||halt;
+    text='Ответный поход · '+fmt(cost)+' ϟ'+(!ready?' · подготовка армии':halt?' · стихия':'');break;
+   }
+   default:continue;
+  }
+  off=!!off;if(b.disabled!==off)b.disabled=off;
+  if(text!==null&&b.textContent!==text)b.textContent=text;
+ }
+ // Only replace the number in the explanatory rows when it changes:
+ // the bold title, card geometry and scrolling element stay in place.
+ for(const row of atlasBody.querySelectorAll('[data-tribe-tower-row]')){
+  const id=Number(row.dataset.tribeTowerRow),state=towers[id];if(state===1)continue;
+  const repair=state===2,price=tribeTowerCost(d,id,repair,currentRate());
+  const label=': '+(repair?'повреждена · не действует':'не построена')+' · '+(repair?'ремонт':'строительство')+' '+fmt(price)+' ϟ.';
+  if(row.lastChild?.nodeType===3&&row.lastChild.nodeValue!==label)row.lastChild.nodeValue=label;
+ }
 }
 function tribeRespond(act,id){
  if(!tribeKnown())return false
@@ -39390,6 +39518,7 @@ atlas.addEventListener('close',()=>{wonderDraft=null})
 chronicle.onclick=()=>{notice='';const next=life().hazard>=0?7:s.c.trip?.end<=clockNow()?2:s.c.build?.end<=clockNow()?3:issue()?1:lastPane;pane=chronicleGroupKnown(sets.findIndex(a=>a.includes(next)))?next:encyclopediaAvailable()?11:13;panel();atlas.showModal();atlasBody.scrollTop=0}
 setInterval(()=>{
  if(!atlas.open||window.iskraPortraitBlocked?.())return
+ if(pane===0)tribeUpdatePanelButtons();
  if(pane===2){updateExpeditionQuotes();if(s.c.trip?.end<=clockNow()&&atlasBody.querySelector('.trip-lesson b')?.textContent.includes('2/3'))panel()}
  if(pane===3)for(let btn of atlasBody.querySelectorAll('button[data-action="wonder-choose"],button[data-action="wonder-confirm"]'))btn.disabled=!canStartWonder(Number(btn.dataset.id))
  for(let el of atlasBody.querySelectorAll('[data-end]')){let left=Number(el.dataset.end)-clockNow();el.textContent=left<=0?"Готово":waitTime(left);if(left<=0)el.closest('article').querySelector('button').disabled=false}
@@ -45298,6 +45427,10 @@ startIskra().catch(e=>{
  document.addEventListener('click',event=>{
   if(!event.isTrusted||reduced.matches)return
   const button=event.target instanceof Element?event.target.closest('button:not(:disabled)'):null
+  // Dismiss controls must never wait for animation.finished: under a slow
+  // render frame the native close click would be suppressed indefinitely.
+  // Keep the pointerdown sweep; only lesson cards use a delayed click.
+  if(button?.matches('.menu-close'))return
   const panel=panelFor(button)
   if(!panel||!visible(panel)||!visible(button))return
   if(pending.has(button)||(active?.surface===panel&&active.panel&&pending.has(active.button))){event.preventDefault();event.stopImmediatePropagation();return}
