@@ -23876,6 +23876,7 @@ function drawValleyTerrain(t){
  setEarthSkyScene(v)
  const plate=prepared?.plate??base,next=prepared?prepared.next:alt
  syncCinematicGrade(v);paintValleyPlate(plate,next,v.t,v)
+ if(s.c.world===0&&epoch<=1&&objectSnowDepth()>.024)snowBankSetTerrain(plate,next,v)
  if(modern)paintLocalGlazeGround(plate,next,v.t)
  paintHanLongji(v)
  if(!modern&&!dawnFX.active())paintForegroundWind(base,alt,v.t)
@@ -30302,7 +30303,7 @@ function drawWorldFrame(ms,animate){
  const [width,height]=stableMeadowRaster(targetW,targetH,performance.now(),animate)
  // A cold reset must not clear the canvas before its authored meadow exists.
  if(historicalEarth()&&!earthSceneAvailable(earthVisual().a)&&lastCleanValley?.owner!==s.c)return false
- airInspectTargets.length=0;airInspectRecords.reset();meadowWonderHit=null;hearthTapWaveAnchor=null;particleHearthNight.valid=false
+ snowBankTerrain.serial++;snowBankTerrain.cloudReady=false;airInspectTargets.length=0;airInspectRecords.reset();meadowWonderHit=null;hearthTapWaveAnchor=null;particleHearthNight.valid=false
  if(!width||!height)return
  if(map.width!==width||map.height!==height){map.width=width;map.height=height}
  ctx.setTransform(width/W,0,0,height/H,0,0);
@@ -31321,10 +31322,22 @@ function tribeWarRoutesForScene(){
  }
  return tribeRouteCache
 }
-// ISKRA_TRIBE_ADULT_DEPTH_V1 — share the resident's calibrated height
-// in the village and the expedition's smooth reduction toward each forest.
-// Era II's cutoff is the surveyed route end at (205,159) in 436×289 art.
+// ISKRA_TRIBE_RESIDENT_SCALE_V2. Soldiers use the same authored adult
+// walking cells, ground anchor and calibrated world-height curve as normal
+// residents. On the inhabited paths the height is identical. Beyond the
+// inhabited valley the Dawn resident curve is clamped, so extrapolating it
+// unchanged to the distant forest produced soldiers taller than huts. Apply
+// a continuous upper-meadow perspective only outside the residential domain.
+// Resident survey: I actual walkers y>=187.6; II y>=137.1. Reach full height
+// before those limits and preserve it on both approach and retreat legs.
 function tribeActorHeight(y){
+ const full=epoch===0?170:136,forest=118.8,min=epoch===0?.34:.53;
+ const u=clamp01((y-forest)/(full-forest));
+ return walkerSceneH(y)*(min+(1-min)*u*u*(3-2*u))
+}
+// Keep the already-approved watchtower size and peaceful caravan choreography;
+// those use the previous surveyed placement scale, not soldier stature.
+function tribePlacementHeight(y){
  const forest=epoch===1?104*H/289:133,upperValley=190;
  const u=clamp01((y-forest)/(upperValley-forest));
  return walkerSceneH(y)*(.24+.76*u*u*(3-2*u))
@@ -31357,7 +31370,7 @@ function tribeTowerScene(){
  const states=tribeTowerStates(life().tribe?.war??tribeWarBlank()),sites=[];
  for(let i=0;i<3;i++)if(states[i]){
   const [x,y]=tribeTowerLots[epoch][i];
-  sites.push({i,x,y,h:Math.max(7.5,tribeActorHeight(y)*3.20),state:states[i]})
+  sites.push({i,x,y,h:Math.max(7.5,tribePlacementHeight(y)*3.20),state:states[i]})
  }
  return sites
 }
@@ -31436,8 +31449,15 @@ function tribeWarFormation(routes){
  // Stay inside the surveyed clearing but before the foreground willow (I)
  // / house roof (II), so both rear lines remain visibly on the ground.
  const end=routes[0].path.at(-1),cx=end[0]-(epoch===0?7.2:0),cy=end[1]-(epoch===0?4:6.0),h=tribeActorHeight(cy);
- const spacing=Math.min(5.2,Math.max(3.4,h*1.32))*Math.max(.7,Math.min(1.25,aspect));
- const front=Math.max(4.0,h*1.20),rear=front+Math.max(4.0,h*1.15),contact=Math.max(.65,h*.33);
+ // Body silhouettes were surveyed at native alpha>96 over all authored
+ // walking views: I 90th-percentile width=.535h, II=.560h. Leave space
+ // for a visibly separate body in each of the five straight columns.
+ // Rank separation is ground distance (not total standing sprite height),
+ // so the rear line stays inside the same clearing and remains visible.
+ const front=Math.max(4.0,h*.37),rear=front+Math.max(5.5,h*.65),contact=Math.max(.90,h*.23);
+ // The nearest rear rank has the widest visible silhouette. Size the common
+ // pitch to that rank, not the smaller soldiers at the field centre.
+ const spacing=Math.max(3.4,tribeActorHeight(cy+rear)*.61)*Math.max(.35,aspect);
  const slots=[];
  for(let n=0;n<20;n++){
   const team=n<10,j=n%10,rank=j>=5,side=team?-1:1,route=routes[team?0:1];
@@ -31478,7 +31498,7 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
    // pose, cargo and greeting; no fighting formation is applied to it.
    const route=routes[enemy?0:1],index=j-1,p=age<18?age/18:age<24?1:1-(age-24)/11,sign=age<24?1:-1;
    alpha=clamp01(Math.min(age*2,(35-age)*2));onRoute(route,route.len*clamp01(p),sign,a);
-   const h=tribeActorHeight(a.y);a.x+=h*(index*.27+(enemy?-.56:.56)*clamp01(p))*aspect;
+   const h=tribePlacementHeight(a.y);a.x+=h*(index*.27+(enemy?-.56:.56)*clamp01(p))*aspect;
    a.y+=h*(index*.29+(enemy?-.17:.17));
   }else{
    const slot=formation.slots[n],delay=j*tribeColumnStep+(enemy?0:tribeColumnInterleave);
@@ -31523,7 +31543,7 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
   // timing with the existing weapon animation and independent sprite art.
   const shotAge=age-tribeEngageAt-(j%5)*.11-(enemy?0:.16),shotPhase=shotAge<0?0:shotAge%1.35;
   a.gait=shooting?Math.min(15,Math.floor(shotPhase*20)):Math.floor(age*20)+n*7;
-  a.yaw64=unisAngle(a.xDir,a.yDir);a.height=tribeActorHeight(a.y);
+  a.yaw64=unisAngle(a.xDir,a.yDir);a.height=f?tribeActorHeight(a.y):tribePlacementHeight(a.y);
   a.farmCargo=!f&&enemy&&!a.greet?(n%2?'grain':'wood'):null;
   if(a.alpha>.02){if(enqueue)enqueue(a.y,tribeWarActorIds[n],a);else pushMeadowTypedDepth(a.y,tribeWarActorIds[n],10,a,2);render.queued++}
  }
@@ -31574,7 +31594,7 @@ function paintTribeWeapon(a,h,t){
  ctx.restore()
 }
 function paintTribeWarActor(a,t,flood){
- const h=a.height||tribeActorHeight(a.y);ctx.save();ctx.globalAlpha*=a.alpha;clipFloodBuilding(flood,a.y,a.x)
+ const h=a.height||(a.peace?tribePlacementHeight(a.y):tribeActorHeight(a.y));ctx.save();ctx.globalAlpha*=a.alpha;clipFloodBuilding(flood,a.y,a.x)
  let painted=false
  if(!a.peace&&epoch===0){
   const yaw=(Math.atan2(a.yDir,a.xDir)*32/Math.PI+64)%64
@@ -31756,7 +31776,7 @@ function paintSourceGroundSnowLayer(ms){
   const han=!!hanEra2.poster(i)
   if(han&&!cold||!han&&!drift)continue
   const lift=sourceUpgradeLift(i,ms)
-  ctx.save();hanScaleAround(x,y,sx*lift,sy*lift)
+  ctx.save();hanScaleAround(x,y,sx*(han?lift:1),sy*(han?lift:1))
   if(han)hanEra2.paint(i,x,y,side,ms,'ground')
   else paintSourceContactSnow(i,id,x,y,side,side)
   ctx.restore()
@@ -34709,7 +34729,7 @@ const snowBankArt=new WeakMap()
 const snowBankDisplay={key:'',sites:new Map(),scratch:null,changes:0,blends:0,interrupts:0};
 const snowBankFadeMS=220;
 function resetSnowBankDisplay(){
- const d=snowBankDisplay;d.key=blizzardStreet.key;d.sites.clear()
+ const d=snowBankDisplay;d.key=blizzardStreet.key;d.sites.clear();snowBankStableSites.clear();snowBankTerrain.frame=null
 }
 function snowBankMixFrames(a,b,f){
  if(f<=0)return a;if(f>=1)return b;
@@ -34769,8 +34789,118 @@ const objectSnowDepth=()=>s.c.world===0?blizzardStreet.banks:0
 // Match the actual ground RGB before drawing buildings and their shadows.
  // Refresh only while old drift remains, in one small ground-color read.
 const snowBankPalette={q:null,p:null,ms:-Infinity,w:0,h:0,colors:new Map()}
+// ISKRA_SNOW_BANK_STABLE_TERRAIN_V2. Read each ready immutable terrain
+// plate once, in its actual cinematic grade, before weather, moving water,
+// walkers, ground shadows, monuments and drifts are drawn. A bank no longer
+// samples its own raster or a moving footprint in the main framebuffer.
+const snowBankTerrain={frame:null,serial:0,a:null,b:null,mix:0,inverse:null,cloudReady:false,cache:new WeakMap(),reads:0,readyFrames:0,fallbackFrames:0};
+const snowBankStableSites=new Map();
+const snowBankSamplePoints=[[.5,.04],[.22,.04],[.78,.04],[.12,.13],[.88,.13],[.40,.17],[.60,.17]];
+function snowBankTerrainPixels(im,grade){
+ if(!im?.width||!im?.height)return null;
+ let variants=snowBankTerrain.cache.get(im);if(!variants){variants=new Map();snowBankTerrain.cache.set(im,variants)}
+ if(variants.has(grade))return variants.get(grade);
+ try{
+  const c=document.createElement('canvas');c.width=192;c.height=128;
+  const q=c.getContext('2d',{alpha:false,willReadFrequently:true});q.imageSmoothingQuality='high';
+  q.filter=grade;q.drawImage(im,0,0,192,128);q.filter='none';
+  const p=q.getImageData(0,0,192,128).data;variants.set(grade,p);snowBankTerrain.reads++;return p
+ }catch{return null}
+}
+function snowBankSetTerrain(plate,next,v){
+ const z=snowBankTerrain,grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none';
+ const a=snowBankTerrainPixels(plate,grade),b=next?snowBankTerrainPixels(next,cinematicGradeOn()?cinematicSeasonFilter(v.b.key):'none'):null;
+ if(!a||next&&!b)return;
+ const m=ctx.getTransform(),det=m.a*m.d-m.b*m.c;if(!det)return;
+ z.frame=z.serial;z.a=a;z.b=b;z.mix=b?clamp01(v.t):0;z.cloudReady=false;
+ // Native logical world transform. Camera shake/zoom and canvas DPR
+ // cancel when a later local source transform is mapped back to this plane.
+ z.inverse={a:m.d/det,b:-m.b/det,c:-m.c/det,d:m.a/det,e:(m.c*m.f-m.d*m.e)/det,f:(m.b*m.e-m.a*m.f)/det}
+}
+function snowBankStableTerrainNow(){
+ const z=snowBankTerrain;return s.c.world===0&&epoch<=1&&z.frame===z.serial&&!!z.a&&!!z.inverse
+}
+function snowBankBilinear(data,w,h,x,y,channel){
+ x=Math.max(0,Math.min(w-1,x));y=Math.max(0,Math.min(h-1,y));
+ const ix=Math.floor(x),iy=Math.floor(y),jx=Math.min(w-1,ix+1),jy=Math.min(h-1,iy+1),u=x-ix,v=y-iy;
+ const a=data[4*(iy*w+ix)+channel],b=data[4*(iy*w+jx)+channel],c=data[4*(jy*w+ix)+channel],d=data[4*(jy*w+jx)+channel];
+ return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v
+}
+function snowBankCloudTransmission(x,y){
+ let light=1;
+ // Identical mask and color as paintCloudGroundShadows(), continuous
+ // bilinear sample instead of quantizing cloud position to a pixel.
+ for(const [mask,sx,sampleWidth,top,height,opacity] of cloudGroundCast){
+  if(x<0||x>W||y<top||y>top+height)continue;
+  const p=cloudShadowSamples.get(mask);if(!p)continue;
+  const a=snowBankBilinear(p,384,66,sx+x/W*sampleWidth-.5,(y-top)/height*66-.5,3)/255;
+  light*=1-Math.min(1,worldShadowDensity*opacity)*a
+ }
+ return light
+}
+function snowBankTerrainRGB(x,y,w,h,site){
+ const z=snowBankTerrain,m=ctx.getTransform(),v=z.inverse,r=snowBankSite(site);
+ const a=v.a*m.a+v.c*m.b,b=v.b*m.a+v.d*m.b,c=v.a*m.c+v.c*m.d,d=v.b*m.c+v.d*m.d;
+ const e=v.a*m.e+v.c*m.f+v.e,f=v.b*m.e+v.d*m.f+v.f;
+ const X0=a*x+c*y+e,Y0=b*x+d*y+f,Ux=a*w,Uy=b*w,Vx=c*h,Vy=d*h;
+ const k=[X0,Y0,Ux,Uy,Vx,Vy].map(x=>Math.round(x*128)).join(':');
+ // Native ground geometry is fixed. Keep the actual local median samples
+ // and their world points until the thermal season/grade/seat changes.
+ if(r.groundKey!==k||r.terrainA!==z.a||r.terrainB!==z.b||r.terrainMix!==z.mix){
+  const rows=[];
+  for(const [u,t] of snowBankSamplePoints){
+   const X=X0+Ux*u+Vx*t,Y=Y0+Uy*u+Vy*t;if(X<0||Y<0||X>W||Y>H)continue;
+   const sx=X/W*192-.5,sy=Y/H*128-.5,rgb=[];
+   for(let i=0;i<3;i++){
+    const first=snowBankBilinear(z.a,192,128,sx,sy,i);
+    const other=z.b?snowBankBilinear(z.b,192,128,sx,sy,i):first;
+    rgb[i]=first+(other-first)*z.mix
+   }
+   rows.push({X,Y,rgb,l:rgb[0]+2*rgb[1]+rgb[2]})
+  }
+  if(!rows.length)return null;
+  rows.sort((a,b)=>a.l-b.l);
+  const lo=Math.floor(rows.length*.40),hi=Math.max(lo,Math.floor(rows.length*.75)),selected=rows.slice(lo,hi+1),rgb=[0,0,0];
+  for(const q of selected)for(let i=0;i<3;i++)rgb[i]+=q.rgb[i]/selected.length;
+  r.groundSamples=selected;r.groundRGB=rgb;r.groundKey=k;r.terrainA=z.a;r.terrainB=z.b;r.terrainMix=z.mix
+ }
+ if(!r.groundSamples?.length)return null;
+ // Earlier monuments and terrain props receive the normal world shadow
+ // pass afterwards. Only later banks apply the analytical mask here.
+ if(!z.cloudReady||!cloudGroundCast.length)return r.groundRGB;
+ const rgb=[0,0,0],n=r.groundSamples.length;
+ for(const q of r.groundSamples){
+  const light=snowBankCloudTransmission(q.X,q.Y);
+  for(let i=0;i<3;i++)rgb[i]+=(q.rgb[i]*light+[44,57,73][i]*(1-light))/n
+ }
+ return rgb
+}
+function snowBankSite(key){
+ let r=snowBankStableSites.get(key);if(!r){r={};snowBankStableSites.set(key,r)}return r
+}
+function snowBankStableColor(key,target){
+ const r=snowBankSite(key),now=blizzardStreet.last??performance.now();
+ if(!target)return r.color??null;
+ if(!r.color){r.color=target.map(x=>Math.max(0,Math.min(255,Math.round(x))));r.rgb=target.slice();r.colorMS=now;return r.color}
+ const dt=Math.max(0,Math.min(100,now-r.colorMS));if(!dt)return r.color;
+ r.colorMS=now;
+ for(let i=0;i<3;i++){
+  // Subpixel cloud and seasonal changes are allowed, but a bank's solid
+  // RGB changes at most one channel unit per rendered frame. No recurring
+  // 4-unit median jumps or alpha changes from color-only transitions.
+  r.rgb[i]+=(target[i]-r.rgb[i])*(1-Math.exp(-dt/310));
+  const diff=r.rgb[i]-r.color[i];
+  if(Math.abs(diff)>1.05)r.color[i]=Math.max(0,Math.min(255,r.color[i]+(diff<0?-1:1)))
+ }
+ return r.color
+}
+window.iskraSnowBankStableStats=()=>({terrainReads:snowBankTerrain.reads,readyFrames:snowBankTerrain.readyFrames,fallbackFrames:snowBankTerrain.fallbackFrames,sites:snowBankStableSites.size,
+ ...snowBankStableStats});
+const snowBankStableStats={textureUpdates:0,reused:0,colorUpdates:0,shapeUpdates:0,duplicateSkips:0,kernels:0};
 function captureSnowBankMeadow(ms,flood){
- if(flood||objectSnowDepth()<.024){if(snowBankDisplay.sites.size)snowBankDisplay.sites.clear();return}
+ if(flood||objectSnowDepth()<.024){if(snowBankDisplay.sites.size)snowBankDisplay.sites.clear();snowBankStableSites.clear();snowBankTerrain.frame=null;return}
+ if(snowBankStableTerrainNow()){snowBankTerrain.cloudReady=true;snowBankTerrain.readyFrames++;return}
+ if(s.c.world===0&&epoch<=1)snowBankTerrain.fallbackFrames++
  const b=snowBankPalette,w=map.width,h=map.height
  if(b.w===w&&b.h===h&&ms>=b.ms&&ms-b.ms<280)return
  if(!b.q){
@@ -34783,7 +34913,8 @@ function captureSnowBankMeadow(ms,flood){
   b.p=b.q.getImageData(0,0,192,128).data
  }catch{b.p=null}
 }
-function groundRGBForBank(x,y,w,h){
+function groundRGBForBank(x,y,w,h,site=null){
+ if(site!==null&&snowBankStableTerrainNow())return snowBankStableColor(site,snowBankTerrainRGB(x,y,w,h,site));
  const {p,w:sw,h:sh}=snowBankPalette
  if(!p||sw!==map.width||sh!==map.height)return null
  const pose=ctx.getTransform(), rows=[]
@@ -34820,34 +34951,29 @@ function nativeSnowGrain(terrain){
  for(let k=0;k<rows.length;k++)rows[k]=Math.max(-15,Math.min(15,rows[k]-mean))
  snowBankNativeGrain.set(terrain,rows);return rows
 }
-function snowBankTexture(owner,rim,level,night,low,local,direction=blizzardStreet.bankWind||1){
- let cache=snowBankArt.get(owner)
- if(!cache){cache=new Map();snowBankArt.set(owner,cache)}
- const terrain=preloadEarthSet('winter').terrain,native=terrain?.complete&&terrain.naturalWidth>100
- const key=[level,local?.join("/")??night,low,native,direction].join(":")
- if(cache.has(key))return cache.get(key)
- const c=document.createElement('canvas'),q=c.getContext('2d')
- c.width=152;c.height=76
- const k=level/12,n=night/3,px=115,py=90
+const snowBankGeometryBank=new WeakMap();
+function snowBankGeometry(owner,rim,level,low,terrain,native,direction){
+ let bank=snowBankGeometryBank.get(owner);if(!bank){bank=new Map();snowBankGeometryBank.set(owner,bank)}
+ const key=[level,low,native,direction].join(':');if(bank.has(key))return bank.get(key);
+ const k=level/12,px=115,py=90
  const left=rim[0][0],right=rim.at(-1)[0],span=Math.max(.06,right-left)
  const y0=Math.min(...rim.map(a=>a[1]))
  const profile=rim.map(([u,v],i)=>{
   const left=rim[Math.max(0,i-1)][1],right=rim[Math.min(i+1,rim.length-1)][1]
   return [u,.22*left+.56*v+.22*right]
  })
- const rgb=local||[227-87*n,235-78*n,242-62*n],range=.34+.66*Math.max(...rgb)/255
  const seed=Math.round(left*131+right*76+y0*257+profile.length*31)
  const wave=seed*.61
  let nativeGrain=null
  if(native)try{nativeGrain=nativeSnowGrain(terrain)}catch{}
- const frame=q.createImageData(c.width,c.height),p=frame.data
+ const indices=[],lights=[],alphas=[];const width=152,height=76
  // A broad low slipface curls around the lee corner, plus one smaller
  // pocket along the same wall. No snow silhouette spans an entire facade.
  const lobe=(u,centre,rise,trail)=>{
   const v=(u-centre)/(u<centre?rise:trail)
   return Math.abs(v)>=1?0:(1-v*v)**1.43
  }
- for(let x=0,j=0;x<c.width;x++){
+ for(let x=0,j=0;x<width;x++){
   const u=(x+.5-18)/px,t=(u-left)/span,s=direction>0?t:1-t
   while(j<profile.length-2&&profile[j+1][0]<u)j++
   const [u0,yA]=profile[j],[u1,yB]=profile[j+1],f=clamp01((u-u0)/Math.max(.0001,u1-u0))
@@ -34861,7 +34987,7 @@ function snowBankTexture(owner,rim,level,night,low,local,direction=blizzardStree
   const peak=foot-(low?1.8:3.75)*spread*(.55+.45*k)
   const lip=foot+(low?1.6:2.55)*spread
   const toe=foot+spread*(low?5.7:8.7)*(.48+.52*k)
-  for(let y=Math.max(0,Math.floor(peak-2));y<Math.min(c.height,Math.ceil(toe+2));y++){
+  for(let y=Math.max(0,Math.floor(peak-2));y<Math.min(height,Math.ceil(toe+2));y++){
    const jg=(y*5+seed)%41*104+(x*2+Math.floor(y*.61)+seed)%104
    const grain=nativeGrain?.[jg]??0
    const rough=.33*Math.sin(x*2.31+y*1.41+wave)+.20*Math.sin(y*4.63-x*2.8)+.040*grain
@@ -34872,20 +34998,97 @@ function snowBankTexture(owner,rim,level,night,low,local,direction=blizzardStree
    if(alpha<.009)continue
    const cap=clamp01((lip-at)/Math.max(1,lip-peak))
    const shadow=seasonEase(clamp01((at-foot)/Math.max(.7,toe-foot)))*(1-fringe*.36)
-   const light=(7.4*cap-7.9*shadow+.78*grain)*range
-   const i=(y*c.width+x)*4
-   for(let j=0;j<3;j++)p[i+j]=rgb[j]+light
-   p[i+3]=255*alpha
+   const light=7.4*cap-7.9*shadow+.78*grain
+   const i=(y*width+x)*4
+   indices.push(i);lights.push(light);alphas.push(255*alpha)
   }
  }
- q.putImageData(frame,0,0)
- if(cache.size>=(owner===snowBankRootRim?180:20))cache.delete(cache.keys().next().value)
- const result={c,y0};cache.set(key,result);return result
+
+ // Exact native double-precision shade coefficients, same RGBA rounding.
+ const result={y0,indices:new Uint16Array(indices),lights:new Float64Array(lights),alphas:new Uint8ClampedArray(alphas)};
+ if(bank.size>=12)bank.delete(bank.keys().next().value);bank.set(key,result);snowBankStableStats.kernels++;return result
+}
+function snowBankTexture(owner,rim,level,night,low,local,direction=blizzardStreet.bankWind||1){
+ let cache=snowBankArt.get(owner);
+ if(!cache){cache=new Map();snowBankArt.set(owner,cache)}
+ const terrain=preloadEarthSet('winter').terrain,native=terrain?.complete&&terrain.naturalWidth>100;
+ const key=[level,local?.join("/")??night,low,native,direction].join(":");
+ if(cache.has(key))return cache.get(key);
+ const shape=snowBankGeometry(owner,rim,level,low,terrain,native,direction),c=document.createElement('canvas');c.width=152;c.height=76;
+ const q=c.getContext('2d'),frame=q.createImageData(c.width,c.height),p=frame.data,n=night/3;
+ const rgb=local||[227-87*n,235-78*n,242-62*n],range=.34+.66*Math.max(...rgb)/255;
+ for(let k=0;k<shape.indices.length;k++){
+  const i=shape.indices[k],light=shape.lights[k]*range;
+  for(let j=0;j<3;j++)p[i+j]=rgb[j]+light;
+  p[i+3]=shape.alphas[k]
+ }
+ q.putImageData(frame,0,0);
+ if(cache.size>=(owner===snowBankRootRim?180:20))cache.delete(cache.keys().next().value);
+ const result={c,y0:shape.y0};cache.set(key,result);return result
+}
+// Stable semantic shape per actual seat. The source's lower silhouette is
+// independent of its animated frame, and equivalent seasonal crops share a
+// shape. A real upgrade/new footprint may still use the existing smooth
+// shape transition, without restarting it for color/depth changes.
+function snowBankPreparedShape(r,im,root,low){
+ const t=preloadEarthSet('winter').terrain,native=!!(t?.complete&&t.naturalWidth>100),direction=blizzardStreet.bankWind||1;
+ if(r.body===im&&r.shape&&r.root===root&&r.low===low&&r.shape.native===native&&r.shape.direction===direction)return r.shape;
+ const rim=root?snowBankRootRim:dawnSeatedShadowMask(im).contactEdge;if(rim.length<2)return null;
+ const signature=(root?'root':rim.map(p=>Math.round(p[0]*8192)+','+Math.round(p[1]*8192)).join(';'))+':'+Number(low)+':'+Number(native)+':'+direction;
+ r.body=im;r.root=root;r.low=low;
+ if(r.shape?.signature===signature)return r.shape;
+ r.shape={owner:root?snowBankRootRim:im,rim,signature,native,direction,frame:null,renderKey:'',mixCanvas:null,foot:Math.max(...rim.map(a=>a[1]))};
+ snowBankStableStats.shapeUpdates++;return r.shape
+}
+function snowBankPreparedFrame(shape,depth,night,low,color){
+ // Fractional drift buildup, rather than a new discrete geometry every
+ // time round(depth*12) crosses a threshold. Quantization of the blend
+ // only is 1/64, preserving the original native twelve shapes.
+ const value=Math.max(1,Math.min(12,depth*12)),lo=Math.floor(value),
+  hi=Math.min(12,lo+1),mix=Math.round((value-lo)*64)/64;
+ const direction=blizzardStreet.bankWind||1,terrain=preloadEarthSet('winter').terrain,native=terrain?.complete&&terrain.naturalWidth>100;
+ const colorKey=color?.join('/')??night;
+ const key=[lo,hi,mix,colorKey,direction,native].join(':');
+ if(shape.renderKey===key&&shape.frame){snowBankStableStats.reused++;return shape.frame}
+ if(shape.colorKey!==colorKey){shape.colorKey=colorKey;snowBankStableStats.colorUpdates++}
+ const a=snowBankTexture(shape.owner,shape.rim,lo,night,low,color,direction);
+ let c=a.c;
+ if(mix>0&&hi!==lo){
+  const b=snowBankTexture(shape.owner,shape.rim,hi,night,low,color,direction);
+  if(mix>=1)c=b.c;
+  else{
+   c=shape.mixCanvas??=document.createElement('canvas');if(c.width!==152||c.height!==76){c.width=152;c.height=76}
+   const q=c.getContext('2d');q.globalCompositeOperation='copy';q.globalAlpha=1-mix;q.drawImage(a.c,0,0);
+   q.globalCompositeOperation='lighter';q.globalAlpha=mix;q.drawImage(b.c,0,0);
+   q.globalCompositeOperation='source-over';q.globalAlpha=1
+  }
+ }
+ // This object identity is stable across color and accumulation changes.
+ // The existing time tween now runs only when the actual footprint changes.
+ const frame=shape.frame??={c,y0:a.y0};frame.c=c;frame.y0=a.y0;shape.renderKey=key;
+ snowBankStableStats.textureUpdates++;return frame
 }
 function paintObjectSnowBank(im,g,flood=null,low=false,root=false,site=null){
  const depth=objectSnowDepth()
  if(depth<.024||flood||!g||!root&&!im?.width)return
  im=im?.groundShadowBody??im
+ if(s.c.world===0&&epoch<=1){
+  const key=site??['seat',Math.round(g.x*8),Math.round(g.y*8),Math.round(g.w*8),Math.round(g.h*8),low?1:0].join(':');
+  const r=snowBankSite(key),now=snowBankTerrain.serial;
+  // One physical drift per seat per world frame. Different native source
+  // paint paths cannot alternately overwrite it under the same identity.
+  if(r.painted===now){snowBankStableStats.duplicateSkips++;return}
+  r.painted=now;
+  const shape=snowBankPreparedShape(r,im,root,low);if(!shape)return;
+  const night=Math.round(clamp01(darkness)*3);
+  const sampled=groundRGBForBank(g.x,g.y+g.h*shape.foot,g.w,g.h,key);
+  const local=snowBankStableTerrainNow()?sampled:snowBankStableColor(key,sampled??[227,235,242]);
+  const target=snowBankPreparedFrame(shape,depth,night,low,local);
+  const {c,y0}=snowBankDisplayFrame(key,target),gx=g.w/115,gy=g.h/90;
+  const onset=seasonEase(clamp01((depth-.024)/.045));
+  ctx.save();ctx.globalAlpha*=Math.min(1,depth*8)*.96*onset;
+  ctx.drawImage(c,g.x-18*gx,g.y+y0*g.h-25*gy,152*gx,c.height*gy);ctx.restore();return
+ }
  const owner=root?snowBankRootRim:im,rim=root?snowBankRootRim:dawnSeatedShadowMask(im).contactEdge
  if(rim.length<2)return
  const step=Math.max(1,Math.min(12,Math.round(depth*12))),night=Math.round(clamp01(darkness)*3)
@@ -38422,7 +38625,7 @@ function monuments(t,city=false){
   ctx.save();ctx.beginPath();ctx.rect(-26,-h*f,52,h*f+3);ctx.clip();drawSeated(ctx,im,0,0,h,h,'normal',id+91,tone);ctx.restore()
  }
  if(earth&&im&&objectSnowDepth()>.024&&!activeFlood()){
-  ctx.save();ctx.translate(0,stone?0:-3.4);paintObjectSnowBank(im,box,null,true,false,'hearth-stone');ctx.restore()
+  ctx.save();ctx.translate(0,stone?0:-3.4);paintObjectSnowBank(im,box,null,true,false,'wonder:'+id);ctx.restore()
  }
  if(a&&!stone){
   for(let j=-18;j<=18;j+=9)line(j,0,j,-40,'#59422e',.58)
