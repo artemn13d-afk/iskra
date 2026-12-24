@@ -11197,6 +11197,20 @@ function dawnHutFirelight(q,id,level,bright=false,wide=false){
  }
  q.restore()
 }
+// These two A-frame huts already receive firstBacklight. Calm only the
+// warm baked wood/material excess; cool roof snow, alpha and dark door
+// geometry are kept. Native seasonal crop is graded once via sceneTone LRU.
+function dawnTentMaterialPixels(p,amount){
+ for(let j=0;j<p.length;j+=4){
+  if(!p[j+3])continue
+  const r=p[j],g=p[j+1],b=p[j+2],l=.2126*r+.7152*g+.0722*b
+  const warm=clamp01((r-b-18)/48)*clamp01((g-b-5)/30)
+  const k=amount*warm*clamp01((l-24)/36)
+  if(k<=0)continue
+  const dim=1-.035*k,desat=.21*k
+  p[j]=(r+(l-r)*desat)*dim;p[j+1]=(g+(l-g)*desat)*dim;p[j+2]=(b+(l-b)*desat)*dim
+ }
+}
 function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalHeight??im.height){
  const width=Math.ceil(w),height=Math.ceil(h),area=width*height
  if(!(area>0)||area>sceneToneLimit)return null
@@ -11210,12 +11224,13 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
   sceneTonePixels-=drop.width*drop.height;sceneToneTiles.delete(first)
  }
  const c=document.createElement('canvas');c.width=width;c.height=height
- const architecture=filter.startsWith('archMoon:'),lunar=architecture||filter.startsWith('moon:')
- const q=c.getContext('2d',{willReadFrequently:lunar})
- if(!lunar)q.filter=filter
+ const architecture=filter.startsWith('archMoon:'),lunar=architecture||filter.startsWith('moon:'),tentDay=filter==='dawnTentMaterialDay'
+ const q=c.getContext('2d',{willReadFrequently:lunar||tentDay})
+ if(!lunar&&!tentDay)q.filter=filter
  const resident=lunar&&!architecture&&!sx&&!sy&&w===im.width&&h===im.height?residentMoonSources.get(im):0
  const rgba=resident?residentMoonAlbedo(resident):null
  if(!rgba)q.drawImage(im,sx,sy,w,h,0,0,width,height)
+ if(tentDay){const frame=q.getImageData(0,0,width,height);dawnTentMaterialPixels(frame.data,1);q.putImageData(frame,0,0)}
  if(lunar){
   let frame
   if(rgba){
@@ -11224,6 +11239,10 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
   }
   else if(resident){frame=q.getImageData(0,0,width,height);residentMoonRemember(resident,frame.data.slice())}
   const requestedMix=+filter.split(':')[1]
+  if(filter.includes(':tentMaterial:')){
+   frame??=q.getImageData(0,0,width,height)
+   dawnTentMaterialPixels(frame.data,clamp01(1-requestedMix/.80))
+  }
   // Residential geometry is already shaded by the global night multiply.
   // Retain the authentic wood/thatch colour instead of applying a second
   // near-black grade. The modest local moon tone only cools material.
@@ -22606,8 +22625,9 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
  const band=sceneNightBand()
  if(!epoch&&!s.c.world){
   const bright=!window.iskraDawnResidentialNightOptOut&&((id===4&&(shadowHutId===4||shadowHutId===13))||(id===0&&shadowHutId===14))
+  const tent=!window.iskraDawnTentMaterialOptOut&&id===0&&(shadowHutId===0||shadowHutId===14)&&band<1
   const tile=set=>{
-   const im=band&&sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id+(bright?':brightWindows'+(shadowHutId===4?':wideCore':''):'')+(window.iskraDawnResidentialNightOptOut?'':':residentialV2'),...frame)
+   const im=band?sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id+(bright?':brightWindows'+(shadowHutId===4?':wideCore':''):'')+(tent?':tentMaterial':'')+(window.iskraDawnResidentialNightOptOut?'':':residentialV2'),...frame):tent?sceneTone(set.village,'dawnTentMaterialDay',...frame):null
    // Grade the authentic window emission in its native atlas coordinates,
    // then flip that prepared frame. The firstHut pass casts the world-space
    // sun rim *after* this so the sunlight never changes direction.
