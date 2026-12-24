@@ -22654,9 +22654,9 @@ function dawnResidentialLamp(body,id,mirror,bright=false,mask=-1,coreOnly=false)
  g.globalCompositeOperation='destination-in';g.drawImage(body,0,0);g.globalCompositeOperation='source-over'
  const result=mirror?dawnHutReflected(c):c;variants[key]=result;dawnResidentialNightStats.tiles++;return result
 }
-function queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright=false,mask=-1,coreOnly=false){
+function queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright=false,mask=-1,coreOnly=false,lot=null){
  const level=seasonEase(clamp01((darkness-.17)/.67));if(level<.005||window.iskraDawnResidentialNightOptOut||mask===0)return
- const body=shadowableDecorCrop((isEarthBlend(v)&&v.t>.5?v.b:v.a).village,frame),glow=dawnResidentialLamp(body,id,mirror,bright,mask,coreOnly);if(!glow)return
+ const body=dawnCottagePerspectiveCrop((isEarthBlend(v)&&v.t>.5?v.b:v.a).village,frame,id,lot),glow=dawnResidentialLamp(body,id,mirror,bright,mask,coreOnly);if(!glow)return
  const rec=dawnResidentialEmit[dawnResidentialEmitCount]??(dawnResidentialEmit[dawnResidentialEmitCount]={});dawnResidentialEmitCount++
  rec.glow=glow;rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;rec.bright=bright;rec.mask=mask;dawnResidentialNightStats.queued++
 }
@@ -22680,8 +22680,11 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
  if(!epoch&&!s.c.world){
   const bright=!window.iskraDawnResidentialNightOptOut&&((id===4&&(shadowHutId===4||shadowHutId===13))||(id===0&&shadowHutId===14))
   const tent=!window.iskraDawnTentMaterialOptOut&&id===0&&(shadowHutId===0||shadowHutId===14)&&band<1
+  const projected=dawnCottagePerspectiveEnabled(id,shadowHutId)
   const tile=set=>{
-   const im=band?sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id+(bright?':brightWindows'+(shadowHutId===4?':wideCore':''):'')+(tent?':tentMaterial':'')+(window.iskraDawnResidentialNightOptOut?'':':residentialV2'),...frame):tent?sceneTone(set.village,'dawnTentMaterialDay',...frame):null
+   const roof=projected?dawnCottagePerspectiveCrop(set.village,frame,id,shadowHutId):null
+   const image=roof||set.village,source=roof?[0,0,roof.width,roof.height]:frame
+   const im=band?sceneTone(image,'archMoon:'+band*.80+':dawnHut:'+id+(bright?':brightWindows'+(shadowHutId===4?':wideCore':''):'')+(tent?':tentMaterial':'')+(window.iskraDawnResidentialNightOptOut?'':':residentialV2'),...source):tent?sceneTone(image,'dawnTentMaterialDay',...source):roof
    // Grade the authentic window emission in its native atlas coordinates,
    // then flip that prepared frame. The firstHut pass casts the world-space
    // sun rim *after* this so the sunlight never changes direction.
@@ -22689,8 +22692,8 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
   }
   firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
   if(shadowHutId!==null&&!activeFlood())paintDawnHutApronShadow(shadowHutId)
-  if(uncovered)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright)
-  else if(bright&&visibleWindows)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,true,visibleWindows,true)
+  if(uncovered)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright,-1,false,shadowHutId)
+  else if(bright&&visibleWindows)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,true,visibleWindows,true,shadowHutId)
  }else if(band){
   const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*(epoch===1&&s.c.world===0?.45:.63),...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
@@ -22699,9 +22702,9 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
   const tile=set=>{const im=tone!=='none'&&sceneTone(set.village,tone,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else paintSeasonRole(ctx,'village',frame,dst,v)
- const decorCrop=set=>{const im=shadowableDecorCrop(set.village,frame);return mirror?dawnHutReflected(im):im}
+ const decorCrop=set=>{const im=dawnCottagePerspectiveCrop(set.village,frame,id,shadowHutId);return mirror?dawnHutReflected(im):im}
  if(!flood&&localGlazeAmount()>.015){const a=decorCrop(v.a),b=isEarthBlend(v)?decorCrop(v.b):null;paintLocalGlazeSprite(a,dst,b?1-v.t:1);if(b)paintLocalGlazeSprite(b,dst,v.t)}
- if(iskraFestiveArtActive()){const tile=set=>mirror?wholeSeasonSprite(decorCrop(set)):[set.village,...frame];festiveStaticMasked(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)}
+ if(iskraFestiveArtActive()){const tile=set=>mirror||dawnCottagePerspectiveEnabled(id,shadowHutId)?wholeSeasonSprite(decorCrop(set)):[set.village,...frame];festiveStaticMasked(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)}
  if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(decorCrop(v.a),{x:dst[0],y:dst[1],w,h},null,false,false,'hut:'+x+':'+y)
  ctx.restore();return true
 }
@@ -28747,6 +28750,64 @@ function shadowableDecorCrop(image,frame){
  c.width=w;c.height=h;c.getContext('2d').drawImage(image,x,y,w,h,0,0,w,h)
  bank.set(key,c);return c
 }
+// ISKRA_DAWN_ART4_ROOF_PROJECTION_V1.
+// The native long roof ridge incorrectly falls to the right while its
+// parallel eave rises to the right. Reproject ONLY the existing roof texture
+// between surveyed ridge/eave points. Keep every lower row/door/foot in place.
+// One immutable prepared tile per original seasonal crop; no authored files
+// changed, no mirroring, no per-frame filters/pixel processing.
+const dawnRoofProjectionCache=new WeakMap(),dawnRoofProjectedTiles=new WeakSet()
+const dawnRoofProjectionStats={bakes:0,hits:0}
+function dawnCottagePerspectiveEnabled(art,lot){
+ return epoch===0&&s.c.world===0&&!window.iskraDawnRoofPerspectiveOptOut&&art===4&&(lot===4||lot===13)
+}
+function dawnRoofGeometry(x){
+ const t=clamp01((x-48)/97)
+ return [18+7*t,24-11*t,x<=80?84+6*x/80:90-11*(x-80)/100]
+}
+function dawnRoofForwardY(x,y){
+ const [old,next,eave]=dawnRoofGeometry(x)
+ return y<=old?y*next/old:y<eave?next+(y-old)*(eave-next)/(eave-old):y
+}
+function dawnRoofInverseY(x,y){
+ const [old,next,eave]=dawnRoofGeometry(x)
+ return y<=next?y*old/next:y<eave?old+(y-next)*(eave-old)/(eave-next):y
+}
+function dawnCottagePerspectiveCrop(image,frame,art,lot){
+ const raw=shadowableDecorCrop(image,frame)
+ if(!raw||!dawnCottagePerspectiveEnabled(art,lot)||raw.width!==185||raw.height!==144)return raw
+ const hit=dawnRoofProjectionCache.get(raw)
+ if(hit){dawnRoofProjectionStats.hits++;return hit}
+ const c=document.createElement('canvas'),w=c.width=raw.width,h=c.height=raw.height
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(raw,0,0)
+ const src=q.getImageData(0,0,w,h),top=90,dst=q.createImageData(w,top);dst.data.set(src.data.subarray(0,w*top*4))
+ const a=src.data,b=dst.data
+ for(let x=0;x<w;x++){
+  const [,,eave]=dawnRoofGeometry(x)
+  for(let y=0;y<top&&y+.5<eave;y++){
+   const sy=Math.max(0,Math.min(h-1,dawnRoofInverseY(x,y+.5)-.5)),lo=Math.floor(sy),hi=Math.min(h-1,lo+1),f=sy-lo
+   const i=(lo*w+x)*4,j=(hi*w+x)*4,k=(y*w+x)*4
+   const aa=a[i+3]*(1-f),bb=a[j+3]*f,A=aa+bb
+   // Interpolate premultiplied colour, never blend transparent black/white
+   // into the visible silhouette; no new outline or bright matte.
+   b[k+3]=A
+   if(A>0){for(let z=0;z<3;z++)b[k+z]=(a[i+z]*aa+a[j+z]*bb)/A}
+   else b[k]=b[k+1]=b[k+2]=0
+  }
+ }
+ q.putImageData(dst,0,0)
+ dawnRoofProjectionCache.set(raw,c);dawnRoofProjectedTiles.add(c);dawnRoofProjectionStats.bakes++
+ return c
+}
+function dawnRoofProjectPolygon(points){
+ const out=[]
+ for(let i=0;i<points.length;i++){
+  const [x,y]=points[i],[u,v]=points[(i+1)%points.length],n=Math.max(1,Math.ceil(Math.hypot(u-x,v-y)/4))
+  for(let j=0;j<n;j++){const t=j/n,a=x+(u-x)*t,b=y+(v-y)*t;out.push([a,dawnRoofForwardY(a,b)])}
+ }
+ return out
+}
+window.iskraDawnRoofPerspectiveStats=()=>({...dawnRoofProjectionStats,active:epoch===0&&s.c.world===0&&!window.iskraDawnRoofPerspectiveOptOut,lotIds:[4,13]})
 // ISKRA_DAWN_HUT_MIRRORS_V1. Instance IDs, not shared atlas art IDs.
 const dawnHutMirrorFrames=new WeakMap(),dawnHutMirrorStats={bakes:0,hits:0}
 function dawnHutMirrored(id){return false}
@@ -29343,8 +29404,13 @@ function dawnHutCaster(raw,art,mirror){
  if(bank[+mirror]){dawnHutShadeStats.maskHits++;return bank[+mirror]}
  const c=document.createElement('canvas');c.width=raw.width;c.height=raw.height
  const q=c.getContext('2d')
- q.save();q.clip(dawnHutPolygon(spec.body,c.width,mirror))
- q.drawImage(mirror?dawnHutReflected(raw):raw,0,0);q.restore()
+ const body=mirror?dawnHutReflected(raw):raw
+ if(dawnRoofProjectedTiles.has(raw)){
+  // Apply the projected outline strictly above the roof cutoff; the original
+  // lower cast clip is drawn unchanged at its exact old pixel coordinates.
+  q.save();q.beginPath();q.rect(0,0,c.width,90);q.clip();q.clip(dawnHutPolygon(dawnRoofProjectPolygon(spec.body),c.width,mirror));q.drawImage(body,0,0);q.restore()
+  q.save();q.beginPath();q.rect(0,90,c.width,c.height-90);q.clip();q.clip(dawnHutPolygon(spec.body,c.width,mirror));q.drawImage(body,0,0);q.restore()
+ }else{q.save();q.clip(dawnHutPolygon(spec.body,c.width,mirror));q.drawImage(body,0,0);q.restore()}
  const [fx,fy,half]=spec.foot
  c.cityGeneratorFoot={x:mirror?c.width-fx:fx,y:fy,half}
  const receiver=dawnHutPolygon(spec.ground,c.width,mirror)
@@ -29487,9 +29553,9 @@ function paintValleyDecorShadows(){
   paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyBuildingContactFill(strongest*.70,fill))
   ctx.restore()
  }
- const atlasHut=(id,x,y,h,mirror=false)=>{
+ const atlasHut=(id,x,y,h,mirror=false,lot=null)=>{
   const frame=valleyAtlas[id];if(!frame)return
-  const w=h*frame[2]/frame[3]*Math.min(1,aspect),im=shadowableDecorCrop(buildingArtSet.village,frame)
+  const w=h*frame[2]/frame[3]*Math.min(1,aspect),im=dawnCottagePerspectiveCrop(buildingArtSet.village,frame,id,lot)
   shadeHut(mirror?dawnHutReflected(im):im,[x-w/2,y-h,w,h])
  }
  for(const p of sceneryQueue){
@@ -29505,8 +29571,8 @@ function paintValleyDecorShadows(){
   const mirror=dawnHutMirrored(id)
   if(phase===4&&epoch===0){
    const art=dawnCottageSource(id),frame=valleyAtlas[art],width=h*frame[2]/frame[3]*Math.min(1,aspect)
-   const raw=shadowableDecorCrop(buildingArtSet.village,frame)
-   if(!paintDawnHutGroundCast(raw,[x-width/2,y-h,width,h],id,art,mirror,treeLights,diffuse,diffuseMix,treeNightSoft,snow))atlasHut(art,x,y,h,mirror)
+   const raw=dawnCottagePerspectiveCrop(buildingArtSet.village,frame,art,id)
+   if(!paintDawnHutGroundCast(raw,[x-width/2,y-h,width,h],id,art,mirror,treeLights,diffuse,diffuseMix,treeNightSoft,snow))atlasHut(art,x,y,h,mirror,id)
   }else if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
   else {const im=dawnHutConstruction(dawnCottageSource(id),buildingArtSet.key,phase);shadeHut(mirror?dawnHutReflected(im):im,dawnHutConstructionRect(x,y,w,h,im),epoch===0)}
  }
@@ -31514,8 +31580,9 @@ function queueDawnDecorHuts(v,flood,add){
     if(phase<4){const im=dawnHutConstruction(artId,v.a.key,phase);floodDecorRipples(flood,x,y,dawnHutConstructionRect(x,y,w,h,im),mirror?dawnHutReflected(im):im,null,17)}
     else {
      const frame=valleyAtlas[artId],width=h*frame[2]/frame[3]*Math.min(1,aspect)
-     const im=mirror?dawnHutReflected(shadowableDecorCrop(v.a.village,frame)):v.a.village
-     floodDecorRipples(flood,x,y,[x-width/2,y-h,width,h],im,mirror?null:frame,17)
+     const projected=dawnCottagePerspectiveEnabled(artId,id),body=projected||mirror?dawnCottagePerspectiveCrop(v.a.village,frame,artId,id):null
+     const im=mirror?dawnHutReflected(body):body||v.a.village
+     floodDecorRipples(flood,x,y,[x-width/2,y-h,width,h],im,body?null:frame,17)
     }
    }
    ctx.save();clipFloodBuilding(flood,y,x,17)
