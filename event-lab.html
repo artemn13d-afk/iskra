@@ -14704,6 +14704,11 @@ function firstTribeTeamRow(sheet,sy,sw,sh){
 }
 const firstTribeCells=new WeakMap()
 const firstTribeCellStats={hits:0,misses:0,scratchBuilds:0,savedCanvases:0,sharedShadowHits:0}
+function firstTribeCellIdentity(sx,sy,sw,sh,variant){
+ const bow=variant.attack?Math.round((.5+.5*Math.sin((variant.gait||0)*.25))*6):variant.greet?Math.round(tribeBound(variant.bow||0,0,1)*6):0
+ const legacy=window.iskraDawnWarCellsOptOut===true,geometry=[sx,sy,sw,sh,bow,bow?(variant.side||1):0].join(':')
+ return {bow,legacy,geometry,key:geometry+':'+Number(!!variant.team)+':'+Number(legacy)}
+}
 // One native intermediate per actual cell size, bounded to four sizes.
 // The two original raster passes remain unchanged; only allocation is reused.
 const firstTribeScratchBank=new Map()
@@ -14711,8 +14716,7 @@ function firstTribeScratch(sw,sh){const key=sw+'/'+sh;let c=firstTribeScratchBan
  c=document.createElement('canvas');c.width=sw;c.height=sh;firstTribeScratchBank.set(key,c);firstTribeCellStats.scratchBuilds++;while(firstTribeScratchBank.size>4)firstTribeScratchBank.delete(firstTribeScratchBank.keys().next().value);return c}
 function firstTribeCell(sheet,sx,sy,sw,sh,variant){
  let map=firstTribeCells.get(sheet);if(!map){map=new Map();firstTribeCells.set(sheet,map)}
- const bow=variant.attack?Math.round((.5+.5*Math.sin((variant.gait||0)*.25))*6):variant.greet?Math.round(tribeBound(variant.bow||0,0,1)*6):0
- const legacy=window.iskraDawnWarCellsOptOut===true,geometry=[sx,sy,sw,sh,bow,bow?(variant.side||1):0].join(':'),key=geometry+':'+Number(!!variant.team)+':'+Number(legacy)
+ const {bow,legacy,geometry,key}=firstTribeCellIdentity(sx,sy,sw,sh,variant)
  if(map.has(key)){const c=map.get(key);map.delete(key);map.set(key,c);firstTribeCellStats.hits++;return c}
  const c=document.createElement('canvas');c.width=sw;c.height=sh;const q=c.getContext('2d')
  const team=variant.team?firstTribeTeamRow(sheet,sy,sw,sh):null
@@ -14753,9 +14757,12 @@ function firstPose(role,yaw,x,y,h,frame=dawnTick,rx=aspect,shadow=true,variant=n
  window.iskraFirstPoseFrame?.(role,yaw,col,frames)
  const sw=info.cellW||w,sh=info.cellH||height,dx=l/3-40,dy=top/3-62
  const focal=Math.min(frames-1,Math.floor(col/4)*4+1),rowY=(yaw&7)*sh
- const teamRow=variant?.team&&!variant.attack&&!variant.greet?firstTribeTeamRow(sheet,rowY,sw,sh):null
- const art=teamRow||(variant&&(variant.team||variant.greet||variant.attack)?firstTribeCell(sheet,col*sw,rowY,sw,sh,variant):sheet),artX=(art===sheet||teamRow)?col*sw:0,artY=art===sheet?rowY:0
- const shadowArt=teamRow?sheet:art,shadowX=teamRow?col*sw:art===sheet?focal*sw:0,shadowY=teamRow?rowY:artY
+ const baked=dawnWarArtCell(role,yaw,col,sw,sh,variant,sheet)
+ const teamRow=!baked&&variant?.team&&!variant.attack&&!variant.greet?firstTribeTeamRow(sheet,rowY,sw,sh):null
+ const art=baked?.im||teamRow||(variant&&(variant.team||variant.greet||variant.attack)?firstTribeCell(sheet,col*sw,rowY,sw,sh,variant):sheet)
+ const artX=baked?baked.x:(art===sheet||teamRow)?col*sw:0,artY=baked?baked.y:art===sheet?rowY:0
+ const originalShadow=!!teamRow||baked?.kind==='enemy'
+ const shadowArt=originalShadow?sheet:art,shadowX=originalShadow?col*sw:art===sheet?focal*sw:artX,shadowY=originalShadow?rowY:artY
  const actorShadow=shadow&&paintMeadowActorShadow(shadowArt,shadowX,shadowY,sw,sh,x,y,dx*z*rx,dy*z,w/3*z*rx,height/3*z,shadow===true?'human':shadow)
  if(shadow===true&&!actorShadow){
   ctx.save();ctx.translate(x,y);ctx.scale(z*rx,z)
@@ -30415,6 +30422,7 @@ function draw(ms,animate=true,deferredWorld=false){
  }
 }
 function drawWorldFrame(ms,animate){
+ if(dawnWarArt.slots.size&&(epoch!==0||s.c.world||dawnWarArt.owner!==s.c))dawnWarArtReset();
  if(!cinematicGradeOn()&&cinematicGradeState.key!=='off')syncCinematicGrade(null)
  if((epoch!==1||s.c.world!==0)&&hanNightSourcePlane.owner)hanNightSourcePlaneRelease()
  if((epoch!==1||s.c.world!==0)&&hanStaticRuns.owner)hanStaticRunsClear()
@@ -31565,8 +31573,104 @@ const tribeFormAt=12,tribeEngageAt=13.6,tribeContactAt=15.6,tribeRetreatAt=23;
 const tribeWarActorIds=Object.freeze(Array.from({length:20},(_,i)=>'tribe-war-'+i)); 
 const tribeDawnWarmViews=[['man',2],['man',6],['idle',2],['idle',6],['fallen',2],['fallen',6]];
 const tribeDawnWarm={key:'',next:0,at:0,wait:null,waitAt:0};
+// ISKRA_DAWN_WAR_ART_V1: authored resident art, baked offline with the exact
+// native enemy recolour and the exact reachable attack bend/crop timetable.
+// Lossless WebP packs are requested only by range, at whichever native
+// source-cell size the existing resident renderer has selected.
+const dawnWarArtManifest={"small/attack/idle2":{"p":0,"a":0,"b":208516,"w":324,"h":495,"sw":23,"sh":51,"c":{"0:3:1":[2,2],"1:4:1":[29,2],"2:4:1":[56,2],"3:5:1":[83,2],"4:6:1":[110,2],"5:6:1":[137,2],"6:6:1":[164,2],"7:6:1":[191,2],"8:6:1":[218,2],"9:5:1":[245,2],"10:5:1":[272,2],"11:4:1":[299,2],"12:3:1":[2,57],"13:3:1":[29,57],"14:2:1":[56,57],"15:1:1":[83,57],"12:5:1":[110,57],"13:4:1":[137,57],"14:3:1":[164,57],"15:2:1":[191,57],"16:2:1":[218,57],"17:1:1":[245,57],"18:1:1":[272,57],"19:0:0":[299,57],"0:0:0":[2,112],"1:0:0":[29,112],"2:0:0":[56,112],"3:1:1":[83,112],"4:1:1":[110,112],"5:2:1":[137,112],"6:2:1":[164,112],"7:3:1":[191,112],"8:4:1":[218,112],"11:6:1":[245,112],"12:6:1":[272,112],"13:6:1":[299,112],"14:6:1":[2,167],"15:6:1":[29,167],"16:5:1":[56,167],"17:5:1":[83,167],"18:4:1":[110,167],"19:3:1":[137,167],"0:2:1":[164,167],"1:2:1":[191,167],"2:1:1":[218,167],"4:0:0":[245,167],"5:0:0":[272,167],"6:0:0":[299,167],"7:0:0":[2,222],"8:1:1":[29,222],"9:1:1":[56,222],"10:2:1":[83,222],"11:2:1":[110,222],"14:5:1":[137,222],"15:5:1":[164,222],"16:6:1":[191,222],"17:6:1":[218,222],"18:6:1":[245,222],"19:6:1":[272,222],"0:6:1":[299,222],"1:5:1":[2,277],"2:5:1":[29,277],"3:4:1":[56,277],"4:3:1":[83,277],"5:3:1":[110,277],"7:1:1":[137,277],"9:0:0":[164,277],"10:0:0":[191,277],"11:0:0":[218,277],"12:0:0":[245,277],"13:0:0":[272,277],"14:1:1":[299,277],"17:3:1":[2,332],"19:4:1":[29,332],"0:5:1":[56,332],"1:6:1":[83,332],"2:6:1":[110,332],"3:6:1":[137,332],"6:5:1":[164,332],"7:5:1":[191,332],"9:3:1":[218,332],"10:3:1":[245,332],"12:1:1":[272,332],"13:1:1":[299,332],"14:0:0":[2,387],"15:0:0":[29,387],"16:0:0":[56,387],"17:0:0":[83,387],"18:0:0":[110,387],"19:1:1":[137,387],"0:1:1":[164,387],"2:3:1":[191,387],"4:4:1":[218,387],"5:5:1":[245,387],"9:6:1":[272,387],"10:6:1":[299,387],"11:5:1":[2,442],"14:4:1":[29,442],"15:3:1":[56,442],"3:0:0":[83,442],"5:1:1":[110,442],"9:4:1":[137,442],"8:0:0":[164,442],"10:1:1":[191,442],"7:2:1":[218,442],"18:3:1":[245,442]}},"small/attack/idle6":{"p":0,"a":208516,"b":347872,"w":324,"h":504,"sw":23,"sh":52,"c":{"0:3:-1":[2,2],"1:4:-1":[29,2],"2:4:-1":[56,2],"3:5:-1":[83,2],"4:6:-1":[110,2],"5:6:-1":[137,2],"6:6:-1":[164,2],"7:6:-1":[191,2],"8:6:-1":[218,2],"9:5:-1":[245,2],"10:5:-1":[272,2],"11:4:-1":[299,2],"12:3:-1":[2,58],"13:3:-1":[29,58],"14:2:-1":[56,58],"15:1:-1":[83,58],"2:6:-1":[110,58],"3:6:-1":[137,58],"6:5:-1":[164,58],"7:5:-1":[191,58],"8:4:-1":[218,58],"9:3:-1":[245,58],"10:3:-1":[272,58],"11:2:-1":[299,58],"12:1:-1":[2,114],"13:1:-1":[29,114],"14:0:0":[56,114],"15:0:0":[83,114],"16:0:0":[110,114],"17:0:0":[137,114],"18:0:0":[164,114],"19:1:-1":[191,114],"0:1:-1":[218,114],"1:2:-1":[245,114],"2:3:-1":[272,114],"3:4:-1":[299,114],"4:4:-1":[2,170],"5:5:-1":[29,170],"9:6:-1":[56,170],"10:6:-1":[83,170],"11:5:-1":[110,170],"12:5:-1":[137,170],"13:4:-1":[164,170],"14:4:-1":[191,170],"15:3:-1":[218,170],"16:2:-1":[245,170],"17:1:-1":[272,170],"18:1:-1":[299,170],"19:0:0":[2,226],"0:0:0":[29,226],"1:0:0":[56,226],"2:0:0":[83,226],"3:0:0":[110,226],"4:1:-1":[137,226],"5:1:-1":[164,226],"6:2:-1":[191,226],"7:3:-1":[218,226],"9:4:-1":[245,226],"12:6:-1":[272,226],"13:6:-1":[299,226],"14:6:-1":[2,282],"15:6:-1":[29,282],"16:5:-1":[56,282],"17:5:-1":[83,282],"18:4:-1":[110,282],"19:4:-1":[137,282],"2:1:-1":[164,282],"3:1:-1":[191,282],"4:0:0":[218,282],"5:0:0":[245,282],"6:0:0":[272,282],"7:0:0":[299,282],"8:0:0":[2,338],"9:1:-1":[29,338],"10:1:-1":[56,338],"15:5:-1":[83,338],"17:6:-1":[110,338],"18:6:-1":[137,338],"19:6:-1":[164,338],"0:6:-1":[191,338],"1:6:-1":[218,338],"2:5:-1":[245,338],"5:3:-1":[272,338],"7:2:-1":[299,338],"8:1:-1":[2,394],"9:0:0":[29,394],"10:0:0":[56,394],"11:0:0":[83,394],"12:0:0":[110,394],"13:0:0":[137,394],"14:1:-1":[164,394],"17:3:-1":[191,394],"18:3:-1":[218,394],"0:5:-1":[245,394],"1:5:-1":[272,394],"12:2:-1":[299,394],"3:3:-1":[2,450],"11:6:-1":[29,450],"13:5:-1":[56,450],"17:2:-1":[83,450],"8:3:-1":[110,450],"16:6:-1":[137,450],"18:5:-1":[164,450],"1:3:-1":[191,450],"2:2:-1":[218,450],"15:4:-1":[245,450]}},"small/enemy/fallen0":{"p":0,"a":347872,"b":585664,"w":1040,"h":496,"sw":52,"sh":62},"small/enemy/fallen1":{"p":0,"a":585664,"b":817734,"w":820,"h":488,"sw":41,"sh":61},"small/enemy/fallen2":{"p":0,"a":817734,"b":1051142,"w":760,"h":480,"sw":38,"sh":60},"small/enemy/fallen3":{"p":0,"a":1051142,"b":1291560,"w":1040,"h":480,"sw":52,"sh":60},"small/enemy/fallen4":{"p":0,"a":1291560,"b":1529420,"w":1040,"h":496,"sw":52,"sh":62},"small/enemy/fallen5":{"p":0,"a":1529420,"b":1774908,"w":820,"h":504,"sw":41,"sh":63},"small/enemy/fallen6":{"p":0,"a":1774908,"b":2027132,"w":760,"h":512,"sw":38,"sh":64},"small/enemy/fallen7":{"p":0,"a":2027132,"b":2278606,"w":1040,"h":504,"sw":52,"sh":63},"small/enemy/idle0":{"p":0,"a":2278606,"b":2508606,"w":400,"h":416,"sw":20,"sh":52},"small/enemy/idle1":{"p":0,"a":2508606,"b":2767300,"w":460,"h":408,"sw":23,"sh":51},"small/enemy/idle2":{"p":0,"a":2767300,"b":3035002,"w":460,"h":408,"sw":23,"sh":51},"small/enemy/idle3":{"p":0,"a":3035002,"b":3276178,"w":400,"h":408,"sw":20,"sh":51},"small/enemy/idle4":{"p":0,"a":3276178,"b":3498566,"w":400,"h":416,"sw":20,"sh":52},"small/enemy/idle5":{"p":0,"a":3498566,"b":3780326,"w":460,"h":416,"sw":23,"sh":52},"small/enemy/idle6":{"p":0,"a":3780326,"b":4040416,"w":460,"h":416,"sw":23,"sh":52},"small/enemy/idle7":{"p":0,"a":4040416,"b":4273184,"w":400,"h":408,"sw":20,"sh":51},"small/enemy/man0":{"p":0,"a":4273184,"b":4524280,"w":580,"h":432,"sw":29,"sh":54},"small/enemy/man1":{"p":0,"a":4524280,"b":4797608,"w":560,"h":432,"sw":28,"sh":54},"small/enemy/man2":{"p":0,"a":4797608,"b":5066478,"w":540,"h":432,"sw":27,"sh":54},"small/enemy/man3":{"p":0,"a":5066478,"b":5318986,"w":580,"h":432,"sw":29,"sh":54},"small/enemy/man4":{"p":0,"a":5318986,"b":5566998,"w":580,"h":432,"sw":29,"sh":54},"small/enemy/man5":{"p":0,"a":5566998,"b":5825592,"w":560,"h":432,"sw":28,"sh":54},"small/enemy/man6":{"p":0,"a":5825592,"b":6075982,"w":540,"h":432,"sw":27,"sh":54},"small/enemy/man7":{"p":1,"a":0,"b":248968,"w":580,"h":432,"sw":29,"sh":54},"native/attack/idle2":{"p":1,"a":248968,"b":1330860,"w":852,"h":1413,"sw":67,"sh":153,"c":{"0:3:1":[2,2],"1:4:1":[73,2],"2:4:1":[144,2],"3:5:1":[215,2],"4:6:1":[286,2],"5:6:1":[357,2],"6:6:1":[428,2],"7:6:1":[499,2],"8:6:1":[570,2],"9:5:1":[641,2],"10:5:1":[712,2],"11:4:1":[783,2],"12:3:1":[2,159],"13:3:1":[73,159],"14:2:1":[144,159],"15:1:1":[215,159],"12:5:1":[286,159],"13:4:1":[357,159],"14:3:1":[428,159],"15:2:1":[499,159],"16:2:1":[570,159],"17:1:1":[641,159],"18:1:1":[712,159],"19:0:0":[783,159],"0:0:0":[2,316],"1:0:0":[73,316],"2:0:0":[144,316],"3:1:1":[215,316],"4:1:1":[286,316],"5:2:1":[357,316],"6:2:1":[428,316],"7:3:1":[499,316],"8:4:1":[570,316],"11:6:1":[641,316],"12:6:1":[712,316],"13:6:1":[783,316],"14:6:1":[2,473],"15:6:1":[73,473],"16:5:1":[144,473],"17:5:1":[215,473],"18:4:1":[286,473],"19:3:1":[357,473],"0:2:1":[428,473],"1:2:1":[499,473],"2:1:1":[570,473],"4:0:0":[641,473],"5:0:0":[712,473],"6:0:0":[783,473],"7:0:0":[2,630],"8:1:1":[73,630],"9:1:1":[144,630],"10:2:1":[215,630],"11:2:1":[286,630],"14:5:1":[357,630],"15:5:1":[428,630],"16:6:1":[499,630],"17:6:1":[570,630],"18:6:1":[641,630],"19:6:1":[712,630],"0:6:1":[783,630],"1:5:1":[2,787],"2:5:1":[73,787],"3:4:1":[144,787],"4:3:1":[215,787],"5:3:1":[286,787],"7:1:1":[357,787],"9:0:0":[428,787],"10:0:0":[499,787],"11:0:0":[570,787],"12:0:0":[641,787],"13:0:0":[712,787],"14:1:1":[783,787],"17:3:1":[2,944],"19:4:1":[73,944],"0:5:1":[144,944],"1:6:1":[215,944],"2:6:1":[286,944],"3:6:1":[357,944],"6:5:1":[428,944],"7:5:1":[499,944],"9:3:1":[570,944],"10:3:1":[641,944],"12:1:1":[712,944],"13:1:1":[783,944],"14:0:0":[2,1101],"15:0:0":[73,1101],"16:0:0":[144,1101],"17:0:0":[215,1101],"18:0:0":[286,1101],"19:1:1":[357,1101],"0:1:1":[428,1101],"2:3:1":[499,1101],"4:4:1":[570,1101],"5:5:1":[641,1101],"9:6:1":[712,1101],"10:6:1":[783,1101],"11:5:1":[2,1258],"14:4:1":[73,1258],"15:3:1":[144,1258],"3:0:0":[215,1258],"5:1:1":[286,1258],"9:4:1":[357,1258],"8:0:0":[428,1258],"10:1:1":[499,1258],"7:2:1":[570,1258],"18:3:1":[641,1258]}},"native/attack/idle6":{"p":1,"a":1330860,"b":2273158,"w":852,"h":1422,"sw":67,"sh":154,"c":{"0:3:-1":[2,2],"1:4:-1":[73,2],"2:4:-1":[144,2],"3:5:-1":[215,2],"4:6:-1":[286,2],"5:6:-1":[357,2],"6:6:-1":[428,2],"7:6:-1":[499,2],"8:6:-1":[570,2],"9:5:-1":[641,2],"10:5:-1":[712,2],"11:4:-1":[783,2],"12:3:-1":[2,160],"13:3:-1":[73,160],"14:2:-1":[144,160],"15:1:-1":[215,160],"2:6:-1":[286,160],"3:6:-1":[357,160],"6:5:-1":[428,160],"7:5:-1":[499,160],"8:4:-1":[570,160],"9:3:-1":[641,160],"10:3:-1":[712,160],"11:2:-1":[783,160],"12:1:-1":[2,318],"13:1:-1":[73,318],"14:0:0":[144,318],"15:0:0":[215,318],"16:0:0":[286,318],"17:0:0":[357,318],"18:0:0":[428,318],"19:1:-1":[499,318],"0:1:-1":[570,318],"1:2:-1":[641,318],"2:3:-1":[712,318],"3:4:-1":[783,318],"4:4:-1":[2,476],"5:5:-1":[73,476],"9:6:-1":[144,476],"10:6:-1":[215,476],"11:5:-1":[286,476],"12:5:-1":[357,476],"13:4:-1":[428,476],"14:4:-1":[499,476],"15:3:-1":[570,476],"16:2:-1":[641,476],"17:1:-1":[712,476],"18:1:-1":[783,476],"19:0:0":[2,634],"0:0:0":[73,634],"1:0:0":[144,634],"2:0:0":[215,634],"3:0:0":[286,634],"4:1:-1":[357,634],"5:1:-1":[428,634],"6:2:-1":[499,634],"7:3:-1":[570,634],"9:4:-1":[641,634],"12:6:-1":[712,634],"13:6:-1":[783,634],"14:6:-1":[2,792],"15:6:-1":[73,792],"16:5:-1":[144,792],"17:5:-1":[215,792],"18:4:-1":[286,792],"19:4:-1":[357,792],"2:1:-1":[428,792],"3:1:-1":[499,792],"4:0:0":[570,792],"5:0:0":[641,792],"6:0:0":[712,792],"7:0:0":[783,792],"8:0:0":[2,950],"9:1:-1":[73,950],"10:1:-1":[144,950],"15:5:-1":[215,950],"17:6:-1":[286,950],"18:6:-1":[357,950],"19:6:-1":[428,950],"0:6:-1":[499,950],"1:6:-1":[570,950],"2:5:-1":[641,950],"5:3:-1":[712,950],"7:2:-1":[783,950],"8:1:-1":[2,1108],"9:0:0":[73,1108],"10:0:0":[144,1108],"11:0:0":[215,1108],"12:0:0":[286,1108],"13:0:0":[357,1108],"14:1:-1":[428,1108],"17:3:-1":[499,1108],"18:3:-1":[570,1108],"0:5:-1":[641,1108],"1:5:-1":[712,1108],"12:2:-1":[783,1108],"3:3:-1":[2,1266],"11:6:-1":[73,1266],"13:5:-1":[144,1266],"17:2:-1":[215,1266],"8:3:-1":[286,1266],"16:6:-1":[357,1266],"18:5:-1":[428,1266],"1:3:-1":[499,1266],"2:2:-1":[570,1266],"15:4:-1":[641,1266]}},"native/enemy/fallen0":{"p":1,"a":2273158,"b":3698798,"w":3080,"h":1480,"sw":154,"sh":185},"native/enemy/fallen1":{"p":1,"a":3698798,"b":5102744,"w":2420,"h":1448,"sw":121,"sh":181},"native/enemy/fallen2":{"p":2,"a":0,"b":1429364,"w":2260,"h":1432,"sw":113,"sh":179},"native/enemy/fallen3":{"p":2,"a":1429364,"b":2890796,"w":3080,"h":1440,"sw":154,"sh":180},"native/enemy/fallen4":{"p":2,"a":2890796,"b":4323572,"w":3080,"h":1472,"sw":154,"sh":184},"native/enemy/fallen5":{"p":2,"a":4323572,"b":5856138,"w":2420,"h":1512,"sw":121,"sh":189},"native/enemy/fallen6":{"p":3,"a":0,"b":1553956,"w":2260,"h":1520,"sw":113,"sh":190},"native/enemy/fallen7":{"p":3,"a":1553956,"b":3055598,"w":3080,"h":1504,"sw":154,"sh":188},"native/enemy/idle0":{"p":3,"a":3055598,"b":4468026,"w":1180,"h":1232,"sw":59,"sh":154},"native/enemy/idle1":{"p":4,"a":0,"b":1635992,"w":1340,"h":1224,"sw":67,"sh":153},"native/enemy/idle2":{"p":4,"a":1635992,"b":3316248,"w":1340,"h":1224,"sw":67,"sh":153},"native/enemy/idle3":{"p":4,"a":3316248,"b":4815334,"w":1180,"h":1216,"sw":59,"sh":152},"native/enemy/idle4":{"p":5,"a":0,"b":1387002,"w":1180,"h":1232,"sw":59,"sh":154},"native/enemy/idle5":{"p":5,"a":1387002,"b":2959566,"w":1340,"h":1240,"sw":67,"sh":155},"native/enemy/idle6":{"p":5,"a":2959566,"b":4576636,"w":1340,"h":1232,"sw":67,"sh":154},"native/enemy/idle7":{"p":5,"a":4576636,"b":6029436,"w":1180,"h":1224,"sw":59,"sh":153},"native/enemy/man0":{"p":6,"a":0,"b":1541886,"w":1720,"h":1288,"sw":86,"sh":161},"native/enemy/man1":{"p":6,"a":1541886,"b":3227056,"w":1660,"h":1288,"sw":83,"sh":161},"native/enemy/man2":{"p":6,"a":3227056,"b":4930610,"w":1620,"h":1288,"sw":81,"sh":161},"native/enemy/man3":{"p":7,"a":0,"b":1555570,"w":1720,"h":1288,"sw":86,"sh":161},"native/enemy/man4":{"p":7,"a":1555570,"b":3071826,"w":1720,"h":1288,"sw":86,"sh":161},"native/enemy/man5":{"p":7,"a":3071826,"b":4678884,"w":1660,"h":1296,"sw":83,"sh":162},"native/enemy/man6":{"p":8,"a":0,"b":1618858,"w":1620,"h":1296,"sw":81,"sh":162},"native/enemy/man7":{"p":8,"a":1618858,"b":3141624,"w":1720,"h":1288,"sw":86,"sh":161}};
+const dawnWarArt={owner:null,slots:new Map(),pending:0,bytes:0,stats:{enemyHits:0,attackHits:0,enemyFallback:0,attackFallback:0,requests:0,failed:0,decoded:0,decodeMs:0,peakDecode:0,rowCopies:0,cellCopies:0,cropHits:0,cropMs:0}}
+const dawnWarBakedAttackImages=new WeakSet()
+window.iskraTribeBakedAttackImage=im=>dawnWarBakedAttackImages.has(im)
+window.iskraWarArtStats=()=>({...dawnWarArt.stats,ready:[...dawnWarArt.slots.values()].filter(r=>!!r.im).length,pending:dawnWarArt.pending,bytes:dawnWarArt.bytes})
+function dawnWarArtReset(){
+ const b=dawnWarArt;
+ for(const r of b.slots.values()){r.retired=true;const im=r.im;if(im?.close)setTimeout(()=>im.close(),0)}
+ b.owner=s.c;b.slots.clear();b.bytes=0;b.pending=0
+}
+function dawnWarArtRequest(key){
+ const b=dawnWarArt,entry=dawnWarArtManifest[key]
+ if(!entry||window.iskraDawnWarArtOptOut||!firstSparkEconomy())return null
+ if(b.owner!==s.c)dawnWarArtReset()
+ let r=b.slots.get(key)
+ if(r?.im){b.slots.delete(key);b.slots.set(key,r);return r.im}
+ if(r&&(!r.retry||r.retry>performance.now())||b.pending>=3)return null
+ r={im:null,retry:0,retired:false};b.slots.set(key,r);b.pending++;b.stats.requests++;
+ ;(async()=>{
+  let im,url,accepted=false;const at=performance.now()
+  try{
+   const response=await fetch('dawn-war-art-v1-'+entry.p+'.bin',{headers:{Range:'bytes='+entry.a+'-'+(entry.b-1)}})
+   if(response.status!==206){try{await response.body?.cancel()}catch{};throw Error('war art range')}
+   const blob=await response.blob();if(blob.size!==entry.b-entry.a)throw Error('war art size')
+   if(r.retired||b.owner!==s.c||!firstSparkEconomy()||b.slots.get(key)!==r)return
+   if(typeof createImageBitmap==='function')try{im=await createImageBitmap(blob)}catch{}
+   if(!im){url=URL.createObjectURL(blob);im=new Image();im.decoding='async';im.src=url;await im.decode()}
+   if(r.retired||b.owner!==s.c||!firstSparkEconomy()||b.slots.get(key)!==r)return
+   const w=im.naturalWidth||im.width,h=im.naturalHeight||im.height;
+   if(w!==entry.w||h!==entry.h)throw Error('war art geometry')
+   const bytes=w*h*4,limit=(mobileMeadow.matches?24:64)*1048576;
+   while(b.bytes+bytes>limit){
+    const old=[...b.slots.entries()].find(([k,v])=>k!==key&&v.im)
+    if(!old)break;const [k,v]=old;b.slots.delete(k);b.bytes-=v.bytes+(v.cropBytes||0);v.retired=true;
+    const image=v.im;if(image?.close)setTimeout(()=>image.close(),0)
+   }
+   r.im=im;r.bytes=bytes;r.crops=new Map();r.cropBytes=0;b.bytes+=bytes;b.stats.decoded++;const dt=performance.now()-at;b.stats.decodeMs+=dt;b.stats.peakDecode=Math.max(b.stats.peakDecode,dt)
+   if(key.includes('/attack/'))dawnWarBakedAttackImages.add(im)
+   accepted=true
+  }catch{if(!r.retired){r.retry=performance.now()+8000;b.stats.failed++}}
+  finally{if(!r.retired)b.pending=Math.max(0,b.pending-1);if(url)URL.revokeObjectURL(url);if(!accepted)im?.close?.()}
+ })()
+ return null
+}
+function dawnWarPreparedCrop(key,im,x,y,w,h,kind){
+ const b=dawnWarArt,r=b.slots.get(key),id=[x,y,w,h].join(':');
+ if(!r?.crops)return null
+ if(r.crops.has(id)){b.stats.cropHits++;return r.crops.get(id)}
+ const at=performance.now(),c=document.createElement('canvas');c.width=w;c.height=h
+ const q=c.getContext('2d',kind==='row'?{willReadFrequently:true}:undefined);
+ q.drawImage(im,x,y,w,h,0,0,w,h);
+ // The original stand-alone source row/cell clamps interpolation at its
+ // own border. Preserve that exact raster boundary without recolour/bend.
+ r.crops.set(id,c);const bytes=w*h*4;r.cropBytes+=bytes;b.bytes+=bytes
+ b.stats[kind==='row'?'rowCopies':'cellCopies']++;b.stats.cropMs+=performance.now()-at;
+ const limit=(mobileMeadow.matches?24:64)*1048576;
+ while(b.bytes>limit){const old=[...b.slots.entries()].find(([k,v])=>k!==key&&v.im);if(!old)break;
+  const [k,v]=old;b.slots.delete(k);b.bytes-=v.bytes+(v.cropBytes||0);v.retired=true;const image=v.im;if(image?.close)setTimeout(()=>image.close(),0)
+ }
+ return c
+}
+function dawnWarArtCell(role,yaw,col,sw,sh,variant,sheet){
+ if(window.iskraDawnWarArtOptOut||!variant?.weapon)return null
+ const kind=variant.attack?'attack':variant.team&&!variant.greet?'enemy':null;if(!kind)return null;
+ const view=role+(yaw>>3),small='small/'+kind+'/'+view,native='native/'+kind+'/'+view
+ const good=k=>{const e=dawnWarArtManifest[k];return !!e&&e.sw===sw&&e.sh===sh}
+ const key=good(small)?small:good(native)?native:'';
+ const stats=dawnWarArt.stats,fail=()=>{stats[kind+'Fallback']++;return null};if(!key)return fail();
+ const e=dawnWarArtManifest[key],im=dawnWarArtRequest(key);if(!im)return fail()
+ if(kind==='attack'){
+  if((yaw&7)!==0||((view==='idle2')!==!!variant.team))return fail()
+  const {bow,geometry}=firstTribeCellIdentity(col*sw,0,sw,sh,variant),id=[col,bow,bow?(variant.side||1):0].join(':');
+  const at=e.c?.[id];if(!at)return fail()
+  const cell=dawnWarPreparedCrop(key,im,at[0],at[1],sw,sh,'cell');if(!cell)return fail();
+  firstTribeShadowGeometry.set(cell,{owner:sheet,key:geometry});
+  stats.attackHits++;return {im:cell,x:0,y:0,kind}
+ }
+ const row=dawnWarPreparedCrop(key,im,0,(yaw&7)*sh,e.w,sh,'row');if(!row)return fail();
+ stats.enemyHits++;return {im:row,x:col*sw,y:0,kind}
+}
+function dawnWarArtPrewarm(d){
+ if(window.iskraDawnWarArtOptOut||!firstSparkEconomy()||!(d.war?.fight||d.trust<=0))return
+ const q=mobileMeadow.matches||map.width<=1800?'small':'native';
+ // Two walking headings plus both complete attack clips are priority.
+ // Load one missing immutable page per tick; active draw requests are
+ // capped by the same three in-flight requests.
+ const list=['enemy/man2','enemy/man6','attack/idle2','attack/idle6','enemy/idle2','enemy/idle6','enemy/fallen2','enemy/fallen6'];
+ if(d.war?.fight&&q==='small')list.push('enemy/man0','enemy/man4','enemy/man1','enemy/man3','enemy/man5','enemy/man7')
+ for(const rel of list){const k=q+'/'+rel,r=dawnWarArt.slots.get(k);if(!r?.im&&(!r||r.retry&&r.retry<=performance.now())){dawnWarArtRequest(k);break}}
+}
+
 function prewarmTribeDawnWar(d){
  if(!firstSparkEconomy())return;
+ dawnWarArtPrewarm(d);
  const w=tribeDawnWarm,now=performance.now(),key=s.c.world+':'+s.c.runs;
  if(w.key!==key){w.key=key;w.next=0;w.at=0;w.wait=null}
  const limit=d.war?.fight||d.trust<=0?6:2;
@@ -45350,7 +45454,8 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   const update=()=>{if(!p.active||body.hidden)return;const now=performance.now(),fs=p.frames.filter(f=>f.t>=now-3000),elapsed=fs.length>1?fs.at(-1).t-fs[0].t:0,dt=fs.map(f=>f.dt).filter(Boolean),cp=fs.map(f=>f.cpu),f=window.iskraTribeWarRender,head='I/II: '+(typeof epoch==='number'?epoch+1:'?')+' · '+innerWidth+'×'+innerHeight+' · '+(navigator.deviceMemory??'?')+' ГБ';
     const worst=p.loafWorst,loaf=worst?['Самый долгий кадр '+n(worst.duration)+' мс; блокировка '+n(worst.blocking),'Рендер '+n(worst.render)+'; стиль/разметка '+n(worst.layout),...worst.scripts.map(a=>a.name.slice(0,38)+' '+n(a.duration)+' мс; layout '+n(a.layout)+(a.file?' ['+a.file.slice(0,22)+':'+a.position+']':''))]:p.loafSupported?['Длинный кадр: нет данных']:['Атрибуция длинного кадра недоступна'];
     const plate=window.iskraDawnDepthPlateOptOut?[]:(()=>{const v=window.iskraDawnDepthPlateStats();return ['Слои: '+(v.reason||'ожидание кадра')+'; кадров '+v.frames,'Серий '+(v.candidates||0)+'; '+v.hits+' попаданий / '+v.bakes+' запеканий','Сокращено drawImage: '+v.drawsAvoided+'; '+n(v.bytes/1048576)+' МБ','Темнота '+n((v.light||0)*100)+'%; смена сезона '+n((v.seasonMix||0)*100)+'%']})();
-    const text=[head,...plate,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
+    const wa=window.iskraWarArtStats?.(),war=epoch===0&&wa?['Атлас бойцов: '+wa.ready+' готово; '+wa.enemyHits+' враги / '+wa.attackHits+' позы','Резерв: '+wa.enemyFallback+' враги / '+wa.attackFallback+' позы', 'Готовые ячейки: '+wa.cropHits+' попаданий / '+(wa.rowCopies+wa.cellCopies)+' копий']:[];
+    const text=[head,...plate,...war,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
   setInterval(update,500);update();
  };
  addEventListener('load',begin,{once:true});if(document.readyState==='complete')begin();
