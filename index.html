@@ -13376,7 +13376,16 @@ function firstWellPoseFrame(frame,light,short){
  ell(dotA,dotB,1.4,1.2);q.fillStyle=ink(90,49,26);q.fill()
  firstWellFrames.set(key,c);return c
 }
-function paintFirstWellCycle(q,g,t=0){
+const wellPulseRegion=[154,188,33,35],wellPulseCuts=[]
+ function drawWellPulseFrame(q,frame,g){
+  if(!dawnSourcePerf()){q.drawImage(wellPulse,288*frame,0,288,288,g.x,g.y,g.w,g.h);return}
+  const [x,y,w,h]=wellPulseRegion;
+  let c=wellPulseCuts[frame];
+  if(!c){c=dawnSourceCanvas(w,h);c.getContext('2d').drawImage(wellPulse,288*frame+x,y,w,h,0,0,w,h);wellPulseCuts[frame]=c;dawnSourceOpt.wellCuts++}
+  else dawnSourceOpt.wellHits++;
+  q.drawImage(c,g.x+g.w*x/288,g.y+g.h*y/288,g.w*w/288,g.h*h/288)
+ }
+ function paintFirstWellCycle(q,g,t=0){
  if(firstSparkEconomy()){
   const elapsed=performance.now()-wellPaidAt
   if(elapsed<0||elapsed>=560||!carvedWell||wellPulse.naturalWidth!==4032)return
@@ -13384,7 +13393,7 @@ function paintFirstWellCycle(q,g,t=0){
   q.save()
   if(darkness>.1)wellAfterLight={pose:q.getTransform(),g,frame,alpha:q.globalAlpha}
   q.globalAlpha*=1-.14*clamp01(darkness)
-  q.drawImage(wellPulse,288*frame,0,288,288,g.x,g.y,g.w,g.h)
+  drawWellPulseFrame(q,frame,g)
   q.restore()
   return
  }
@@ -14302,26 +14311,34 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
  ctx.drawImage(root,-footW*.5,-footH*.47,footW,footH)
  ctx.restore();return true
 }
+// ISKRA_WARRIOR_TEAM_ROW_V1: the team recolour does not change alpha.
+// Bake all poses for one yaw in one update; reuse its pixels during the march
+// and retain the original sprite strip as the exact shadow-mask source.
+const firstTribeTeamRows=new WeakMap(),firstTribeTeamRowStats={hits:0,misses:0}
+window.iskraFirstTribeTeamRowStats=firstTribeTeamRowStats
+function firstTribeTeamRow(sheet,sy,sw,sh){
+ let bank=firstTribeTeamRows.get(sheet);if(!bank){bank=new Map();firstTribeTeamRows.set(sheet,bank)}
+ const key=sy,old=bank.get(key);if(old){firstTribeTeamRowStats.hits++;return old}
+ const width=sheet.width||sheet.naturalWidth;if(width<sw||sh<=0)return null
+ const c=document.createElement('canvas');c.width=width;c.height=sh;const q=c.getContext('2d',{willReadFrequently:true})
+ q.drawImage(sheet,0,sy,width,sh,0,0,width,sh);const im=q.getImageData(0,0,width,sh),a=im.data
+ for(let y=Math.floor(sh*.24);y<sh*.90;y++)for(let x=0;x<width;x++){
+  const k=(y*width+x)*4,r=a[k],g=a[k+1],b=a[k+2],l=(r+g+b)/3
+  if(a[k+3]>35&&r>b*1.06&&g>b*.95&&l<146&&l>18&&r-g<42){const t=.75*Math.min(1,(146-l)/42);a[k]=Math.round(r*(1-.27*t));a[k+1]=Math.round(g*(1+.10*t));a[k+2]=Math.round(Math.min(255,b*(1+.50*t)+8*t))}
+ }
+ q.putImageData(im,0,0);bank.set(key,c);firstTribeTeamRowStats.misses++
+ return c
+}
 const firstTribeCells=new WeakMap()
 const firstTribeCellStats={hits:0,misses:0}
 function firstTribeCell(sheet,sx,sy,sw,sh,variant){
  let map=firstTribeCells.get(sheet);if(!map){map=new Map();firstTribeCells.set(sheet,map)}
  const bow=variant.attack?Math.round((.5+.5*Math.sin((variant.gait||0)*.25))*6):variant.greet?Math.round(tribeBound(variant.bow||0,0,1)*6):0
- const key=[sx,sy,sw,sh,variant.team?1:0,bow,variant.side||1].join(':')
+ const key=[sx,sy,sw,sh,variant.team?1:0,bow,bow?(variant.side||1):0].join(':')
  if(map.has(key)){const c=map.get(key);map.delete(key);map.set(key,c);firstTribeCellStats.hits++;return c}
- const c=document.createElement('canvas');c.width=sw;c.height=sh;const q=c.getContext('2d',{willReadFrequently:true})
- q.drawImage(sheet,sx,sy,sw,sh,0,0,sw,sh)
- if(variant.team){
-  const im=q.getImageData(0,0,sw,sh),a=im.data
-  for(let y=Math.floor(sh*.24);y<sh*.90;y++)for(let x=0;x<sw;x++){
-   const k=(y*sw+x)*4,r=a[k],g=a[k+1],b=a[k+2],l=(r+g+b)/3
-   // Only dark warm cloth/leather hues: retain face, hands, weapons, highlights and all alpha.
-   if(a[k+3]>35&&r>b*1.06&&g>b*.95&&l<146&&l>18&&r-g<42){
-    const t=.75*Math.min(1,(146-l)/42);a[k]=Math.round(r*(1-.27*t));a[k+1]=Math.round(g*(1+.10*t));a[k+2]=Math.round(Math.min(255,b*(1+.50*t)+8*t))
-   }
-  }
-  q.putImageData(im,0,0)
- }
+ const c=document.createElement('canvas');c.width=sw;c.height=sh;const q=c.getContext('2d')
+ const team=variant.team?firstTribeTeamRow(sheet,sy,sw,sh):null
+ if(team)q.drawImage(team,sx,0,sw,sh,0,0,sw,sh);else q.drawImage(sheet,sx,sy,sw,sh,0,0,sw,sh)
  if(bow){const base=document.createElement('canvas');base.width=sw;base.height=sh;base.getContext('2d').drawImage(c,0,0);q.clearRect(0,0,sw,sh)
   const pivot=Math.floor(sh*.56),amount=bow/6,lean=(variant.side||1)*sw*.10*amount
   q.drawImage(base,0,pivot-1,sw,sh-pivot+1,0,pivot-1,sw,sh-pivot+1)
@@ -14351,8 +14368,11 @@ function firstPose(role,yaw,x,y,h,frame=dawnTick,rx=aspect,shadow=true,variant=n
  const col=calamityReduced()?(role==='fall'||role==='fallen'?frames-1:0):((Math.floor(frame)%frames)+frames)%frames
  window.iskraFirstPoseFrame?.(role,yaw,col,frames)
  const sw=sheet.cellW||w,sh=sheet.cellH||height,dx=l/3-40,dy=top/3-62
- const focal=Math.min(frames-1,Math.floor(col/4)*4+1),art=variant&&(variant.team||variant.greet||variant.attack)?firstTribeCell(sheet,col*sw,(yaw&7)*sh,sw,sh,variant):sheet,artX=art===sheet?col*sw:0,artY=art===sheet?(yaw&7)*sh:0
- const actorShadow=shadow&&paintMeadowActorShadow(art,art===sheet?focal*sw:0,artY,sw,sh,x,y,dx*z*rx,dy*z,w/3*z*rx,height/3*z,shadow===true?'human':shadow)
+ const focal=Math.min(frames-1,Math.floor(col/4)*4+1),rowY=(yaw&7)*sh
+ const teamRow=variant?.team&&!variant.attack&&!variant.greet?firstTribeTeamRow(sheet,rowY,sw,sh):null
+ const art=teamRow||(variant&&(variant.team||variant.greet||variant.attack)?firstTribeCell(sheet,col*sw,rowY,sw,sh,variant):sheet),artX=(art===sheet||teamRow)?col*sw:0,artY=art===sheet?rowY:0
+ const shadowArt=teamRow?sheet:art,shadowX=teamRow?col*sw:art===sheet?focal*sw:0,shadowY=teamRow?rowY:artY
+ const actorShadow=shadow&&paintMeadowActorShadow(shadowArt,shadowX,shadowY,sw,sh,x,y,dx*z*rx,dy*z,w/3*z*rx,height/3*z,shadow===true?'human':shadow)
  if(shadow===true&&!actorShadow){
   ctx.save();ctx.translate(x,y);ctx.scale(z*rx,z)
   oval(0,0,11,2.4,'#221b1573')
@@ -14430,12 +14450,30 @@ function dawnLightArtKey(im,tone){return dawnLightImageId(im)+'/'+tone}
 // ISKRA_DAWN_COMPLETE_FRAMES_V2. Store the complete sprite, not just its mask.
 // Depth order and alternating animation poses must not overwrite one another.
 const dawnLightFrames=new Map(),dawnLightScratch=new Map(),dawnLightEdges=new Map()
+ // ISKRA_DAWN_SOURCE_LIGHT_V1: the source frame, not its mutable working
+ // canvas, is published once. All native compositing and animation preserved.
+ const dawnSourceOpt={wellCuts:0,wellHits:0,farmHits:0,farmBuilds:0,farmEvicts:0,bitmapHits:0,bitmapBuilds:0,quietFarms:0}
+ const dawnSourcePerf=()=>!window.iskraDawnSourcePerfOptOut&&epoch===0&&s.c.world===0
+ const dawnSourceCanvas=(w,h)=>typeof OffscreenCanvas==='function'?new OffscreenCanvas(w,h):Object.assign(document.createElement('canvas'),{width:w,height:h})
+ window.iskraDawnSourcePerfStats=()=>({...dawnSourceOpt})
+ function dawnPublishSource(slot,key,id){
+  const q=slot.q,c=q.canvas
+  if(dawnSourcePerf()&&id>=0&&id<30&&typeof c.transferToImageBitmap==='function'){
+   slot.bitmap?.close?.();slot.bitmap=c.transferToImageBitmap();dawnSourceOpt.bitmapBuilds++
+  }
+  finishDawnLightSlot(slot,key)
+ }
+ function dawnDrawPublished(slot,g){
+  if(slot.bitmap)dawnSourceOpt.bitmapHits++
+  ctx.drawImage(slot.bitmap||slot.q.canvas,g.x,g.y,g.w,g.h)
+ }
 let dawnLightFrameBytes=0,dawnLightOwner=null,dawnLightEra=-1,dawnLightWorld=-1,dawnLightOrdinal=0,dawnLightFrameNumber=0
 function dawnLightFrameSide(g){
  const m=ctx.getTransform(),pixels=Math.max(Math.hypot(m.a,m.b)*g.w,Math.hypot(m.c,m.d)*g.h)
  return mobileMeadow.matches?Math.min(320,Math.max(160,Math.ceil(pixels*1.6/32)*32)):320
 }
 function resetDawnLightFrames(){
+ for(const slot of [...dawnLightFrames.values(),...dawnLightScratch.values()])slot.bitmap?.close?.()
  dawnLightFrames.clear();dawnLightScratch.clear();dawnLightEdges.clear()
  dawnLightFrameBytes=0;dawnRebuildProfile.bytes=0
 }
@@ -14455,7 +14493,7 @@ function dawnLightBudget(){
  // Bound the completed-frame bank well below that allocation on a phone.
  return mobileMeadow.matches?10*1024*1024:18*1024*1024
 }
-function getDawnLightSlot(side,key,ordinal){
+function getDawnLightSlot(side,key,ordinal,source=false){
  let slot
  if(key===null){
   slot=dawnLightScratch.get(ordinal)
@@ -14465,16 +14503,17 @@ function getDawnLightSlot(side,key,ordinal){
   const bytes=side*side*4
   while(dawnLightFrameBytes+bytes>budget&&dawnLightFrames.size){
    const [old,entry]=dawnLightFrames.entries().next().value
-   dawnLightFrames.delete(old);dawnLightFrameBytes-=entry.side*entry.side*4
+   dawnLightFrames.delete(old);dawnLightFrameBytes-=entry.side*entry.side*4;entry.bitmap?.close?.();entry.bitmap=null
    dawnRebuildProfile.evicted++
    // Do not mutate a source Canvas used earlier in the current world frame:
    // some Canvas backends retain GPU draws until a later flush.
-   if(!slot&&entry.side===side&&entry.usedFrame!==dawnLightFrameNumber)slot=entry
+   if(!slot&&entry.side===side&&entry.usedFrame!==dawnLightFrameNumber&&!!entry.source===source)slot=entry
   }
  }
+ if(slot&&!!slot.source!==source){slot.bitmap?.close?.();slot=null}
  if(!slot){
-  const c=document.createElement('canvas');c.width=c.height=side
-  slot={q:c.getContext('2d'),side}
+  const c=source?dawnSourceCanvas(side,side):Object.assign(document.createElement('canvas'),{width:side,height:side})
+  slot={q:c.getContext('2d'),side,source}
   if(key===null)dawnLightScratch.set(ordinal,slot)
  }
  if(slot.side!==side){slot.q.canvas.width=slot.q.canvas.height=side;slot.side=side}
@@ -14509,6 +14548,12 @@ function dawnHouseFrameKey(i,im,lo,hi,f,t,still){
   if(reduced)return base()+'|wheel-off'
   if(millRotorClock.iced&&millRotorClock.frame===t)return base()+'|wheel-still:'+millCycle(millBladeTime(t))+':'+Number(darkness>.5)
  }
+ if(dawnSourcePerf()&&i===15&&im.atelier===375){
+  const snow=clamp01(winterBlend()),stock=s.b.spark?.hay?.stock??0,move=farmHayMotion?.flow===s.b.spark&&!reduced?farmHayMotion:null,age=move?(performance.now()-move.at)/1050:2;
+  // Native farm renderer emits neither wheat nor wet-soil animation at this
+  // snow depth. A completed hay delivery is a static exact row of bales.
+  if(1-farmEase((snow-.30)/.67)<=.006&&!(age>=0&&age<1)){dawnSourceOpt.quietFarms++;return base()+'|farm-static:'+Math.round(clamp01(darkness)*4)+':'+stock+':'+Number(snow>=.72)}
+ }
  if(i===15&&im.atelier===375&&reduced){
   const night=Math.round(clamp01(darkness)*4),snow=clamp01(winterBlend()),stock=s.b.spark?.hay?.stock??0
   return base()+'|farm-quiet:'+night+':'+snow+':'+stock
@@ -14529,7 +14574,7 @@ function firstSun(){
  return {sun,snow:shadowSnowStrength(),power:direct*sun.alpha*open*(1-clamp01(darkness))}
 }
 function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86,staticKey=null){
- const side=dawnLightFrameSide(g),ordinal=dawnLightOrdinal++%32
+ const side=dawnLightFrameSide(g),ordinal=dawnLightOrdinal++%32,source=dawnSourcePerf()&&id>=0&&id<30
  const {sun,snow,power}=dawnSun||firstSun()
  const direct=power*(1-clamp01(solarCloudCoverAt(wx,wy)))
  const slope=Math.max(-1.3,Math.min(1.3,(wx-sun.x)*2.1/Math.max(16,wy-sun.y)))
@@ -14539,14 +14584,18 @@ function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86,staticKey=null){
  const rear=id===1&&epoch===0&&s.c.world===0?Math.max(direct,.32*day*day):direct
  // A 1/64 slope change shifts the native rim by <0.05px; light opacity bins are 1/256.
  // This cache holds the last actual shade, never a new approximated or lower-resolution sprite.
- const key=staticKey!==null&&epoch===0&&s.c.world===0?[id,staticKey,side,Math.round(slope*64),Math.round(low*128),Math.round(day*256),Math.round(direct*256),Math.round(rear*256),Math.round(snow*256)].join('|'):null
+ const bins=source?[16,32,64,48,48,64]:[64,128,256,256,256,256]
+ // Subpixel rim displacement remains below .1 native raster pixel; the
+ // largest direct-light opacity interval is ~1/48. Keep cloud, snow, and
+ // day/night in the key; no static art is reused across weather/stage changes.
+ const key=staticKey!==null&&epoch===0&&s.c.world===0?[id,staticKey,side,...[slope,low,day,direct,rear,snow].map((v,j)=>Math.round(v*bins[j])),+source].join('|'):null
  const ready=key===null?null:dawnLightLookup(key)
- if(ready){dawnRebuildProfile.hits++;ctx.drawImage(ready.q.canvas,g.x,g.y,g.w,g.h);return}
- const slot=getDawnLightSlot(side,key,ordinal),q=slot.q
+ if(ready){dawnRebuildProfile.hits++;dawnDrawPublished(ready,g);return}
+ const slot=getDawnLightSlot(side,key,ordinal,source),q=slot.q
  if(key===null)dawnRebuildProfile.dynamic++;else dawnRebuildProfile.misses++
  q.clearRect(0,0,320,320);q.save()
  paint(q)
- if(day===0&&rear<=.001){q.restore();finishDawnLightSlot(slot,key);ctx.drawImage(q.canvas,g.x,g.y,g.w,g.h);return}
+ if(day===0&&rear<=.001){q.restore();dawnPublishSource(slot,key,id);dawnDrawPublished(slot,g);return}
  q.globalCompositeOperation='source-atop'
  const roof=({0:188,1:135,2:136,3:142,4:142,15:126,16:145,17:104,20:160})[id]??138
  const shade=q.createLinearGradient(-slope*34,roof-80,0,roof+96)
@@ -14567,7 +14616,7 @@ function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86,staticKey=null){
   edge.globalCompositeOperation='source-in';edge.fillStyle='rgb('+Math.round(255-19*snow)+','+Math.round(230+16*snow)+','+Math.round(185+70*snow)+')';edge.fillRect(0,0,320,320)
   edge.restore();q.globalAlpha=rear*(.36+.19*low);q.drawImage(edge.canvas,0,0,320,320)
  }
- q.restore();finishDawnLightSlot(slot,key);ctx.drawImage(q.canvas,g.x,g.y,g.w,g.h)
+ q.restore();dawnPublishSource(slot,key,id);dawnDrawPublished(slot,g)
 }
 function firstHouse(i,im,g,t){
  const n=clamp01(darkness)*8,k=Math.floor(n),f=n-k
@@ -26196,6 +26245,7 @@ function paintTroddenCity(q){
   cityTroddenRaster.width=w;cityTroddenRaster.height=h
   const p=cityTroddenRaster.getContext('2d');p.scale(w/W,h/H)
   drawTroddenCityTiles(p,band/8,snow,wet)
+  troddenPathLayers.delete('city-footpaths')
  }
  paintSnowPath(q,'city-footpaths',null,cityTroddenRaster)
 }
@@ -27645,7 +27695,11 @@ function paint_drawValleyApproaches(q){
  if(!paths){paths=[];for(const [when,path,width] of valleyApproaches){
   if(epoch<when)continue;const p=new Path2D();p.moveTo(...path[0]);
   for(let i=1;i<path.length-1;i++){const a=path[i],b=path[i+1];p.quadraticCurveTo(...a,(a[0]+b[0])/2,(a[1]+b[1])/2)}p.lineTo(...path.at(-1));paths.push([p,width]);
- }if(epoch===1){const trail=new Path2D();trail.moveTo(316,141);trail.quadraticCurveTo(312,149,300,150);trail.quadraticCurveTo(287,151,275,154);paths.push([trail,1.15])}landscapeApproaches.set(epoch,paths);landscapeCacheStats.pathBakes++}
+ }if(epoch===1){const trail=new Path2D();trail.moveTo(316,141);trail.quadraticCurveTo(312,149,300,150);trail.quadraticCurveTo(287,151,275,154);paths.push([trail,1.15])}
+ // Both sides use this exact trail centreline. Branch starts are joined
+ // to the existing road; static path art is baked with the usual snow mask.
+ for(const points of tribeWarRoadBranches[epoch]){const p=new Path2D();p.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)p.lineTo(points[i][0],points[i][1]);paths.push([p,1.13])}
+ landscapeApproaches.set(epoch,paths);landscapeCacheStats.pathBakes++}
  q.save();q.lineJoin='round';q.lineCap='round';q.strokeStyle='#9d825e79';
  for(const [p,width] of paths){q.lineWidth=width;q.stroke(p)}q.restore();landscapeCacheStats.pathDraws++
 }
@@ -27756,21 +27810,38 @@ function farmBedCaster(art,han){
  farmBedCasters.set(art,out);farmBedShadeProfile.masks++
  return out
 }
-function paintFarmBedSelfShadow(art,g,x,y,han,lights=farmBedFrameLights){
+const farmBedClipCaches=new WeakMap()
+ function dawnFarmBedClippedCast(holder,ray,lunar,soft){
+  const {c,spec,clip,mask:m}=holder;
+  let bank=farmBedClipCaches.get(holder);if(!bank){bank=new Map();farmBedClipCaches.set(holder,bank)}
+  const key=[Math.round(ray.x*48),Math.max(2,Math.round(ray.y*48)),Math.round(soft*5)].join(',')
+  let row=bank.get(key);
+  if(row){bank.delete(key);bank.set(key,row);dawnSourceOpt.farmHits++;return row}
+  const points=spec.beds.flat(),xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),left=Math.floor(Math.min(...xs))-2,top=Math.floor(Math.min(...ys))-2,
+    w=Math.ceil(Math.max(...xs))-left+2,h=Math.ceil(Math.max(...ys))-top+2;
+  const cast=dawnUnifiedCast(15,c,m,ray,lunar,soft),dx=spec.w/m.w,dy=spec.h/m.h;
+  const tile=dawnSourceCanvas(w,h),q=tile.getContext('2d');q.translate(-left,-top);q.clip(clip);
+  q.drawImage(cast.c,spec.fx+cast.left*dx,spec.fy+cast.top*dy,cast.c.width*dx,cast.c.height*dy);
+  row={tile:tile.transferToImageBitmap?.()||tile,left,top,w,h};bank.set(key,row);dawnSourceOpt.farmBuilds++;
+  while(bank.size>48){const first=bank.keys().next().value,old=bank.get(first);bank.delete(first);old.tile.close?.();dawnSourceOpt.farmEvicts++}
+  return row
+ }
+ function paintFarmBedSelfShadow(art,g,x,y,han,lights=farmBedFrameLights){
  if(!art?.width||!art?.height||s.c.world!==0||epoch>1||activeFlood()||(!han&&art.atelier!==375)){farmBedShadeProfile.skips++;return}
- const {c,spec,clip,mask:m}=farmBedCaster(art,han)
+ const holder=farmBedCaster(art,han),{c,spec,clip,mask:m}=holder
  const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
  const hx=spec.fx*g.w/spec.w+g.x,hy=spec.fy*g.h/spec.h+g.y
  const wx=x+(hx-x)*rx,wy=y+(hy-y)*ry
  const cover=solarCloudCoverAt(wx,wy),opacity=ctx.globalAlpha
  const dx=spec.w/m.w,dy=spec.h/m.h
- ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/spec.w,g.h/spec.h);ctx.clip(clip)
+ const optimized=!han&&dawnSourcePerf();ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/spec.w,g.h/spec.h);if(!optimized)ctx.clip(clip)
  for(const light of lights||valleyKeyLights()){
   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
   if(a<.002)continue
-  const p=dawnShadowDirection(light,wx,wy,rx,ry),cast=dawnUnifiedCast(15,c,m,p,light.lunar,soft)
+  const p=dawnShadowDirection(light,wx,wy,rx,ry)
   ctx.globalAlpha=opacity*a
-  ctx.drawImage(cast.c,spec.fx+cast.left*dx,spec.fy+cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+  if(optimized){const row=dawnFarmBedClippedCast(holder,p,light.lunar,soft);ctx.drawImage(row.tile,row.left,row.top,row.w,row.h)}
+  else{const cast=dawnUnifiedCast(15,c,m,p,light.lunar,soft);ctx.drawImage(cast.c,spec.fx+cast.left*dx,spec.fy+cast.top*dy,cast.c.width*dx,cast.c.height*dy)}
   farmBedShadeProfile.draws++
  }
  ctx.restore()
@@ -29822,7 +29893,7 @@ function drawWorldFrame(ms,animate){
  paintGroundAbilityRings(ms,flood,historic)
  paintGroundHearthTapRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
- renderOccasion(t);weatherArt(t,true);lighting(t,flood);window.iskraQuakeGlowAfterLight?.();paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();ctx.restore();return true
+ renderOccasion(t);weatherArt(t,true);lighting(t,flood);window.iskraQuakeGlowAfterLight?.();paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();paintTribeBattleResult();ctx.restore();return true
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers
@@ -30759,14 +30830,33 @@ function pushMeadowDepth(y,id,draw,rank=6){
 const tribeWarActors=Array.from({length:20},(_,j)=>({j:j+2,x:0,y:0,xDir:0,yDir:0,walk:0,alpha:1,moving:true,attack:false,team:false,gait:0}))
 const tribeWarRender={queued:0,drawn:0,frame:0}
 window.iskraTribeWarRender=tribeWarRender
-const tribeWarRoutes=[
- [[[140,112],[143,123],[141,135]],[[223,342],[225,333],[231,325],[240,315],[243,300],[240,291],[232,285],[221,281],[213,278],[209,268],[208,248],[200,228],[197,207],[185,183],[174,170],[156,153],[141,135]]],
- [[[140,112],[143,128],[139,143],[140,157]],[[222,327],[229,320],[240,309],[241,291],[234,282],[223,279],[201,280],[196,276],[196,247],[192,220],[176,188],[166,169],[151,163],[140,157]]]
-]
-let tribeRouteCache=null,tribeRouteKey=''
+// ISKRA_TRIBE_COLUMN_ROUTES_V2: road geometry and the actor's centreline
+// are shared, so the two columns leave the forest/settlement on visible trails.
+// The terminal clearing remains the original battlefield in both epochs.
+const tribeWarRoadBranches=Object.freeze([
+ [[[139,118.8],[142.5,123],[141,135]],[[196,201],[190,187],[186.6,182.5],[174,177],[164,164],[151,150],[141,135]]],
+ [[[122,118.8],[123,125],[130,138],[137,146],[140,157]],[[167.03,210.19],[164,195],[155,181],[146,168],[140,157]]]
+])
+let tribeRouteCache=null,tribeRouteKey='',tribeRouteStreetPlan=null
+function tribeNearestRoadVertex(path,point){
+ let best=0,dist=Infinity;for(let i=0;i<path.length;i++){const dx=path[i][0]-point[0],dy=path[i][1]-point[1],t=dx*dx+dy*dy;if(t<dist){best=i;dist=t}}return best
+}
 function tribeWarRoutesForScene(){
- const key=epoch+':'+aspect
- if(key!==tribeRouteKey){tribeRouteKey=key;tribeRouteCache=tribeWarRoutes[Math.min(epoch,1)].map(pathTable)}
+ const key=epoch+':'+aspect+':'+plotKey
+ if(key!==tribeRouteKey||tribeRouteStreetPlan!==streets){
+  tribeRouteKey=key;tribeRouteStreetPlan=streets
+  const e=Math.min(epoch,1),[enemy,approach]=tribeWarRoadBranches[e],main=streets.find(p=>p.kind==='main'&&p.length>1)
+  let defender=[]
+  if(main){
+   const start=tribeNearestRoadVertex(main,e?[222,327]:[223,342]);
+   const branch=e?streets.find(p=>p.kind==='branch'&&p.length>1&&p.at(-1)[0]<p[0][0]):null
+   const junction=branch?branch[0]:approach[0],end=tribeNearestRoadVertex(main,junction),sign=start<end?1:-1
+   for(let i=start;;i+=sign){defender.push(main[i]);if(i===end)break}
+   if(branch){const last=tribeNearestRoadVertex(branch,approach[0]);for(let i=0;i<=last;i++)defender.push(branch[i])}
+   defender=connectRoad(defender,approach)
+  }else defender=[e?[222,327]:[223,342],...approach]
+  tribeRouteCache=[pathTable(enemy),pathTable(defender)]
+ }
  return tribeRouteCache
 }
 // ISKRA_TRIBE_ADULT_DEPTH_V1 — share the resident's calibrated height
@@ -30857,6 +30947,10 @@ function paintTribeTowerFire(flood){
 }
 window.iskraTribeTowerStats=()=>({...tribeTowerRenderStats,sites:tribeTowerScene(),cells:tribeTowerTiles.size})
 
+// Keep the original 12s approach/11s clash/11s retreat economy. Only the
+// visual phase changes: one person leaves every 0.48s per army, interleaved.
+const tribeColumnTravel=7.20,tribeColumnStep=.48,tribeColumnInterleave=.24
+const tribeWarActorIds=Object.freeze(Array.from({length:20},(_,i)=>'tribe-war-'+i))
 function queueTribeWarActors(t,ms,flood,enqueue=null){
  tribeWarRender.queued=tribeWarRender.drawn=0;tribeWarRender.frame++
  if(!booted||epoch>=2||!tribeKnown()||s.c.world||flood||streetSheltering()||calamityReduced())return
@@ -30864,24 +30958,28 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
  const routes=tribeWarRoutesForScene(),f=w.fight,age=f?f.elapsed:35-w.caravan
  const count=f?20:4
  for(let n=0;n<count;n++){
-  const a=tribeWarActors[n],enemy=f?n<10:n<3,j=f?n%10:n%3,route=routes[enemy?0:1],rank=f?Math.floor(j/5):0,index=f?j%5-2:j-1
-  let p,sign=1,clash=false
-  if(!f){p=age<18?age/18:age<24?1:1-(age-24)/11;sign=age<24?1:-1}
-  else if(age<12)p=clamp01((age-j*.14)/Math.max(1,12-j*.14))
-  else if(age<23){clash=true;p=1}
-  else{p=1-clamp01((age-23-j*.12)/Math.max(1,11-j*.12));sign=-1}
-  const fallen=!!(f&&age>=20&&(j===0||j===5)&&(f.win?enemy:!enemy));if(fallen){p=1;sign=0}
+  const a=tribeWarActors[n],enemy=f?n<10:n<3,j=f?n%10:n%3,route=routes[enemy?0:1],rank=f?Math.floor(j/5):0,index=f?2-j%5:j-1
+  let p,sign=1,clash=false,marching=true,alpha=1,blend=0
+  const fallen=!!(f&&age>=20&&(j===0||j===5)&&(f.win?enemy:!enemy));
+  if(!f){p=age<18?age/18:age<24?1:1-(age-24)/11;sign=age<24?1:-1;alpha=clamp01(Math.min(age*2,(35-age)*2))}
+  else {
+   const delay=j*tribeColumnStep+(enemy?0:tribeColumnInterleave)
+   if(age<12){const local=age-delay;if(local<0){a.alpha=0;continue}p=clamp01(local/tribeColumnTravel);alpha=clamp01(local/.34);marching=p<1}
+   else if(age<23){clash=true;p=1;marching=false}
+   else {const local=age-23-delay;p=1-clamp01(local/tribeColumnTravel);sign=-1;marching=local>0&&p>0;alpha=clamp01(Math.min((1-clamp01(local/tribeColumnTravel))/.05,(34-age)*2));if(alpha<=.02&&!fallen){a.alpha=0;continue}}
+   // Stay on the centreline until a few world units from the clearing.
+   const tail=Math.max(2.6,Math.min(5.5,tribeActorHeight(route.path.at(-1)[1])*1.2));const u=clamp01(1-(1-p)*route.len/tail);blend=u*u*(3-2*u)
+  }
+  if(fallen){p=1;sign=0;marching=false;blend=1;alpha=clamp01((34-age)*2)}
   onRoute(route,route.len*clamp01(p),sign,a)
-  // The footprint of each formation scales with a normal local adult.
-  // Keep the 5×2 ranks and three merchants + host at every depth.
-  const h=tribeActorHeight(a.y);
-  a.x+=(f?((enemy?-1:1)*(.58+(index+2)*.60)*h*clamp01(p)):h*(index*.27+(enemy?-.56:.56)*clamp01(p)))*aspect;
-  a.y+=h*(f?(rank-.5)*.96+(enemy?-.08:.08):index*.29+(enemy?-.17:.17));
+  const h=f?tribeActorHeight(route.path.at(-1)[1]):tribeActorHeight(a.y)
+  a.x+=(f?((enemy?-1:1)*(.58+(index+2)*.60)*h*blend):h*(index*.27+(enemy?-.56:.56)*clamp01(p)))*aspect;
+  a.y+=h*(f?((rank-.5)*.96+(enemy?-.08:.08))*blend:index*.29+(enemy?-.17:.17));
   if(clash){const push=(1+Math.sin((fallen?20:age)*5+j*1.7))*h*.068;a.x+=(enemy?1:-1)*push*aspect;a.y+=(enemy?1:-1)*.45*push;a.xDir=enemy?1:-1;a.yDir=enemy?1:-1}
-  a.attack=clash&&!fallen;a.weapon=f?(epoch===0?(rank?'sling':'club'):(rank?'bow':'spear')):null;a.team=enemy;a.peace=!f;a.greet=!f&&age>=18&&age<24;a.fall=fallen;a.fallProgress=fallen?clamp01((age-20)/1.4):0;a.hanExtraAppearance=enemy?1:0;a.bow=a.greet?Math.sin((age-18)/6*Math.PI)**2:0;a.moving=!fallen&&!a.greet;a.alpha=clamp01(Math.min(age*2,(f?34-age:35-age)*2))
+  a.attack=clash&&!fallen;a.weapon=f?(epoch===0?(rank?'sling':'club'):(rank?'bow':'spear')):null;a.team=enemy;a.peace=!f;a.greet=!f&&age>=18&&age<24;a.fall=fallen;a.fallProgress=fallen?clamp01((age-20)/1.4):0;a.hanExtraAppearance=enemy?1:0;a.bow=a.greet?Math.sin((age-18)/6*Math.PI)**2:0;a.moving=!fallen&&!a.greet&&marching;a.alpha=alpha;
   a.side=a.xDir<0?-1:1;a.walk=age*5.2+n*.37;a.gait=Math.floor(age*20)+n*7;a.yaw64=unisAngle(a.xDir,a.yDir)
-  a.farmCargo=!f&&enemy&&!a.greet?(n%2?'grain':'wood'):null
-  if(a.alpha>.02){if(enqueue)enqueue(a.y,'tribe-war-'+n,a);else pushMeadowTypedDepth(a.y,'tribe-war-'+n,10,a,2);tribeWarRender.queued++}
+  a.height=tribeActorHeight(a.y);a.farmCargo=!f&&enemy&&!a.greet?(n%2?'grain':'wood'):null
+  if(a.alpha>.02){if(enqueue)enqueue(a.y,tribeWarActorIds[n],a);else pushMeadowTypedDepth(a.y,tribeWarActorIds[n],10,a,2);tribeWarRender.queued++}
  }
 }
 function paintTribeWeapon(a,h,t){
@@ -30902,11 +31000,12 @@ function paintTribeWeapon(a,h,t){
  ctx.restore()
 }
 function paintTribeWarActor(a,t,flood){
- const h=tribeActorHeight(a.y);ctx.save();ctx.globalAlpha*=a.alpha;clipFloodBuilding(flood,a.y,a.x)
+ const h=a.height||tribeActorHeight(a.y);ctx.save();ctx.globalAlpha*=a.alpha;clipFloodBuilding(flood,a.y,a.x)
  let painted=false
  if(!a.peace&&epoch===0){
   const yaw=(Math.atan2(a.yDir,a.xDir)*32/Math.PI+64)%64
-  painted=firstPose(a.fall?'fallen':a.attack?'idle':'man',a.fall?yaw:(a.yaw64-16+64)%64,a.x,a.y,h,a.fall?Math.floor(a.fallProgress*19):a.gait,aspect,true,a)
+  painted=firstPose(a.fall?'fallen':a.attack||!a.moving?'idle':'man',a.fall?yaw:(a.yaw64-16+64)%64,a.x,a.y,h,a.fall?Math.floor(a.fallProgress*19):a.gait,aspect,true,a)
+  if(!painted)painted=firstPose('man',(a.yaw64-16+64)%64,a.x,a.y,h,a.gait,aspect,true,a)
   if(!painted)painted=firstCitizen(a,a.x,a.y,h,a.yaw64)
  }else if(epoch===1)painted=window.iskraHanExtraWalker?.(a,a.x,a.y,h,a.yaw64)
  else if(epoch===0){const role=a.greet?'idle':a.farmCargo==='wood'?'wood':a.farmCargo==='grain'?'grain':'man';painted=firstPose(role,(a.yaw64-16+64)%64,a.x,a.y,h,a.gait,aspect,true,a);if(!painted)painted=firstCitizen(a,a.x,a.y,h,a.yaw64)}
@@ -33970,7 +34069,7 @@ function tickBlizzardStreets(ms){
  const b=blizzardStreet,key=s.c.world+':'+epoch+':'+s.c.runs
  if(b.key!==key){
   grainSnowAccum=0
-  Object.assign(b,{key,last:ms,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0,burial:0,banks:0,bankWind:1})
+  Object.assign(b,{key,last:ms,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0,burial:0,banks:0,bankWind:1,pathDirty:null,pathTrailBounds:null})
   troddenPathLayers.clear();Object.assign(troddenPathMask,{c:null,key:'',tick:'',trail:null,owner:null,stamp:0,cover:0})
   hanRoadGeometryCache.clear();hanHutTrailRaster.canvas=null;hanHutTrailRaster.key=''
   Object.assign(dawnHutVisiblePaths,{plan:null,key:'',paths:[],geometry:''})
@@ -33984,7 +34083,7 @@ function tickBlizzardStreets(ms){
  else if(deg>1)grainSnowAccum=Math.max(0,grainSnowAccum-dt*Math.min(.10,.012+deg*.006))
  if(storm!==b.storm){
   b.storm=storm;b.walk=new WeakMap();b.burial=0
-  if(storm&&b.trail){b.trail.getContext('2d').clearRect(0,0,b.trail.width,b.trail.height);b.stamp=0;troddenPathMask.trail=null}
+  if(storm&&b.trail){b.trail.getContext('2d').clearRect(0,0,b.trail.width,b.trail.height);b.stamp=0;troddenPathMask.trail=null;b.pathDirty=b.pathTrailBounds=null}
  }
  if(storm){
   if(b.banks<.055)b.bankWind=smokeWindState.strength<0?-1:1
@@ -34010,13 +34109,13 @@ function tickBlizzardStreets(ms){
     const c=b.trail,q=c.getContext('2d')
     q.save();q.globalCompositeOperation='destination-out';q.globalAlpha=1-Math.exp(-b.burial)
     q.fillRect(0,0,c.width,c.height);q.restore()
-    b.burial=0;b.stamp++
+    b.burial=0;b.stamp++;b.pathDirty=snowPathUnion(b.pathDirty,b.pathTrailBounds)
    }
   }
  }else if(b.cover>0&&climate()!==3&&winterBlend()<.36){
   b.burial=0
   b.cover=Math.max(0,b.cover-dt/12)
-  if(b.cover===0){b.trail=null;b.stamp=0;b.walk=new WeakMap()}
+  if(b.cover===0){b.trail=null;b.stamp=0;b.walk=new WeakMap();b.pathDirty=b.pathTrailBounds=null}
  }else b.burial=0
 }
 // ISKRA_BLIZZARD_OBJECT_BANKS_V1. Every pile is an unlit-size
@@ -34188,7 +34287,13 @@ function stampTroddenSnow(walker,x,y,h){
   q.lineWidth=width;q.strokeStyle='rgba(255,255,255,'+opacity+')';q.stroke()
  }
  q.restore();b.stamp++
+ // The alpha stamp's exact dirty extent in logical scene units. Radius of
+ // widest stroke plus AA guard; publication also pads after mask resampling.
+ const pad=Math.max(2.85,h*.43)*.5+2
+ const area={l:Math.min(old.x,x)-pad,t:Math.min(old.y,y)-pad,r:Math.max(old.x,x)+pad,b:Math.max(old.y,y)+pad}
+ b.pathDirty=snowPathUnion(b.pathDirty,area);b.pathTrailBounds=snowPathUnion(b.pathTrailBounds,area)
 }
+function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.min(a.l,b.l),t:Math.min(a.t,b.t),r:Math.max(a.r,b.r),b:Math.max(a.b,b.b)}}
 // Snow is an opacity mask over the authored, season-lit road texture.
  // At full clearance we use the exact same RGBA and no extra tint/pass.
  const troddenPathLayers=new Map(),troddenPathMask={c:null,key:''}
@@ -34204,65 +34309,108 @@ function stampTroddenSnow(walker,x,y,h){
   const sameTrail=troddenPathMask.trail===b.trail&&troddenPathMask.owner===b.key
   if(sameTrail&&troddenPathMask.tick===tick)return troddenPathMask
   troddenPathMask.tick=tick
-  if(sameTrail&&troddenPathMask.stamp===b.stamp&&troddenPathMask.cover===b.cover)return troddenPathMask
+  if(sameTrail&&troddenPathMask.stamp===b.stamp&&troddenPathMask.cover===Math.round(b.cover*255)/255)return troddenPathMask
   const key=tick+':'+(troddenPathMask.revision=(troddenPathMask.revision||0)+1)
   const c=troddenPathMask.c??=document.createElement('canvas'),source=b.trail
   if(c.width!==source.width||c.height!==source.height){c.width=source.width;c.height=source.height}
   const p=c.getContext('2d');p.clearRect(0,0,c.width,c.height)
-  p.fillStyle='rgba(255,255,255,'+(1-b.cover)+')';p.fillRect(0,0,c.width,c.height)
-  p.globalCompositeOperation='lighter';p.globalAlpha=b.cover;p.drawImage(source,0,0)
+  const cover=Math.round(b.cover*255)/255
+  p.fillStyle='rgba(255,255,255,'+(1-cover)+')';p.fillRect(0,0,c.width,c.height)
+  p.globalCompositeOperation='lighter';p.globalAlpha=cover;p.drawImage(source,0,0)
   p.globalCompositeOperation='source-over';p.globalAlpha=1
+  troddenPathMask.previousKey=troddenPathMask.key;troddenPathMask.dirty=sameTrail&&troddenPathMask.cover===cover?b.pathDirty:null;b.pathDirty=null
   troddenPathMask.key=key;troddenPathMask.trail=source;troddenPathMask.owner=b.key
-  troddenPathMask.stamp=b.stamp;troddenPathMask.cover=b.cover;return troddenPathMask
+  troddenPathMask.stamp=b.stamp;troddenPathMask.cover=cover;return troddenPathMask
  }
  function snowPathArtKey(name,layer,mask){
-  if(name==='drawValleyApproaches')return String(epoch)
+  if(name==='drawValleyApproaches'||name==='hanFishingPierTrail')return String(epoch)
   if(name==='paintDawnHutPaths'){
    const r=visibleDawnHutTrails()
    const base=JSON.stringify([epoch,plotKey,r.geometry,aspect,firstSoil.naturalWidth])
    // Tint remains sampled on the original 110ms publication cadence, not
    // every animation frame while snow is accumulating or melting.
    if(layer.artSampleBase!==base||layer.artSampleTick!==mask.tick){
-    layer.artSampleBase=base;layer.artSampleTick=mask.tick;layer.artSnow=winterBlend()
+    layer.artSampleBase=base;layer.artSampleTick=mask.tick;layer.artSnow=Math.round(winterBlend()*255)/255
    }
    return base+':'+layer.artSnow
   }
   if(name==='drawPlotEntrances')return JSON.stringify([epoch,Number(darkness>.55),Object.keys(cityPlotEntrances).filter(i=>s.l[i]&&!cityMiniLots[i]&&!connectedCityFootpaths.some(r=>r.i===Number(i)))])
   return null
  }
+ // ISKRA_CROPPED_SNOW_PATH_CACHE_V1: preserve original alpha/texture, exclude transparent surface.
+ const snowPathOpt={calls:0,hits:0,bakes:0,mixes:0,dirtyMixes:0,dirtySkips:0,mixPixels:0,fullMixPixels:0,fullPixels:0,cropPixels:0,bytes:0,byName:{}}
+ window.iskraSnowPathProfile=()=>({...snowPathOpt,byName:Object.fromEntries(Object.entries(snowPathOpt.byName).map(([k,v])=>[k,{...v}])),bytes:[...troddenPathLayers.values()].reduce((n,l)=>n+(l.c?.width||0)*(l.c?.height||0)*4+(l.raw?.width||0)*(l.raw?.height||0)*4,0)})
+ function snowPathBounds(source){
+  const w=source.width,h=source.height
+  if(!w||!h)return null
+  try{
+   const p=source.getContext('2d').getImageData(0,0,w,h).data
+   let l=w,r=-1,t=h,b=-1
+   for(let y=0;y<h;y++){let lo=0,hi=w-1;while(lo<w&&!p[(y*w+lo)*4+3])lo++;if(lo===w)continue;while(hi>lo&&!p[(y*w+hi)*4+3])hi--;if(lo<l)l=lo;if(hi>r)r=hi;if(y<t)t=y;b=y}
+   if(r<0)return null
+   // 2 source pixels of alpha-zero guard preserves the original resampling fringes.
+   l=Math.max(0,l-2);t=Math.max(0,t-2);r=Math.min(w-1,r+2);b=Math.min(h-1,b+2)
+   return {x:l,y:t,w:r-l+1,h:b-t+1}
+  }catch{return {x:0,y:0,w,h}}
+ }
  function paintSnowPath(q,name,paint,original=null){
-  const mask=snowPathClearance(),opacity=snowPathVisibility()
-  if(!mask){
+  const mask=snowPathClearance(),opacity=snowPathVisibility(),d=snowPathOpt.byName[name]??=( {calls:0,hits:0,bakes:0,mixes:0,crop:0,full:0} )
+  snowPathOpt.calls++;d.calls++;const profile=window.iskraSnowPathTiming===true,started=profile?performance.now():0
+  if(!mask&&(original||blizzardStreet.cover<.005||opacity<.005)){
    if(opacity<.005)return
    q.save();q.globalAlpha*=opacity
    if(original)q.drawImage(original,0,0,W,H);else paint(q)
    q.restore();return
   }
   let layer=troddenPathLayers.get(name)
-  if(!layer){
-   layer={c:document.createElement('canvas')};troddenPathLayers.set(name,layer)
-  }
-  const c=layer.c,w=original?.width??map.width,h=original?.height??map.height,artKey=original?null:snowPathArtKey(name,layer,mask)
+  if(!layer){layer={c:document.createElement('canvas')};troddenPathLayers.set(name,layer)}
+  const w=original?.width??map.width,h=original?.height??map.height,artKey=original?null:snowPathArtKey(name,layer,mask??{tick:blizzardStreet.key+'/'+Math.floor(blizzardStreet.last/110)})
   if(!w||!h)return
-  if(layer.key!==mask.key||layer.trail!==mask.trail||original&&layer.source!==original||layer.artKey!==artKey||c.width!==w||c.height!==h){
-   if(c.width!==w||c.height!==h){c.width=w;c.height=h}
-   const r=c.getContext('2d');r.setTransform(1,0,0,1,0,0)
-   r.clearRect(0,0,w,h)
-   if(original)r.drawImage(original,0,0)
-   else if(artKey!==null){
-    const raw=layer.raw??=document.createElement('canvas')
-    if(raw.width!==w||raw.height!==h||layer.rawKey!==artKey){
-     if(raw.width!==w||raw.height!==h){raw.width=w;raw.height=h}
-     const p=raw.getContext('2d');p.setTransform(1,0,0,1,0,0);p.clearRect(0,0,w,h)
-     p.save();p.scale(w/W,h/H);paint(p);p.restore();layer.rawKey=artKey
-    }
-    r.drawImage(raw,0,0)
-   }else{r.save();r.scale(w/W,h/H);paint(r);r.restore()}
-   r.globalCompositeOperation='destination-in';r.drawImage(mask.c,0,0,w,h);r.globalCompositeOperation='source-over'
-   layer.key=mask.key;layer.trail=mask.trail;layer.source=original;layer.artKey=artKey
+  if(!layer.prepared||layer.w!==w||layer.h!==h||layer.source!==original||layer.artKey!==artKey||!original&&artKey===null&&(!mask||layer.key!==mask.key)){
+   // Rasterize the authored path art only after its topology/style actually changes.
+   const raw=original??document.createElement('canvas')
+   if(!original){raw.width=w;raw.height=h;const p=raw.getContext('2d');p.scale(w/W,h/H);paint(p)}
+   const bounds=snowPathBounds(raw)
+   layer.prepared=true;layer.w=w;layer.h=h;layer.source=original;layer.artKey=artKey;layer.key=null;layer.bounds=bounds
+   snowPathOpt.bakes++;d.bakes++
+   if(bounds){
+    const B=bounds,c=layer.raw??=document.createElement('canvas');c.width=B.w;c.height=B.h
+    c.getContext('2d').drawImage(raw,B.x,B.y,B.w,B.h,0,0,B.w,B.h)
+    layer.c.width=B.w;layer.c.height=B.h
+    snowPathOpt.fullPixels+=w*h;snowPathOpt.cropPixels+=B.w*B.h;d.full=w*h;d.crop=B.w*B.h
+   }else{if(layer.raw){layer.raw.width=1;layer.raw.height=1}layer.c.width=1;layer.c.height=1}
   }
-  q.drawImage(c,0,0,W,H)
+  const B=layer.bounds,c=layer.c;if(!B)return
+  const mixStart=profile?performance.now():0;if(profile)d.prepareMs=(d.prepareMs||0)+mixStart-started
+  if(!mask){q.save();q.globalAlpha*=opacity;q.drawImage(layer.raw,B.x*W/w,B.y*H/h,B.w*W/w,B.h*H/h);q.restore();snowPathOpt.hits++;d.hits++;return}
+  if(layer.key!==mask.key||layer.trail!==mask.trail){
+   // Stable cover changes only along the new footstep/previous trail pixels.
+   // Fallback to the whole authored crop when topology, cover or owner changes,
+   // or when a layer missed an intermediate publication (e.g. flood).
+   let x=0,y=0,cw=B.w,ch=B.h,dirty=false
+   if(layer.key===mask.previousKey&&layer.trail===mask.trail&&mask.dirty){
+    const D=mask.dirty,pad=3
+    x=Math.max(0,Math.floor(D.l*w/W)-B.x-pad);y=Math.max(0,Math.floor(D.t*h/H)-B.y-pad)
+    const right=Math.min(B.w,Math.ceil(D.r*w/W)-B.x+pad),bottom=Math.min(B.h,Math.ceil(D.b*h/H)-B.y+pad)
+    cw=right-x;ch=bottom-y;dirty=true
+   }
+   snowPathOpt.fullMixPixels+=B.w*B.h
+   if(cw>0&&ch>0){
+    const r=c.getContext('2d');r.setTransform(1,0,0,1,0,0)
+    if(dirty){r.save();r.beginPath();r.rect(x,y,cw,ch);r.clip();snowPathOpt.dirtyMixes++}
+    r.clearRect(x,y,cw,ch);r.drawImage(layer.raw,x,y,cw,ch,x,y,cw,ch)
+    r.globalCompositeOperation='destination-in'
+    r.drawImage(mask.c,-B.x,-B.y,w,h);r.globalCompositeOperation='source-over'
+    if(dirty)r.restore()
+    snowPathOpt.mixPixels+=cw*ch;snowPathOpt.mixes++;d.mixes++
+   }else{snowPathOpt.dirtySkips++}
+   layer.key=mask.key;layer.trail=mask.trail
+  }else{snowPathOpt.hits++;d.hits++}
+  const drawStart=profile?performance.now():0;if(profile)d.mixMs=(d.mixMs||0)+drawStart-mixStart
+  q.drawImage(c,B.x*W/w,B.y*H/h,B.w*W/w,B.h*H/h)
+  if(profile)d.drawMs=(d.drawMs||0)+performance.now()-drawStart
  }
+
 const streetWeatherComfort=[1,.83,.43,.48,.13,.09,.63,.61,.71,.07,.07,.96,.04,.79,.28]
 let streetDensity=1,streetDensityAt=null,streetDensityWorld=-1
 function streetDensityTarget(now=clockNow()){
@@ -34923,7 +35071,7 @@ function lightWellStream(){
  if(!a||!firstSparkEconomy())return
  ctx.save();ctx.setTransform(a.pose);ctx.globalAlpha=a.alpha*.43*darkness
  const g=a.g
- ctx.drawImage(wellPulse,a.frame*288,0,288,288,g.x,g.y,g.w,g.h)
+ drawWellPulseFrame(ctx,a.frame,g)
  ctx.restore()
 }
 // Interior light is emissive, unlike the exterior lit by the night sky.
@@ -35747,6 +35895,16 @@ function tribeStartBattle(d,mode=0){
  rememberHudEvent(tribeName()+': '+(mode?'Отправлен ответный поход.':'Замечен вражеский отряд. Защитники идут навстречу.'))
  return true
 }
+let tribeBattleResultFx=null
+function paintTribeBattleResult(){
+ const r=tribeBattleResultFx;if(!r||epoch!==r.epoch||s.c.world!==0||s.c.runs!==r.run)return
+ const age=(performance.now()-r.at)/1000;if(age>=6){tribeBattleResultFx=null;return}
+ const anchor=tribeWarRoadBranches[epoch][0].at(-1),x=anchor[0],y=anchor[1]-15-Math.min(1,age)*2
+ const f=Math.min(13,Math.max(7.5,12*W/Math.max(1,map.clientWidth))),opacity=clamp01(age/.25)*clamp01((6-age)/1.5)
+ ctx.save();ctx.globalAlpha*=opacity;ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round'
+ ctx.font='700 '+f+'px sans-serif';ctx.lineWidth=1.6;ctx.strokeStyle='#211c16';ctx.fillStyle=r.win?'#e4dc7b':'#ffb0a2';ctx.strokeText(r.win?'ПОБЕДА':'ПОРАЖЕНИЕ',x,y-f*.60);ctx.fillText(r.win?'ПОБЕДА':'ПОРАЖЕНИЕ',x,y-f*.60)
+ ctx.font='700 '+(f*.88)+'px sans-serif';ctx.strokeText(r.energy,x,y+f*.42);ctx.fillText(r.energy,x,y+f*.42);ctx.restore()
+}
 function tribeBattleFinish(d){
  const w=d.war,f=w.fight;if(!f)return false
  let amount=0
@@ -35755,7 +35913,7 @@ function tribeBattleFinish(d){
  let damaged=0;const towers=tribeTowerStates(w)
  for(let i=0;i<3;i++)if(towers[i]===1){towers[i]=2;damaged++}
  if(damaged)rememberHudEvent('После боя повреждено вышек: '+damaged+'. Для участия в следующем бою нужен ремонт.');
- w.last={win:f.win,amount,mode:f.mode};tribeRemember(d,f.win?'victory':'defeat');w.notice=Math.min(1e9,w.notice+1);w.fight=null;w.cooldown=480;d.extremeWait=480
+ w.last={win:f.win,amount,mode:f.mode};tribeBattleResultFx={epoch,run:s.c.runs,win:f.win,energy:(f.win?'+':'−')+fmt(amount)+' ϟ',at:performance.now()};tribeRemember(d,f.win?'victory':'defeat');w.notice=Math.min(1e9,w.notice+1);w.fight=null;w.cooldown=480;d.extremeWait=480
  d.extremeCount=Math.min(1e9,d.extremeCount+1);d.extremeLast={kind:f.win?1:-1,amount}
  rememberHudEvent(tribeName()+': '+(f.win?(f.mode?'Ответный поход успешен.':'Набег отражён.'):(f.mode?'Ответный поход не удался.':'Защитники отступили.'))+' '+(f.win?'+':'−')+fmt(amount)+' ϟ'+(f.win?'':' · выработка −15% на 90 с'))
  return true
