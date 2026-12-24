@@ -11520,7 +11520,38 @@ function fieldRotor(q,angle,dark,snow){
 // fixed housing; their channel medians erase the rotating sails. The old
 // hub is replaced with the facade's own board colors. Cache only the poses.
 let leftWindmillArt
+// ISKRA_DAWN_WINDMILL_PHOTO_SAIL_V1. Immutable, registered material only:
+// same exact 28x86 silhouette, pivot, four sails, 20 angles, original hub.
+const dawnWindmillPhotoSail=new Image()
+let dawnWindmillPhotoSailRevision=0,dawnWindmillPhotoSailNext=0,dawnWindmillPhotoSailLoading=false
+const dawnWindmillPhotoSailStats={loads:0,draws:0,invalidatedPoses:0}
+window.iskraDawnWindmillPhotoSailStats=()=>({...dawnWindmillPhotoSailStats,ready:dawnWindmillPhotoSail.complete&&dawnWindmillPhotoSail.naturalWidth===28&&dawnWindmillPhotoSail.naturalHeight===86,revision:dawnWindmillPhotoSailRevision})
+function requestDawnWindmillPhotoSail(){
+ if(dawnWindmillPhotoSail.complete&&dawnWindmillPhotoSail.naturalWidth===28&&dawnWindmillPhotoSail.naturalHeight===86)return true
+ if(!dawnWindmillPhotoSailLoading&&performance.now()>=dawnWindmillPhotoSailNext){
+  dawnWindmillPhotoSailLoading=true;dawnWindmillPhotoSail.decoding='async';dawnWindmillPhotoSail.onload=()=>{
+   dawnWindmillPhotoSailLoading=false
+   if(dawnWindmillPhotoSail.naturalWidth!==28||dawnWindmillPhotoSail.naturalHeight!==86){dawnWindmillPhotoSailNext=Infinity;return}
+   if(dawnWindmillPhotoSailRevision)return
+   dawnWindmillPhotoSailRevision=1;dawnWindmillPhotoSailStats.loads++
+   if(leftWindmillArt){
+    const poses=leftWindmillArt.frames;dawnWindmillPhotoSailStats.invalidatedPoses+=poses.size
+    for(const c of poses.values()){const pixels=houseInputCache.get(c);if(pixels){houseInputArea-=pixels.length/4;houseInputCache.delete(c)}sourceRecessFields.delete(c)}
+    poses.clear();clearDawnWindmillSnowRows()
+   }
+   // Cancel only the mill's old partial warm rows, never other houses/sources.
+   pocketLight.mill=null;windmillTiles.delete(0)
+   for(const r of rows)delete r.dataset.a
+   for(const r of gridCards){delete r.dataset.era;delete r.dataset.key}
+   for(const c of document.querySelectorAll('canvas[data-building-art^="1:0:"]'))buildingThumb(c,1,0,!!+c.dataset.buildingArt.split(':')[2])
+  }
+  dawnWindmillPhotoSail.onerror=()=>{dawnWindmillPhotoSailLoading=false;dawnWindmillPhotoSailNext=performance.now()+8000}
+  dawnWindmillPhotoSail.src='dawn-windmill-sail-v1.webp'
+ }
+ return false
+}
 const leftWindmillParts=()=>{
+ requestDawnWindmillPhotoSail()
  if(leftWindmillArt)return leftWindmillArt
  const img=preloadWindmill(),atlas=preloadWindmillRotor(),c=windmillCell
  if(img.naturalWidth!==1440||img.naturalHeight!==288||atlas.naturalWidth!==8*c||atlas.naturalHeight!==3*c)return null
@@ -11580,7 +11611,8 @@ function renderLeftWindmillPose(q,entry,key,body=entry.body){
  q.drawImage(body,0,0);q.save()
  q.translate(87,143);q.transform(.72,.37,0,.98,0,0)
  q.save();q.rotate(-.43+key*Math.PI/40)
- for(let i=0;i<4;i++){q.drawImage(entry.sail,-14,0);q.rotate(Math.PI/2)}
+ const authored=requestDawnWindmillPhotoSail(),sail=authored?dawnWindmillPhotoSail:entry.sail;if(authored)dawnWindmillPhotoSailStats.draws++
+ for(let i=0;i<4;i++){q.drawImage(sail,-14,0);q.rotate(Math.PI/2)}
  q.restore()
  q.fillStyle='#492c1b';q.beginPath();q.ellipse(1,1,8.4,8.5,0,0,Math.PI*2);q.fill()
  const grain=q.createLinearGradient(-7,-8,6,7)
@@ -12047,7 +12079,7 @@ function houseLightSpec(im,i,nightOverride=null){
  const earthCityMoon=s.c.world===0&&epoch>=5&&night>0
  const south=s.c.world===0&&epoch>=5?southCityMaterial[i]:null
  const sun=first?0:Math.round((cycle.morning*.68-cycle.evening)*3)/3
- const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)+2*Number(earthCityMoon),south?1:0,authoredWindmillSnow?Math.max(1,dawnWindmillSnowRevision):0].join('/')
+ const key=[i,season,next,shift,snow,night,sun,vergeAtlas.naturalWidth,Number(night>0&&underBlueWash)+2*Number(earthCityMoon),south?1:0,authoredWindmillSnow?Math.max(1,dawnWindmillSnowRevision):0,first&&i===1&&Number.isInteger(im.windmillLightPose)&&requestDawnWindmillPhotoSail()?Math.max(1,dawnWindmillPhotoSailRevision):0].join('/')
  return {key,im,i,season,next,shift,snow,night,timberFarm,stoneMillNight,naturalValleyNight,underBlueWash,earthCityMoon,south,sun,authoredWindmillSnow}
 }
 function houseLightGet(cache,key){
