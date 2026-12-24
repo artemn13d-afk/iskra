@@ -14512,7 +14512,34 @@ function prepareHanRickshawBakedMasks(art,bank){
 }
 const freeShadowCanvases=[]
 let freeShadowPixels=0
+// ISKRA_DEFERRED_BUILDING_SHADOW_LEASE_V1. A ground cast can also be
+// referenced by a later depth-sorted building apron. Releasing/reusing
+// its backing canvas earlier in this frame repaints somebody else's
+// shadow on that apron. A lease is a reference, not a copied raster.
+const buildingShadowLeases=new Set(),buildingShadowDeferred=new Set();
+const buildingShadowLeaseStats={retained:0,deferred:0,released:0,peak:0};
+function retainBuildingShadow(c){
+ if(!c||buildingShadowLeases.has(c))return;
+ buildingShadowLeases.add(c);buildingShadowLeaseStats.retained++;
+ buildingShadowLeaseStats.peak=Math.max(buildingShadowLeaseStats.peak,buildingShadowLeases.size)
+}
+function beginBuildingShadowFrame(){
+ // Only canvases already evicted from their owning cache are eligible
+ // for the original bounded pool. Still-cached casts are never released.
+ buildingShadowLeases.clear();
+ if(buildingShadowDeferred.size){
+  for(const c of buildingShadowDeferred){releaseShadowCanvas(c);buildingShadowLeaseStats.released++}
+  buildingShadowDeferred.clear()
+ }
+ // Also invalidate deferred receivers if an exceptional/empty frame follows.
+ dawnHutCastFrames.clear()
+}
+window.iskraBuildingShadowLeaseStats=()=>({...buildingShadowLeaseStats,active:buildingShadowLeases.size,pending:buildingShadowDeferred.size});
 function releaseShadowCanvas(c){
+ if(buildingShadowLeases.has(c)){
+  if(!buildingShadowDeferred.has(c)){buildingShadowDeferred.add(c);buildingShadowLeaseStats.deferred++}
+  return
+ }
  const size=c.width*c.height
  if(freeShadowCanvases.length>=32||freeShadowPixels+size>600000)return
  freeShadowCanvases.push(c);freeShadowPixels+=size
@@ -28983,7 +29010,7 @@ function paintDawnHutGroundCast(raw,dst,id,art,mirror,lights,diffuse,diffuseMix,
   const a=dawnHutTreeAlpha(light,soft,cover,diffuse,diffuseMix,treeNightSoft,snow,sum)
   if(a<.002)continue
   const p=dawnShadowDirection(light,x,y,1,1),cast=dawnUnifiedCast(-1,c,m,p,light.lunar,soft)
-  ctx.globalAlpha=opacity*a
+  retainBuildingShadow(cast.c);ctx.globalAlpha=opacity*a
   if(decorGLShadowOptIn)decorGLShadowDraw(ctx,cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
   else ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
   frame.casts.push({cast,a});record.dir.push([p.x,p.y,a,light===diffuse?'diffuse':light.lunar?'moon':'sun'])
@@ -30334,7 +30361,7 @@ function drawWorldFrame(ms,animate){
  const [width,height]=stableMeadowRaster(targetW,targetH,performance.now(),animate)
  // A cold reset must not clear the canvas before its authored meadow exists.
  if(historicalEarth()&&!earthSceneAvailable(earthVisual().a)&&lastCleanValley?.owner!==s.c)return false
- snowBankTerrain.serial++;snowBankTerrain.cloudReady=false;airInspectTargets.length=0;airInspectRecords.reset();meadowWonderHit=null;hearthTapWaveAnchor=null;particleHearthNight.valid=false
+ beginBuildingShadowFrame();snowBankTerrain.serial++;snowBankTerrain.cloudReady=false;airInspectTargets.length=0;airInspectRecords.reset();meadowWonderHit=null;hearthTapWaveAnchor=null;particleHearthNight.valid=false
  if(!width||!height)return
  if(map.width!==width||map.height!==height){map.width=width;map.height=height}
  ctx.setTransform(width/W,0,0,height/H,0,0);
