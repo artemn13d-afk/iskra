@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds-bake-v1.js?v=1"></script>
+<script src="./approved-sounds-drought-v1.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -6768,14 +6768,14 @@ const events=[
  ['Звездопад','Выработка ×3 · +4 п. п. к шансу двойной выплаты',3,1],
  ['Северное сияние',iskraInputText('Выработка и клики ×2 · +5 п. п. к шансу двойной выплаты'),2,2]]
 // ISKRA_WEATHER_CALAMITIES_V1
-const NORDOST=17, RIDGE_WALKER=18
+const NORDOST=17, RIDGE_WALKER=18, DROUGHT_EVENT=19, FOREST_FIRE_EVENT=20
 // ISKRA_INTRO_CALAMITY_GRACE_V1. Three minutes of actual foreground play
 // before random disasters or a new scripted catastrophe; no calendar change.
 const introCalamityGraceMS=180000
 function introCalamityProtected(){
  return s.c.world===0&&s.c.runs===0&&epoch===0&&(archive().introSafeMS??0)<introCalamityGraceMS
 }
-const eventSeconds=id=>id===RIDGE_WALKER?30:22
+const eventSeconds=id=>id===DROUGHT_EVENT?150:id===FOREST_FIRE_EVENT?60:id===RIDGE_WALKER?30:22
 let lastEvent=-1
 // A reward follows the animated solid rock, not the surrounding atmospheric glow.
 const RIDGE_REWARD_MS=600000
@@ -6952,8 +6952,8 @@ function ridgeCollectionEntry(){
 // ISKRA_METEOR_FALL_V1. A once-per-world-history scene over the live world.
 // First contact triggers the normal prestige path once. The durable journal
 // survives that path and prevents both losing and duplicating the reset.
-const METEOR_NEWS=24,METEOR_BADGE=19
-const FIRST_ICE_NEWS=25,FIRST_ICE_BADGE=20
+const METEOR_NEWS=24,METEOR_BADGE=21
+const FIRST_ICE_NEWS=25,FIRST_ICE_BADGE=22
 // ISKRA_ICE_RESTORED_V1: resume existing encounters; no time-based progress.
 const FIRST_ICE_ENABLED=true
 // Tune the first cycle, the survival replay, and normal returns separately.
@@ -7423,6 +7423,7 @@ function hanFloodFarmFactor(i,at,era,permanent){
 }
 function eventAt(now){
  if(!(s.weatherEnd>now))return null
+ if((s.weather===DROUGHT_EVENT||s.weather===FOREST_FIRE_EVENT)&&!window.iskraDroughtActive?.(now))return null
  if(s.weather===0&&hanFloodEpoch())return now>=s.weatherEnd-eventSeconds(0)*1000?hanFloodEvent:null
  return events[s.weather]??null
 }
@@ -7444,6 +7445,7 @@ function weatherTick(){
  meteorStoryTick(now)
  syncMeteorUrgent()
  const introProtected=introCalamityProtected()
+ window.iskraDroughtTick?.(now,introProtected)
  if(!introProtected&&s.weatherEnd>now){
   const winter=climate()===3
   if(s.weather===0&&winter){
@@ -7462,7 +7464,7 @@ function weatherTick(){
   s.nextWeather=Math.max(s.nextWeather||0,now+Math.max(250,introCalamityGraceMS-(archive().introSafeMS||0)))
  }
  if(!s.nextWeather)s.nextWeather=now+45000+Math.random()*45000
- if(!introProtected&&!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&!(s.c.world===0&&epoch>=4&&archive().meteorImpact?.stage===2)&&now>=s.nextWeather){
+ if(!introProtected&&s.weather!==DROUGHT_EVENT&&s.weather!==FOREST_FIRE_EVENT&&!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&!(s.c.world===0&&epoch>=4&&archive().meteorImpact?.stage===2)&&now>=s.nextWeather){
   tick();s.weather=rollEvent()
 
   report(2,s.weather,s.weather===0&&hanFloodEpoch()?1:0);addUnique(archive().events,s.weather);s.weatherEnd=now+eventSeconds(s.weather)*1000;s.nextWeather=now+95000+Math.random()*85000;save()
@@ -8932,7 +8934,7 @@ function mysticProductionFactor(i,at=clockNow()){
  return f
 }
 function power(i,at=clockNow(),permanent=false,f=factors,era=epoch,weatherAt=at,rest=true){
- return (permanent?1:mysticProductionFactor(i,weatherAt))*sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)*firstIcePowerFactor(era,permanent)
+ return (permanent?1:mysticProductionFactor(i,weatherAt))*sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*(window.iskraDroughtFactor?.(i,weatherAt,permanent)??1)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)*firstIcePowerFactor(era,permanent)
 }
 function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  if(!sourceEraOpen(i,era))return 0
@@ -9154,7 +9156,7 @@ const firstWeatherEscape=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 const firstWeatherPercent=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
 function firstWeatherDescription(i){
  if(!firstSparkEconomy()||!s.l[i]||!sourceOnField(i))return null
- const impact=firstEraWeatherImpact(i)
+ const impact=firstEraWeatherImpact(i),dry=window.iskraDroughtFactor?.(i,clockNow(),false)??1;if(dry<1){impact.factor*=dry;impact.notes=[...(impact.notes||[]),'Засуха: отдача '+Math.round(dry*100)+'%']};
  const change=Math.round((impact.factor-1)*1000)/10
  const trend=change<0?'down':change>0?'up':'steady'
  const text=change?(change>0?'+':'−')+firstWeatherPercent.format(Math.abs(change))+'% к доходу':'без изменений'
@@ -9411,7 +9413,7 @@ function syncMillEffect(){
  setSoundLoop('watermill',earth&&epoch===0&&sourceOnField(2)&&!frozen?'watermill':null,earth?sourceSoundDepth(2):0,1,phase)
  setSoundLoop('windmill',earth&&epoch===0&&sourceOnField(1)&&!frozen?'windmill':null,earth?sourceSoundDepth(1):0,1,phase)
  if(weather===5){loadSound('lightning');loadSound('thunder')}
- const clock=clockNow(),plan=earth?soundPlan(weather,mapDayCycle(clock).part,climate(),clock):{}
+ const clock=clockNow(),plan=earth?soundPlan(window.iskraDryThunder?.()?7:weather,mapDayCycle(clock).part,climate(),clock):{}
  setSoundLoop('weather',plan.weather,.54,.85,0)
  setSoundLoop('wind',plan.wind,.49,.45,0)
  setSoundLoop('birds',plan.birds,.37,.65,0)
@@ -11054,7 +11056,7 @@ function paintMillPaddles(q,source,t,night){
  q.restore()
 }
 function waterMillWheel(q,first,second,mix,g,t){
- t=millBladeTime(t)
+ t=millBladeTime(t);if(window.iskraDroughtWaterTime)t=window.iskraDroughtWaterTime(t)
  if(cityGeneratorMotionPreference.matches)return
  q.save()
  q.translate(g.x,g.y);q.scale(g.w/288,g.h/288)
@@ -12115,7 +12117,7 @@ function paintMillWheelWater(q,g,t,night,winter,staticPose=false){
  q.restore()
 }
 function drawMillWater(q,g,a,t,night,winter){
- t=millBladeTime(t)
+ t=millBladeTime(t);if(window.iskraDroughtWaterTime)t=window.iskraDroughtWaterTime(t)
  if(!millWaterLayout[a])return
  if(a===0){paintMillWheelWater(q,g,t,night,winter,cityGeneratorMotionPreference.matches);return}
  if(cityGeneratorMotionPreference.matches)return
@@ -15493,7 +15495,7 @@ function forge(t,d,night,snow){
   start()
   const id=ids[i],d=art[id]
   if(!d)return false
-  const mechanicalMs=(id==='mill'||id==='river')?millBladeTime(ms/1000)*1000:ms
+  const mechanicalMs=id==='river'&&window.iskraDroughtWaterTime?window.iskraDroughtWaterTime(millBladeTime(ms/1000))*1000:(id==='mill'||id==='river')?millBladeTime(ms/1000)*1000:ms
   const tick=calamityReduced()?0:Math.floor(mechanicalMs/50)
   const season=displaySeason()
   const night=clamp01(darkness),snow=season==='winter'?Math.max(.92,winterBlend()):0
@@ -30913,6 +30915,7 @@ function migrate(c,b,raw,local){
  h.airFlybys=airFlybySaved(a.airFlybys)
  h.skyCivilLedger=skyCivilLedger(a.skyCivilLedger)
  h.ridgeReward=normalizeRidgeReward(a.ridgeReward)
+ const dry=a.summerDrought;if(dry&&Number.isInteger(dry.run)&&dry.run===c.runs&&Number.isInteger(dry.era)&&dry.era>=0&&dry.era<=20&&Number.isInteger(dry.year)&&dry.year>=-1){h.summerDrought={run:dry.run,era:dry.era,year:dry.year,active:dry.active===true,remaining:Math.max(0,Math.min(150000,Number(dry.remaining)||0)),spent:Math.max(0,Math.min(150000,Number(dry.spent)||0)),fire:dry.fire===true,start:0,segmentEnd:0,lastWetAt:Math.max(0,Math.min(clockNow(),Number(dry.lastWetAt)||0))}}
  h.longjiDiscovered=a.longjiDiscovered===true
  h.firstIce=normalizeFirstIce(a.firstIce)
  h.mammothRewardDay=mammothRewardStamp(a.mammothRewardDay)
@@ -30933,7 +30936,7 @@ function migrate(c,b,raw,local){
  if(Number.isFinite(a.millMapIntroStep))h.millMapIntroStep=Math.max(0,Math.min(8,Math.floor(a.millMapIntroStep)))
  h.firstJourney=normalizeFirstJourney(a.firstJourney)
  h.past=table(a.past,9,60)
- for(let [k,n] of Object.entries({known:discoveries.length,ages:21,mountains:12,encyclopediaPeaks:12,events:19})){
+ for(let [k,n] of Object.entries({known:discoveries.length,ages:21,mountains:12,encyclopediaPeaks:12,events:21})){
   if(Array.isArray(a[k]))h[k]=[...new Set(a[k].filter(j=>Number.isInteger(j)&&j>=0&&j<n))]
  }
  h.levels=h.levels.map((_,i)=>capNumber(a.levels?.[i],ISKRA_MAX_SOURCE_LEVEL))
@@ -36335,7 +36338,7 @@ function weatherAirTemperature(at,code,festive=holidayWinterActive()){
  const season=Math.floor(value)%4,blend=seasonEase(clamp01((value%1-.73)/.27))
  const base=seasonClimateDegrees[season]*(1-blend)+seasonClimateDegrees[(season+1)%4]*blend
  const hour=skyModulo(at,celestialDayMS)/celestialDayMS
- return Math.round(base+offset+Math.cos((hour-.54)*Math.PI*2)*(8-cover*.052))
+ const deg=Math.round(base+offset+Math.cos((hour-.54)*Math.PI*2)*(8-cover*.052));return window.iskraDroughtTemp?.(at,code,deg)??deg
 }
 function resolveColdPrecipitation(code,at,slot=null,festive){
  if(epoch!==0&&code===freezingRainCode)return wetSnowCode
@@ -36348,7 +36351,7 @@ function resolveColdPrecipitation(code,at,slot=null,festive){
  if(deg<=-1||roll>.62)return snowShowerCode
  return wetSnowCode
 }
-const seasonWords=['Весна','Лето','Осень','Зима'],clouds=['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Засуха','Снег','Метель','Град','Радуга','Норд-ост','Небольшой снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь']
+const seasonWords=['Весна','Лето','Осень','Зима'],clouds=['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Норд-ост','Небольшой снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь']
 const skyCycle=(at=clockNow())=>Math.max(0,Math.floor((at-seasonClockAnchor())/weatherSlotMS))
 const RAINBOW_WEATHER=11,AFTER_RAIN_CLOUDS=0
 function rainbowDaylight(at=clockNow()){
@@ -36374,17 +36377,17 @@ function earthSeasonalWetKind(slot){
  // Early spring and late autumn have the most active fronts. Summer rain
  // remains possible but uncommon, and almost always starts as a light shower.
  const edge=season===0?1-seasonEase(f):season===2?seasonEase(f):0
- const wet=season===1?.032:season===0?.19+.29*edge:.18+.33*edge
+ const may=season===0&&slot%weatherSlotsPerSeason>=Math.ceil(3*celestialDayMS/weatherSlotMS),june=season===1&&slot%weatherSlotsPerSeason<Math.ceil(2*celestialDayMS/weatherSlotMS);const wet=june?.34:season===1?.035:may?.40:season===0?.19+.29*edge:.18+.33*edge
  if(seasonalPrecipitationRoll(slot,0)>=wet)return null
- if(seasonalPrecipitationRoll(slot,1)>=(season===1?.13:.32+.44*edge))return 3
+ if(seasonalPrecipitationRoll(slot,1)>=(may?.76:june?.66:season===1?.13:.32+.44*edge))return 3
  const form=seasonalPrecipitationRoll(slot,2)
- return form<.68?4:form<.92?5:10
+ return may?(form<.31?4:form<.94?5:10):june?(form<.67?4:form<.96?5:10):form<.68?4:form<.92?5:10
 }
 function earthSeasonalAir(slot,season){
  const wet=earthSeasonalWetKind(slot)
  if(wet!==null)return wet
  const pick=seasonalPrecipitationRoll(slot,4)
- const dry=season===1?(pick<.57?0:pick<.80?1:pick<.94?6:7):(pick<.30?0:pick<.60?1:pick<.82?6:2)
+ const dry=season===1?(window.iskraDroughtActive?.(clockNow())&&slot===skyCycle()||window.iskraDroughtHotFront?.(clockNow(),slot)?7:pick<.57?0:pick<.80?1:6):(pick<.30?0:pick<.60?1:pick<.82?6:2)
  // A bow can only belong to the immediate dry clear slot after a downpour.
  return dry===0&&[4,5].includes(earthSeasonalWetKind(slot-1))?RAINBOW_WEATHER:dry
 }
@@ -36859,7 +36862,7 @@ function seasonScene(t){
 function visibleAir(){
  const ice=activeFirstIce()
  if(ice)return firstIceShare(ice)>=12/42?9:8
- return lastEvent===0?4:lastEvent===NORDOST?6:air()
+ return (lastEvent===DROUGHT_EVENT||lastEvent===FOREST_FIRE_EVENT)&&window.iskraDroughtActive?.()?7:lastEvent===0?4:lastEvent===NORDOST?6:air()
 }
 function windLean(x){
  const w=visibleAir(),gust=lastEvent===NORDOST?.11:w===9?.109:w===6?.079:w===5?.055:w===heavySnowCode?.036:.014
@@ -36870,7 +36873,7 @@ function windLean(x){
 // regardless of a chimney's individual emission clock or the train's clock.
 const smokeWindState={t:null,strength:.34,drift:.34}
 function weatherWindStrength(air,disaster=lastEvent){
- return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:.34
+ const dryWind=window.iskraDroughtWind?.()??0;if((air===7||air===5)&&dryWind>0)return dryWind;return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:.34
 }
 function updateSmokeWind(t){
  const air=visibleAir(),s=smokeWindState
@@ -37813,7 +37816,7 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
 // Smooth visual transitions over five seconds. The authoritative gameplay weather and its rewards do not change.
 const weatherVisual={target:-1,start:0,weights:new Float32Array(18),from:new Float32Array(18)}
 const weatherBlendDuration=5.0
-const visualWeatherTarget=()=>lastEvent===NORDOST?12:lastEvent===0?resolveColdPrecipitation(4,clockNow()):visibleAir()
+const visualWeatherTarget=()=>window.iskraDryThunder?.()?5:(lastEvent===DROUGHT_EVENT||lastEvent===FOREST_FIRE_EVENT)&&window.iskraDroughtActive?.()?7:lastEvent===NORDOST?12:lastEvent===0?resolveColdPrecipitation(4,clockNow()):visibleAir()
 function weatherMixAt(now=performance.now()/1000,target=visualWeatherTarget(),state=weatherVisual){
  // A still-blending ice-rain sprite from era I must not leak into later scenes.
  if(epoch!==0){
@@ -38606,7 +38609,9 @@ const localEvents=['Цветение долины','Золотая жила','Я
 localEvents.forEach((v,i)=>events.push([v,[3,4,5,6,7,8].includes(i)?iskraInputText('Выработка ×0,65 · клики ×4'):'Выработка ×1,6', [3,4,5,6,7,8].includes(i)?.65:1.6,[3,4,5,6,7,8].includes(i)?4:1]))
 events.push(
  ['Норд-ост',iskraInputText('Северо-восточный ветер со снегом · выработка ×0,8 · клики ×2'),.8,2],
- ['Шагающий хребет',iskraInputText('Каменный исполин у дальнего города · выработка ×0,6 · клики ×2'),.6,2]
+ ['Шагающий хребет',iskraInputText('Каменный исполин у дальнего города · выработка ×0,6 · клики ×2'),.6,2],
+  ['Засуха','Длительная жара выше +40 °C без осадков. Река мелеет: водяная мельница −92%, ферма −45%, колодец −50%. Общая выработка −10%.',.9,1],
+  ['Лесной пожар','Огонь в глубине леса. Дым и жара затрудняют работу; река остаётся мелкой.',.8,1]
 )
 function rollEvent(){
  const winter=climate()===3
@@ -38809,7 +38814,7 @@ for(const [g,n,team] of newsCast)for(const [body,end] of newsSketches){
  journalJokes.push([g,n+' '+verb+' '+team+'. '+end])
 }
 // Weather text is derived from the same visible mix and calendar forecast as the sky.
-const weatherCompactNames=Object.freeze(['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Засуха','Снег','Метель','Град','Радуга','Норд-ост','Мелк. снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь'])
+const weatherCompactNames=Object.freeze(['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Норд-ост','Мелк. снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь'])
 const weatherText=Object.freeze([
  'Ясно, без осадков','Переменная облачность','Туман, видимость снижена','Облачно, моросит','Сплошная облачность, ливень','Грозовые тучи, ливень',
  'Ветрено, облака быстро движутся','Сухо и жарко, без осадков','Облачно, идёт снег','Метель, сильный ветер и снег','Град из плотных облаков',
@@ -39812,7 +39817,7 @@ function paintDisasterBadge(event,now,meteorLeft=null,iceLeft=null){
   if(id<0&&document.activeElement===disasterBadge)eventButton.focus({preventScroll:true})
   disasterHudId=id;disasterBadge.hidden=id<0;eventHudControls.dataset.active=String(id>=0)
   if(id>=0){
-   disasterIcon.setAttribute('d',id===FIRST_ICE_BADGE?firstIceGlyph:disasterGlyphs[id]??'M8 1 15 14H1Zm0 4v4m0 2h.1')
+   disasterIcon.setAttribute('d',id===FIRST_ICE_BADGE?firstIceGlyph:id===DROUGHT_EVENT?'M8 1v2m0 10v2M1 8h2m10 0h2M3 3l2 2m6 6 2 2M3 13l2-2m6-6 2-2M8 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z':id===FOREST_FIRE_EVENT?'M8 1c5 4 7 8 4 11-2 3-7 3-9 0-2-3 0-6 2-8 0 3 2 4 3 2z':disasterGlyphs[id]??'M8 1 15 14H1Zm0 4v4m0 2h.1')
    disasterBadge.dataset.impact=(event[2]<1||id===1||id===METEOR_BADGE||id===FIRST_ICE_BADGE)?'disaster':'event'
    disasterBadge.setAttribute('aria-label',event[0]+'. Подробности')
    disasterBadge.title=event[0]+' · открыть подробности'
