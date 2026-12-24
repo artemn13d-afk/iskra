@@ -45194,25 +45194,43 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
  const begin=()=>{
   if(typeof booted==='undefined'||!booted||typeof drawWorldFrame!=='function'){setTimeout(begin,500);return}
   if(window.iskraLocalPerf)return;
-  const p={active:true,frames:[],layers:Object.create(null),long:[],last:0,start:performance.now(),lastText:'',peak:0};window.iskraLocalPerf=p;
+  const p={active:true,frames:[],layers:Object.create(null),long:[],loafWorst:null,loafSupported:false,last:0,start:performance.now(),lastText:'',peak:0};window.iskraLocalPerf=p;
   const box=document.createElement('section');box.id='iskraLocalPerfPanel';box.setAttribute('aria-label','Локальный профайлер');
   box.style.cssText='position:fixed;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));z-index:2147482000;max-width:min(310px,46vw);color:#e6f4f7;background:#14212ded;border:1px solid #6f9fa8;border-radius:8px;box-shadow:0 2px 9px #0008;font:11px/1.35 monospace;padding:7px;pointer-events:auto;user-select:text';
   box.innerHTML='<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button></div></div>';
   document.body.append(box);const pre=box.querySelector('#perfReadout'),body=box.querySelector('#perfBody'),stop=box.querySelector('#perfStop');
   box.querySelector('#perfFold').onclick=()=>{body.hidden=!body.hidden;box.querySelector('#perfFold').textContent=body.hidden?'+':'−'};
-  const reset=()=>{p.frames.length=0;p.layers=Object.create(null);p.long.length=0;p.last=0;p.start=performance.now();p.peak=0};
+  const reset=()=>{p.frames.length=0;p.layers=Object.create(null);p.long.length=0;p.loafWorst=null;p.last=0;p.start=performance.now();p.peak=0};
   box.querySelector('#perfReset').onclick=reset;stop.onclick=()=>{p.active=!p.active;p.last=0;stop.textContent=p.active?'Стоп':'Старт';if(p.active)reset()};
   box.querySelector('#perfCopy').onclick=async()=>{try{await navigator.clipboard.writeText(p.lastText);box.querySelector('#perfCopy').textContent='Готово'}catch{const sel=getSelection(),r=document.createRange();r.selectNodeContents(pre);sel.removeAllRanges();sel.addRange(r)}};
   const wrap=(name,fn)=>function(...a){if(!p.active)return fn.apply(this,a);const t=performance.now();try{return fn.apply(this,a)}finally{const r=p.layers[name]??={total:0,max:0,n:0};const dt=performance.now()-t;r.total+=dt;r.max=Math.max(r.max,dt);r.n++}};
   try{paintGroundDepth=wrap('Глубина (вкл. влож.)',paintGroundDepth);sortMeadowDepth=wrap('Сортировка',sortMeadowDepth);paintGroundSource=wrap('Источники',paintGroundSource);paintTribeWarActor=wrap('Бойцы (вкл. тени)',paintTribeWarActor);paintMeadowActorShadow=wrap('Тени людей',paintMeadowActorShadow);drawValleyTerrain=wrap('Фон/река',drawValleyTerrain);firstBacklight=wrap('Контровой свет',firstBacklight);render=wrap('Интерфейс',render)}catch(e){p.probeError=String(e)}
   const native=drawWorldFrame;drawWorldFrame=function(...a){if(!p.active)return native.apply(this,a);const t=performance.now();try{return native.apply(this,a)}finally{const cpu=performance.now()-t,dt=p.last?t-p.last:0;p.last=t;p.peak=Math.max(p.peak,cpu);p.frames.push({t,dt,cpu,drawn:window.iskraTribeWarRender?.drawn??0});while(p.frames.length>200)p.frames.shift()}};
   try{new PerformanceObserver(list=>{if(p.active)for(const e of list.getEntries()){p.long.push(e.duration);if(p.long.length>200)p.long.shift()}}).observe({entryTypes:['longtask']})}catch{}
+  // Optional Long Animation Frame diagnostics: isolate the largest real
+  // stall and its contributing script instead of attributing deferred
+  // Canvas work to whichever drawing call happened to force the flush.
+  try{
+   p.loafSupported=PerformanceObserver.supportedEntryTypes.includes('long-animation-frame');
+   if(p.loafSupported)new PerformanceObserver(list=>{
+    if(!p.active)return;
+    for(const e of list.getEntries()){
+     if(e.startTime<p.start||e.duration<50||p.loafWorst&&e.duration<=p.loafWorst.duration)continue
+     const scripts=Array.from(e.scripts||[],a=>{
+      const path=(a.sourceURL||'').split(/[?#]/)[0],file=path.startsWith('data:')?'data':path.split('/').filter(Boolean).at(-1)||'';
+      return {name:a.sourceFunctionName||a.invoker||'скрипт',file,position:a.sourceCharPosition??-1,duration:a.duration||0,layout:a.forcedStyleAndLayoutDuration||0,pause:a.pauseDuration||0}
+     }).sort((a,b)=>b.duration-a.duration).slice(0,3)
+     p.loafWorst={duration:e.duration,blocking:e.blockingDuration||0,render:e.renderStart?e.startTime+e.duration-e.renderStart:0,layout:e.styleAndLayoutStart?e.startTime+e.duration-e.styleAndLayoutStart:0,scripts}
+    }
+   }).observe({type:'long-animation-frame',buffered:false})
+  }catch{}
   let frameCount=0;const nativeCount=drawWorldFrame;drawWorldFrame=function(...a){if(p.active)frameCount++;return nativeCount.apply(this,a)};
   box.querySelector('#perfReset').addEventListener('click',()=>frameCount=0);stop.addEventListener('click',()=>{if(p.active)frameCount=0});
   const quant=(a,f)=>{if(!a.length)return 0;const b=[...a].sort((a,b)=>a-b);return b[Math.floor((b.length-1)*f)]};
   const n=x=>Number.isFinite(x)?x.toFixed(1):'–';
   const update=()=>{if(!p.active||body.hidden)return;const now=performance.now(),fs=p.frames.filter(f=>f.t>=now-3000),elapsed=fs.length>1?fs.at(-1).t-fs[0].t:0,dt=fs.map(f=>f.dt).filter(Boolean),cp=fs.map(f=>f.cpu),f=window.iskraTribeWarRender,head='I/II: '+(typeof epoch==='number'?epoch+1:'?')+' · '+innerWidth+'×'+innerHeight+' · '+(navigator.deviceMemory??'?')+' ГБ';
-    const text=[head,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс','Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс')].join('\n');p.lastText=text;pre.textContent=text;};
+    const worst=p.loafWorst,loaf=worst?['Самый долгий кадр '+n(worst.duration)+' мс; блокировка '+n(worst.blocking),'Рендер '+n(worst.render)+'; стиль/разметка '+n(worst.layout),...worst.scripts.map(a=>a.name.slice(0,38)+' '+n(a.duration)+' мс; layout '+n(a.layout)+(a.file?' ['+a.file.slice(0,22)+':'+a.position+']':''))]:p.loafSupported?['Длинный кадр: нет данных']:['Атрибуция длинного кадра недоступна'];
+    const text=[head,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
   setInterval(update,500);update();
  };
  addEventListener('load',begin,{once:true});if(document.readyState==='complete')begin();
