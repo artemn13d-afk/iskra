@@ -28434,7 +28434,49 @@ function paintWeatherAtmosphere(t,w,night,amount){
 }
 const landscapeTreeTintByImage=new WeakMap(),landscapeTreeTintLRU=new Map();let landscapeTreeTintBytes=0,landscapeTreeTintEra=-1,landscapeTreeTintOwner=null
 function landscapeTreeTintClear(){for(const r of landscapeTreeTintLRU.keys()){r.bank.delete(r.key);r.c.width=0;r.c.height=0}landscapeTreeTintLRU.clear();landscapeTreeTintBytes=0;landscapeCacheStats.treeBytes=0}
+// Exact physical destination tint: apply the same source sampling, scale,
+// pixel phase and filter in a size-stable tile, then blit it without filtering.
+const dawnTreePhysicalBanks=new WeakMap(),dawnTreePhysicalLRU=new Map();
+let dawnTreePhysicalBytes=0,dawnTreePhysicalOwner=null,dawnTreePhysicalEra=-1;
+const dawnTreePhysicalStats={hits:0,bakes:0,evicted:0,fallback:0};
+const dawnTreePhysicalRetired=[];let dawnTreePhysicalRetirePending=false;
+function dawnTreePhysicalRetire(c){
+ if(typeof c.close!=='function')return;
+ dawnTreePhysicalRetired.push(c);
+ if(!dawnTreePhysicalRetirePending){dawnTreePhysicalRetirePending=true;setTimeout(()=>{dawnTreePhysicalRetirePending=false;for(const im of dawnTreePhysicalRetired)im.close();dawnTreePhysicalRetired.length=0},0)}
+}
+function dawnTreePhysicalClear(){
+ for(const r of dawnTreePhysicalLRU.keys()){r.bank.delete(r.key);dawnTreePhysicalRetire(r.c)}
+ dawnTreePhysicalLRU.clear();dawnTreePhysicalBytes=0
+}
+window.iskraDawnTreePhysicalStats=()=>({...dawnTreePhysicalStats,bytes:dawnTreePhysicalBytes,size:dawnTreePhysicalLRU.size});
+function dawnTreePhysicalTint(q,im,coords){
+ if(!im||q.globalCompositeOperation!=='source-over'||q.shadowBlur!==0||q.shadowOffsetX!==0||q.shadowOffsetY!==0||!/^brightness\((?:0?\.88|88%)\) saturate\((?:0?\.86|86%)\)$/.test(q.filter)||coords.length!==4&&coords.length!==8)return false;
+ const m=q.getTransform();if(m.b||m.c||!m.a||!m.d)return false;
+ const dst=coords.slice(-4),[x,y,w,h]=dst;if(!(w>0&&h>0))return false;
+ const l=Math.floor(Math.min(m.a*x+m.e,m.a*(x+w)+m.e))-2,t=Math.floor(Math.min(m.d*y+m.f,m.d*(y+h)+m.f))-2;
+ const r=Math.ceil(Math.max(m.a*x+m.e,m.a*(x+w)+m.e))+2,b=Math.ceil(Math.max(m.d*y+m.f,m.d*(y+h)+m.f))+2;
+ const width=r-l,height=b-t,bytes=width*height*4,limit=(mobileMeadow.matches?8:20)*1048576;
+ if(width<=0||height<=0||bytes>Math.min(limit,1048576)){dawnTreePhysicalStats.fallback++;return false}
+ if(dawnTreePhysicalOwner!==s.c||dawnTreePhysicalEra!==epoch){dawnTreePhysicalClear();dawnTreePhysicalOwner=s.c;dawnTreePhysicalEra=epoch}
+ const filter=q.filter,key=[...coords,m.a,m.d,m.e-l,m.f-t,width,height,filter,+q.imageSmoothingEnabled,q.imageSmoothingQuality].join('/');
+ let bank=dawnTreePhysicalBanks.get(im);if(!bank){bank=new Map();dawnTreePhysicalBanks.set(im,bank)}
+ let hit=bank.get(key);
+ if(hit){dawnTreePhysicalLRU.delete(hit);dawnTreePhysicalLRU.set(hit,true);dawnTreePhysicalStats.hits++}
+ else{
+  while(dawnTreePhysicalBytes+bytes>limit&&dawnTreePhysicalLRU.size){const old=dawnTreePhysicalLRU.keys().next().value;dawnTreePhysicalLRU.delete(old);old.bank.delete(old.key);dawnTreePhysicalBytes-=old.bytes;dawnTreePhysicalRetire(old.c);dawnTreePhysicalStats.evicted++}
+  try{
+   const temp=typeof OffscreenCanvas==='function'?new OffscreenCanvas(width,height):Object.assign(document.createElement('canvas'),{width,height}),p=temp.getContext('2d');
+   p.setTransform(m.a,0,0,m.d,m.e-l,m.f-t);p.filter=filter;p.imageSmoothingEnabled=q.imageSmoothingEnabled;p.imageSmoothingQuality=q.imageSmoothingQuality;p.drawImage(im,...coords);
+   const c=typeof temp.transferToImageBitmap==='function'?temp.transferToImageBitmap():temp;hit={bank,key,c,bytes};bank.set(key,hit);dawnTreePhysicalLRU.set(hit,true);dawnTreePhysicalBytes+=bytes;dawnTreePhysicalStats.bakes++;
+  }catch{dawnTreePhysicalStats.fallback++;return false}
+ }
+ q.save();q.setTransform(1,0,0,1,0,0);q.filter='none';q.drawImage(hit.c,l,t);q.restore();
+ return true;
+}
 function landscapeTreeWeatherDraw(q,im,...coords){
+ if(epoch===0&&s.c.world===0&&window.iskraDawnTreePhysicalOptOut!==true&&dawnTreePhysicalTint(q,im,coords))return;
+
  if(!im||epoch!==1||s.c.world!==0||!/^brightness\((?:0?\.88|88%)\) saturate\((?:0?\.86|86%)\)$/.test(q.filter))return q.drawImage(im,...coords)
  if(landscapeTreeTintOwner!==s.c||landscapeTreeTintEra!==epoch){landscapeTreeTintClear();landscapeTreeTintOwner=s.c;landscapeTreeTintEra=epoch}
  const crop=coords.length===8?[...coords.slice(0,4)]:[0,0,im.width,im.height],dst=coords.length===8?coords.slice(4):coords;
@@ -30668,6 +30710,7 @@ function drawWorldFrame(ms,animate){
  if((epoch!==1||s.c.world!==0)&&hanStaticRuns.owner)hanStaticRunsClear()
  if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeDecorLRU.size||landscapeSourceLRU.size)landscapeDecorClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
  if((epoch>1||s.c.world!==0)&&cloudDensityWorker)cloudDensityDispose();
+ if((epoch!==0||s.c.world!==0||window.iskraDawnTreePhysicalOptOut===true)&&dawnTreePhysicalLRU.size)dawnTreePhysicalClear()
  if((epoch!==1||s.c.world!==0)&&marketPhysicalFrames.size)clearMarketPhysicalFrames()
  syncActorMaskEra()
  if(epoch!==1||s.c.world!==0)hanRickshaw.releaseMasks()
@@ -46003,7 +46046,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   if(window.iskraLocalPerf)return;
   const p={active:true,frames:[],layers:Object.create(null),long:[],loafWorst:null,loafSupported:false,last:0,start:performance.now(),lastText:'',peak:0};window.iskraLocalPerf=p;
   const box=document.createElement('section');box.id='iskraLocalPerfPanel';box.setAttribute('aria-label','Локальный профайлер');
-  box.style.cssText='position:fixed;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));z-index:2147482000;max-width:min(310px,46vw);color:#e6f4f7;background:#14212ded;border:1px solid #6f9fa8;border-radius:8px;box-shadow:0 2px 9px #0008;font:11px/1.35 monospace;padding:7px;pointer-events:auto;user-select:text';
+  box.style.cssText='position:fixed;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));z-index:2147482000;max-width:min(345px,46vw);max-height:calc(100dvh - 16px);overflow:auto;color:#e6f4f7;background:#14212ded;border:1px solid #6f9fa8;border-radius:8px;box-shadow:0 2px 9px #0008;font:11px/1.35 monospace;padding:7px;pointer-events:auto;user-select:text';
   box.innerHTML='<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <span><button id="perfPlates" title="Экспериментальное объединение совместимых слоёв I эпохи" style="font-size:10px;padding:2px 4px;margin-right:4px">Слои</button><button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></span></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button><button id="perfWarAB" style="font-size:10px;padding:3px" title="Одинаковая фаза выхода бойцов, поочередное отключение только визуальных компонентов">A/B бойцов</button></div><div style="margin-top:4px"><button id="perfWarPlane" style="font-size:10px;padding:3px" title="Экспериментальная отрисовка бойцов на отдельном атласе без изменения глубины">Бойцы: Canvas</button></div><div id="perfWarABResult" style="white-space:pre-wrap;margin-top:4px;color:#ffe1a0"></div></div>';
   document.body.append(box);const pre=box.querySelector('#perfReadout'),body=box.querySelector('#perfBody'),stop=box.querySelector('#perfStop');
   box.querySelector('#perfFold').onclick=()=>{body.hidden=!body.hidden;box.querySelector('#perfFold').textContent=body.hidden?'+':'−'};
@@ -46016,6 +46059,39 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   box.querySelector('#perfCopy').onclick=async()=>{try{await navigator.clipboard.writeText(p.lastText);box.querySelector('#perfCopy').textContent='Готово'}catch{const sel=getSelection(),r=document.createRange();r.selectNodeContents(pre);sel.removeAllRanges();sel.addRange(r)}};
   const wrap=(name,fn)=>function(...a){if(!p.active)return fn.apply(this,a);const t=performance.now();try{return fn.apply(this,a)}finally{const r=p.layers[name]??={total:0,max:0,n:0};const dt=performance.now()-t;r.total+=dt;r.max=Math.max(r.max,dt);r.n++}};
   try{paintGroundDepth=wrap('Глубина (вкл. влож.)',paintGroundDepth);sortMeadowDepth=wrap('Сортировка',sortMeadowDepth);paintGroundSource=wrap('Источники',paintGroundSource);paintTribeWarActor=wrap('Бойцы (вкл. тени)',paintTribeWarActor);paintMeadowActorShadow=wrap('Тени людей',paintMeadowActorShadow);drawValleyTerrain=wrap('Фон/река',drawValleyTerrain);firstBacklight=wrap('Контровой свет',firstBacklight);render=wrap('Интерфейс',render)}catch(e){p.probeError=String(e)}
+  // Additional nested weather and scene timings. Attribution is per JS call;
+  // Canvas may defer rasterization, so use whole-frame statistics as well.
+  for(const [name,label] of [
+   ['paintCloudGroundShadows','Погода: тени облаков'],
+   ['weatherVeil','Погода (вкл. влож.)'],
+   ['paintMovingClouds','Погода: облака'],
+   ['paintPrecipitationCloudDeck','Погода: фронт осадков'],
+   ['paintRain','Погода: дождь'],
+   ['paintSnow','Погода: снег/метель'],
+   ['paintOrdinaryFog','Погода: туман'],
+   ['paintGroundHail','Погода: град'],
+   ['paintThunderCloudGlow','Погода: зарево грозы'],
+   ['paintDistantLightning','Погода: молния'],
+   ['paintCloudSunshafts','Погода: лучи'],
+   ['paintCloudLensFlare','Погода: блики'],
+   ['paintPhysicalGroundWeather','Погода: покров'],
+   ['paintWetSnowPatches','Погода: мокрый снег'],
+   ['tickBlizzardStreets','Погода: состояние снега'],
+   ['sourceSolarGround','Тени источников'],
+   ['paintValleyDecorShadows','Тени декора'],
+   ['paintDawnHutPaths','Дорожки хижин'],
+   ['road','Дороги'],
+   ['drawWalker','Жители (вкл. тени)'],
+   ['paintPhenologyTree','Деревья (вкл. свет)'],
+   ['paintHistoricForegroundTrees','Передние деревья'],
+   ['paintRiverCurrent','Река'],
+   ['lighting','Освещение/ночь']
+  ]){try{if(typeof window[name]==='function')window[name]=wrap(label,window[name])}catch(e){p.weatherProbeError=String(e)}}
+  const weatherNative=weatherArt;weatherArt=function(t,front,...rest){
+   if(!p.active)return weatherNative.apply(this,arguments);
+   const name=front?'Погода: передний слой':'Погода: задний слой',at=performance.now();
+   try{return weatherNative.call(this,t,front,...rest)}finally{const r=p.layers[name]??={total:0,max:0,n:0},dt=performance.now()-at;r.total+=dt;r.max=Math.max(r.max,dt);r.n++}
+  };
   const native=drawWorldFrame;drawWorldFrame=function(...a){if(!p.active)return native.apply(this,a);const t=performance.now();try{return native.apply(this,a)}finally{const cpu=performance.now()-t,dt=p.last?t-p.last:0;p.last=t;p.peak=Math.max(p.peak,cpu);p.frames.push({t,dt,cpu,drawn:window.iskraTribeWarRender?.drawn??0});while(p.frames.length>200)p.frames.shift()}};
   try{new PerformanceObserver(list=>{if(p.active)for(const e of list.getEntries()){p.long.push(e.duration);if(p.long.length>200)p.long.shift()}}).observe({entryTypes:['longtask']})}catch{}
   // Optional Long Animation Frame diagnostics: isolate the largest real
@@ -46048,7 +46124,11 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const cacheNow={miss:aCache?.nativeMasks?.miss||0,hit:aCache?.nativeMasks?.hit||0,retired:views?.retired||0,decoded:views?.bitmapReady||0,removed:views?.maskEntriesRetired||0,warm:aCache?.maskWarm||0};
     const cb=p.cacheStart??(p.cacheStart=cacheNow),delta=k=>cacheNow[k]-cb[k];
     const diagnostic=aCache?['Маски людей: +'+delta('hit')+' hit / +'+delta('miss')+' miss','Фоновые задачи: '+aCache.queued+'; готово масок +'+delta('warm'),...(epoch===0&&views?['Атлас жителей: '+views.liveViews+'; '+n(views.liveBytes/1048576)+' МБ','Декод +'+delta('decoded')+' / вытесн. +'+delta('retired'),'Утрата масок: +'+delta('removed'),'Атлас войны: '+n((warCache?.bytes||0)/1048576)+' МБ']:[])]:[];
-    const text=[head,...plate,...war,...wp,...diagnostic,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
+    const weatherId=typeof visibleAir==='function'?visibleAir():-1;
+    const weatherDesc=typeof weatherCompactNames!=='undefined'?(weatherCompactNames[weatherId]??'—'):'—';
+    const snowState=window.iskraPhysicalGroundSnow?.(),wet=window.iskraWetSnowPatches?.(),arch=window.iskraArchitectureShadowStats?.();
+    const weatherHead=['Погода: '+weatherDesc+' ('+weatherId+')',...(snowState?['Снег '+n(snowState.effective*100)+'%; сугробы '+n(snowState.banks*100)+'%']:[]),...(wet?['Мокрые пятна: '+wet.visible+' / '+(wet.tiles??'—')]:[])];
+    const text=[head,...weatherHead,...plate,...war,...wp,...diagnostic,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
   // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
   // Pause the battle clock at the same arrival phase for every sample.
   // The queued records, depth order, terrain, weather and all other actors

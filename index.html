@@ -28407,7 +28407,49 @@ function paintWeatherAtmosphere(t,w,night,amount){
 }
 const landscapeTreeTintByImage=new WeakMap(),landscapeTreeTintLRU=new Map();let landscapeTreeTintBytes=0,landscapeTreeTintEra=-1,landscapeTreeTintOwner=null
 function landscapeTreeTintClear(){for(const r of landscapeTreeTintLRU.keys()){r.bank.delete(r.key);r.c.width=0;r.c.height=0}landscapeTreeTintLRU.clear();landscapeTreeTintBytes=0;landscapeCacheStats.treeBytes=0}
+// Exact physical destination tint: apply the same source sampling, scale,
+// pixel phase and filter in a size-stable tile, then blit it without filtering.
+const dawnTreePhysicalBanks=new WeakMap(),dawnTreePhysicalLRU=new Map();
+let dawnTreePhysicalBytes=0,dawnTreePhysicalOwner=null,dawnTreePhysicalEra=-1;
+const dawnTreePhysicalStats={hits:0,bakes:0,evicted:0,fallback:0};
+const dawnTreePhysicalRetired=[];let dawnTreePhysicalRetirePending=false;
+function dawnTreePhysicalRetire(c){
+ if(typeof c.close!=='function')return;
+ dawnTreePhysicalRetired.push(c);
+ if(!dawnTreePhysicalRetirePending){dawnTreePhysicalRetirePending=true;setTimeout(()=>{dawnTreePhysicalRetirePending=false;for(const im of dawnTreePhysicalRetired)im.close();dawnTreePhysicalRetired.length=0},0)}
+}
+function dawnTreePhysicalClear(){
+ for(const r of dawnTreePhysicalLRU.keys()){r.bank.delete(r.key);dawnTreePhysicalRetire(r.c)}
+ dawnTreePhysicalLRU.clear();dawnTreePhysicalBytes=0
+}
+window.iskraDawnTreePhysicalStats=()=>({...dawnTreePhysicalStats,bytes:dawnTreePhysicalBytes,size:dawnTreePhysicalLRU.size});
+function dawnTreePhysicalTint(q,im,coords){
+ if(!im||q.globalCompositeOperation!=='source-over'||q.shadowBlur!==0||q.shadowOffsetX!==0||q.shadowOffsetY!==0||!/^brightness\((?:0?\.88|88%)\) saturate\((?:0?\.86|86%)\)$/.test(q.filter)||coords.length!==4&&coords.length!==8)return false;
+ const m=q.getTransform();if(m.b||m.c||!m.a||!m.d)return false;
+ const dst=coords.slice(-4),[x,y,w,h]=dst;if(!(w>0&&h>0))return false;
+ const l=Math.floor(Math.min(m.a*x+m.e,m.a*(x+w)+m.e))-2,t=Math.floor(Math.min(m.d*y+m.f,m.d*(y+h)+m.f))-2;
+ const r=Math.ceil(Math.max(m.a*x+m.e,m.a*(x+w)+m.e))+2,b=Math.ceil(Math.max(m.d*y+m.f,m.d*(y+h)+m.f))+2;
+ const width=r-l,height=b-t,bytes=width*height*4,limit=(mobileMeadow.matches?8:20)*1048576;
+ if(width<=0||height<=0||bytes>Math.min(limit,1048576)){dawnTreePhysicalStats.fallback++;return false}
+ if(dawnTreePhysicalOwner!==s.c||dawnTreePhysicalEra!==epoch){dawnTreePhysicalClear();dawnTreePhysicalOwner=s.c;dawnTreePhysicalEra=epoch}
+ const filter=q.filter,key=[...coords,m.a,m.d,m.e-l,m.f-t,width,height,filter,+q.imageSmoothingEnabled,q.imageSmoothingQuality].join('/');
+ let bank=dawnTreePhysicalBanks.get(im);if(!bank){bank=new Map();dawnTreePhysicalBanks.set(im,bank)}
+ let hit=bank.get(key);
+ if(hit){dawnTreePhysicalLRU.delete(hit);dawnTreePhysicalLRU.set(hit,true);dawnTreePhysicalStats.hits++}
+ else{
+  while(dawnTreePhysicalBytes+bytes>limit&&dawnTreePhysicalLRU.size){const old=dawnTreePhysicalLRU.keys().next().value;dawnTreePhysicalLRU.delete(old);old.bank.delete(old.key);dawnTreePhysicalBytes-=old.bytes;dawnTreePhysicalRetire(old.c);dawnTreePhysicalStats.evicted++}
+  try{
+   const temp=typeof OffscreenCanvas==='function'?new OffscreenCanvas(width,height):Object.assign(document.createElement('canvas'),{width,height}),p=temp.getContext('2d');
+   p.setTransform(m.a,0,0,m.d,m.e-l,m.f-t);p.filter=filter;p.imageSmoothingEnabled=q.imageSmoothingEnabled;p.imageSmoothingQuality=q.imageSmoothingQuality;p.drawImage(im,...coords);
+   const c=typeof temp.transferToImageBitmap==='function'?temp.transferToImageBitmap():temp;hit={bank,key,c,bytes};bank.set(key,hit);dawnTreePhysicalLRU.set(hit,true);dawnTreePhysicalBytes+=bytes;dawnTreePhysicalStats.bakes++;
+  }catch{dawnTreePhysicalStats.fallback++;return false}
+ }
+ q.save();q.setTransform(1,0,0,1,0,0);q.filter='none';q.drawImage(hit.c,l,t);q.restore();
+ return true;
+}
 function landscapeTreeWeatherDraw(q,im,...coords){
+ if(epoch===0&&s.c.world===0&&window.iskraDawnTreePhysicalOptOut!==true&&dawnTreePhysicalTint(q,im,coords))return;
+
  if(!im||epoch!==1||s.c.world!==0||!/^brightness\((?:0?\.88|88%)\) saturate\((?:0?\.86|86%)\)$/.test(q.filter))return q.drawImage(im,...coords)
  if(landscapeTreeTintOwner!==s.c||landscapeTreeTintEra!==epoch){landscapeTreeTintClear();landscapeTreeTintOwner=s.c;landscapeTreeTintEra=epoch}
  const crop=coords.length===8?[...coords.slice(0,4)]:[0,0,im.width,im.height],dst=coords.length===8?coords.slice(4):coords;
@@ -30641,6 +30683,7 @@ function drawWorldFrame(ms,animate){
  if((epoch!==1||s.c.world!==0)&&hanStaticRuns.owner)hanStaticRunsClear()
  if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeDecorLRU.size||landscapeSourceLRU.size)landscapeDecorClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
  if((epoch>1||s.c.world!==0)&&cloudDensityWorker)cloudDensityDispose();
+ if((epoch!==0||s.c.world!==0||window.iskraDawnTreePhysicalOptOut===true)&&dawnTreePhysicalLRU.size)dawnTreePhysicalClear()
  if((epoch!==1||s.c.world!==0)&&marketPhysicalFrames.size)clearMarketPhysicalFrames()
  syncActorMaskEra()
  if(epoch!==1||s.c.world!==0)hanRickshaw.releaseMasks()
