@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds-visual-nordost-v4.js?v=1"></script>
+<script src="./approved-sounds-visual-weather-v2.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -8818,7 +8818,7 @@ function firstEraWeatherContext(at){
  const slot=Math.max(0,Math.floor((sample-anchor)/weatherSlotMS))
  const current=air(slot,sample,festive),prior=slot?air(slot-1,sample,festive):current
  const mix=seasonEase(clamp01((sample-anchor-slot*weatherSlotMS)/5000))
- const weights=new Float32Array(18)
+ const weights=new Float32Array(19)
  weights[prior]+=1-mix;weights[current]+=mix
  if(iceType>=0){weights.fill(0);weights[iceType]=1}
  else if(scoped){
@@ -8879,12 +8879,12 @@ function firstEraWeatherImpact(i,at=clockNow(),era=epoch,details=true,withoutArt
    break
   case 4:
    add(.05*c.summer*(1-c.storm),'сухие летние тропы')
-   one(-1,[.15*c.rain,'ливень затрудняет вывоз дров'],[.15*c.storm,'сильный ветер мешает рубке'],[.15*Math.max(.52*c.winter,c.blizzard),'снег затрудняет вывоз дров'])
+   one(-1,[.15*c.rain,'ливень затрудняет вывоз дров'],[.15*c.storm,'сильный ветер мешает рубке'],[.15*Math.max(.52*c.winter,c.blizzard),'снег затрудняет вывоз дров'],[.12*w[17],'гололёд затрудняет вывоз дров'])
    break
   case 15:
    add(.15*c.summer-.25*c.winter,c.winter>c.summer?'зимний покой полей':'летний рост')
    add(.15*clamp01(c.carry*.68+w[3]*.65)*Math.max(0,1-c.rain*.65-c.winter),'почва увлажнилась')
-   one(-1,[.25*w[10],'град повреждает посевы'],[.15*c.dry,'сухая почва'])
+   one(-1,[.25*w[10],'град повреждает посевы'],[.15*c.dry,'сухая почва'],[.16*w[17],'наледь покрывает посевы'])
    break
   case 16:
    one(1,[.10*c.carry*(1-c.frost),'дожди пополнили воду'],[.10*c.spring*(1-c.frost),'талая вода пополнила колодец'])
@@ -8930,11 +8930,12 @@ function mysticProductionFactor(i,at=clockNow()){
  if([2,16,21,26].includes(i)&&mysticFound(6))f*=1.08
  if(i&&mysticFound(7))f*=1.04
  if(!i&&mysticFound(10))f*=1.05
+ if(i&&mysticFound(15)&&Math.floor(seasonTime(at))%4===1)f*=1.04
  if(i&&sector[i]===3&&mysticFound(11))f*=1.08
  return f
 }
 function power(i,at=clockNow(),permanent=false,f=factors,era=epoch,weatherAt=at,rest=true){
- return (permanent?1:mysticProductionFactor(i,weatherAt))*sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*(window.iskraDroughtFactor?.(i,weatherAt,permanent)??1)*(window.iskraRiverHydroFactor?.(i,weatherAt,permanent)??1)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)*firstIcePowerFactor(era,permanent)
+ return (permanent?1:mysticProductionFactor(i,weatherAt))*sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*(window.iskraDroughtFactor?.(i,weatherAt,permanent)??1)*(window.iskraRiverHydroFactor?.(i,weatherAt,permanent)??1)*localGlazeFactor(i,weatherAt,permanent,era)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)*firstIcePowerFactor(era,permanent)
 }
 function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  if(!sourceEraOpen(i,era))return 0
@@ -9155,10 +9156,11 @@ function firstEraWeatherStudyNode(o){
 const firstWeatherEscape=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])
 const firstWeatherPercent=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
 function firstWeatherDescription(i){
- if((!firstSparkEconomy()&&!(epoch===1&&s.c.world===0&&[2,4,15,16].includes(i)))||!s.l[i]||!sourceOnField(i))return null
+ if((!firstSparkEconomy()&&!(epoch===1&&s.c.world===0&&[0,1,2,4,15,16].includes(i)))||!s.l[i]||!sourceOnField(i))return null
  const impact=epoch===0?firstEraWeatherImpact(i):{factor:1,notes:[]},dry=window.iskraDroughtFactor?.(i,clockNow(),false)??1;
  if(dry<1){impact.factor*=dry;impact.notes=[...(impact.notes||[]),i===4&&dry===0?'Лесной пожар: заготовка древесины остановлена':'Засуха: отдача '+Math.round(dry*100)+'%']};
  if(i===2){const h=window.iskraRiverHydro?.();if(h){impact.factor*=h.factor;if(h.frozen)impact.notes=['Река замёрзла: колесо и выработка остановлены'];else if(h.spring)impact.notes=['Весеннее таяние снега: +30% к выработке',...impact.notes];else if(h.rain&&epoch===1)impact.notes=['Дожди: +20% к выработке',...impact.notes]}}
+ const glaze=localGlazeFactor(i,clockNow());if(glaze<.999){impact.factor*=glaze;impact.notes.push(glaze===0?'Сильная наледь: механизм временно остановлен':'Гололёд: временное снижение выработки')}
  const change=Math.round((impact.factor-1)*1000)/10
  const trend=change<0?'down':change>0?'up':'steady'
  const text=change?(change>0?'+':'−')+firstWeatherPercent.format(Math.abs(change))+'% к доходу':'без изменений'
@@ -9410,7 +9412,7 @@ function soundPlan(w,part,season,clock){return window.IskraSoundPlan?.(w,part,se
 function syncMillEffect(){
  if(!soundAvailable()){soundReset();return}
  const earth=s.c.world===0,ice=earth?activeFirstIce():null,weather=earth?visualWeatherTarget():-1
- const frozen=earth&&epoch===0&&(ice?firstIceShare(ice)>=firstIceMillStop:weather===freezingRainCode)
+ const frozen=earth&&epoch===0&&(!!ice&&firstIceShare(ice)>=firstIceMillStop||localGlazeAmount()>=.985)
  const phase=millRotorClock.visual
  setSoundLoop('watermill',earth&&epoch===0&&sourceOnField(2)&&!frozen?'watermill':null,earth?sourceSoundDepth(2):0,1,phase)
  setSoundLoop('windmill',earth&&epoch===0&&sourceOnField(1)&&!frozen?'windmill':null,earth?sourceSoundDepth(1):0,1,phase)
@@ -11295,7 +11297,8 @@ function settleIcedMill(t,iced,owner,world,era,speed){
 function millBladeTime(t){return millRotorClock.frame===t?millRotorClock.visual:t}
 function updateIcedMill(t){
  if(s.c.world!==0||!(s.l[1]||s.l[2]))return
- const front=activeFirstIce(),icy=epoch===0&&(front?firstIceShare(front)>=firstIceMillStop:visibleAir()===freezingRainCode)
+ const front=activeFirstIce(),glaze=epoch<=1?localGlazeAmount():0,icy=epoch===0&&!!front&&firstIceShare(front)>=firstIceMillStop||glaze>=.985
+ const m=millRotorClock;if(glaze>.005&&!icy&&!m.iced&&m.owner===s.c&&m.world===s.c.world&&m.era===epoch&&t>m.frame&&Number.isFinite(m.frame))m.offset+=(t-m.frame)*.18*glaze
  settleIcedMill(t,icy,s.c,s.c.world,epoch,boostedBy(1)?2.7:.74)
 }
 function windmillPose(base,a,t){
@@ -20384,7 +20387,7 @@ function paintFirstForestBatch(a){
   if(firstForestCache.size>=44&&!previous)firstForestCache.delete(firstForestCache.keys().next().value)
   firstForestCache.set(a.id,{key:a.key,layer,width:w,height:h,xs,ys,ids,w,h})
  }
- ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(layer,x,y);ctx.setTransform(m)
+ ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(layer,x,y);paintLocalGlazeSprite(layer,[x,y,w,h],.65);ctx.setTransform(m)
 }
 function queueEarlyGroves(flood){
  if(!leafCycleVisible())return
@@ -20430,7 +20433,7 @@ function activeEarthSet(){
  if(time-now>EARTH_WARM_START)preloadEarthSet(earthSeasonNames[(now+1)%4])
  if(earthSeasonSets.size>2){
   for(const [id,art] of earthSeasonSets){
-   if(art===wanted||art===lastEarthSet||id===earthSeasonNames[(now+1)%4]&&time-now>EARTH_WARM_START)continue
+   if(art===wanted||art===lastEarthSet||id==='winter'&&grainSnowAccum>.001||id===earthSeasonNames[(now+1)%4]&&time-now>EARTH_WARM_START)continue
    earthSeasonSets.delete(id)
    if(earthSeasonSets.size<=2)break
   }
@@ -20441,8 +20444,8 @@ function activeEarthSet(){
 /* Phase-locked transition; gameplay seasons and weather still use the existing calendar. */
 const EARTH_BLEND_START=.70,EARTH_WARM_START=.47
 const seasonEase=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
-let lastEarthVisualSet=null
-function earthVisual(){
+let lastEarthVisualSet=null,grainSnowAccum=0
+function earthVisualBeforeGrains(){
  const ice=activeFirstIce()
  if(ice){
   const wanted=preloadEarthSet(earthSeasonNames[ice.season]),b=preloadEarthSet('winter')
@@ -20469,6 +20472,18 @@ function earthVisual(){
  const phase=seasonEase((fraction-EARTH_BLEND_START)/(1-EARTH_BLEND_START))
  const catchup=b.readyAt==null?1:seasonEase((performance.now()-b.readyAt)/1400)
  return {a,b,t:Math.min(phase,catchup)}
+}
+function earthVisual(){
+ const v=earthVisualBeforeGrains()
+ if(epoch>1||s.c.world!==0||grainSnowAccum<=.001||activeFirstIce())return v
+ const snow=seasonEase(grainSnowAccum)*.93
+ if(v.a.key==='winter')return v.b.key==='winter'?v:{...v,t:v.t*(1-snow)}
+ if(v.b.key==='winter')return {...v,t:v.t+(1-v.t)*snow}
+ // Snow normally occurs when autumn is transitioning to winter or spring
+ // has newly thawed. Use the dominant pre-existing scene on a rare dry blend.
+ const a=v.t>.5?v.b:v.a,b=preloadEarthSet('winter')
+ if(!earthSceneAvailable(b))return v
+ return {a,b,t:snow}
 }
 const isEarthBlend=v=>v.t>.00001&&v.a.key!==v.b.key
 function winterBlend(v=earthVisual()){
@@ -21842,6 +21857,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null){
   const tile=set=>{const im=tone!=='none'&&sceneTone(set.village,tone,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else paintSeasonRole(ctx,'village',frame,dst,v)
+ if(!flood&&localGlazeAmount()>.015){const a=shadowableDecorCrop(v.a.village,frame),b=isEarthBlend(v)?shadowableDecorCrop(v.b.village,frame):null;paintLocalGlazeSprite(a,dst,b?1-v.t:1);if(b)paintLocalGlazeSprite(b,dst,v.t)}
  if(iskraFestiveArtActive())festiveStaticMasked(ctx,[v.a.village,...frame],isEarthBlend(v)?[v.b.village,...frame]:null,v.t,dst,id===0?'hearth':'normal',id+91,darkness>.32)
  if(objectSnowDepth()>.024&&!flood)paintObjectSnowBank(shadowableDecorCrop(v.a.village,frame),{x:dst[0],y:dst[1],w,h})
  ctx.restore();return true
@@ -23135,6 +23151,7 @@ function drawValleyTerrain(t){
  setEarthSkyScene(v)
  const plate=prepared?.plate??base,next=prepared?prepared.next:alt
  paintValleyPlate(plate,next,v.t)
+ if(modern)paintLocalGlazeGround(plate,next,v.t)
  paintHanLongji(v)
  if(!modern&&!dawnFX.active())paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();paintHanGreatWall(v,t);paintCelestialSky();paintSummit();paintGameMeteorCrater()
@@ -24534,12 +24551,12 @@ function drawBakedTree(q,owner,im,dst,rx,ry,lean,leafless,point,prepared=null){
 }
 
 function paintAtlasTreeLayers(q,day,image,dest,rootXRatio,rootYRatio,lean,leafless=false,point=null,prepared=null){
- if(drawBakedTree(q,day,image,dest,rootXRatio,rootYRatio,lean,leafless,point,prepared))return
+ if(drawBakedTree(q,day,image,dest,rootXRatio,rootYRatio,lean,leafless,point,prepared)){paintLocalGlazeTree(q,day,dest,rootXRatio,rootYRatio,lean,leafless,point);return}
  if(prepared)day=image=detachedVariantImage(prepared.item)
- if(point?.conifer)return paintConiferSprite(q,image,dest,rootXRatio,rootYRatio,lean,point)
+ if(point?.conifer){paintConiferSprite(q,image,dest,rootXRatio,rootYRatio,lean,point);paintLocalGlazeTree(q,day,dest,rootXRatio,rootYRatio,lean,leafless,point);return}
  const {im,pad,padY=0}=atlasTreePosed(day,image,rootXRatio,rootYRatio,lean,leafless,point)
  const [x,y,w,h]=dest,s=pad*w/image.width,v=padY*h/image.height
- q.drawImage(im,x-s,y-v,w+2*s,h+2*v)
+ q.drawImage(im,x-s,y-v,w+2*s,h+2*v);paintLocalGlazeTree(q,day,dest,rootXRatio,rootYRatio,lean,leafless,point)
 }
 function atlasTreeFoot(foot,source,lean,leafless=false,flip=false,conifer=false){
  const [x,y,w,h]=source,[fx,fy]=uxy(foot)
@@ -26917,12 +26934,12 @@ function drawSceneryTrees(p){
 const solarSourceMasks=new WeakMap()
 // ISKRA_POST_RAIN_GROUNDED_LIGHT_V1. A daylight rainbow is a sunbreak,
  // not opaque rain cloud. Keep a softer edge than a clear sky.
-const solarDirectByWeather=[1,.27,.11,.08,.025,.02,.78,.92,.07,.015,.025,.86,.15,.13,.025,.05,.021,.033]
+const solarDirectByWeather=[1,.27,.11,.08,.025,.02,.78,.92,.07,.015,.025,.86,.15,.13,.025,.05,.021,.033,.065]
 // ISKRA_MOON_SOURCE_SHADOWS_V1. Keep solar and lunar silhouettes independent
 // during twilight; share the cached geometry and draw only a visible cast.
 // ISKRA_WEATHER_SOFT_SHADOWS_V1. Clouds spread the penumbra; they do
 // not freeze the directional shadow. Full moon remains crisp in clear air.
-const shadowWeatherBlur=[.04,.34,.94,.71,.95,1,.30,.15,.76,.98,.89,.21,.35,.64,.90,.82,.94,.90]
+const shadowWeatherBlur=[.04,.34,.94,.71,.95,1,.30,.15,.76,.98,.89,.21,.35,.64,.90,.82,.94,.90,.79]
 function shadowCloudDiffusion(weights){
  return clamp01(weights.reduce((a,k,i)=>a+k*(shadowWeatherBlur[i]??.58),0))
 }
@@ -27237,7 +27254,7 @@ function landscapeFog(){
 }
 function paintWeatherAtmosphere(t,w,night,amount){
  if(epoch>1||s.c.world!==0)return paintWeatherAtmosphereNative(t,w,night,amount);
- const storm=[4,5,9,10,snowShowerCode,freezingRainCode].includes(w),fog=w===2,snow=snowProfiles[w];
+ const storm=[4,5,9,10,snowShowerCode,freezingRainCode,grainWeatherCode].includes(w),fog=w===2,snow=snowProfiles[w];
  ctx.save();ctx.globalAlpha*=amount*(fog?fogVisualDensity:1);
  const opacity=ctx.globalAlpha;
  if(w===7){ctx.fillStyle='#ffae372a';ctx.fillRect(0,0,W,H)}
@@ -29717,6 +29734,7 @@ function drawHanHut(v,flood,id,x,y,h,phase,uncovered=false){
  ctx.save();clipFloodBuilding(flood,y,x,17)
  ctx.drawImage(hanRelightBody(hanCottageSurface(id,key,phase,day,darkness),day,x,y,true),...dest)
  drawHanHutRims(id,key,phase,x,y,dest)
+ if(!flood)paintLocalGlazeSprite(day,dest)
  const glow=nightMix>.005?hanHutWindowGlow(id,key,day):null
  if(glow){
   ctx.globalCompositeOperation='lighter';ctx.globalAlpha*=nightMix;ctx.drawImage(glow,...dest)
@@ -29856,6 +29874,7 @@ function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood){
  }
  const other=isEarthBlend(v)?tile(v.b):null
  firstHut(dest,tile(v.a),other,other?v.t:0)
+ if(!flood&&localGlazeAmount()>.015){paintLocalGlazeSprite(dawnHutConstruction(id,v.a.key,phase),dest,other?1-v.t:1);if(other)paintLocalGlazeSprite(dawnHutConstruction(id,v.b.key,phase),dest,v.t)}
  if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(dawnHutConstruction(id,v.a.key,phase),{x:dest[0],y:dest[1],w:dest[2],h:dest[3]})
 }
 function queueDawnDecorHuts(v,flood,add){
@@ -30929,7 +30948,7 @@ function folkloreStep(f,dt,c,spot){
 function newStory(seed=Math.floor(Math.random()*1e8)){
  return {seed,serial:0,ends:Array(30).fill(0),active:Array(30).fill(0),uses:Array(30).fill(0),quest:-1,seen:[],sagaSeen:[],done:0,count:0,harvest:0,pieces:[],news:[],used:0}
 }
-function newArchive(){return {introSafeMS:0,longjiDiscovered:false,firstIce:normalizeFirstIce(),iceResetReceipt:null,meteorImpact:normalizeMeteorImpact(),ridgeReward:normalizeRidgeReward(),airFlybys:airFlybySaved(),skyCivilLedger:[],folklore:normalizeFolklore(),festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:15},()=>[0,0]),epic:[],highTech:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],encyclopediaPeaks:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
+function newArchive(){return {introSafeMS:0,longjiDiscovered:false,firstIce:normalizeFirstIce(),iceResetReceipt:null,meteorImpact:normalizeMeteorImpact(),ridgeReward:normalizeRidgeReward(),airFlybys:airFlybySaved(),skyCivilLedger:[],folklore:normalizeFolklore(),festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:16},()=>[0,0]),epic:[],highTech:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],encyclopediaPeaks:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
 const story=()=>s.b.story,archive=()=>s.c.library
 const lineage=x=>peoples[x.seed%12]+' · '+region[x.seed%5]+' №'+(x.serial+1)
 const civilization=x=>x.seed%5
@@ -31036,7 +31055,7 @@ function migrate(c,b,raw,local){
  h.mystic=h.mystic.map((_,j)=>[capNumber(a.mystic?.[j]?.[0]),capNumber(a.mystic?.[j]?.[1],clockNow())])
  h.mysticRuns=h.mystic.map((v,j)=>Number.isInteger(a.mysticRuns?.[j])?Math.max(-1,Math.min(c.runs,a.mysticRuns[j])):v[0]?c.runs:-1)
  const mb=a.mysticBoost
- if(mb&&Number.isInteger(mb.run)&&mb.run===c.runs&&Number.isFinite(mb.from)&&Number.isFinite(mb.until)&&mb.until-mb.from===180000)h.mysticBoost={run:mb.run,from:mb.from,until:mb.until,id:Math.max(0,Math.min(14,Number(mb.id)||0))}
+ if(mb&&Number.isInteger(mb.run)&&mb.run===c.runs&&Number.isFinite(mb.from)&&Number.isFinite(mb.until)&&mb.until-mb.from===180000)h.mysticBoost={run:mb.run,from:mb.from,until:mb.until,id:Math.max(0,Math.min(15,Number(mb.id)||0))}
  if(l.rail===1)x.rail=1
  h.watts=capNumber(a.watts,1e38);h.stage=capNumber(a.stage,3);h.ring=capNumber(a.ring,12);h.stars=capNumber(a.stars,100)
 }
@@ -33081,6 +33100,7 @@ function streetSheltering(){return s.c.world===0&&blizzardStreet.storm}
 function tickBlizzardStreets(ms){
  const b=blizzardStreet,key=s.c.world+':'+epoch+':'+s.c.runs
  if(b.key!==key){
+  grainSnowAccum=0
   Object.assign(b,{key,last:ms,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0,burial:0,banks:0,bankWind:1})
   troddenPathLayers.clear();Object.assign(troddenPathMask,{c:null,key:'',tick:'',trail:null,owner:null,stamp:0,cover:0})
   hanRoadGeometryCache.clear();hanHutTrailRaster.canvas=null;hanHutTrailRaster.key=''
@@ -33090,6 +33110,9 @@ function tickBlizzardStreets(ms){
  b.last=ms
  if(s.c.world!==0)return
  const mix=weatherMixAt(),storm=visibleAir()===9||(mix[9]??0)>.44
+ const grainAmount=mix[grainWeatherCode]??0,deg=weatherAirTemperature(clockNow(),visibleAir())
+ if(epoch<=1&&grainAmount>.005&&deg<=1)grainSnowAccum=Math.min(1,grainSnowAccum+dt*.19*grainAmount)
+ else if(deg>1)grainSnowAccum=Math.max(0,grainSnowAccum-dt*Math.min(.10,.012+deg*.006))
  if(storm!==b.storm){
   b.storm=storm;b.walk=new WeakMap();b.burial=0
   if(storm&&b.trail){b.trail.getContext('2d').clearRect(0,0,b.trail.width,b.trail.height);b.stamp=0;troddenPathMask.trail=null}
@@ -33104,15 +33127,16 @@ function tickBlizzardStreets(ms){
  const thaw=climate()!==3&&winterBlend()<.36
  b.banks=Math.max(0,b.banks-dt*(thaw?.020:.0028))
  const light=(mix[lightSnowCode]??0)+.28*(mix[wetSnowCode]??0),medium=mix[8]??0,heavy=(mix[heavySnowCode]??0)+.56*(mix[snowShowerCode]??0)
+ const grains=mix[grainWeatherCode]??0
  const surge=heavy>.01?precipitationBurst(heavySnowCode):0
- const ceiling=.22*light+.44*medium+(.68+.14*surge)*heavy
- const settle=.024*light+.057*medium+(.10+.05*surge)*heavy
+ const ceiling=.22*light+.44*medium+(.68+.14*surge)*heavy+.92*grains
+ const settle=.024*light+.057*medium+(.10+.05*surge)*heavy+.19*grains
  if(settle>.0006){
   // A lighter snowfall never clears deeper snow left by an earlier storm.
   if(b.cover<ceiling)b.cover=Math.min(ceiling,b.cover+dt*settle)
   if(b.stamp&&b.trail){
    // Fade old footsteps in one small raster operation, not per person/frame.
-   b.burial+=dt*(.055*light+.16*medium+.34*heavy)
+   b.burial+=dt*(.055*light+.16*medium+.34*heavy+.53*grains)
    if(b.burial>=.06){
     const c=b.trail,q=c.getContext('2d')
     q.save();q.globalCompositeOperation='destination-out';q.globalAlpha=1-Math.exp(-b.burial)
@@ -33543,7 +33567,7 @@ function drawMoonDisk(q,x,y,r,phase,soft=true){
 }
 // ISKRA_HALF_FOG_V1: visuals only; preserve weather weights and transitions.
 const fogVisualDensity=.5
-const celestialSkyCoverage=[1,.72,1-(1-.44)*fogVisualDensity,.53,.27,.15,.78,1,.59,.22,.33,.79,.34,.72,.38,.48,.27,.36]
+const celestialSkyCoverage=[1,.72,1-(1-.44)*fogVisualDensity,.53,.27,.15,.78,1,.59,.22,.33,.79,.34,.72,.38,.48,.27,.36,.48]
 // The photosphere changes continuously around the underlying solstice calendar.
  // Keep the halo and disk geometry fixed; only the color of the visible disk changes.
 const seasonalSunBins=32,seasonalSunArt=new Map()
@@ -34095,7 +34119,7 @@ function lighting(t,flood=null){
   // Preserve reflectance and detail on snowy slopes, grass and roofs in both early eras.
   ctx.globalCompositeOperation='multiply'
   grad.addColorStop(0,'#101e37');grad.addColorStop(.21,'#45618a')
-  grad.addColorStop(.39,'#57595e');grad.addColorStop(.62,'#656565');grad.addColorStop(1,'#575757')
+  grad.addColorStop(.39,'#535962');grad.addColorStop(.62,'#60656e');grad.addColorStop(1,'#525760')
   ctx.fillStyle=grad;ctx.fillRect(0,0,W,H)
   ctx.globalCompositeOperation='screen'
   const blue=ctx.createLinearGradient(0,0,0,H)
@@ -36412,7 +36436,8 @@ const knows=label=>discoveries.some(d=>d.label===label&&has(d.id))
 function expeditionSignalKnown(){return archive().smokeNeighbourReply===true||s.c.trips>0||!!s.c.trip||s.c.world>0||epoch>1}
 function tripOK(i){return expeditionSignalKnown()&&epoch>=[0,0,2,6,8,8,9,9,9][i]&&(![3,4,5,6].includes(i)||knows(['','','','Глубинный насос','Стартовый стол','Навигация','Дальний перелёт'][i]))}
 const lightSnowCode=13,heavySnowCode=14,wetSnowCode=15,snowShowerCode=16,freezingRainCode=17
-const snowWeatherCodes=[lightSnowCode,8,heavySnowCode,9,wetSnowCode,snowShowerCode]
+const grainWeatherCode=18
+const snowWeatherCodes=[lightSnowCode,8,heavySnowCode,9,wetSnowCode,snowShowerCode,grainWeatherCode]
 const coldLiquidWeather=[3,4,5,10],seasonClimateDegrees=[11,24,10,-7]
 // The same unsaturated temperature drives both the precipitation phase and HUD.
 function weatherAirTemperature(at,code,festive=holidayWinterActive()){
@@ -36425,18 +36450,114 @@ function weatherAirTemperature(at,code,festive=holidayWinterActive()){
  const hour=skyModulo(at,celestialDayMS)/celestialDayMS
  const deg=Math.round(base+offset+Math.cos((hour-.54)*Math.PI*2)*(8-cover*.052));return window.iskraDroughtTemp?.(at,code,deg)??deg
 }
+// ISKRA_LOCAL_FREEZING_RAIN_V1 — ordinary, rare ice glaze, distinct from
+// the scripted Ice Age and mountain gale. Deterministic per calendar slot.
+function localIceExclusion(at){
+ const gale=window.iskraExtremeNordost?.(at)||window.iskraNordostPrelude?.(at)
+ const scripted=(s.weather===0||s.weather===NORDOST)&&at<s.weatherEnd&&at>=s.weatherEnd-eventSeconds(s.weather)*1000
+ return s.c.world!==0||epoch>1||gale||scripted||!!activeFirstIce()
+}
+function localFreezingRainCandidate(code,at,slot=skyCycle(at),festive=holidayWinterActive()){
+ if(localIceExclusion(at)||festive||![3,4,8,13,14].includes(code))return false
+ const f=((slot%weatherSlotsPerSeason)+.5)/weatherSlotsPerSeason,season=Math.floor(slot/weatherSlotsPerSeason)%4
+ if(!(season===0&&f<.40||season===2&&f>.60||season===3))return false
+ // Cold surface plus a randomly occurring shallow warm layer aloft; using
+ // the same deterministic slot and temperature values as the normal forecast.
+ const surface=weatherAirTemperature(at,code,festive),glaze=weatherAirTemperature(at,freezingRainCode,festive)
+ return surface>=-5&&surface<=-1&&glaze>=-5&&glaze<=-1&&seasonalPrecipitationRoll(slot,83)<.115
+}
+const localIceMemo={owner:null,era:-1,stamp:-1,amount:0,active:false}
+function localGlazeAmount(at=clockNow()){
+ const stamp=Math.floor(at/500)
+ if(localIceMemo.owner===s.c&&localIceMemo.era===epoch&&localIceMemo.stamp===stamp)return localIceMemo.amount
+ const set=(amount,active=false)=>{Object.assign(localIceMemo,{owner:s.c,era:epoch,stamp,amount,active});return amount}
+ if(localIceExclusion(at))return set(0)
+ const anchor=seasonClockAnchor(at),slot=skyCycle(at),fraction=clamp01((at-anchor-slot*weatherSlotMS)/weatherSlotMS)
+ const weather=air(slot,at),current=weather===freezingRainCode
+ // A single episode coats exposed surfaces, but cannot freeze a whole river.
+ // Preserve dry-cold ice for up to 3 slots, thaw much faster above zero.
+ let since=Infinity
+ for(let k=1;k<=3&&k<=slot;k++){
+  const before=anchor+(slot-k+.50)*weatherSlotMS
+  if(air(slot-k,before)===freezingRainCode){since=k-1+fraction;break}
+ }
+ const cold=weatherAirTemperature(at,weather),lifetime=cold>0?.55:2.5
+ const carry=.82*(1-seasonEase(clamp01(since/lifetime)))
+ const amount=current?Math.min(1,Math.max(carry,.82*seasonEase(clamp01(fraction/.52)))+(since<1?.18*seasonEase(fraction):0)):carry
+ return set(amount,current)
+}
+function localGlazeFactor(i,at,permanent=false,era=epoch){
+ if(permanent||era>1||s.c.world!==0)return 1
+ const amount=localGlazeAmount(at)
+ // Two consecutive, rare wet/inversion slots can lock the exposed mill
+ // machinery, but ice on the river itself remains the independent -15C rule.
+ if((i===1||i===2)&&amount>=.985)return 0
+ if(era===0)return 1 // all ordinary I-era weather penalties are already native
+ return 1-({0:.08,1:.14,2:.18,4:.12,15:.16,16:.08}[i]??0)*amount
+}
+// Cache static, muted glints from actual meadow pixels — not white snow and
+// not an opaque veil. The mask never reaches sky or lakes/river.
+const localGlazeGroundMasks=new WeakMap()
+function localGlazeGroundMask(plate){
+ if(!plate?.width||!plate.height)return null
+ let c=localGlazeGroundMasks.get(plate);if(c)return c
+ c=document.createElement('canvas');c.width=420;c.height=Math.round(420*plate.height/plate.width)
+ const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(plate,0,0,c.width,c.height)
+ const a=q.getImageData(0,0,c.width,c.height),p=a.data,w=c.width,h=c.height
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=(y*w+x)*4,R=p[i],G=p[i+1],B=p[i+2],Y=(R+G+B)/3
+  const down=seasonEase(clamp01((y/h-.37)/.20))
+  const water=B>R*1.12&&B>G*1.035&&x/w<.25?.0:1
+  const surface=clamp01((Y-22)/100),shine=(Math.sin(x*11.31+y*9.17)*.5+.5)**4
+  p[i]=181;p[i+1]=222;p[i+2]=245
+  p[i+3]=Math.round(255*down*water*surface*(.04+.26*shine))
+ }
+ q.putImageData(a,0,0);localGlazeGroundMasks.set(plate,c);return c
+}
+function paintLocalGlazeGround(plate,next,mix){
+ const amount=localGlazeAmount();if(amount<.015)return
+ const alpha=ctx.globalAlpha
+ const a=localGlazeGroundMask(plate),b=next&&localGlazeGroundMask(next)
+ ctx.save();ctx.globalAlpha=alpha*amount*.8*(b?1-mix:1)
+ if(a)ctx.drawImage(a,0,0,W,H)
+ if(b){ctx.globalAlpha=alpha*amount*.8*mix;ctx.drawImage(b,0,0,W,H)}
+ ctx.restore()
+}
+function paintLocalGlazeSprite(im,dest,opacity=1,q=ctx){
+ const amount=localGlazeAmount();if(amount<.015)return
+ const mask=window.iskraLocalFrostMask?.(im);if(!mask)return
+ q.save();q.globalAlpha*=amount*.70*opacity;q.drawImage(mask,...dest);q.restore()
+}
+function paintLocalGlazeTree(q,day,dest,rx,ry,lean,leafless,point){
+ const amount=localGlazeAmount();if(amount<.015||q!==ctx)return
+ const mask=window.iskraLocalFrostMask?.(day);if(!mask)return
+ q.save();q.globalAlpha*=amount*.60
+ if(point?.conifer)paintConiferSprite(q,mask,dest,rx,ry,lean,point)
+ else{
+  // Use native wind-pose cache with precisely the same hinges instead of
+  // a static rim that would float off branches.
+  const {im,pad,padY=0}=atlasTreePosed(mask,mask,rx,ry,lean,leafless,point)
+  const [x,y,w,h]=dest,s=pad*w/mask.width,v=padY*h/mask.height
+  q.drawImage(im,x-s,y-v,w+2*s,h+2*v)
+ }
+ q.restore()
+}
+window.iskraLocalGlazeAmount=localGlazeAmount
+window.iskraLocalFreezingRainStats=()=>({active:visibleAir()===freezingRainCode,amount:localGlazeAmount(),temp:weatherAirTemperature(clockNow(),freezingRainCode),slot:skyCycle(),era:epoch})
+
 function resolveColdPrecipitation(code,at,slot=null,festive){
- if(epoch!==0&&code===freezingRainCode)return wetSnowCode
+ if(epoch>1&&code===freezingRainCode)return wetSnowCode
  if(s.c.world!==0||!coldLiquidWeather.includes(code))return code
  const deg=weatherAirTemperature(at,code,festive)
  if(deg>1)return code
+ if(localFreezingRainCandidate(code,at,slot??skyCycle(at),festive))return freezingRainCode
  if(deg<=-4)return code===3?lightSnowCode:snowShowerCode
  const roll=seasonalPrecipitationRoll(slot??skyCycle(at),34)
- if(epoch===0&&roll<.21)return freezingRainCode // accreting ice is exclusive to era I
+ // Local glaze uses the rare warm-layer inversion rule above; global Ice Age is unchanged.
  if(deg<=-1||roll>.62)return snowShowerCode
  return wetSnowCode
 }
-const seasonWords=['Весна','Лето','Осень','Зима'],clouds=['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Норд-ост','Небольшой снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь']
+const seasonWords=['Весна','Лето','Осень','Зима'],clouds=['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Норд-ост','Небольшой снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь','Крупа']
 const skyCycle=(at=clockNow())=>Math.max(0,Math.floor((at-seasonClockAnchor())/weatherSlotMS))
 const RAINBOW_WEATHER=11,AFTER_RAIN_CLOUDS=0
 function rainbowDaylight(at=clockNow()){
@@ -36476,13 +36597,15 @@ function earthSeasonalAir(slot,season){
  // A bow can only belong to the immediate dry clear slot after a downpour.
  return dry===0&&[4,5].includes(earthSeasonalWetKind(slot-1))?RAINBOW_WEATHER:dry
 }
-function air(n=skyCycle(),at=clockNow(),festive=holidayWinterActive(),resolvePhase=true){
+function ordinaryAirBeforeGrains(n=skyCycle(),at=clockNow(),festive=holidayWinterActive(),resolvePhase=true){
  const p=festive?3:Math.floor(n/weatherSlotsPerSeason)%4
  if(p===3){
   const l=lightSnowCode,h=heavySnowCode
   // Building and easing off in fronts; all four modes use the same calendar and forecasts.
   const snow=[l,8,h,9,h,8,l,1,2,0,1,l,8,h,h,9,9,h,8,l,1,6,0,l][n%weatherSlotsPerSeason]
-  return s.c.world===0&&snow===9&&seasonalPrecipitationRoll(n,21)>=.23?h:snow
+  const normal=s.c.world===0&&snow===9&&seasonalPrecipitationRoll(n,21)>=.23?h:snow
+  const when=n===skyCycle(at)?at:seasonClockAnchor(at)+(n+.5)*weatherSlotMS
+  return resolvePhase&&localFreezingRainCandidate(normal,when,n,festive)?freezingRainCode:normal
  }
  const set=[[2,3,4,11,0,6,1,0,2,5,0,1],[0,1,7,0,6,5,4,11,0,10,1,0],[6,4,2,1,5,6,3,2,1,4,11,0]][p]
  const raw=s.c.world===0?earthSeasonalAir(n,p):set[n%12]
@@ -36495,6 +36618,16 @@ function air(n=skyCycle(),at=clockNow(),festive=holidayWinterActive(),resolvePha
  const prev=s.c.world===0?earthSeasonalWetKind(n-1):[4,5].includes(set[(n+11)%12])?set[(n+11)%12]:null
  const liquid=[4,5].includes(prev)&&[4,5].includes(resolveColdPrecipitation(prev,before,n-1,festive))
  return liquid&&rainbowDaylight(when)>.001?RAINBOW_WEATHER:AFTER_RAIN_CLOUDS
+}
+// ISKRA_SNOW_GRAINS_V1 — separate weather, not hail or freezing rain.
+function air(n=skyCycle(),at=clockNow(),festive=holidayWinterActive(),resolvePhase=true){
+ const raw=ordinaryAirBeforeGrains(n,at,festive,resolvePhase)
+ if(!resolvePhase||s.c.world!==0||epoch>1||![lightSnowCode,8,wetSnowCode,snowShowerCode].includes(raw))return raw
+ const season=festive?3:Math.floor(n/weatherSlotsPerSeason)%4
+ if(season===1||seasonalPrecipitationRoll(n,57)>=.10)return raw
+ const when=n===skyCycle(at)?at:seasonClockAnchor(at)+(n+.5)*weatherSlotMS
+ const deg=weatherAirTemperature(when,grainWeatherCode,festive)
+ return deg<=1&&deg>=-4?grainWeatherCode:raw
 }
 // ISKRA_PRECIPITATION_DENSITY_V1: a rare stronger pulse inside an already wet slot.
 const extremePrecipitationNames={4:'Экстремальный ливень',5:'Экстремальный ливень с грозой',9:'Очень сильная метель',10:'Очень сильный град',[heavySnowCode]:'Очень сильный снегопад'}
@@ -36958,7 +37091,7 @@ function windLean(x){
 // regardless of a chimney's individual emission clock or the train's clock.
 const smokeWindState={t:null,strength:.34,drift:.34}
 function weatherWindStrength(air,disaster=lastEvent){
- if(window.iskraExtremeNordost?.())return -3.66;const dryWind=window.iskraDroughtWind?.()??0;if((air===7||air===5)&&dryWind>0)return dryWind;return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:.34
+ if(window.iskraExtremeNordost?.())return -3.66;const dryWind=window.iskraDroughtWind?.()??0;if((air===7||air===5)&&dryWind>0)return dryWind;return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:air===grainWeatherCode?.45:.34
 }
 function updateSmokeWind(t){
  const air=visibleAir(),s=smokeWindState
@@ -37057,7 +37190,8 @@ const cloudWeatherProfiles=[
  [.98,[2,.46,.29],[5,.37,.31]],
  [.85,[1,.46,.28],[2,.70,.27]],
  [.98,[2,.63,.34],[5,.42,.29]],
- [.92,[1,.56,.25],[2,.68,.26]]
+ [.92,[1,.56,.25],[2,.68,.26]],
+ [.83,[1,.60,.28],[2,.65,.25]]
 ]
 // Backlit cloud decks are continuous only for sustained, heavy precipitation.
  // Coverage strength follows the same blended weather weights as the particles.
@@ -37076,11 +37210,12 @@ const precipitationCloudDeck=Object.freeze({
  14:[.91,[235,241,247]],   // heavy snow
  [wetSnowCode]:[.67,[224,235,243]],
  [snowShowerCode]:[.94,[226,237,246]],
- [freezingRainCode]:[.84,[129,153,176]]
+ [freezingRainCode]:[.84,[129,153,176]],
+ [grainWeatherCode]:[.73,[222,231,236]]
 })
 function paintPrecipitationCloudDeck(q,sky,weights,night,opacity){
  let total=0,r=0,g=0,b=0,snow=0
- for(const k of [4,5,8,9,10,13,14,wetSnowCode,snowShowerCode,freezingRainCode]){
+ for(const k of [4,5,8,9,10,13,14,wetSnowCode,snowShowerCode,freezingRainCode,grainWeatherCode]){
   const [cover,tint]=precipitationCloudDeck[k],a=(weights[k]??0)*cover
   if(snowWeatherCodes.includes(k))snow+=a
   total+=a;r+=tint[0]*a;g+=tint[1]*a;b+=tint[2]*a
@@ -37147,7 +37282,7 @@ const cloudFrontPlane=new Path2D('M0 26H400V96H0Z')
    of applying a Canvas image filter every frame. */
 const cloudWetTextureCache=new Map()
 function cloudWetTone(weights){
- const snowy=(weights[8]??0)+(weights[9]??0)+(weights[13]??0)+(weights[14]??0)+(weights[wetSnowCode]??0)+(weights[snowShowerCode]??0)
+ const snowy=(weights[8]??0)+(weights[9]??0)+(weights[13]??0)+(weights[14]??0)+(weights[wetSnowCode]??0)+(weights[snowShowerCode]??0)+(weights[grainWeatherCode]??0)
  const rain=(weights[4]??0)+(weights[5]??0)+.72*(weights[10]??0)+.60*(weights[freezingRainCode]??0)
  return Math.round(4*clamp01(snowy))-Math.round(4*clamp01(rain))
 }
@@ -37899,12 +38034,12 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
  q.restore()
 }
 // Smooth visual transitions over five seconds. The authoritative gameplay weather and its rewards do not change.
-const weatherVisual={target:-1,start:0,weights:new Float32Array(18),from:new Float32Array(18)}
+const weatherVisual={target:-1,start:0,weights:new Float32Array(19),from:new Float32Array(19)}
 const weatherBlendDuration=5.0
 const visualWeatherTarget=()=>window.iskraNordostPrelude?.()?0:window.iskraExtremeNordost?.()?6:window.iskraDryThunder?.()?5:(lastEvent===DROUGHT_EVENT||lastEvent===FOREST_FIRE_EVENT)&&window.iskraDroughtActive?.()?7:lastEvent===NORDOST?12:lastEvent===0?resolveColdPrecipitation(4,clockNow()):visibleAir()
 function weatherMixAt(now=performance.now()/1000,target=visualWeatherTarget(),state=weatherVisual){
- // A still-blending ice-rain sprite from era I must not leak into later scenes.
- if(epoch!==0){
+ // Local freezing rain is available only in the first two eras.
+ if(epoch>1||localIceExclusion(clockNow())){
   if(target===freezingRainCode)target=wetSnowCode
   if(state.target===freezingRainCode)state.target=wetSnowCode
   if(state.from[freezingRainCode]){state.from[wetSnowCode]+=state.from[freezingRainCode];state.from[freezingRainCode]=0}
@@ -37940,7 +38075,7 @@ function skyWeatherVisibility(){
  return weights.reduce((v,k,i)=>v+k*(celestialSkyCoverage[i]??1),0)
 }
 function paintWeatherAtmosphereNative(t,w,night,amount){
- const storm=[4,5,9,10,snowShowerCode,freezingRainCode].includes(w),fog=w===2,snow=snowProfiles[w]
+ const storm=[4,5,9,10,snowShowerCode,freezingRainCode,grainWeatherCode].includes(w),fog=w===2,snow=snowProfiles[w]
  ctx.save();ctx.globalAlpha*=amount*(fog?fogVisualDensity:1)
  const opacity=ctx.globalAlpha
  if(w===7){ctx.fillStyle='#ffae372a';ctx.fillRect(0,0,W,H)}
@@ -37961,7 +38096,7 @@ function paintWeatherAtmosphereNative(t,w,night,amount){
  ctx.restore()
 }
 // Separate near, middle and distant rain. Paths are batched by depth, not drawn drop by drop.
-const rainProfiles={3:[40,50,24,82],4:[145,186,91,149],5:[168,218,108,169],[freezingRainCode]:[75,97,46,124]}
+const rainProfiles={3:[40,50,24,82],4:[145,186,91,149],5:[168,218,108,169],[freezingRainCode]:[45,63,29,92]}
 function paintRain(t,night,w,q=ctx,quiet=calamityReduced()){
  if(quiet)return
  const p=rainProfiles[w],narrow=map.clientWidth<500,alpha=q.globalAlpha
@@ -38005,11 +38140,11 @@ function hailGrain(q,x,y,r,slope){
  q.lineTo(x+r*.31,y+r*.79)
  q.lineTo(x-r*.62,y+r*.61);q.closePath()
 }
-function paintHail(t,night,amount,impacts,q=ctx,quiet=calamityReduced()){
+function paintHail(t,night,amount,impacts,q=ctx,quiet=calamityReduced(),grains=false){
  if(amount<=.004||quiet&&!impacts)return
  q.save()
  const alpha=q.globalAlpha*amount,narrow=map.clientWidth<500
- const density=(quiet?.30:narrow?.76:1)*(1+.62*precipitationBurst(hailWeatherCode))
+ const density=(quiet?.30:narrow?.76:1)*(grains?1.47:1+.62*precipitationBurst(hailWeatherCode))
  for(let k=0;k<hailBands.length;k++){
   const n=Math.ceil(hailBands[k]*density),stones=new Path2D(),glints=new Path2D(),taps=new Path2D(),trails=new Path2D()
   for(let i=0;i<n;i++){
@@ -38019,7 +38154,7 @@ function paintHail(t,night,amount,impacts,q=ctx,quiet=calamityReduced()){
    // enters high in the frame, never teleporting halfway down its fall.
    const y=H*(.46+k*.164+p.y*.193)
    const x=blizzardWrap(p.x*(W+18)+lap*(37.83+p.seed*67),W+18)-9
-   const r=(.44+.27*k)*(.78+.51*p.size)
+   const r=(.44+.27*k)*(.78+.51*p.size)*(grains?.76:1)
    let px=x,py=y,a=(u-.56)*cycle
    if(!impacts){
     if(u>=.56||u<.025)continue
@@ -38029,12 +38164,12 @@ function paintHail(t,night,amount,impacts,q=ctx,quiet=calamityReduced()){
     const tail=r*(1.9+.9*k)*(.6+.4*f)
     trails.moveTo(px-wind*tail,py-tail);trails.lineTo(px,py)
    }else if(!quiet){
-    if(a<0||a>(k===2?.32:.27))continue
+    if(a<0||a>(grains?.095:k===2?.32:.27))continue
     const d=p.angle<.28?-1:1,first=.15+.035*p.kick,span=(k*.6+1.15)*(1+p.kick*.87)
     px+=d*span*a*8.6
     const f=a<first?a/first:Math.min(1,(a-first)/(.07+.018*p.kick))
-    py-=Math.max(0,4*f*(1-f))*span*(a<first?1.12:.22)
-    if(a<.064&&p.chip>.34){
+    py-=Math.max(0,4*f*(1-f))*span*(a<first?1.12:.22)*(grains?.17:1)
+    if(!grains&&a<.064&&p.chip>.34){
      const n=a/.064,rad=r*(1.05+1.1*n)
      taps.moveTo(x-rad,y-.2);taps.lineTo(x-rad*.56,y-.37-r*.45*n)
      taps.moveTo(x+rad*.49,y-.42);taps.lineTo(x+rad,y-.1-r*.45*n)
@@ -38042,16 +38177,17 @@ function paintHail(t,night,amount,impacts,q=ctx,quiet=calamityReduced()){
    }
    const size=impacts?r*(quiet?.66:Math.max(.49,1.02-a*1.6)):r
    hailGrain(stones,px,py,size,Math.sin(p.angle*6.28+a*12)*size*.32)
-   if(!quiet&&k&&p.size>.23){
+   if(!grains&&!quiet&&k&&p.size>.23){
     glints.moveTo(px-size*.52,py-size*.26)
     glints.lineTo(px-size*.12,py-size*.59)
     glints.lineTo(px+size*.39,py-size*.43)
    }
   }
   q.globalAlpha=alpha*(.53+k*.16)*(1-.18*night)*(quiet?.78:1)
-  q.fillStyle=night>.53?'#9dbbd1':'#c3dce8';q.fill(stones)
+  if(grains)q.globalAlpha=alpha*(.90+.035*k)*(quiet?.78:1)
+  q.fillStyle=grains?(night>.53?'#dceaf2':'#fbfdff'):(night>.53?'#9dbbd1':'#c3dce8');q.fill(stones)
   q.lineCap='round';q.lineJoin='round'
-  if(!impacts){q.globalAlpha=alpha*(.18+.065*k)*(1-.21*night);q.strokeStyle='#c2dcec';q.lineWidth=.25+.07*k;q.stroke(trails)}
+  if(!impacts&&!grains){q.globalAlpha=alpha*(.18+.065*k)*(1-.21*night);q.strokeStyle='#c2dcec';q.lineWidth=.25+.07*k;q.stroke(trails)}
   if(!quiet){
    q.globalAlpha=alpha*(.45+.12*k)*(1-.16*night);q.strokeStyle='#f0f9ff';q.lineWidth=.21+k*.08;q.stroke(glints)
    if(impacts){q.globalAlpha*=.78;q.lineWidth=.22+k*.07;q.stroke(taps)}
@@ -38062,6 +38198,8 @@ function paintHail(t,night,amount,impacts,q=ctx,quiet=calamityReduced()){
 function paintGroundHail(t,night){
  const amount=weatherMixAt()[hailWeatherCode]
  if(amount>.004)paintHail(t,night,amount,true)
+ const grains=weatherMixAt()[grainWeatherCode]??0
+ if(grains>.004)paintHail(t,night,grains,true,ctx,calamityReduced(),true)
 }
 
 // Build deterministic bifurcating electrical channels once per strike.
@@ -38145,6 +38283,7 @@ function paintWeatherParticles(t,w,night,amount,dryAir){
   if(w===wetSnowCode){ctx.globalAlpha*=.43;paintRain(t,night,3)}
  }else if(rainProfiles[w])paintRain(t,night,w)
  else if(w===hailWeatherCode)paintHail(t,night,1,false)
+ else if(w===grainWeatherCode){paintHail(t,night,1,false,ctx,calamityReduced(),true);ctx.globalAlpha*=.46;paintSnow(t,night,lightSnowCode)}
  else if(dryAir>0&&w===6&&climate()!==2){
   ctx.globalAlpha*=dryAir
   if(!calamityReduced())for(let j=0;j<32;j++){
@@ -38176,11 +38315,244 @@ function paintAutumnGroundLeaves(t,dryAir){
  }
  ctx.restore()
 }
+// ISKRA_ORDINARY_FOG_TYPES_V1 — visual modes of weather ID 2, not new weather
+// events. Humidity haze may also accompany a normal wet slot. Never alters yield.
+const fogModes=[
+ {name:'Дымка',short:'Дымка',full:'Лёгкая равномерная дымка, дальние предметы чуть теряют контраст',cloud:'Слабая дымка, небо видно',visibility:'Незначительно снижена',
+  stops:[[0,.09],[.30,.16],[.52,.20],[.8,.11],[1,.06]],wisps:0},
+ {name:'Поземный туман',short:'Позем. туман',full:'Поземный туман стелется у земли и над рекой, не закрывая небо и горы',cloud:'Небо видно, туман у земли',visibility:'Снижена у земли',
+  stops:[[0,0],[.40,0],[.52,.08],[.64,.26],[.81,.27],[1,.18]],wisps:5},
+ {name:'Просвечивающий туман',short:'Просвеч. туман',full:'Низкий просвечивающий туман в долине; горы и небо остаются видны',cloud:'Небо и горы просматриваются над туманом',visibility:'Снижена в долине',
+  stops:[[0,0],[.25,0],[.36,.06],[.47,.38],[.65,.42],[.83,.24],[1,.11]],wisps:5},
+ {name:'Туман',short:'Туман',full:'Плотный туман скрывает дальнюю часть долины, горы и небо; ближние объекты различимы',cloud:'Небо скрыто плотным туманом',visibility:'Низкая',
+  stops:[[0,.79],[.30,.86],[.48,.88],[.67,.66],[.83,.38],[1,.21]],wisps:4}
+].map((o,i)=>({...o,id:i}))
+const ordinaryFogMemo={owner:null,era:-1,slot:-1,code:-1,mode:null,ice:false}
+const ordinaryFogDisplay={owner:null,era:-1,time:null,levels:new Float32Array(8)}
+const fogTextures=new Map(),fogVisualStats={frames:0,draws:0,bakes:0,glints:0}
+function ordinaryFogExcluded(at=clockNow()){
+ if(s.c.world!==0)return true
+ if(window.iskraNordostPrelude?.(at)||window.iskraExtremeNordost?.(at)||window.iskraDroughtActive?.(at)||activeFirstIce())return true
+ return Number.isInteger(s.weather)&&s.weather>=0&&at<s.weatherEnd&&at>=s.weatherEnd-eventSeconds(s.weather)*1000
+}
+function ordinaryFogSlotMid(slot,at=clockNow()){return seasonClockAnchor(at)+(slot+.5)*weatherSlotMS}
+function ordinaryFogProfile(at=clockNow(),code=2){
+ if(s.c.world!==0||![2,3,4].includes(code)||ordinaryFogExcluded(at))return null
+ const slot=skyCycle(at),mid=ordinaryFogSlotMid(slot,at),memo=ordinaryFogMemo
+ if(memo.owner===s.c&&memo.era===epoch&&memo.slot===slot&&memo.code===code)return memo.mode
+ const roll=seasonalPrecipitationRoll(slot,103),p=mapDayCycle(mid).part,low=p!=='day'
+ let id=-1
+ // Weak humidity veil is allowed alongside drizzle/rain only occasionally.
+ if(code!==2){if(roll<(code===3?.22:.13))id=0}
+ else if(low)id=roll<.47?1:roll<.65?2:roll<.82?0:3
+ else id=roll<.45?0:roll<.77?2:3
+ let result=null,ice=false
+ if(id>=0){
+  const temp=Math.max(...[-.48,0,.48].map(d=>weatherAirTemperature(mid+d*weatherSlotMS,code))),r=seasonalPrecipitationRoll(slot,104)
+  // Keep the label stable, and require the whole slot to remain sufficiently cold.
+  ice=code===2&&(temp<=-15||temp<=-10&&r<.45)
+  const base=fogModes[id]
+  const names=['Ледяная дымка','Поземный ледяной туман','Просвечивающий ледяной туман','Ледяной туман']
+  const short=['Ледяная дымка','Лед. позем. туман','Лед. туман','Ледяной туман']
+  result=ice?{...base,ice:true,name:names[id],short:short[id],full:base.full+'. Мельчайшие кристаллы льда слегка мерцают в источниках света',cloud:base.cloud+' · ледяные кристаллы'}:base
+ }
+ Object.assign(memo,{owner:s.c,era:epoch,slot,code,mode:result,ice})
+ return result
+}
+function ordinaryFogForecast(code,at=clockNow()){
+ const next=ordinaryFogSlotMid(skyCycle(at)+1,at)
+ return ordinaryFogProfile(next,code)?.name||''
+}
+function fogTexture(mode,night,wisp=false){
+ const key=mode+'|'+Number(night)+'|'+Number(wisp)
+ if(fogTextures.has(key))return fogTextures.get(key)
+ const c=document.createElement('canvas'),q=c.getContext('2d')
+ c.width=wisp?512:2;c.height=wisp?128:256
+ const tone=night?'105,126,150':mode>=4?'207,226,236':'195,207,214'
+ if(wisp){
+  q.translate(256,64);q.scale(256,64)
+  const g=q.createRadialGradient(0,0,0,0,0,1)
+  g.addColorStop(0,'rgba('+tone+',.43)');g.addColorStop(.46,'rgba('+tone+',.25)');g.addColorStop(1,'rgba('+tone+',0)')
+  q.fillStyle=g;q.fillRect(-1,-1,2,2)
+ }else{
+  const g=q.createLinearGradient(0,0,0,c.height)
+  for(const [y,a] of fogModes[mode%4].stops)g.addColorStop(y,'rgba('+tone+','+a+')')
+  q.fillStyle=g;q.fillRect(0,0,c.width,c.height)
+ }
+ fogTextures.set(key,c);fogVisualStats.bakes++;return c
+}
+let fogCrystalTile=null
+function fogCrystal(){
+ if(fogCrystalTile)return fogCrystalTile
+ const c=document.createElement('canvas');c.width=c.height=64
+ const q=c.getContext('2d'),g=q.createRadialGradient(32,32,0,32,32,31)
+ g.addColorStop(0,'rgba(244,253,255,.92)');g.addColorStop(.12,'rgba(211,238,255,.52)');g.addColorStop(.42,'rgba(184,216,240,.12)');g.addColorStop(1,'transparent')
+ q.fillStyle=g;q.fillRect(0,0,64,64)
+ q.fillStyle='#edfaff88';q.beginPath();q.moveTo(32,18);q.lineTo(34,30);q.lineTo(45,32);q.lineTo(34,34);q.lineTo(32,46);q.lineTo(30,34);q.lineTo(19,32);q.lineTo(30,30);q.closePath();q.fill()
+ fogCrystalTile=c;fogVisualStats.bakes++;return c
+}
+function fogDrawGlints(t,amount,mode,night){
+ if(amount<.025||calamityReduced())return
+ const {sun,moon,phase}=skyObjectPose(clockNow()),a=ctx.globalAlpha,sprite=fogCrystal(),tau=Math.PI*2
+ const glint=(x,y,j,power)=>{
+  if(power<.01||x<0||x>W||y<0||y>H)return
+  const pulse=seasonEase(clamp01((Math.sin(t*.85+j*2.613)-.10)/.90))*.65
+  if(pulse<.025)return
+  const r=.8+(j%3)*.40
+  ctx.globalAlpha=a*amount*power*pulse*.70;ctx.drawImage(sprite,x-r,y-r,2*r,2*r);fogVisualStats.glints++
+ }
+ ctx.save()
+ // In daylight or moonlight, crystals gleam only in the light-facing patch.
+ // A low fog is never allowed to paint sparkles in otherwise clear sky.
+ const body=night>.5?moon:sun
+ const strength=body.alpha*(night>.5?.50*(.5-.5*Math.cos(phase*tau)):1-night)*ridgeTransmission(body,night>.5?5.25:4)
+ if(strength>.025){
+  const band=mode%4
+  const top=band===1?.59:band===2?.49:band===0?.34:.24
+  for(let i=0;i<5;i++){
+   const x=body.x+Math.sin(i*2.4+t*.12)*W*.074,y=H*(top+.065*(i%3))+Math.sin(t*.23+i)*2
+   glint(x,y,i,strength*(band===3?.45:1))
+  }
+ }
+ // The local lights use the actual occupied emitter positions and are omitted
+ // if there is no settlement/campfire; no floating stars in unlit fog.
+ if(night>.25&&s.c.world===0){
+  for(const i of [0,3,4,15]){
+   if(!sourceOnField(i))continue
+   const [x,y]=i===0&&epoch===0&&activeCount===1?hearthPlace():worldSourceFoot(i)
+   const z=groundSourceSide(i,stage(i),historicalEarth())
+   for(let j=0;j<2;j++)glint(x+Math.sin(j*3.1+i)*z*.18,y-z*(.10+.11*j)+Math.sin(t*.21+j)*.5,j+i+7,night*.67)
+  }
+ }
+ ctx.restore()
+}
+function fogDrawMode(t,idx,alpha,night){
+ if(alpha<.003)return
+ const opacity=ctx.globalAlpha,mode=idx%4,profile=fogModes[mode]
+ ctx.save()
+ const dayOpacity=alpha*(1-night),nightOpacity=alpha*night
+ if(dayOpacity>.003){ctx.globalAlpha=opacity*dayOpacity;ctx.drawImage(fogTexture(idx,false),0,0,W,H);fogVisualStats.draws++}
+ if(nightOpacity>.003){ctx.globalAlpha=opacity*nightOpacity;ctx.drawImage(fogTexture(idx,true),0,0,W,H);fogVisualStats.draws++}
+ // Fixed baked blobs advect slowly; position and alpha wave are the only
+ // changing values. No blur, per-frame gradients, or readback.
+ for(let j=0;j<profile.wisps;j++){
+  const lower=mode===1,scale=lower?.36:.47,w=W*scale,h=H*(lower?.09:.14)
+  const u=((j*.417+t*.012)%1+1)%1,x=-w+u*(W+2*w)
+  const y=H*(lower?.64:mode===2?.49:.38)+(j%3)*H*(lower?.092:.12)+Math.sin(j+t*.25)*H*.018
+  const wave=.68+.22*Math.sin(t*.18+j*1.7)
+  const a=alpha*wave*.65
+  if(a*(1-night)>.003){ctx.globalAlpha=opacity*a*(1-night);ctx.drawImage(fogTexture(idx,false,true),x,y,w,h);fogVisualStats.draws++}
+  if(a*night>.003){ctx.globalAlpha=opacity*a*night;ctx.drawImage(fogTexture(idx,true,true),x,y,w,h);fogVisualStats.draws++}
+ }
+ ctx.restore()
+ if(idx>=4)fogDrawGlints(t,alpha,idx,night)
+}
+const frostVaporMemo={owner:null,stamp:-1,temp:0,active:false}
+function paintCombustionFrostFog(t,night){
+ if(s.c.world!==0||!sourceOnField(0)||Math.abs(smokeWindState.strength)>.47)return
+ const at=clockNow(),m=frostVaporMemo,stamp=Math.floor(at/500)
+ if(m.owner!==s.c||m.stamp!==stamp){const temp=weatherAirTemperature(at,visibleAir());Object.assign(m,{owner:s.c,stamp,temp,active:temp<=-31&&!ordinaryFogExcluded(at)&&seasonalPrecipitationRoll(skyCycle(at),109)<=.15})}
+ if(!m.active)return;const temp=m.temp
+ // Truly local freezing mist around the active hearth; it doesn't replace
+ // the area's weather forecast or create a new disaster.
+ const [x,y]=epoch===0&&activeCount===1?hearthPlace():worldSourceFoot(0)
+ const w=groundSourceSide(0,stage(0),historicalEarth()),a=ctx.globalAlpha
+ ctx.save();ctx.globalAlpha=a*.25*seasonEase(clamp01((-temp-30)/8))
+ ctx.drawImage(fogTexture(5,night>.5,true),x-w*.72+Math.sin(t*.35),y-w*.20,w*1.44,w*.55);ctx.restore()
+}
+function paintOrdinaryFog(t,weights,night){
+ if(s.c.world!==0)return
+ const d=ordinaryFogDisplay,at=clockNow()
+ if(d.owner!==s.c||d.era!==epoch||d.time===null||t<d.time){d.owner=s.c;d.era=epoch;d.time=t-.1;d.levels.fill(0)}
+ const dt=Math.max(.0,Math.min(.25,t-d.time));d.time=t
+ const code=visualWeatherTarget(),profile=ordinaryFogProfile(at,code)
+ const id=profile?profile.id+(profile.ice?4:0):-1
+ const target=id<0?0:code===2?weights[2]:Math.min(.70,weights[code]*.76)
+ const blend=1-Math.exp(-dt/1.5)
+ for(let i=0;i<d.levels.length;i++){
+  const next=i===id?target:0
+  d.levels[i]+=(next-d.levels[i])*blend
+  if(d.levels[i]<.003&&!next)d.levels[i]=0
+  if(d.levels[i]>.003)fogDrawMode(t,i,d.levels[i],night)
+ }
+ fogVisualStats.frames++
+ paintCombustionFrostFog(t,night)
+}
+window.iskraOrdinaryFogStats=()=>({slot:skyCycle(),weather:visibleAir(),profile:ordinaryFogProfile(clockNow(),visibleAir())?.name||null,levels:[...ordinaryFogDisplay.levels],...fogVisualStats})
+
+// ISKRA_HEAT_LIGHTNING_V1 — distant thunderstorm beyond the mountains.
+// Local weather and production remain unchanged; no sound, no local bolt,
+// no scene-wide illumination and no temporary daytime shadows.
+const farLightningArt=[null,null],farLightningStats={draws:0,textureBakes:0};
+function distantLightningWindow(at=clockNow(),code=visualWeatherTarget(),weights=null){
+ if(s.c.world!==0||lastEvent!==-1||activeFirstIce()||window.iskraNordostPrelude?.()||window.iskraExtremeNordost?.()||window.iskraDryThunder?.()||window.iskraDroughtActive?.()||![0,1,6].includes(code))return null
+ const season=Math.floor(calendarSeasonTime(at))%4
+ if(season!==0&&season!==1)return null
+ const slot=skyCycle(at),anchor=seasonClockAnchor(at),mid=anchor+(slot+.5)*weatherSlotMS
+ const night=dusk(at),darkSlot=dusk(mid)>.46
+ // Only a distant evening cloud bank can make these visible by day. A
+ // quiet clear local night may still see lightning 70–100 km away.
+ if(night<.46&&(code!==1&&code!==6||weights&&((weights[1]??0)+.72*(weights[6]??0)<.42)))return null
+ if(weights&&(weights[3]+weights[4]+weights[5]+weights[8]+weights[9]+weights[10]+weights[13]+weights[14]+weights[15]+weights[16]+weights[17]+(weights[18]??0)>.015))return null
+ const sal=k=>seasonalPrecipitationRoll(slot,k)
+ if(sal(141)>=(darkSlot?.085:.026))return null
+ const age=(at-anchor-slot*weatherSlotMS)/1000-(5+sal(142)*23)
+ const duration=10.4+sal(143)*5.5
+ if(age<0||age>duration)return null
+ return {slot,age,duration,night,x:W*(.18+.64*sal(144)),spread:58+sal(145)*36,distance:night>.46?70+Math.round(sal(146)*30):15+Math.round(sal(146)*5)}
+}
+function distantLightningEnvelope(age,slot){
+ // A flash is smooth but short. The stronger first pulse sometimes leaves
+ // a weaker second pulse, not a repetitive strobe.
+ const peak=(p,rise,fade)=>p<0||p>rise+fade?0:seasonEase(clamp01(p/rise))*seasonEase(1-clamp01((p-rise)/fade))
+ let amount=0
+ for(let k=0;k<3;k++){
+  const start=[.65,4.2,8.35][k]+seasonalPrecipitationRoll(slot,151+k)*.82,phase=age-start
+  const strength=.68+.32*seasonalPrecipitationRoll(slot,155+k)
+  amount=Math.max(amount,strength*peak(phase,.045,.30))
+  if(seasonalPrecipitationRoll(slot,159+k)>.48)amount=Math.max(amount,strength*.54*peak(phase-.22,.035,.23))
+ }
+ return amount
+}
+function farLightningTexture(night){
+ const id=night?1:0;if(farLightningArt[id])return farLightningArt[id]
+ const c=document.createElement('canvas');c.width=180;c.height=100
+ const q=c.getContext('2d')
+ // Source hidden below the skyline; only a diffuse glow spills upward. Two
+ // asymmetrical ellipses illuminate cloud texture, never display a bolt.
+ const lobe=(x,y,rx,ry,power)=>{
+  q.save();q.translate(x,y);q.scale(rx,ry);q.globalAlpha=power
+  const g=q.createRadialGradient(0,0,0,0,0,1)
+  g.addColorStop(0,night?'rgba(226,232,255,.92)':'rgba(249,250,255,.65)')
+  g.addColorStop(.31,night?'rgba(161,187,238,.53)':'rgba(224,233,248,.39)')
+  g.addColorStop(.67,night?'rgba(133,159,224,.13)':'rgba(194,215,242,.12)')
+  g.addColorStop(1,'rgba(169,188,234,0)');q.fillStyle=g;q.fillRect(-1,-1,2,2);q.restore()
+ }
+ lobe(86,75,82,41,.79);lobe(118,62,56,36,.40);lobe(52,80,40,29,.57)
+ farLightningStats.textureBakes++;return farLightningArt[id]=c
+}
+function paintDistantLightning(t,weights,night,q=ctx){
+ const p=distantLightningWindow(clockNow(),visualWeatherTarget(),weights);if(!p)return
+ const alpha=distantLightningEnvelope(p.age,p.slot)
+ if(alpha<.006)return
+ const sky=earthSkyPath();if(!sky)return
+ // The photographed ridgeline is the native coordinate calibration.
+ const rawX=p.x/W*1535,j=Math.floor(rawX/4),z=rawX/4-j
+ const ridge=((dawnClearRidge[j]??140)*(1-z)+(dawnClearRidge[j+1]??dawnClearRidge[j]??140)*z)*H/1024
+ const w=p.spread*1.52,h=w*.49,x=p.x-w*.5,y=ridge-h*.77
+ q.save();q.clip(sky);q.globalCompositeOperation='screen'
+ q.globalAlpha*=alpha*(night>.46?.58:.25)*(calamityReduced()?.40:1)
+ q.drawImage(farLightningTexture(night>.46),x,y,w,h);q.restore()
+ farLightningStats.draws++
+}
+window.iskraDistantLightning=()=>{const p=distantLightningWindow(clockNow(),visualWeatherTarget(),weatherMixAt());return {...farLightningStats,active:!!p,pose:p,flash:p?distantLightningEnvelope(p.age,p.slot):0}}
 function weatherVeil(t){
  const weights=weatherMixAt(),night=clamp01(darkness)
- for(let w=0;w<weights.length;w++)if(weights[w]>.004)paintWeatherAtmosphere(t,w,night,weights[w])
+ for(let w=0;w<weights.length;w++)if(weights[w]>.004&&(w!==2||s.c.world!==0))paintWeatherAtmosphere(t,w,night,weights[w])
  paintThunderMeadowFlash(ctx,t,weights,night)
  paintMovingClouds(t,weights,night)
+ paintDistantLightning(t,weights,night)
+ paintOrdinaryFog(t,weights,night)
  // Wet weather suppresses the ordinary dry-air streaks.
  const rain=weights[3]+weights[4]+weights[5]+weights[hailWeatherCode]+weights[wetSnowCode]+weights[snowShowerCode]+weights[freezingRainCode]
  const dryAir=clamp01(1-rain/.72)
@@ -38614,10 +38986,11 @@ function lamps(t,flood){
  if(cut!==null)ctx.restore()
  }
 }
-const tales=['Лесной дух','Ведьма','Серебряный след','Призрачный всадник','Алхимик','Снежный человек','Призрак реки','Хранитель времени','Человек в чёрном','Путешественник во времени','Двойник','Свет над перевалом','Нефритовый дракон','Загадочный небесный фонарь','Призрачная процессия императора']
-const secretsLore=['В тумане между соснами проступил хранитель леса.','При полной луне на лугу собирали травы.','На первом снегу вспыхнул серебряный узор. У самой тропы он растаял.','Гром заглушил стук копыт.','На закате путник оставил золотую колбу.','Метель скрыла огромные следы.','На воде дрожал силуэт без отражения.','На границе лет остановились все часы.','После странного света пришёл незнакомец.','Гость назвал дату следующего открытия.','На дороге встретился знакомый из прошлой жизни.','Над перевалом беззвучно проплыл светящийся диск.','После сильного дождя горы окутало туманом. На несколько мгновений между облаками проступило длинное змеевидное тело. Осталось только свидетельство очевидца.','В ночь полнолуния над рисовыми ступенями проплыл золотистый фонарь. Он двигался против ветра, хотя на земле не было видно ни одного человека.','В осеннем тумане на Великой стене показался одинокий факел. За его предводителем возникла цепочка древних штандартов. У башни призрачный караван остановился и растворился.']
-const mysticEffects=['+8% выработка лесных источников (дровосек и его развитие).','+6% выработка источников ночью.','+6% выработка источников зимой.','−5% длительность новых экспедиций.','+8% выработка кузницы, гончарной печи и литейной.','+10% выработка источников во время снегопада и метели.','+8% выработка водяной мельницы, колодца, акведука и приливной турбины.','+4% постоянная автоматическая выработка всех источников.','+1 п. п. шанс двойной выплаты.','+2 п. п. шанс более редкого артефакта.','+5% энергия от костра и его развития.','+8% выработка научных источников.','+6% выработка фермы и водяной мельницы в туман и сильный дождь.','+8% выработка автоматических источников в ночь полнолуния.','+5% выработка всех автоматических источников осенью.']
+const tales=['Лесной дух','Ведьма','Серебряный след','Призрачный всадник','Алхимик','Снежный человек','Призрак реки','Хранитель времени','Человек в чёрном','Путешественник во времени','Двойник','Свет над перевалом','Нефритовый дракон','Загадочный небесный фонарь','Призрачная процессия императора','Мираж']
+const secretsLore=['В тумане между соснами проступил хранитель леса.','При полной луне на лугу собирали травы.','На первом снегу вспыхнул серебряный узор. У самой тропы он растаял.','Гром заглушил стук копыт.','На закате путник оставил золотую колбу.','Метель скрыла огромные следы.','На воде дрожал силуэт без отражения.','На границе лет остановились все часы.','После странного света пришёл незнакомец.','Гость назвал дату следующего открытия.','На дороге встретился знакомый из прошлой жизни.','Над перевалом беззвучно проплыл светящийся диск.','После сильного дождя горы окутало туманом. На несколько мгновений между облаками проступило длинное змеевидное тело. Осталось только свидетельство очевидца.','В ночь полнолуния над рисовыми ступенями проплыл золотистый фонарь. Он двигался против ветра, хотя на земле не было видно ни одного человека.','В осеннем тумане на Великой стене показался одинокий факел. За его предводителем возникла цепочка древних штандартов. У башни призрачный караван остановился и растворился.','В жарком полуденном воздухе над травой засияло озеро. В воде отражались деревья, которых там никогда не было. Когда путник подошёл ближе, от оазиса остался только зной. Видел ли он другое место — или это игра света?']
+const mysticEffects=['+8% выработка лесных источников (дровосек и его развитие).','+6% выработка источников ночью.','+6% выработка источников зимой.','−5% длительность новых экспедиций.','+8% выработка кузницы, гончарной печи и литейной.','+10% выработка источников во время снегопада и метели.','+8% выработка водяной мельницы, колодца, акведука и приливной турбины.','+4% постоянная автоматическая выработка всех источников.','+1 п. п. шанс двойной выплаты.','+2 п. п. шанс более редкого артефакта.','+5% энергия от костра и его развития.','+8% выработка научных источников.','+6% выработка фермы и водяной мельницы в туман и сильный дождь.','+8% выработка автоматических источников в ночь полнолуния.','+5% выработка всех автоматических источников осенью.','+4% автоматическая выработка летом.']
 function mysticArt(i,large=false){
+ if(i===15)return window.iskraMirageArt?.(large)??'<span class="mystic-art">Мираж</span>';
  const v=[32,33,32,33,3,35,32,31,34,5,eraSkin()][i],size=large?' mystic-art-large':''
  if(i===2)return '<span class="mystic-art'+size+'"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#d9fff0" stroke="#81f3d9" stroke-width="2" d="M32 5 41 23 59 32 41 41 32 59 23 41 5 32 23 23Z"/></svg></span>'
  if(i===11)return '<span class="mystic-art'+size+'"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="27" rx="12" ry="9" fill="#bdd6d7"/><ellipse cx="32" cy="34" rx="27" ry="8" fill="#303a54" stroke="#72fffbbc"/>'+[18,25,32,39,46].map(x=>'<circle cx="'+x+'" cy="35" r="2" fill="#acffff"/>').join('')+'</svg></span>'
@@ -38899,12 +39272,12 @@ for(const [g,n,team] of newsCast)for(const [body,end] of newsSketches){
  journalJokes.push([g,n+' '+verb+' '+team+'. '+end])
 }
 // Weather text is derived from the same visible mix and calendar forecast as the sky.
-const weatherCompactNames=Object.freeze(['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Норд-ост','Мелк. снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь'])
+const weatherCompactNames=Object.freeze(['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Норд-ост','Мелк. снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь','Крупа'])
 const weatherText=Object.freeze([
  'Ясно, без осадков','Переменная облачность','Туман, видимость снижена','Облачно, моросит','Сплошная облачность, ливень','Грозовые тучи, ливень',
  'Ветрено, облака быстро движутся','Сухо и жарко, без осадков','Облачно, идёт снег','Метель, сильный ветер и снег','Град из плотных облаков',
  'Прояснение после дождя, видна радуга','Норд-ост, порывистый северо-восточный ветер','Облачно, лёгкий снег','Плотная облачность, сильный снегопад',
- 'Мокрый снег','Ливневый снег, видимость снижена','Ледяной дождь, возможен гололёд'
+ 'Мокрый снег','Ливневый снег, видимость снижена','Ледяной дождь: капли замерзают на деревьях, крышах и земле; образуется гололёд','Снежная крупа: непрозрачные белые зёрна 2–5 мм, короткий интенсивный снеговой заряд'
 ])
 function weatherNextSlot(at=clockNow()){
  // A regular forecast is not valid while the scripted weather owns the sky.
@@ -38913,16 +39286,19 @@ function weatherNextSlot(at=clockNow()){
 }
 function describeMapWeather(current=dominantWeatherVisual(),goal=weatherVisual.target,at=clockNow(),next=weatherNextSlot(at)){
  const rain=next===3||next===4||next===5,snow=snowWeatherCodes.includes(next)
- const base=weatherText[current]??'Переменная погода'
+ const fog=ordinaryFogProfile(at,current),goalFog=ordinaryFogProfile(at,goal)
+ const base=current===2&&fog?fog.full:(weatherText[current]??'Переменная погода')+(fog?'. '+fog.full:'')
  const currentLabel=current===1&&current===goal
   ?rain?'Облачно, возможен дождь':snow?'Облачно, возможен снег':base
   :base
- const transition=goal>=0&&goal!==current?'. Погода меняется: '+weatherCompactNames[goal].toLowerCase():''
+ const transition=goal>=0&&goal!==current?'. Погода меняется: '+(goal===2&&goalFog?goalFog.name:weatherCompactNames[goal]).toLowerCase():''
  // A full phrase remains reachable in one tap, while the bar stays one line.
- const desktop=current===0?'Ясно, сухо':current===1?(current===goal&&rain?'Возможен дождь':current===goal&&snow?'Возможен снег':'Перем. облачность'):current===13?'Мелкий снег':weatherCompactNames[current]??'Погода'
- const full=currentLabel+transition
- const notice=next===null?'':weatherText[next]??weatherCompactNames[next]
- return {compact:weatherCompactNames[current]??'Погода',desktop,full,notice}
+ const desktop=current===2&&fog?fog.short:current===0?'Ясно, сухо':current===1?(current===goal&&rain?'Возможен дождь':current===goal&&snow?'Возможен снег':'Перем. облачность'):current===13?'Мелкий снег':weatherCompactNames[current]??'Погода'
+ const full=currentLabel+transition+(current!==freezingRainCode&&localGlazeAmount(at)>.12?'. На поверхностях сохраняется наледь.':'')
+ const notice=next===null?'':ordinaryFogForecast(next,at)||(weatherText[next]??weatherCompactNames[next])
+ const distant=distantLightningWindow(at,current)
+ return {compact:current===2&&fog?fog.short:weatherCompactNames[current]??'Погода',desktop,full,notice,distant:distant?'Зарница — далёкая гроза за горами, примерно '+distant.distance+' км. Здесь без осадков и грома.':null}
+
 }
 // ISKRA_WEATHER_REPORT_V1: this is the simulated climate, not a local forecast.
 const weatherBriefTypes=[
@@ -38931,7 +39307,7 @@ const weatherBriefTypes=[
  [56,'Нет',-1],[8,'Нет',9],[77,'Снег',-3],[96,'Сильный снег и позёмка',-5],
  [94,'Град',-5],[31,'Дождь закончился',0],[68,'Нет',-7],
  [63,'Мелкий снег',-3],[98,'Сильный снег',-5],
- [88,'Мокрый снег',-5],[97,'Ливневый снег',-5],[94,'Ледяной дождь',-5]
+ [88,'Мокрый снег',-5],[97,'Ливневый снег',-5],[86,'Переохлаждённые капли, гололёд',-5],[92,'Крупа',-4]
 ]
 function weatherCloudCover(n){
  const name=n<=10?'Ясно':n<=33?'Небольшая':n<=68?'Переменная':n<=89?'Облачно':'Пасмурно'
@@ -38940,14 +39316,16 @@ function weatherCloudCover(n){
 function weatherBriefAt(at=clockNow(),code=dominantWeatherVisual(),predict=false){
  if(s.c.world!==0)return null
  code=resolveColdPrecipitation(code,at)
+ const fog=ordinaryFogProfile(at,code)
  const [cover,precip]=weatherBriefTypes[code]??weatherBriefTypes[0]
  const extreme=isExtremePrecipitation(code,skyCycle(at),at)
  const ice=activeFirstIce()
  let deg=weatherAirTemperature(at,code)
  if([8,9,13,14].includes(code))deg=Math.min(0,deg)
+ if(code===grainWeatherCode)deg=Math.max(-4,Math.min(1,deg))
  if(code===wetSnowCode)deg=Math.max(-1,Math.min(1,deg))
  if(code===snowShowerCode)deg=Math.min(1,deg)
- if(code===freezingRainCode)deg=Math.max(-3,Math.min(1,deg))
+ if(code===freezingRainCode)deg=Math.max(-5,Math.min(-1,deg))
  if(ice)deg=Math.min(deg,Math.round(-2-31*firstIceShare(ice)))
  const northeasterly=code===12||(!predict&&lastEvent===NORDOST)
  const target=weatherWindStrength(code,northeasterly?NORDOST:-1)
@@ -38955,20 +39333,20 @@ function weatherBriefAt(at=clockNow(),code=dominantWeatherVisual(),predict=false
  const wind=Math.max(1,Math.round(2+11*Math.max(0,Math.abs(actual)-.20)))
  const dir=northeasterly||actual<-.22?'СВ':'З',gust=wind>=8?' · порывы до '+(wind+4)+' м/с':''
  const speed=(wind<=2?'Слабый':wind<=6?'Умеренный':'Сильный')+' · '+dir+', '+wind+' м/с'+gust
- const strength=extreme?'Экстремальная':ice||[4,5,9,14,snowShowerCode].includes(code)?'Сильная':[8,10,wetSnowCode,freezingRainCode].includes(code)?'Умеренная':[3,13].includes(code)?'Слабая':'Нет осадков'
- const visibility=ice||code===2||code===9||extreme?'Низкая':[4,5,10,14,snowShowerCode,freezingRainCode].includes(code)?'Снижена':'Хорошая'
- const rates=[0,0,0,.7,12,17,0,0,2.5,8,7,0,0,.65,5.5,2.4,8,2.8]
+ const strength=extreme?'Экстремальная':ice||[4,5,9,14,snowShowerCode].includes(code)?'Сильная':[8,10,wetSnowCode,freezingRainCode,grainWeatherCode].includes(code)?'Умеренная':[3,13].includes(code)?'Слабая':'Нет осадков'
+ const visibility=fog?.visibility??(ice||code===2||code===9||extreme?'Низкая':[4,5,10,14,snowShowerCode,freezingRainCode,grainWeatherCode].includes(code)?'Снижена':'Хорошая')
+ const rates=[0,0,0,.7,12,17,0,0,2.5,8,7,0,0,.65,5.5,2.4,8,1.4,6.6]
  const amount=(rates[code]??0)*(1+(predict?Number(extreme):precipitationBurst(code))*.66)
  const rate=String(Math.round(amount*10)/10).replace('.',',')+' мм/ч'
- const precipHud=ice?'Гололёд':extreme?({4:'Мощный ливень',5:'Сильная гроза',9:'Сильная метель',10:'Сильный град',14:'Густой снег'}[code]??'Очень сильно'):({3:'Морось',4:'Сильный дождь',5:'Гроза',8:'Снег',9:'Метель',10:'Град',13:'Мелкий снег',14:'Снегопад',15:'Мокрый снег',16:'Ливневый снег',17:'Ледяной дождь'}[code]??(code===11?'После дождя':'Без осадков'))
- return {temp:(deg<0?'−':deg>0?'+':'')+Math.abs(deg)+'°',precip:ice?'Снег, обледенение':extreme?extremePrecipitationNames[code]:precip,
-  cloud:code===2?'Небо скрыто туманом':weatherCloudCover(ice?Math.max(cover,95):cover),wind:speed,
-  cloudShort:code===2?'Туман':(ice?Math.max(cover,95):cover)+'% облаков',windShort:dir+' '+wind+' м/с',windHud:'Ветер '+wind+' м/с',strength,visibility,extreme,rate,precipHud,
-  precipShort:ice?'Гололёд':(['Осадки: нет','Осадки: нет','Осадки: нет','Морось','Ливень','Гроза','Осадки: нет','Осадки: нет','Снег','Метель','Град','Дождь стих','Осадки: нет','Мелкий снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь'][code]??'Осадки: нет')}
+ const precipHud=code===2&&fog?fog.short:ice?'Гололёд':extreme?({4:'Мощный ливень',5:'Сильная гроза',9:'Сильная метель',10:'Сильный град',14:'Густой снег'}[code]??'Очень сильно'):({3:'Морось',4:'Сильный дождь',5:'Гроза',8:'Снег',9:'Метель',10:'Град',13:'Мелкий снег',14:'Снегопад',15:'Мокрый снег',16:'Ливневый снег',17:'Ледяной дождь',18:'Крупа'}[code]??(code===11?'После дождя':'Без осадков'))
+ return {temp:(deg<0?'−':deg>0?'+':'')+Math.abs(deg)+'°',precip:code===2&&fog?'Нет осадков (туман)':ice?'Снег, обледенение':extreme?extremePrecipitationNames[code]:precip,
+  cloud:fog?fog.cloud:code===2?'Небо скрыто туманом':weatherCloudCover(ice?Math.max(cover,95):cover),wind:speed,
+  cloudShort:fog?fog.short:code===2?'Туман':(ice?Math.max(cover,95):cover)+'% облаков',windShort:dir+' '+wind+' м/с',windHud:'Ветер '+wind+' м/с',strength,visibility,extreme,rate,precipHud,
+  precipShort:ice?'Гололёд':(['Осадки: нет','Осадки: нет','Осадки: нет','Морось','Ливень','Гроза','Осадки: нет','Осадки: нет','Снег','Метель','Град','Дождь стих','Осадки: нет','Мелкий снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь','Крупа'][code]??'Осадки: нет')}
 }
 function forecast(){
  const p=climate(),v=weatherNextSlot()
- return seasonWords[p]+(v===null?' · '+describeMapWeather().full+'.':' · далее: '+(weatherText[v]||clouds[v])+([4,5,9,snowShowerCode,freezingRainCode].includes(v)?'. Солнечные панели временно ослабеют.':[3,11].includes(v)?'. Осадки могут поддержать водяную мельницу.':v===6?'. Мельница получит попутный ветер.':'.'))
+ return seasonWords[p]+(v===null?' · '+describeMapWeather().full+'.':' · далее: '+(ordinaryFogForecast(v)||weatherText[v]||clouds[v])+([4,5,9,snowShowerCode,freezingRainCode].includes(v)?'. Солнечные панели временно ослабеют.':[3,11].includes(v)?'. Осадки могут поддержать водяную мельницу.':v===6?'. Мельница получит попутный ветер.':'.'))
 }
 function nextJoke(){
  let group=epoch<=2?0:epoch<=3?1:epoch<=6?2:3
@@ -39847,7 +40225,7 @@ function openMapWeatherDetail(now=clockNow(),refresh=false){
  const row=(term,value)=>'<dt>'+term+'</dt><dd>'+value+'</dd>'
  const currentBlock='<section class="weather-report"><h3>Сейчас · '+solarNow+'</h3><p>'+d.full+'.</p><dl>'+
   row('Температура',current.temp+'C')+row('Осадки',current.precip)+row('Интенсивность',current.strength+' · '+current.rate+' (водный эквивалент)')+row('Облачность',current.cloud)+
-  row('Ветер',current.wind)+row('Видимость',current.visibility)+row('Тропы',trails)+row('Сугробы',banks)+'</dl></section>'
+  row('Ветер',current.wind)+row('Видимость',current.visibility)+(d.distant?row('На горизонте',d.distant):'')+row('Тропы',trails)+row('Сугробы',banks)+'</dl></section>'
  const next=weatherNextSlot(now)
  let outlook='<p>'+(ice?'Обычный прогноз недоступен во время обледенения.':'Прогноз возобновится после стихийного события.')+'</p>'
  if(next!==null){
@@ -40001,7 +40379,7 @@ function paintFixedMapStatus(){
  if(pocketLayout.matches){
   const summary=document.getElementById('pocketWeatherSummary')
   const compactPrecip=({'Сильный дождь':'Ливень','Мощный ливень':'Ливень','Сильная гроза':'Гроза','Сильная метель':'Метель','Ливневый снег':'Снегопад','Ледяной дождь':'Лед. дождь','Небольшой снег':'Мелкий снег'})[brief?.precipHud]??brief?.precipHud
-  const condition=!brief||brief.rate==='0 мм/ч'?(clouds[shown]??d.compact):compactPrecip
+  const condition=!brief||brief.rate==='0 мм/ч'?(shown===2?d.compact:(clouds[shown]??d.compact)):compactPrecip
   const summaryText=brief?brief.temp+' · '+brief.windHud.replace(/^Ветер | (?=м\/с$)/g,'')+' · '+condition:condition
   if(summary.textContent!==summaryText)summary.textContent=summaryText
  }
