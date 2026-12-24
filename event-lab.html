@@ -4558,7 +4558,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v16.js?v=1"></script>
+<script src="./event-lab-addon-v17.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -16248,7 +16248,7 @@ function forge(t,d,night,snow){
   if(id==='well')body.hanWellCaster=true
   return shadowBodies[id]=body
  }
- function displaySeason(){const v=earthVisual();return (v.t<.5?v.a.key:v.b.key)||'summer'}
+ function displaySeason(){return groundBuildingSeason()}
  function paint(i,x,y,side,ms,part='full'){
   if(!active(i))return false
   start()
@@ -16257,7 +16257,7 @@ function forge(t,d,night,snow){
   const mechanicalMs=id==='river'&&window.iskraDroughtWaterTime?window.iskraDroughtWaterTime(millBladeTime(ms/1000))*1000:(id==='mill'||id==='river')?millBladeTime(ms/1000)*1000:ms
   const tick=calamityReduced()?0:Math.floor(mechanicalMs/50)
   const season=displaySeason()
-  const night=clamp01(darkness),snow=season==='winter'?Math.max(.92,winterBlend()):0
+  const night=clamp01(darkness),snow=season==='winter'?(activeFirstIce()?Math.max(.92,winterBlend()):winterBlend()):0
   if(part==='ground'&&(!snow||id==='river'))return false
   const rec=sourceSlot(id,d,x,y,side),g=rec.geometry
   if(id==='camp'&&(part==='full'||(snow?part==='ground':part==='body')))paintHanCampContact(g)
@@ -20639,7 +20639,7 @@ function leafCycleTile(a,p){
  else if(j.flight?.key!==key){j.queued.delete(key);j.pending.set(a.id,{a:info,p,key})}
  queueLeafBake(j,a,p,key,info)
  pumpPocketTrees()
- if(done){registerBakedTreeOwner(done.im,a.id);return done.im}
+ if(done){const parts=done.key?.split('/');if(p.s===3&&(parts?.[1]!=='3'||parts?.[2]!=='0')){const native=leafCycleTileNative(a,p);registerBakedTreeOwner(native,a.id);return native}registerBakedTreeOwner(done.im,a.id);return done.im}
  // During the first decode use the art from the same registered source
  // atlas, not an empty slot. The exact prepared crown replaces it.
  const [,,width,height]=a.source,c=document.createElement('canvas')
@@ -21058,7 +21058,7 @@ let earlyGroveFrame=null
 const earlyGroveRigAlbedo=new WeakMap()
 function earlyGroveTile(a,city){
  if(!earlyGroveFrame||earlyGroveFrame.stamp!==last){
-  earlyGroveFrame={stamp:last,time:seasonTime(),snow:Math.round(clamp01(winterBlend())*16),tiles:new Map(),paletteRecipes:new Map()}
+  earlyGroveFrame={stamp:last,time:seasonTime(),snow:Math.round(clamp01(seasonWinterBlend())*16),tiles:new Map(),paletteRecipes:new Map()}
  }
  const kind=a.art?.id??a.pine,night=darkness*(city?1:.53)
  let tile=earlyGroveFrame.tiles.get(kind)
@@ -21201,7 +21201,7 @@ function activeEarthSet(){
  if(time-now>EARTH_WARM_START)preloadEarthSet(earthSeasonNames[(now+1)%4])
  if(earthSeasonSets.size>2){
   for(const [id,art] of earthSeasonSets){
-   if(art===wanted||art===lastEarthSet||id==='winter'&&grainSnowAccum>.001||id===earthSeasonNames[(now+1)%4]&&time-now>EARTH_WARM_START)continue
+   if(art===wanted||art===lastEarthSet||id===earthSeasonNames[(now+1)%4]&&time-now>EARTH_WARM_START)continue
    earthSeasonSets.delete(id)
    if(earthSeasonSets.size<=2)break
   }
@@ -21212,7 +21212,7 @@ function activeEarthSet(){
 /* Phase-locked transition; gameplay seasons and weather still use the existing calendar. */
 const EARTH_BLEND_START=.70,EARTH_WARM_START=.47
 const seasonEase=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
-let lastEarthVisualSet=null,grainSnowAccum=0
+let lastEarthVisualSet=null
 function earthVisualBeforeGrains(){
  const ice=activeFirstIce()
  if(ice){
@@ -21241,22 +21241,49 @@ function earthVisualBeforeGrains(){
  const catchup=b.readyAt==null?1:seasonEase((performance.now()-b.readyAt)/1400)
  return {a,b,t:Math.min(phase,catchup)}
 }
-function earthVisual(){
- const v=earthVisualBeforeGrains()
- if(epoch>1||s.c.world!==0||grainSnowAccum<=.001||activeFirstIce())return v
- const snow=seasonEase(grainSnowAccum)*.93
- if(v.a.key==='winter')return v.b.key==='winter'?v:{...v,t:v.t*(1-snow)}
- if(v.b.key==='winter')return {...v,t:v.t+(1-v.t)*snow}
- // Snow normally occurs when autumn is transitioning to winter or spring
- // has newly thawed. Use the dominant pre-existing scene on a rare dry blend.
- const a=v.t>.5?v.b:v.a,b=preloadEarthSet('winter')
- if(!earthSceneAvailable(b))return v
- return {a,b,t:snow}
-}
+// ISKRA_PHYSICAL_GROUND_SNOW_V1. Season selects trees and landscape
+// geometry; accumulated snow selects the ground/road/source weather overlay.
+function earthVisual(){return earthVisualBeforeGrains()}
 const isEarthBlend=v=>v.t>.00001&&v.a.key!==v.b.key
-function winterBlend(v=earthVisual()){
+function seasonWinterBlend(v=earthVisual()){
  if(s.c.world)return s.c.world===1?1:0
  return (v.a.key==='winter'?1-v.t:0)+(v.b.key==='winter'?v.t:0)
+}
+function winterBlend(v=earthVisual()){
+ if(s.c.world||epoch>1||activeFirstIce())return seasonWinterBlend(v)
+ return physicalGroundSnow().amount
+}
+// Buildings may use distinct snowy/nonsnowy art while tree phenology and
+// the actual terrain remain tied to their calendar season.
+function groundBuildingSeason(v=earthVisual()){
+ const raw=(v.t<.5?v.a.key:v.b.key)||'summer';
+ if(s.c.world||epoch>1||activeFirstIce())return raw;
+ return winterBlend(v)>.04?'winter':raw==='winter'?'autumn':raw
+}
+function physicalBuildingBlend(v=earthVisual()){
+ const a=Math.max(0,earthSeasonNames.indexOf(v.a.key)),b=Math.max(0,earthSeasonNames.indexOf(v.b.key)),t=a===b?0:clamp01(v.t??0);
+ if(s.c.world||epoch>1||activeFirstIce())return {a,b,t};
+ const cold=clamp01(Math.max(winterBlend(v),objectSnowDepth()));
+ // Snow variants of sources are separate from the seasonal landscape.
+ // A melting winter uses the nonsnowy autumn material of the same building.
+ if(a===3)return {a:2,b:3,t:cold}
+ if(b===3)return {a,b:3,t:cold}
+ if(cold>.001)return {a:t>.5?b:a,b:3,t:cold}
+ return {a,b,t}
+}
+const groundBuildingVillageArt=new Map();
+function physicalBuildingVisual(v=earthVisual()){
+ const {a,b,t}=physicalBuildingBlend(v);
+ const lookup=i=>{
+  const key=earthSeasonNames[i];if(v.a.key===key)return v.a;if(v.b.key===key)return v.b;
+  if(key==='autumn')return {key,village:villageImage};
+  let record=groundBuildingVillageArt.get(key);
+  if(!record){const village=new Image();village.decoding='async';village.src='seasons-art/'+key+'/valley-architecture.webp';record={key,village};groundBuildingVillageArt.set(key,record)}
+  return record;
+ };
+ const A=lookup(a),B=lookup(b);
+ if(!A?.village?.naturalWidth||t>.001&&!B?.village?.naturalWidth)return v;
+ return {a:A,b:B??A,t};
 }
 // Preserve premultiplied alpha when mixing transparent trees and architectural masks.
 let earthSpriteMix=null
@@ -22643,7 +22670,7 @@ function paintDawnResidentialWindows(flood){
 }
 window.iskraDawnResidentialNightStats=()=>({...dawnResidentialNightStats,active:epoch===0&&!s.c.world,queuedCurrent:dawnResidentialEmitCount,brightCurrent:dawnResidentialEmit.slice(0,dawnResidentialEmitCount).filter(r=>r.bright).map(r=>({x:r.x,y:r.y,mask:r.mask})),darkness})
 function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null,uncovered=false,visibleWindows=0){
- const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
+ const frame=valleyAtlas[id],v=physicalBuildingVisual(visual??earthVisual());if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
  const dst=[x-w/2,y-h,w,h]
  if(flood)floodBuildingRipples(flood,last/1000,x,y,w,id+31,x,floodAtlasContact(v.a.village,frame,dst))
@@ -24029,6 +24056,38 @@ function cinematicTerrainTile(im,season){
  cinematicTerrainTiles.set(im,c);o.bytes+=c.width*c.height*4;o.fallbackBakes++;return c
 }
 window.iskraCinematicGradeStats=()=>({...cinematicGradeState})
+const physicalGroundArt={bare:null,bareMask:null,winter:null,bounds:null,bank:new Map(),builds:0,draws:0,last:null};
+function groundWeatherOverlay(v){
+ if(s.c.world!==0||epoch>1||activeFirstIce())return null;
+ const physical=winterBlend(v),native=seasonWinterBlend(v);
+ if(Math.abs(physical-native)<.004)return null;
+ const kind=physical>native?'snow':'bare',weight=physical>native?(physical-native)/Math.max(.001,1-native):(native-physical)/Math.max(.001,native);
+ const q=physicalGroundArt;
+ if(!q.bare){q.bare=new Image();q.bare.decoding='async';q.bare.src='seasons-art/bare-ground-v1.webp'}
+ if(q.bare.naturalWidth!==1536||q.bare.naturalHeight!==1024)return null;
+ if(!q.bounds){const c=document.createElement('canvas');c.width=1536;c.height=1024;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(q.bare,0,0);const pixels=g.getImageData(0,0,1536,1024),a=pixels.data;let x0=1536,y0=1024,x1=-1,y1=-1;for(let y=0;y<1024;y++)for(let x=0;x<1536;x++)if(a[(y*1536+x)*4+3]){const k=(y*1536+x)*4+3;if(a[k]>245)a[k]=255;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}q.bounds=x1>=x0?[x0,y0,x1-x0+1,y1-y0+1]:[0,0,1536,1024];g.putImageData(pixels,0,0);q.bareMask=c}
+ if(kind==='snow'&&!q.winter){q.winter=new Image();q.winter.decoding='async';q.winter.src='meadow-clean/winter-plate.webp'}
+ if(kind==='snow'&&(!q.winter?.naturalWidth))return null;
+ const grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none',key=kind+'|'+grade;
+ let im=q.bank.get(key);
+ if(!im){
+  im=document.createElement('canvas');im.width=1536;im.height=1024;
+  const g=im.getContext('2d');
+  if(grade!=='none')g.filter=grade;
+  g.drawImage(kind==='bare'?q.bareMask:q.winter,0,0,1536,1024);g.filter='none';
+  if(kind==='snow'){g.globalCompositeOperation='destination-in';g.drawImage(q.bareMask,0,0);g.globalCompositeOperation='source-over'}
+  q.bank.set(key,im);q.builds++;
+  while(q.bank.size>4){const k=q.bank.keys().next().value;q.bank.delete(k)}
+ }
+ // Coarse alpha steps also synchronize the cached road/ground sample.
+ return {im,kind,bounds:q.bounds,weight:Math.round(clamp01(weight)*32)/32}
+}
+function paintPhysicalGroundWeather(v){
+ const o=groundWeatherOverlay(v);physicalGroundArt.last=o;
+ if(!o||o.weight<=0)return null;
+ const [x,y,w,h]=o.bounds;ctx.save();ctx.globalAlpha*=o.weight;ctx.drawImage(o.im,x,y,w,h,x*W/1536,y*H/1024,w*W/1536,h*H/1024);ctx.restore();physicalGroundArt.draws++;return o
+}
+window.iskraGroundWeatherArt=()=>({ready:!!physicalGroundArt.bare?.naturalWidth,winter:!!physicalGroundArt.winter?.naturalWidth,cached:physicalGroundArt.bank.size,builds:physicalGroundArt.builds,draws:physicalGroundArt.draws,last:physicalGroundArt.last&&{kind:physicalGroundArt.last.kind,weight:physicalGroundArt.last.weight}});
 function drawValleyTerrain(t){
  const requested=earthVisual(),async=mobileGroundAsync(),modern=!s.c.world
  const prepared=modern?modernValleyFrame(requested,async):null
@@ -24039,7 +24098,8 @@ function drawValleyTerrain(t){
  setEarthSkyScene(v)
  const plate=prepared?.plate??base,next=prepared?prepared.next:alt
  syncCinematicGrade(v);paintValleyPlate(plate,next,v.t,v)
- if(s.c.world===0&&epoch<=1&&objectSnowDepth()>.024)snowBankSetTerrain(plate,next,v)
+ const groundOverlay=paintPhysicalGroundWeather(v);
+ if(s.c.world===0&&epoch<=1&&objectSnowDepth()>.024)snowBankSetTerrain(plate,next,v,groundOverlay)
  if(modern)paintLocalGlazeGround(plate,next,v.t)
  paintHanLongji(v)
  if(!modern&&!dawnFX.active())paintForegroundWind(base,alt,v.t)
@@ -25012,7 +25072,7 @@ function bakedTreeShadowPose(root,dst){
  const key=bakedTreeRootKey(...root);bakedTreeShadowLeases.set(key,bakedTreeStaticLease)
  if(treeWindFrame.quiet||Math.max(treeWindFrame.power,coniferWindFrame.power,treeQuakeImpulse.energy||0)<.0625)return null
  const r=bakedTreeShadowRoots.get(key)
- if(!r||r.era!==epoch||r.renderFrame!==bakedTreeRenderFrame-1||r.clip.closed)return null
+ if(!r||r.era!==epoch||r.renderFrame!==bakedTreeRenderFrame-1||r.clip.closed||Math.floor(seasonTime())%4===3&&r.season!==3)return null
  if(Math.abs(r.w-dst[2])>Math.max(3,r.w*.15)||Math.abs(r.h-dst[3])>Math.max(3,r.h*.15))return null
  const pose={clip:r.clip,frame:bakedTreeFrame(r)};bakedTreeShadowLeases.set(key,pose);return pose
 }
@@ -25418,16 +25478,17 @@ function drawBakedTree(q,owner,im,dst,rx,ry,lean,leafless,point,prepared=null){
    if(b.pending.size>72)b.pending.delete(b.pending.keys().next().value)
   }
   bakedTreePump()
-  clip=b.lastColor.get(colorFamily)??b.last.get(family)
+  clip=b.lastColor.get(colorFamily)??(Math.floor(seasonTime())%4===3?null:b.last.get(family))
  }
  const rootKey=point?bakedTreeRootKey(point.x,point.y):null
- const leased=rootKey?bakedTreeShadowLeases.get(rootKey):null
+ let leased=rootKey?bakedTreeShadowLeases.get(rootKey):null;
+ if(Math.floor(seasonTime())%4===3&&leased?.clip&&leased.clip.colorFamily!==colorFamily)leased=bakedTreeStaticLease;
  if((!clip||clip.closed)&&leased?.clip&&!leased.clip.closed)clip=leased.clip
  if(!clip||clip.closed){if(prepared)detachedPreparedStats.fallback++;landscapeTreeWeatherDraw(q,prepared?detachedVariantImage(prepared.item):im,...dst);return true}
  // Same wind loop, different starting phase for adjacent trees. Speed
  // follows the force envelope; cursor/quake select a stronger ready pose.
  const offset=point?(Math.abs(Math.round(point.x*.091+point.y*.059))%6)*4:0
- const record={clip,fir,offset,impulse,era:epoch,last,renderFrame:bakedTreeRenderFrame,w:point?.w??w,h:point?.h??h}
+ const record={clip,fir,offset,impulse,season:Math.floor(seasonTime())%4,era:epoch,last,renderFrame:bakedTreeRenderFrame,w:point?.w??w,h:point?.h??h}
  if(rootKey){bakedTreeShadowRoots.set(rootKey,record);if(bakedTreeShadowRoots.size>112)for(const [k,v] of bakedTreeShadowRoots)if(last-v.last>750)bakedTreeShadowRoots.delete(k)}
  if(leased?.static){landscapeTreeWeatherDraw(q,prepared?detachedVariantImage(prepared.item):im,...dst);return true}
  const frame=leased?.clip&&!leased.clip.closed?leased.frame:bakedTreeFrame(record)
@@ -27837,7 +27898,7 @@ function gardenTree(x,y,h,variant,straight=false,worldX=x,worldY=y,flood=null,wo
  const p=workAlpineTile(season==='winter'?'autumn':season,i,96,112,48,107)??(straight?(workTreePine(0,0)||atelierTile(2,0)):atelierTile(2,k))
  const q=workAlpineTile('winter',i,96,112,48,107)??atelierTile(2,straight?4:k+4)
  if(!p||!q)return
- const f=clamp01(winterBlend()),w=h*[.8,.87,.48,.76][k]
+ const f=clamp01(seasonWinterBlend()),w=h*[.8,.87,.48,.76][k]
  if(flood)floodDecorRipples(flood,worldX,worldY,[worldX-w*aspect/2,worldY-h,w*aspect,h],f>.5?q:p)
  ctx.save()
  if(worldMode){clipFloodBuilding(flood,worldY,worldX);ctx.translate(worldX,worldY);ctx.scale(aspect,1)}
@@ -27859,7 +27920,7 @@ function queueGardenTrees(p,add,flood,shadow=null){
   if(shadow){
    const eye=straight&&suffix===0,k=Math.min(3,Math.floor(variant*4)),i=eye?0:k,season=workAlpineSeason()
    const w=z*[.8,.87,.48,.76][k]*aspect,h=z
-   const f=clamp01(winterBlend()),dest=[x-w/2,y-h,w,h],root=[x,y-h*.04]
+   const f=clamp01(seasonWinterBlend()),dest=[x-w/2,y-h,w,h],root=[x,y-h*.04]
    if(1-f>.01){const p=workAlpineTile(season==='winter'?'autumn':season,i,96,112,48,107)??(eye?(workTreePine(0,0)||atelierTile(2,0)):atelierTile(2,k));shadow(p,dest,root,false,1-f)}
    if(f>.01){const q=workAlpineTile('winter',i,96,112,48,107)??atelierTile(2,eye?4:k+4);shadow(q,dest,root,false,f)}
    return
@@ -27976,7 +28037,7 @@ function ridgeTransmission(body,radius){
 // ISKRA_SNOW_CONTACT_SHADOWS_V1. A snow deck reflects more sky light;
  // use a soft readable local gradient even in snowfall or mountain shade.
 function shadowSnowStrength(){
- return clamp01(Math.max(winterBlend(),climate()===3?.90:0))
+ return clamp01(s.c.world===0&&epoch<=1&&!activeFirstIce()?winterBlend():Math.max(winterBlend(),climate()===3?.90:0))
 }
 // ISKRA_TWILIGHT_SHADOW_TRANSITION_V1 — one continuous light state shared by
 // sources, houses, trees and actors. Preserve cached silhouette masks; only
@@ -29167,7 +29228,7 @@ function paintValleyDecorShadows(){
  if(s.c.world!==0)return
  const decorUsingGL=decorGLShadowOptIn&&epoch<=1&&quakeView[2]===1&&lastEvent!==2&&decorGLShadowBegin(ctx)
  try{
- const v=earthVisual(),skyLights=valleyKeyLights(),lights=skyLights.filter(a=>a.alpha>.002),snow=shadowSnowStrength()
+ const v=earthVisual(),bv=physicalBuildingVisual(v),buildingArtSet=bv.t>.5?bv.b:bv.a,skyLights=valleyKeyLights(),lights=skyLights.filter(a=>a.alpha>.002),snow=shadowSnowStrength()
  // Trees keep a single diffuse caster even when the sun and moon are
  // obscured. Other buildings still use their original direct lights.
  const peak=skyLights.reduce((p,l)=>Math.max(p,l.alpha),0)
@@ -29251,7 +29312,7 @@ function paintValleyDecorShadows(){
  }
  const atlasHut=(id,x,y,h,mirror=false)=>{
   const frame=valleyAtlas[id];if(!frame)return
-  const w=h*frame[2]/frame[3]*Math.min(1,aspect),im=shadowableDecorCrop(v.a.village,frame)
+  const w=h*frame[2]/frame[3]*Math.min(1,aspect),im=shadowableDecorCrop(buildingArtSet.village,frame)
   shadeHut(mirror?dawnHutReflected(im):im,[x-w/2,y-h,w,h])
  }
  for(const p of sceneryQueue){
@@ -29267,10 +29328,10 @@ function paintValleyDecorShadows(){
   const mirror=dawnHutMirrored(id)
   if(phase===4&&epoch===0){
    const art=dawnCottageSource(id),frame=valleyAtlas[art],width=h*frame[2]/frame[3]*Math.min(1,aspect)
-   const raw=shadowableDecorCrop(v.a.village,frame)
+   const raw=shadowableDecorCrop(buildingArtSet.village,frame)
    if(!paintDawnHutGroundCast(raw,[x-width/2,y-h,width,h],id,art,mirror,treeLights,diffuse,diffuseMix,treeNightSoft,snow))atlasHut(art,x,y,h,mirror)
   }else if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
-  else {const im=dawnHutConstruction(dawnCottageSource(id),v.a.key,phase);shadeHut(mirror?dawnHutReflected(im):im,dawnHutConstructionRect(x,y,w,h,im),epoch===0)}
+  else {const im=dawnHutConstruction(dawnCottageSource(id),buildingArtSet.key,phase);shadeHut(mirror?dawnHutReflected(im):im,dawnHutConstructionRect(x,y,w,h,im),epoch===0)}
  }
  // The same shadow projector as every house; seasonal art and the exact
  // shared ground anchor remain independent from the number of active towers.
@@ -30942,7 +31003,7 @@ function hanCottageSurface(id,key,phase,day,level){
 function drawHanHut(v,flood,id,x,y,h,phase,uncovered=false){
  if(phase<4&&drawHanHutConstructionPhoto(v,flood,id,x,y,h,phase))return;
  if(window.iskraHanPhotorealDraw?.(v,flood,id,x,y,h,phase,uncovered))return;
- const key=v.a.key,day=hanHutFrame(id,key,phase)
+ const key=groundBuildingSeason(v),day=hanHutFrame(id,key,phase)
  if(!day)return
  const dest=hanHutRect(x,y,h)
  const nightMix=phase===4?seasonEase(clamp01((darkness-.17)/.67)):0
@@ -31128,12 +31189,7 @@ function dawnHutConstructionRect(x,y,w,h,body){
  const H=h*136/127,W=H*192/136*Math.min(1,aspect);
  return [x-W*.5,y-H*127/136,W,H]
 }
-function hanHutConstructionSeason(v){
- let a=v.a.key,b=v.b?.key??a,t=a===b?0:clamp01(v.t??0);
- const cold=clamp01(Math.max(winterBlend(v),objectSnowDepth())),expected=a==='winter'?1:b==='winter'?t:0;
- if(cold>expected+.03&&a!=='winter'){b='winter';t=cold}
- return {a,b,t}
-}
+function hanHutConstructionSeason(v){const {a,b,t}=physicalBuildingBlend(v);return {a:earthSeasonNames[a],b:earthSeasonNames[b],t}}
 function drawHanHutConstructionPhoto(v,flood,id,x,y,h,phase){
  const {a,b,t}=hanHutConstructionSeason(v),day=hutConstructionPhoto(id,a,phase);
  if(!day)return false;
@@ -31248,6 +31304,7 @@ function dawnVisibleWindows(art,x,y,h,mirror,depth){
  dawnWindowVisibilityCache.set(key,mask);return mask
 }
 function queueDawnDecorHuts(v,flood,add){
+ v=physicalBuildingVisual(v);
  for(const {id,x,y,w,h} of dawnHutDecorPlan()){
   const phase=dawnDecorHutPhase(id)
   if(!phase)continue
@@ -33166,6 +33223,7 @@ function migrate(c,b,raw,local){
  x.rail=l.rail===1?1:0
  if(a.valleyVersion===1||a.valleyVersion===2)h.valleyVersion=a.valleyVersion
  if(a.calendar>0&&a.calendar<=clockNow())h.calendar=Number(a.calendar)
+ const savedGroundSnow=normalizePhysicalGroundSnow(a.groundSnowV1,c.runs);if(savedGroundSnow)h.groundSnowV1=savedGroundSnow;
  if(a.seasonClockVersion===2&&Number.isSafeInteger(a.seasonCalendar)&&a.seasonCalendar<=clockNow()&&a.seasonCalendar%celestialDayMS===0){
   h.seasonClockVersion=2;h.seasonCalendar=a.seasonCalendar
  }
@@ -35224,11 +35282,74 @@ function cityTrafficSpawnLimit(at=clockNow()){
  // compacted-snow texture is written by moving feet, not by elapsed time.
 // ISKRA_SETTLING_SNOW_V1. Retain the same trails and route geometry.
 const blizzardStreet={key:'',last:null,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0,burial:0,banks:0,bankWind:1}
+const physicalGroundSnowBlank={amount:0,banks:0};
+function normalizePhysicalGroundSnow(raw,run){
+ if(!raw||raw.run!==run||!Number.isFinite(raw.anchor)||!Number.isFinite(raw.at)||!Number.isFinite(raw.amount)||!Number.isFinite(raw.banks))return null;
+ return {run,anchor:raw.anchor,at:Math.max(0,raw.at),amount:clamp01(raw.amount),banks:clamp01(raw.banks)};
+}
+function groundSnowSample(at,live=false){
+ const code=live?visibleAir():air(skyCycle(at),at),raw=weatherAirTemperature(at,code);
+ const snow=snowWeatherCodes.includes(code);
+ // Same precipitation-phase temperature constraints as the HUD.
+ const temp=[8,9,13,14].includes(code)?Math.min(0,raw):code===grainWeatherCode?Math.max(-4,Math.min(1,raw)):code===wetSnowCode?Math.max(-1,Math.min(1,raw)):code===snowShowerCode?Math.min(1,raw):raw;
+ return {code,temp,snow};
+}
+function groundSnowStep(state,sample,seconds){
+ if(!(seconds>0))return state;
+ const {code,temp,snow}=sample;
+ const rate={8:.048,9:.18,13:.023,14:.10,15:.027,16:.087,18:.15}[code]??0;
+ if(snow){
+  // Wet flakes settle more slowly. All variants retain previous cover.
+  state.amount=clamp01(state.amount+seconds*rate*(temp>0?.40:1));
+  if(code===9)state.banks=clamp01(state.banks+seconds*.027);
+  else if(temp<=0)state.banks=Math.min(state.amount,state.banks+seconds*rate*.08);
+  else state.banks=Math.max(0,state.banks-seconds*.008);
+ }else if(temp>0){
+  // Positive temperature melts both field cover and the denser drift.
+  const melt=Math.min(.12,.008+temp*.006+([3,4,5].includes(code)?.009:0));
+  state.amount=clamp01(state.amount-seconds*melt);
+  state.banks=clamp01(state.banks-seconds*melt*.67);
+ }else if(temp===0){
+  state.amount=clamp01(state.amount-seconds*.0005);state.banks=clamp01(state.banks-seconds*.0002);
+ }
+ if(state.amount<=.0001){state.amount=0;state.banks=0}
+ return state;
+}
+function physicalGroundSnow(at=clockNow()){
+ if(s.c.world!==0||epoch>1)return physicalGroundSnowBlank;
+ if(!booted)return physicalGroundSnowBlank;
+ const root=archive(),anchor=seasonClockAnchor(at),run=s.c.runs;
+ let g=root.groundSnowV1;
+ if(!g||g.run!==run||g.anchor!==anchor||!Number.isFinite(g.at)||g.at>at+250){
+  // A new game uses its real calendar anchor; old saves reconstruct only
+  // the recent two game days of deterministic weather, not the whole age.
+  const start=Math.max(anchor,at-2*celestialDayMS);
+  g=root.groundSnowV1={run,anchor,at:start,amount:0,banks:0};
+ }
+ if(activeFirstIce()){
+  // The scripted I-era glaciation remains its own mechanic. Persist timing
+  // but do not modify or skip its existing visual/production thresholds.
+  g.amount=Math.max(g.amount,firstIceSnowMix(activeFirstIce()));g.at=at;return g;
+ }
+ if(at-g.at<250)return g;
+ if(at-g.at>2*celestialDayMS){g.at=Math.max(anchor,at-2*celestialDayMS);g.amount=0;g.banks=0}
+ const start=g.at;
+ // Deterministic bounded integration after sleep/offline. Normal frames
+ // sample actual weather only once per quarter second; offline slots
+ // are sampled historically, with <=5 seconds per interval.
+ const step=5000;
+ for(let a=start;a<at;){
+  const b=Math.min(at,a+step),mid=(a+b)/2;
+  groundSnowStep(g,groundSnowSample(mid,at-start<=5000), (b-a)/1000);a=b
+ }
+ g.at=at;return g;
+}
+window.iskraPhysicalGroundSnow=()=>({...physicalGroundSnow(),calendar:calendarClimate(),season:earthVisual().a.key,native:seasonWinterBlend(),effective:winterBlend(),banks:objectSnowDepth()});
+
 function streetSheltering(){return s.c.world===0&&blizzardStreet.storm}
 function tickBlizzardStreets(ms){
  const b=blizzardStreet,key=s.c.world+':'+epoch+':'+s.c.runs
  if(b.key!==key){
-  grainSnowAccum=0
   resetSnowBankDisplay();snowBankDisplay.key=key;
   Object.assign(b,{key,last:ms,storm:false,cover:0,walk:new WeakMap(),trail:null,stamp:0,burial:0,banks:0,bankWind:1,pathDirty:null,pathTrailBounds:null})
   troddenPathLayers.clear();Object.assign(troddenPathMask,{c:null,key:'',tick:'',trail:null,owner:null,stamp:0,cover:0})
@@ -35239,12 +35360,18 @@ function tickBlizzardStreets(ms){
  b.last=ms
  if(s.c.world!==0)return
  const mix=weatherMixAt(),storm=visibleAir()===9||(mix[9]??0)>.44
- const grainAmount=mix[grainWeatherCode]??0,deg=weatherAirTemperature(clockNow(),visibleAir())
- if(epoch<=1&&grainAmount>.005&&deg<=1)grainSnowAccum=Math.min(1,grainSnowAccum+dt*.19*grainAmount)
- else if(deg>1)grainSnowAccum=Math.max(0,grainSnowAccum-dt*Math.min(.10,.012+deg*.006))
  if(storm!==b.storm){
   b.storm=storm;b.walk=new WeakMap();b.burial=0
   if(storm&&b.trail){b.trail.getContext('2d').clearRect(0,0,b.trail.width,b.trail.height);b.stamp=0;troddenPathMask.trail=null;b.pathDirty=b.pathTrailBounds=null}
+ }
+ if(s.c.world===0&&epoch<=1&&!activeFirstIce()){
+  const g=physicalGroundSnow();if(storm&&b.banks<.055)b.bankWind=smokeWindState.strength<0?-1:1;
+  b.cover=g.amount;b.banks=g.banks;
+  if(!b.cover){b.trail=null;b.stamp=0;b.walk=new WeakMap();b.pathDirty=b.pathTrailBounds=null;b.burial=0;return}
+  if(storm)return;
+  const bury=(mix[13]??0)*.055+(mix[8]??0)*.16+((mix[14]??0)+(mix[16]??0))*.34+(mix[18]??0)*.53+(mix[15]??0)*.1;
+  if(bury>.0006&&b.stamp&&b.trail){b.burial+=dt*bury;if(b.burial>=.06){const c=b.trail,q=c.getContext('2d');q.save();q.globalCompositeOperation='destination-out';q.globalAlpha=1-Math.exp(-b.burial);q.fillRect(0,0,c.width,c.height);q.restore();b.burial=0;b.stamp++;b.pathDirty=snowPathUnion(b.pathDirty,b.pathTrailBounds)}}else b.burial=0;
+  return
  }
  if(storm){
   if(b.banks<.055)b.bankWind=smokeWindState.strength<0?-1:1
@@ -35358,23 +35485,23 @@ const snowBankPalette={q:null,p:null,ms:-Infinity,w:0,h:0,colors:new Map()}
 const snowBankTerrain={frame:null,serial:0,a:null,b:null,mix:0,inverse:null,cloudReady:false,cache:new WeakMap(),reads:0,readyFrames:0,fallbackFrames:0};
 const snowBankStableSites=new Map();
 const snowBankSamplePoints=[[.5,.04],[.22,.04],[.78,.04],[.12,.13],[.88,.13],[.40,.17],[.60,.17]];
-function snowBankTerrainPixels(im,grade){
+function snowBankTerrainPixels(im,grade,transparent=false){
  if(!im?.width||!im?.height)return null;
  let variants=snowBankTerrain.cache.get(im);if(!variants){variants=new Map();snowBankTerrain.cache.set(im,variants)}
- if(variants.has(grade))return variants.get(grade);
+ const key=grade+'|'+Number(transparent);if(variants.has(key))return variants.get(key);
  try{
   const c=document.createElement('canvas');c.width=192;c.height=128;
-  const q=c.getContext('2d',{alpha:false,willReadFrequently:true});q.imageSmoothingQuality='high';
+  const q=c.getContext('2d',{alpha:transparent,willReadFrequently:true});q.imageSmoothingQuality='high';
   q.filter=grade;q.drawImage(im,0,0,192,128);q.filter='none';
-  const p=q.getImageData(0,0,192,128).data;variants.set(grade,p);snowBankTerrain.reads++;return p
+  const p=q.getImageData(0,0,192,128).data;variants.set(key,p);snowBankTerrain.reads++;return p
  }catch{return null}
 }
-function snowBankSetTerrain(plate,next,v){
+function snowBankSetTerrain(plate,next,v,weatherOverlay=null){
  const z=snowBankTerrain,grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none';
  const a=snowBankTerrainPixels(plate,grade),b=next?snowBankTerrainPixels(next,cinematicGradeOn()?cinematicSeasonFilter(v.b.key):'none'):null;
  if(!a||next&&!b)return;
  const m=ctx.getTransform(),det=m.a*m.d-m.b*m.c;if(!det)return;
- z.frame=z.serial;z.a=a;z.b=b;z.mix=b?clamp01(v.t):0;z.cloudReady=false;
+ z.frame=z.serial;z.a=a;z.b=b;z.mix=b?clamp01(v.t):0;z.cloudReady=false;z.overlay=weatherOverlay?snowBankTerrainPixels(weatherOverlay.im,'none',true):null;z.overlayWeight=weatherOverlay?.weight??0;
  // Native logical world transform. Camera shake/zoom and canvas DPR
  // cancel when a later local source transform is mapped back to this plane.
  z.inverse={a:m.d/det,b:-m.b/det,c:-m.c/det,d:m.a/det,e:(m.c*m.f-m.d*m.e)/det,f:(m.b*m.e-m.a*m.f)/det}
@@ -35408,7 +35535,7 @@ function snowBankTerrainRGB(x,y,w,h,site){
  const k=[X0,Y0,Ux,Uy,Vx,Vy].map(x=>Math.round(x*128)).join(':');
  // Native ground geometry is fixed. Keep the actual local median samples
  // and their world points until the thermal season/grade/seat changes.
- if(r.groundKey!==k||r.terrainA!==z.a||r.terrainB!==z.b||r.terrainMix!==z.mix){
+ if(r.groundKey!==k||r.terrainA!==z.a||r.terrainB!==z.b||r.terrainMix!==z.mix||r.terrainOverlay!==z.overlay||r.terrainOverlayWeight!==z.overlayWeight){
   const rows=[];
   for(const [u,t] of snowBankSamplePoints){
    const X=X0+Ux*u+Vx*t,Y=Y0+Uy*u+Vy*t;if(X<0||Y<0||X>W||Y>H)continue;
@@ -35416,7 +35543,8 @@ function snowBankTerrainRGB(x,y,w,h,site){
    for(let i=0;i<3;i++){
     const first=snowBankBilinear(z.a,192,128,sx,sy,i);
     const other=z.b?snowBankBilinear(z.b,192,128,sx,sy,i):first;
-    rgb[i]=first+(other-first)*z.mix
+    rgb[i]=first+(other-first)*z.mix;
+    if(z.overlay){const alpha=snowBankBilinear(z.overlay,192,128,sx,sy,3)/255*z.overlayWeight;rgb[i]+=(snowBankBilinear(z.overlay,192,128,sx,sy,i)-rgb[i])*alpha}
    }
    rows.push({X,Y,rgb,l:rgb[0]+2*rgb[1]+rgb[2]})
   }
@@ -35424,7 +35552,7 @@ function snowBankTerrainRGB(x,y,w,h,site){
   rows.sort((a,b)=>a.l-b.l);
   const lo=Math.floor(rows.length*.40),hi=Math.max(lo,Math.floor(rows.length*.75)),selected=rows.slice(lo,hi+1),rgb=[0,0,0];
   for(const q of selected)for(let i=0;i<3;i++)rgb[i]+=q.rgb[i]/selected.length;
-  r.groundSamples=selected;r.groundRGB=rgb;r.groundKey=k;r.terrainA=z.a;r.terrainB=z.b;r.terrainMix=z.mix
+  r.groundSamples=selected;r.groundRGB=rgb;r.groundKey=k;r.terrainA=z.a;r.terrainB=z.b;r.terrainMix=z.mix;r.terrainOverlay=z.overlay;r.terrainOverlayWeight=z.overlayWeight
  }
  if(!r.groundSamples?.length)return null;
  // Earlier monuments and terrain props receive the normal world shadow
@@ -35907,10 +36035,16 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
    return {x:l,y:t,w:r-l+1,h:b-t+1}
   }catch{return {x:0,y:0,w,h}}
  }
+ function bareWinterPathWeight(){return s.c.world===0&&epoch<=1&&!activeFirstIce()&&seasonWinterBlend()>.85&&winterBlend()<.025?1:0}
+ function bareWinterPathTint(layer,source){
+  if(layer.bareTintSource===source&&layer.bareTint)return layer.bareTint;
+  const c=layer.bareTint??=document.createElement('canvas');c.width=source.width;c.height=source.height;
+  const q=c.getContext('2d');q.filter='saturate(.53) brightness(.86)';q.drawImage(source,0,0);q.filter='none';layer.bareTintSource=source;return c;
+ }
  function paintSnowPath(q,name,paint,original=null){
-  const mask=snowPathClearance(),opacity=snowPathVisibility(),photoWeight=snowPathPhotoWeight(),summerWeight=snowPathSummerWeight(photoWeight),d=snowPathOpt.byName[name]??=( {calls:0,hits:0,bakes:0,mixes:0,crop:0,full:0} )
+  const mask=snowPathClearance(),opacity=snowPathVisibility(),photoWeight=snowPathPhotoWeight(),summerWeight=snowPathSummerWeight(photoWeight),bareWeight=bareWinterPathWeight(),d=snowPathOpt.byName[name]??=( {calls:0,hits:0,bakes:0,mixes:0,crop:0,full:0} )
   snowPathOpt.calls++;d.calls++;const profile=window.iskraSnowPathTiming===true,started=profile?performance.now():0
-  if(!photoWeight&&!summerWeight&&!mask&&(original||blizzardStreet.cover<.005||opacity<.005)){
+  if(!photoWeight&&!summerWeight&&!bareWeight&&!mask&&(original||blizzardStreet.cover<.005||opacity<.005)){
    if(!window.iskraSnowPathPhotoOptOut&&troddenPathLayers.get(name)?.winterArt)snowPathPhotoDrop(troddenPathLayers.get(name))
    if(!window.iskraSummerPathPhotoOptOut&&troddenPathLayers.get(name)?.summerArt)snowPathSummerDrop(troddenPathLayers.get(name))
    if(opacity<.005)return
@@ -35928,7 +36062,7 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
    const raw=original??document.createElement('canvas')
    if(!original){raw.width=w;raw.height=h;const p=raw.getContext('2d');p.scale(w/W,h/H);paint(p)}
    const bounds=snowPathBounds(raw)
-   layer.prepared=true;layer.w=w;layer.h=h;layer.source=original;layer.artKey=artKey;layer.key=null;layer.bounds=bounds
+   layer.prepared=true;layer.w=w;layer.h=h;layer.source=original;layer.artKey=artKey;layer.key=null;layer.bounds=bounds;layer.bareTintSource=null
    // Source or route replacement invalidates the immutable winter variant.
    snowPathPhotoDrop(layer);snowPathSummerDrop(layer)
    snowPathOpt.bakes++;d.bakes++
@@ -35940,12 +36074,12 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
    }else{if(layer.raw){layer.raw.width=1;layer.raw.height=1}layer.c.width=1;layer.c.height=1}
   }
   const B=layer.bounds,c=layer.c;if(!B)return
-  if(photoWeight!==layer.photoWeight||summerWeight!==layer.summerWeight){layer.key=null;layer.photoWeight=photoWeight;layer.summerWeight=summerWeight}
+  if(photoWeight!==layer.photoWeight||summerWeight!==layer.summerWeight||bareWeight!==layer.bareWeight){layer.key=null;layer.photoWeight=photoWeight;layer.summerWeight=summerWeight;layer.bareWeight=bareWeight}
   // Active winter takes precedence and uses the exact winter source unchanged.
   // Free idle seasonal variants instead of retaining both through the year.
   if(!summerWeight&&layer.summerArt&&!window.iskraSummerPathPhotoOptOut){snowPathSummerDrop(layer);layer.summerWeight=0}
   if(!photoWeight&&layer.winterArt&&!window.iskraSnowPathPhotoOptOut){snowPathPhotoDrop(layer);layer.photoWeight=0}
-  const source=summerWeight?snowPathSummerSource(layer,B,w,h,summerWeight):snowPathPhotoSource(layer,B,w,h,photoWeight)
+  let source=summerWeight?snowPathSummerSource(layer,B,w,h,summerWeight):snowPathPhotoSource(layer,B,w,h,photoWeight);if(bareWeight)source=bareWinterPathTint(layer,source)
   const mixStart=profile?performance.now():0;if(profile)d.prepareMs=(d.prepareMs||0)+mixStart-started
   if(!mask){q.save();q.globalAlpha*=opacity;q.drawImage(source,B.x*W/w,B.y*H/h,B.w*W/w,B.h*H/h);q.restore();snowPathOpt.hits++;d.hits++;return}
   if(layer.key!==mask.key||layer.trail!==mask.trail){
