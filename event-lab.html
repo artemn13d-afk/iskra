@@ -35434,10 +35434,10 @@ function lifeTemplate(){return {start:clockNow(),strain:-1,mutated:false,artifac
 // friend remains the native treaty/alliance tier (0,2,3). Relations measure
 // willingness to deal, not another production multiplier.
 const tribeWarBlank=()=>({declared:false,defence:0,truce:0,recovery:0,cooldown:0,serial:0,fight:null,last:null,caravan:0,notice:0,seenNotice:0})
-const tribeBlank=()=>({trust:0,serial:0,next:0,pending:null,last:'',extremeWait:45,extremeCount:0,extremeLast:null,war:tribeWarBlank(),readSerial:0,history:[],memory:{},tradeRep:0,economy:{eps:0,reserve:0,level:0,era:0}})
+const tribeBlank=()=>({trust:0,serial:0,next:0,pending:null,last:'',extremeWait:45,extremeCount:0,extremeLast:null,war:tribeWarBlank(),readSerial:0,history:[],memory:{},tradeRep:0,economy:{eps:0,reserve:0,level:0,era:0},aid:{wait:0,pending:null,last:null}})
 const tribeBound=(v,l,h)=>Math.max(l,Math.min(h,v))
-const tribeActions=['help','fair','greed','refuse','demand','paid','denied','war','tribute','peace','fortify','counter','victory','defeat']
-const tribeActionNames={help:'Помощь соседям',fair:'Честная сделка',greed:'Невыгодная для соседей сделка',refuse:'Отказ',demand:'Требование соседей',paid:'Требование выполнено',denied:'Требование отклонено',war:'Объявление войны',tribute:'Выплата дани',peace:'Перемирие',fortify:'Укрепление поселения',counter:'Ответный поход',victory:'Победа',defeat:'Поражение'}
+const tribeActions=['help','fair','greed','refuse','demand','paid','denied','war','tribute','peace','fortify','counter','victory','defeat','askAid','receiveAid','denyAid']
+const tribeActionNames={help:'Помощь соседям',fair:'Честная сделка',greed:'Невыгодная для соседей сделка',refuse:'Отказ',demand:'Требование соседей',paid:'Требование выполнено',denied:'Требование отклонено',war:'Объявление войны',tribute:'Выплата дани',peace:'Перемирие',fortify:'Укрепление поселения',counter:'Ответный поход',victory:'Победа',defeat:'Поражение',askAid:'Просьба о помощи',receiveAid:'Соседи прислали помощь',denyAid:'Соседи отказали в помощи'}
 function tribeRemember(d,action){
  if(!tribeActions.includes(action))return
  d.memory??={};d.history??=[]
@@ -35463,6 +35463,12 @@ function normalizeTribe(v){
  d.extremeCount=Number.isSafeInteger(v.extremeCount)?tribeBound(v.extremeCount,0,1e9):0
  const ex=v.extremeLast
  if(ex&&[1,-1].includes(ex.kind)&&Number.isFinite(ex.amount)&&ex.amount>=0&&ex.amount<1e86)d.extremeLast={kind:ex.kind,amount:ex.amount}
+ const rawAid=v.aid
+ if(rawAid&&typeof rawAid==='object'){
+  const a=d.aid;a.wait=Number.isFinite(rawAid.wait)?tribeBound(rawAid.wait,0,300):0
+  if(rawAid.pending&&Number.isFinite(rawAid.pending.left)&&rawAid.pending.left>=0&&rawAid.pending.left<=8&&Number.isFinite(rawAid.pending.roll)&&rawAid.pending.roll>=0&&rawAid.pending.roll<=1)a.pending={left:rawAid.pending.left,roll:rawAid.pending.roll}
+  if(rawAid.last&&typeof rawAid.last.ok==='boolean'&&Number.isFinite(rawAid.last.amount)&&rawAid.last.amount>=0&&rawAid.last.amount<=1e85)a.last={ok:rawAid.last.ok,amount:rawAid.last.amount,reason:['trust','reserve','war','ok'].includes(rawAid.last.reason)?rawAid.last.reason:'trust'}
+ }
  const rawEcon=v.economy
  if(rawEcon&&Number.isFinite(rawEcon.eps)&&rawEcon.eps>=1&&rawEcon.eps<=1e80&&Number.isFinite(rawEcon.reserve)&&rawEcon.reserve>=0&&rawEcon.reserve<=1e85)d.economy={eps:rawEcon.eps,reserve:rawEcon.reserve,level:Number.isInteger(rawEcon.level)?tribeBound(rawEcon.level,0,1e6):0,era:Number.isInteger(rawEcon.era)?tribeBound(rawEcon.era,0,31):0}
  const w=v.war
@@ -35653,9 +35659,48 @@ function tribeWarCommand(act){
  }
  return false
 }
+// A held hearth sends one request, without modifying charged-tap energy.
+const tribeAidState=d=>d.aid??={wait:0,pending:null,last:null}
+function tribeRequestAid(){
+ if(!booted||!tribeKnown()||epoch>=2)return false
+ const d=tribeState(),a=tribeAidState(d)
+ if(a.pending||a.wait>0)return false
+ a.pending={left:8,roll:Math.random()};a.wait=300;tribeRemember(d,'askAid')
+ rememberHudEvent(tribeName()+': просьба о помощи отправлена дымовым кольцом.')
+ return true
+}
+function tribeAidTick(d,dt){
+ const a=tribeAidState(d)
+ if(!Number.isFinite(dt)||dt<=0||document.hidden||overlayPause||modal.open||atlas.open||board.open||epoch>=2)return false
+ dt=Math.min(2,dt);a.wait=Math.max(0,a.wait-dt)
+ if(!a.pending)return false
+ a.pending.left=Math.max(0,a.pending.left-dt);if(a.pending.left>0)return false
+ const roll=a.pending.roll,t=d.trust,e=tribeEconomy(d),rate=tribeWarRate(),hostile=tribeWarActive(d)&&!d.war.truce
+ const chance=tribeBound(.45+t*.006,.05,1)
+ let amount=0,reason=hostile?'war':t<=-25||roll>=chance?'trust':'reserve'
+ if(!hostile&&t>-25&&roll<chance){amount=Math.floor(Math.min(e.reserve*.25,rate*(20+Math.max(0,t)*.4)));if(amount>=1)reason='ok'}
+ const ok=reason==='ok'
+ a.pending=null;a.last={ok,amount,reason}
+ if(ok){
+  tribeExchangeEnergy(d,-amount);add(amount);d.war.caravan=35;tribeRemember(d,'receiveAid')
+  rememberHudEvent(tribeName()+': соседям удалось прислать помощь · +'+fmt(amount)+' ϟ')
+ }else{tribeRemember(d,'denyAid');rememberHudEvent(tribeName()+': '+(reason==='war'?'Отказ в помощи: конфликт.':reason==='reserve'?'Недостаточно запасов, чтобы помочь.':'Соседи отказались прислать помощь.'))}
+ d.war.notice=Math.min(1e9,d.war.notice+1)
+ paintNeighbourBadge()
+ return true
+}
+function tribeAidCopy(d){
+ if(epoch>=2)return ''
+ const a=tribeAidState(d)
+ let text='<p><b>Просьба о помощи.</b> Задержите тап на костре или золотой кнопке и отпустите, чтобы отправить соседям дымовой сигнал. Ответ зависит от отношений и их запасов.</p>'
+ if(a.pending)text+='<p>Ждём ответ · '+Math.ceil(a.pending.left)+' с активной игры.</p>'
+ else if(a.wait>0)text+='<p>Следующая просьба через '+Math.ceil(a.wait)+' с активной игры.</p>'
+ if(a.last)text+='<p>Последний ответ: '+(a.last.ok?'помощь +'+fmt(a.last.amount)+' ϟ':a.last.reason==='war'?'отказ из-за конфликта':a.last.reason==='reserve'?'недостаточно запасов':'отказ')+'.</p>'
+ return text
+}
 function tribeTick(dt=0){
  if(!booted||!tribeKnown())return false
- const d=tribeState(),now=clockNow(),extreme=tribeWarTick(d,dt)
+ const d=tribeState(),now=clockNow(),aid=tribeAidTick(d,dt),extreme=tribeWarTick(d,dt)||aid
  if(d.pending||now<d.next)return extreme
  const id=++d.serial,kind=tribeTradeKind(id,d)
  // Freeze the terms when the message arrives. Production never re-prices
@@ -35672,7 +35717,7 @@ function tribePanel(){
  const d=tribeState(),p=d.pending,t=d.trust,signed=t>0?'+'+t:String(t),friend=life().friend
  const makeCard=(title,body,actions='')=>'<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><strong>'+title+'</strong><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
  let copy='<b>'+tribeLabel(t)+'</b> · отношения '+signed+' / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')
- const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(e.eps)+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeMemoryCopy(d)
+ const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(e.eps)+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)
  if(d.last)copy+='<p>'+d.last+'</p>'
  if(t===100)copy+='<p><b>Помощь союзников:</b> каждые 5 минут активной игры соседи дарят энергию за 60 секунд текущей выработки. Следующая помощь через '+Math.ceil(d.extremeWait)+' с.</p>'
  if(epoch<2&&(t<=-60||d.war.declared||d.war.truce||d.war.recovery||d.war.fight))copy+='<p>Военное положение и способы переговоров — ниже.</p>'
@@ -42814,7 +42859,7 @@ function showHearthSignalGuide(answered=false,multiplier=0,neighbour=false){
   if(typeof ResizeObserver!=='undefined'){signalGuideResizeObserver=new ResizeObserver(()=>{if(signalGuideNode&&!signalGuideNode.hidden)layoutSignalGuide()});signalGuideResizeObserver.observe(map);signalGuideResizeObserver.observe(collect)}
  }
  signalGuideNode.querySelector('b').textContent=neighbour?'Соседи ответили!':answered?'Сигнал отправлен':'Дымовой знак'
- signalGuideNode.querySelector('p').textContent=neighbour?'За хребтом ответили на ваше кольцо! Теперь можно отправить разведчиков. Откройте «Долина» → «Экспедиции».':answered?'Вы отправили дымовое кольцо и получили энергию ×'+Number(multiplier.toFixed(1)).toLocaleString('ru-RU')+'. Дождитесь ответа из-за гор. После него откроются экспедиции.':iskraInputText('Зажмите костёр (или кнопку) от 1 до 3 с и отпустите. Чем дольше, тем больше энергии и дымовое кольцо. Ждите ответа соседей.')
+ signalGuideNode.querySelector('p').textContent=neighbour?'За хребтом ответили на ваше кольцо! Теперь можно отправить разведчиков. Откройте «Долина» → «Экспедиции». Длительный тап по костру позволяет попросить соседей о помощи.':answered?'Вы отправили дымовое кольцо и получили энергию ×'+Number(multiplier.toFixed(1)).toLocaleString('ru-RU')+'. Дождитесь ответа из-за гор. После него откроются экспедиции.':iskraInputText('Зажмите костёр (или кнопку) от 1 до 3 с и отпустите. Чем дольше, тем больше энергии и дымовое кольцо. Ждите ответа соседей.')
  signalGuideNode.dataset.charge=answered||neighbour?'no':'yes'
  signalGuideNode.querySelector('[data-signal-next]').disabled=!answered
  signalGuideNode.hidden=false;document.body.classList.add('signal-guide-active');layoutSignalGuide()
@@ -42858,6 +42903,7 @@ function finishHearthCharge(e){
  hearthChargeConsumed={x:e.clientX,y:e.clientY,at:performance.now()}
  const multiplier=hearthChargeMultiplier(elapsed);hearthTapWave();spawnHearthSmokeRing(multiplier)
  hit(q[0],q[1],pocketLayout.matches||mobileRailLayout.matches,multiplier)
+ if(tribeKnown())tribeRequestAid()
  if(!archive().smokeSignalAnswered){
   archive().smokeSignalAnswered=true;archive().airFlybys.wait=6000;airFlybyLive=null
   if(signalGuideNode)signalGuideNode.hidden=true
