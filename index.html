@@ -4526,7 +4526,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa4.js?v=1"></script>
+<script src="./wa5.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -25755,7 +25755,20 @@ function wetCityAsphalt(t,art){
 // not a permanent mark painted on the meadow.
 const firstExpeditionWaypoints=[[223,342],[225,333],[231,325],[240,315],[243,300],[240,291],[232,285],[221,281],[213,278],[209,268],[208,248],[204,238],[200,228],[197,216],[197,207],[203,196],[215,187],[231,180],[251,169],[270,157],[287,145],[299,133]]
 let mountainParty=null
+// ISKRA_DAWN_PACK_PREWARM_V1: start the genuine pack art before a player
+// can pay for the first expedition, but limit to two initial directions.
+// A cold/slow network never substitutes generic procedural figures.
+const dawnExpeditionWarm={owner:null,started:0,next:0,preloads:0,nativePackDraws:0,nativeResidentDraws:0,waiting:0,used:{}}
+window.iskraDawnExpeditionSpriteStats=()=>({preloads:dawnExpeditionWarm.preloads,pack:dawnExpeditionWarm.nativePackDraws,resident:dawnExpeditionWarm.nativeResidentDraws,waiting:dawnExpeditionWarm.waiting,used:{...dawnExpeditionWarm.used},packArt:mountainParty?.packArt??null})
+function dawnExpeditionPrewarm(now=performance.now()){
+ if(!firstSparkEconomy()||!expeditionSignalKnown())return
+ if(dawnExpeditionWarm.owner!==s.c||dawnExpeditionWarm.run!==s.c.runs){dawnExpeditionWarm.owner=s.c;dawnExpeditionWarm.run=s.c.runs;dawnExpeditionWarm.started=0;dawnExpeditionWarm.next=now}
+ if(dawnExpeditionWarm.started>=2||now<dawnExpeditionWarm.next)return
+ const heading=[6,7][dawnExpeditionWarm.started++];dawnExpeditionWarm.next=now+750
+ if(!firstViews.has('pack'+heading)){firstStrip('pack',heading);dawnExpeditionWarm.preloads++}
+}
 function mountainDeparture(){
+ dawnExpeditionPrewarm()
  const run=mountainParty
  if(!run)return
  const trip=s.c.trip
@@ -25779,7 +25792,7 @@ function mountainDeparture(){
   }
   if(ready)run.packArt='pack'
   else if(now-run.packWarmStart<1600){run.last=now;return}
-  else run.packArt=folkTile(1,0,0)?'folk':'generic'
+  else run.packArt='native'
  }
  run.time+=Math.min(.1,(now-(run.last??now))/1000);run.last=now
  const t=run.time
@@ -25819,21 +25832,61 @@ function mountainDeparture(){
  }
  walkers.sort((a,b)=>a[1]-b[1])
 }
+// ISKRA_HAN_EXPEDITION_AUTHORED_V1: actual period-authored Han walkers,
+// shared atlas/mask paths; never procedural mesh, still portrait, or static fallback.
+const hanExpeditionActors=['man','woman','man','elder','woman'].map((role,n)=>({j:900+n,hanLegacyRole:role,hanExtraAppearance:n&1,alpha:1,moving:true,trailStep:0}))
+let hanExpeditionOwner=null
+const hanExpeditionSpriteStats={authored64:0,authored30:0,waiting:0,used:{}}
+window.iskraHanExpeditionSpriteStats=()=>({...hanExpeditionSpriteStats,used:{...hanExpeditionSpriteStats.used}})
+function hanExpeditionBody(n,x,y,h,yaw,step){
+ const p=hanExpeditionActors[n];if(!p)return false
+ if(hanExpeditionOwner!==s.c.trip){hanExpeditionOwner=s.c.trip;for(const a of hanExpeditionActors)a.atlas=null}
+ p.yaw64=yaw;p.trailStep=((step%1)+1)%1;p.moving=!calamityReduced()
+ const legacy=window.iskraHanLegacy64Draw
+ if(p.atlas!=='Han30'&&typeof legacy==='function'&&legacy(p,x,y,h,yaw)){
+  p.atlas='Han64';hanExpeditionSpriteStats.authored64++;hanExpeditionSpriteStats.used[n]={atlas:'Han64',role:p.hanLegacyRole,x,y,h,yaw:((Math.round(yaw)+48)%64+64)%64,frame:Math.min(19,Math.floor(p.trailStep*20))};return true
+ }
+ const authored=window.iskraHanExtraWalker
+ if(typeof authored==='function'&&authored(p,x,y,h,yaw)){
+  p.atlas='Han30';hanExpeditionSpriteStats.authored30++;hanExpeditionSpriteStats.used[n]={atlas:'Han30',role:p.hanLegacyRole,x,y,h,yaw,frame:Math.min(29,Math.floor(p.trailStep*30))};return true
+ }
+ hanExpeditionSpriteStats.waiting++;return false
+}
 function drawExpeditionMember(x,y,{n,t,yaw,h,alpha,step,packArt}){
   if(streetSheltering())return
   const night=clamp01(darkness),season=climate(),history=unitHistory()
   if(!epoch&&!s.c.world&&packArt==='pack'){
    ctx.save();ctx.globalAlpha*=alpha
    const ok=firstPose('pack',yaw-16,x,y,h,dawnTick+n*3)
-   ctx.restore();if(ok)return
+   ctx.restore();if(ok){dawnExpeditionWarm.nativePackDraws++;dawnExpeditionWarm.used[n]={role:'pack',yaw,frame:dawnTick+n*3,x,y,h};return}
+   // Keep the genuine pack identity; firstPose already holds a loaded angle
+   // while turning. A missing network asset must never become a generic man.
+   dawnExpeditionWarm.waiting++;return
   }
-  const tile=(epoch===0&&s.c.world===0&&packArt==='folk'&&folkTile([1,4,2,7,5][n],yaw,Math.floor(step*16)%16))||unisTile([1,4,2,7,5][n],epoch,season,yaw,Math.floor(step*16)%16,history,false)
   ctx.save()
   ctx.globalAlpha*=alpha
-  const cast=paintMeadowActorShadow(tile,0,0,tile.width,tile.height,x,y,-24/56*aspect*h,-62/56*h,48/56*aspect*h,72/56*h)
-  ctx.translate(x,y);ctx.scale(aspect*h,h)
-  if(!cast){ctx.fillStyle='#19202180';ctx.beginPath();ctx.ellipse(0,0,.26,.055,0,0,Math.PI*2);ctx.fill()}
-  ctx.drawImage(tile,-24/56,-62/56,48/56,72/56)
+  if(epoch===1&&s.c.world===0){
+   // Both renderers preserve the native ground anchor and independently
+   // prepare the exact shadows. Party fog/scale/flood/depth are unchanged.
+   if(!hanExpeditionBody(n,x,y,h,yaw,step)){ctx.restore();return}
+   ctx.translate(x,y);ctx.scale(aspect*h,h)
+  }else if(!epoch&&!s.c.world){
+   // Actual animated resident atlas fallback. Commit a role to a member on
+   // its first successful frame and retain it until this expedition ends.
+   const roles=['man','woman','man','woman','man'],run=mountainParty,chosen=run?.nativeRoles??(run?run.nativeRoles=[]:[])
+   const role=chosen[n]??roles[n],frame=dawnTick+n*3
+   let ok=firstPose(role,yaw-16,x,y,h,frame)
+   if(ok)chosen[n]=role
+   else if(!chosen[n]&&role!=='man'&&(ok=firstPose('man',yaw-16,x,y,h,frame)))chosen[n]='man'
+   if(!ok){dawnExpeditionWarm.waiting++;ctx.restore();return}
+   dawnExpeditionWarm.nativeResidentDraws++;dawnExpeditionWarm.used[n]={role:chosen[n],yaw,frame,x,y,h};ctx.translate(x,y);ctx.scale(aspect*h,h)
+  }else{
+   const tile=unisTile([1,4,2,7,5][n],epoch,season,yaw,Math.floor(step*16)%16,history,false)
+   const cast=paintMeadowActorShadow(tile,0,0,tile.width,tile.height,x,y,-24/56*aspect*h,-62/56*h,48/56*aspect*h,72/56*h)
+   ctx.translate(x,y);ctx.scale(aspect*h,h)
+   if(!cast){ctx.fillStyle='#19202180';ctx.beginPath();ctx.ellipse(0,0,.26,.055,0,0,Math.PI*2);ctx.fill()}
+   ctx.drawImage(tile,-24/56,-62/56,48/56,72/56)
+  }
   const wave=Math.sin(step*Math.PI*2),side=Math.sin(yaw*Math.PI/32)
   ctx.translate(-.185*side,-.60-.024*wave*wave)
   ctx.fillStyle='#704029';ctx.fillRect(-.12,-.12,.24,.31)
@@ -33661,6 +33714,8 @@ function countryWalkways(){
 // never straight links drawn through a building or across the river.
 const hanRickshaw=(()=>{
  const art=new Image();let pose={},legacyArtRetry=0,legacyMaskRetry=0
+ const legacyStats={requests:0,draws:0,singleState:0,modernGate:0,legacyGate:0}
+ window.iskraRickshawLegacyStats=()=>({...legacyStats,ready:art.complete&&art.naturalWidth>0})
  const atlas=new Image(),baked={atlas,cells:new Array(320),warming:false,warmIndex:0,generation:0}
  hanRickshawBakedSources.set(art,baked)
  const ensureBakedMasks=()=>{
@@ -33668,6 +33723,8 @@ const hanRickshaw=(()=>{
   else prepareHanRickshawBakedMasks(art,baked)
  }
  const releaseMasks=()=>{
+  // The retired cold-load body is not shared with other eras.
+  if(art.getAttribute('src')){art.onerror=null;art.removeAttribute('src');legacyArtRetry=0}
   if(!atlas.getAttribute('src'))return
   baked.generation++;baked.warming=false;baked.warmIndex=0
   for(const m of baked.cells)if(m){m.c.width=m.c.height=0}
@@ -33816,8 +33873,12 @@ const hanRickshaw=(()=>{
   if(!enabled()){state=null;return null}
   const l=getLayout()
   if(l.stops.length<2){state=null;return null}
-  if(!art.getAttribute('src')&&performance.now()>=legacyArtRetry){art.onerror=()=>{legacyArtRetry=performance.now()+8000;art.removeAttribute('src')};art.src='han-legacy-rickshaw-body-v1.webp'}
-  if(art.naturalWidth!==S*frames)return null
+  // New shared authored pack can start/finish loading without waiting for
+  // the obsolete backup body. Request backup only while modern is not ready.
+  const modern=window.iskraRickshawNewReady?.()===true
+  if(!modern&&!art.getAttribute('src')&&performance.now()>=legacyArtRetry){legacyStats.requests++;art.onerror=()=>{legacyArtRetry=performance.now()+8000;art.removeAttribute('src')};art.src='han-legacy-rickshaw-body-v1.webp'}
+  if(!modern&&!(art.complete&&art.naturalWidth===S*frames))return null
+  if(modern)legacyStats.modernGate++;else legacyStats.legacyGate++
   if(state?.layout!==l||t<(phaseTick??0)){
    const old=state?.stop?.id
    const seeds=l.stops.slice()
@@ -33868,7 +33929,7 @@ const hanRickshaw=(()=>{
    scale:roadDepth(pose.y)*.71,roll:travel,pace:clamp01(speed/12),angle:facingAngle,horizonAlpha:1,from:s.last,stop:s.stop.id,target:s.target.id,mode:s.mode,rickshawId:slotId})
  }
  function draw(p){
-  if(art.naturalWidth!==S*frames)return
+  if(!art.complete||art.naturalWidth!==S*frames)return
   ensureBakedMasks()
   const heading=((Math.round(p.angle/(Math.PI/4))%directions)+directions)%directions
   const phase=p.moving&&!calamityReduced()?Math.floor(p.roll/Math.max(1.35,humanH(p.y)*.17))%frames:1
@@ -33876,14 +33937,10 @@ const hanRickshaw=(()=>{
   const load=p.loaded>=.5
   const shadowY=(heading+(load?directions:0))*S
   paintMeadowActorShadow(art,phase*S,shadowY,S,S,p.x,p.y,x,y,w,h,'mammoth')
-  ctx.save();const alpha=ctx.globalAlpha
-  for(let l=0;l<=1;l++){
-   const k=l?p.loaded:1-p.loaded
-   if(k<.005)continue
-   ctx.globalAlpha=alpha*k
-   ctx.drawImage(art,phase*S,(heading+l*directions)*S,S,S,p.x+x,p.y+y,w,h)
-  }
-  ctx.restore()
+  // Cold-load fallback draws exactly ONE complete state, never two semi-
+  // transparent runners/passengers. Its shadow uses the same selected row.
+  ctx.drawImage(art,phase*S,shadowY,S,S,p.x+x,p.y+y,w,h)
+  legacyStats.draws++;legacyStats.singleState++
  }
  function tickAll(t){
   if(!enabled()){fleetTime=null;fleetResult=[];fleetLayout=null;for(const r of fleet){r.state=null;r.phaseTick=null;r.output=null}return fleetResult}
