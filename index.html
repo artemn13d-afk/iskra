@@ -10824,6 +10824,28 @@ function buildingMoonBounce(p,j,amount=1){
  const lift=amount*support*(17+.25*l)*(1-.56*warm)
  p[j]+=lift*.84;p[j+1]+=lift*1.04;p[j+2]+=lift*1.33
 }
+function dawnHutFirelight(q,id,level){
+ const openings={
+  0:[[54,79,22,17],[138,90,8,7]],
+  1:[[76,122,10,22]],
+  4:[[43,106,10,16],[109,100,3,6],[124,98,3,6],[138,95,3,6]],
+  7:[[69,75,15,20],[136,67,4,6],[152,64,4,6]]
+ }[id]
+ if(!openings)return
+ q.save()
+ q.globalCompositeOperation='source-atop'
+ q.globalAlpha=seasonEase(clamp01((level-.17)/.67))
+ for(const [x,y,w,h] of openings){
+  q.save();q.translate(x,y);q.scale(w,h)
+  const glow=q.createRadialGradient(0,.15,0,0,.15,2)
+  glow.addColorStop(0,'rgba(255,195,91,.77)')
+  glow.addColorStop(.38,'rgba(255,133,36,.55)')
+  glow.addColorStop(.58,'rgba(247,112,30,.20)')
+  glow.addColorStop(1,'rgba(247,112,30,0)')
+  q.fillStyle=glow;q.fillRect(-2,-2,4,4.2);q.restore()
+ }
+ q.restore()
+}
 function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalHeight??im.height){
  const width=Math.ceil(w),height=Math.ceil(h),area=width*height
  if(!(area>0)||area>sceneToneLimit)return null
@@ -10852,6 +10874,7 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
   else if(resident){frame=q.getImageData(0,0,width,height);residentMoonRemember(resident,frame.data.slice())}
   moonSurface(q,width,height,+filter.split(':')[1],filter.endsWith(':native'),architecture,frame)
  }
+ if(filter.includes(':dawnHut:'))dawnHutFirelight(q,+filter.split(':')[3],+filter.split(':')[1]/.80)
  sceneToneTiles.set(key,c);sceneTonePixels+=area
  return c
 }
@@ -21795,7 +21818,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null){
  if(flood||!historicalEarth())oval(x,y-1,w*.36,h*.105,'#352e1f37')
  const band=sceneNightBand()
  if(!epoch&&!s.c.world){
-  const tile=set=>{const im=band&&sceneTone(set.village,'archMoon:'+band*.63,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
+  const tile=set=>{const im=band&&sceneTone(set.village,'archMoon:'+band*.80+':dawnHut:'+id,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
  }else if(band){
   const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*.63,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
@@ -29567,6 +29590,29 @@ function paintHanHutNightWindows(flood){
  }
  ctx.restore();if(batch===1)hanStaticRunsEnd()
 }
+const hanCottageTwilight=new WeakMap()
+function hanCottageSurface(id,key,phase,day,level){
+ const step=Math.round(8*seasonEase(clamp01((level-.17)/.67)))
+ if(!step||epoch!==1||s.c.world!==0)return day
+ const night=hanHutFrame(id,key,phase,true)
+ if(!night)return day
+ let entry=hanCottageTwilight.get(day)
+ if(!entry||entry.night!==night){
+  entry={night,frames:[]}
+  hanCottageTwilight.set(day,entry)
+ }
+ if(entry.frames[step])return entry.frames[step]
+ const c=detachedTreeCanvas(day.width,day.height),q=c.getContext('2d')
+ q.drawImage(day,0,0)
+ // Retain some daylight detail under the subsequent global lighting pass.
+ q.globalCompositeOperation='source-atop'
+ q.globalAlpha=.68*step/8
+ q.drawImage(night,0,0)
+ q.globalAlpha=1
+ q.globalCompositeOperation='source-over'
+ c.cityGeneratorFoot=day.cityGeneratorFoot
+ return entry.frames[step]=c
+}
 function drawHanHut(v,flood,id,x,y,h,phase,uncovered=false){
  if(window.iskraHanPhotorealDraw?.(v,flood,id,x,y,h,phase,uncovered))return;
  const key=v.a.key,day=hanHutFrame(id,key,phase)
@@ -29575,7 +29621,7 @@ function drawHanHut(v,flood,id,x,y,h,phase,uncovered=false){
  const nightMix=phase===4?seasonEase(clamp01((darkness-.17)/.67)):0
  if(flood)floodDecorRipples(flood,x,y,dest,day,null,17)
  ctx.save();clipFloodBuilding(flood,y,x,17)
- ctx.drawImage(hanRelightBody(day,day,x,y,true),...dest)
+ ctx.drawImage(hanRelightBody(hanCottageSurface(id,key,phase,day,darkness),day,x,y,true),...dest)
  drawHanHutRims(id,key,phase,x,y,dest)
  const glow=nightMix>.005?hanHutWindowGlow(id,key,day):null
  if(glow){
@@ -29709,7 +29755,11 @@ function dawnHutConstruction(id,key,phase){
 }
 function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood){
  const dest=[x-w*.61,y-h*.89,w*1.22,h*.98]
- const tile=art=>wholeSeasonSprite(dawnHutConstruction(id,art.key,phase))
+ const band=sceneNightBand()
+ const tile=art=>{
+  const body=dawnHutConstruction(id,art.key,phase)
+  return wholeSeasonSprite((band&&sceneTone(body,'archMoon:'+band*.80))||body)
+ }
  const other=isEarthBlend(v)?tile(v.b):null
  firstHut(dest,tile(v.a),other,other?v.t:0)
  if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(dawnHutConstruction(id,v.a.key,phase),{x:dest[0],y:dest[1],w:dest[2],h:dest[3]})
