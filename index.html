@@ -416,7 +416,7 @@ main{background:radial-gradient(ellipse,#344c59,#0b1528);container-type:size}
 @media(max-height:500px) and (orientation:landscape){body{grid-template-columns:minmax(0,1fr) min(320px,43vw);grid-template-rows:100%}#atlasStatus{display:none}#atlas[open]{grid-template-rows:auto auto auto minmax(0,1fr)}}
 @media(max-width:365px){#list .row canvas,#lab .row canvas{width:39px;height:39px}.row .pay{min-width:65px;font-size:10px}}
 main{isolation:isolate;overflow:hidden}
-main:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(#0a162b80,#0e203c88),url(seasons.webp) var(--back,0 0)/200% 200%;filter:blur(16px);opacity:.62}
+main:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(#0a162b,#0e203c);filter:blur(16px);opacity:.62}
 #scene{border-inline:1px solid #5b6d7966}
 #ticker #press{max-width:29%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ticker[data-age="0"]{background:linear-gradient(15deg,#49423d,#322e30 80%)}
@@ -4526,7 +4526,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds-tribe-v3.js?v=1"></script>
+<script src="./wa3.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -16136,7 +16136,11 @@ if(typeof globalThis!=='undefined')globalThis.UrbanMotion=UrbanMotion;
 
 /* Approved city frame, with separate runtime people and transport passes.
    Coordinates are marked directly on the 1536 × 1024 reference. */
-const urbanPlate=new Image();urbanPlate.src='valley-terrain.webp'
+// ISKRA_CLEAN_MEADOW_ONLY_V1. The old full seasonal scene has been
+// retired. Current native plates are pre-baked losslessly; only bounded
+// river/boulder/foliage support pixels are retained in transparent atlases.
+const urbanPlate=new Image(),urbanRawSupport=new Image(),urbanRiverSupport=new Image()
+function modernTerrainLoad(im,key,role){if(!im.hasAttribute('src'))im.src='meadow-clean/'+key+'-'+role+'.webp';return im}
 
 const urbanVehiclesImage=new Image();if(window.iskraLaterArtOptOut)urbanVehiclesImage.src='transport8.webp?v=retired-car'
 const urbanDecorImage=new Image();if(window.iskraLaterArtOptOut)urbanDecorImage.src='urban-decor.webp'
@@ -19555,7 +19559,7 @@ function cityHorizonCar(p){
 /* Season packs only replace art. Collision hulls, clicks, paths and sprite anchors stay canonical. */
 const earthSeasonNames=['spring','summer','autumn','winter']
 const earthSeasonFiles=[
- ['terrain','valley-terrain.webp'],['houses','urban-buildings.webp'],['village','valley-architecture.webp'],
+ ['terrain','plate'],['rawSupport','raw'],['riverSupport','river'],['houses','urban-buildings.webp'],['village','valley-architecture.webp'],
  ['roads','urban-roads.webp'],['back','bridge-back.webp'],
  ['front','bridge-front.webp'],['materials','historical-road-materials.webp']
 ]
@@ -19666,6 +19670,7 @@ function paintLeafGround(q,art){
 // ISKRA_SEASON_RASTER_WARM_V1: use the same generator on demand and in
 // short idle slices. A partly built raster is never used by the renderer.
 const leafPrepJobs=new WeakMap(),riverPrepJobs=new WeakMap(),cityPrepJobs=new Map()
+function leafCleanTerrain(art,warm=false){return art?.riverSupport?.naturalWidth?art.riverSupport:null}
 function seasonRasterPart(map,key,variant,make,warm){
  let j=map.get(key)
  if(j?.variant!==variant){j={variant,work:make()};map.set(key,j)}
@@ -19674,7 +19679,7 @@ function seasonRasterPart(map,key,variant,make,warm){
  if(!step.done)return null
  map.delete(key);return step.value
 }
-function leafCleanTerrain(art,warm=false){
+function leafCleanTerrainLegacy(art,warm=false){
  const ready=detachedReady(art)|historicContactReady(art)
  // The winter terrain includes a fixed photographic larch shadow that
  // stuck out past the old cleaned sprite rectangle after relocation.
@@ -20672,8 +20677,9 @@ function queueEarlyGroves(flood){
 const earthSeasonSets=new Map()
 let lastEarthSet=null
 function standardEarthSet(){
- return {key:'autumn',terrain:urbanPlate,houses:cityHouseImage,village:villageImage,
-         roads:cityRoadImage,back:bridgeBackImage,front:bridgeFrontImage,materials:earthRoadMaterials,ready:true}
+ return {key:'autumn',terrain:modernTerrainLoad(urbanPlate,'autumn','plate'),
+         rawSupport:modernTerrainLoad(urbanRawSupport,'autumn','raw'),riverSupport:modernTerrainLoad(urbanRiverSupport,'autumn','river'),
+         houses:cityHouseImage,village:villageImage,roads:cityRoadImage,back:bridgeBackImage,front:bridgeFrontImage,materials:earthRoadMaterials,ready:false}
 }
 function preloadEarthSet(key){
  if(key==='autumn')return standardEarthSet()
@@ -20692,9 +20698,11 @@ function preloadEarthSet(key){
  }
  const city=window.iskraLaterArtOptOut||epoch>=4
  for(const [role,file] of earthSeasonFiles){
-  if(!city&&role!=='terrain'&&role!=='village'&&role!=='materials')continue
+  const meadow=['terrain','rawSupport','riverSupport'].includes(role)
+  if(!city&&!meadow&&role!=='village'&&role!=='materials')continue
   const im=art[role]
-  if(!im.hasAttribute('src'))im.src='seasons-art/'+key+'/'+file
+  if(meadow)modernTerrainLoad(im,key,file)
+  else if(!im.hasAttribute('src'))im.src='seasons-art/'+key+'/'+file
  }
  return art
 }
@@ -21971,9 +21979,7 @@ function cityComposition(art=activeEarthSet(),warm=false){
 }
 function* cityCompositionWork(art,key,plan,repair,connector,useConnector,dressed,ready){
  const c=document.createElement('canvas');c.width=1536;c.height=1024
- const q=c.getContext('2d');paintCleanCelestialTerrain(q,art.terrain,art.key);yield
- paintLeafGround(q,art);yield
- drawDetachedBacking(q,art,ready);yield
+ const q=c.getContext('2d');q.drawImage(art.terrain,0,0,1536,1024);yield
  if(plan.roads.includes('rail'))prepareRailVerge(q,art.terrain)
  drawMiniLotsGround(q,art.key)
  if(useConnector)repairAsphaltFootprint(q,art)
@@ -22081,7 +22087,7 @@ function paintCityOcclusion(night,flood=null,names=cityOcclusionNames,visual=nul
 }
 
 const villageImage=new Image();villageImage.src='valley-architecture.webp'
-const historicalEarth=()=>s.c.world===0&&epoch<5&&urbanPlate.naturalWidth>0
+const historicalEarth=()=>s.c.world===0&&epoch<5
 // ISKRA_EARLY_SOURCE_READABILITY_V1: keep nearby and distant sources in scale.
 // The rendered foot and hitbox can move independently of the surveyed trail.
 const earlyVisualFoot=earthSourceFoot
@@ -22743,7 +22749,7 @@ function detachedLayers(art,k){
   else p.drawImage(im,0,0)
   return p.getImageData(0,0,w,h).data
  }
- const raw=pixels(art.terrain,true),m=pixels(d.mask),repaired=pixels(d.repair)
+ const raw=pixels(art.rawSupport??art.terrain,true),m=pixels(d.mask),repaired=pixels(d.repair)
  const stem=detachedTreeCanvas(w,h),leaves=detachedTreeCanvas(w,h)
  const q=stem.getContext('2d'),r=leaves.getContext('2d'),T=q.createImageData(w,h),L=r.createImageData(w,h)
  for(let i=0;i<raw.length;i+=4){
@@ -22787,7 +22793,7 @@ function drawDetachedBacking(q,art,ready){
   if((ready&(1<<k))===0)continue
   const [x,y]=k===5?foregroundWindCrowns[5]:detachedForegroundSurvey.slots[k]
   q.drawImage(d.repair,x,y)
-  if(k===5) restoreGroveBoulder(q,art.terrain,art.key,x,y,252,198,x,y)
+  if(k===5) restoreGroveBoulder(q,art.rawSupport??art.terrain,art.key,x,y,252,198,x,y)
  }
 }
 function detachedNight(layers,factor){
@@ -23394,7 +23400,7 @@ function needPocketGround(art,priority){
 }
 // A modern seasonal plate is the only permitted foreground in eras I and II.
 let lastCleanValley=null
-function cleanValleyEntry(art,async,priority,force=false){
+function cleanValleyEntryLegacy(art,async,priority,force=false){
  if(!art?.terrain?.naturalWidth)return null
  const picture=dawnFX.image(art.key)
  if(async){
@@ -23411,6 +23417,12 @@ function cleanValleyEntry(art,async,priority,force=false){
  if(async)pocketGround.ready.set(art.terrain,entry)
  return entry
 }
+function cleanValleyEntry(art,async,priority,force=false){
+ if(!earthSceneAvailable(art))return null
+ const ground=art.riverSupport,plate=art.terrain
+ if(async&&riverSheet.naturalWidth===riverTile.w*4)needPocketGround(art,priority)
+ return {art,ground,plate,version:pocketGroundStamp(art)}
+}
 function modernValleyFrame(requested,async){
  if(lastCleanValley&&lastCleanValley.owner!==s.c)lastCleanValley=null
  const a=cleanValleyEntry(requested.a,async,0,!lastCleanValley)
@@ -23423,8 +23435,13 @@ function modernValleyFrame(requested,async){
  // A delayed or failed seasonal download cannot flash the old meadow.
  return {v:{a:primary.art,b:primary.art,t:0},base:primary.ground,alt:null,plate:primary.plate,next:null}
 }
+window.iskraMeadowAssetStats=()=>{
+ const v=earthVisual(),r=lastCleanValley?.entry
+ return {era:epoch+1,season:v.a.key,terrain:v.a.terrain?.src??null,rawSupport:v.a.rawSupport?.src??null,riverSupport:v.a.riverSupport?.src??null,
+ plateReady:!!r?.plate?.naturalWidth,displayed:r?.plate?.src??null,oldRasterRequests:performance.getEntriesByType('resource').filter(x=>/\/(?:seasons\.webp|valley-terrain\.webp)(?:\?|$)/.test(x.name)).map(x=>x.name)}
+}
 function drawValleyTerrain(t){
- const requested=earthVisual(),async=mobileGroundAsync(),modern=!s.c.world&&epoch<=1
+ const requested=earthVisual(),async=mobileGroundAsync(),modern=!s.c.world
  const prepared=modern?modernValleyFrame(requested,async):null
  if(modern&&!prepared)return
  const v=prepared?.v??requested
@@ -27812,6 +27829,7 @@ function dawnHutReflected(im){
  const hit=dawnHutMirrorFrames.get(im);if(hit){dawnHutMirrorStats.hits++;return hit}
  const c=document.createElement('canvas');c.width=im.width;c.height=im.height
  const q=c.getContext('2d');q.setTransform(-1,0,0,1,c.width,0);q.drawImage(im,0,0);q.resetTransform()
+ if(im.iskraHutConstructionPhoto){c.cityGeneratorFoot={...im.cityGeneratorFoot,x:im.width-im.cityGeneratorFoot.x};c.iskraHutConstructionPhoto=true}
  dawnHutMirrorFrames.set(im,c);dawnHutMirrorStats.bakes++;return c
 }
 function decorTreeShadeMask(im,rootX,rootY,soft=0){
@@ -28533,7 +28551,7 @@ function paintValleyDecorShadows(){
    const raw=shadowableDecorCrop(v.a.village,frame)
    if(!paintDawnHutGroundCast(raw,[x-width/2,y-h,width,h],id,art,mirror,treeLights,diffuse,diffuseMix,treeNightSoft,snow))atlasHut(art,x,y,h,mirror)
   }else if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
-  else {const im=dawnHutConstruction(dawnCottageSource(id),v.a.key,phase);shadeHut(mirror?dawnHutReflected(im):im,[x-w*.61,y-h*.89,w*1.22,h*.98],epoch===0)}
+  else {const im=dawnHutConstruction(dawnCottageSource(id),v.a.key,phase);shadeHut(mirror?dawnHutReflected(im):im,dawnHutConstructionRect(x,y,w,h,im),epoch===0)}
  }
  const market=hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
@@ -28936,6 +28954,7 @@ function warmLaterArt(n){
  warmViewPages(n)
  if(s.c.world!==0)return
  const phase=n>=4?2:n>=2?1:0
+ if(n>=4)modernTerrainLoad(urbanPlate,'autumn','plate')
  if(phase){ensureCostumeAtlas();ensureHarnessAtlas()}
  if(phase<=laterArtPhase)return
  const load=(im,url)=>{if(!im.hasAttribute('src'))im.src=url}
@@ -29120,6 +29139,7 @@ const dawnFX=(()=>{
  let riverMatte=null,warmRiverMatte=null
  const exclusiveKeys=new Set(['axe','camp','chopping','stump','fire'])
  function requestImage(key){
+  if(earthSeasonNames.includes(key))return preloadEarthSet(key).terrain
   if(exclusiveKeys.has(key)&&!active())return null
   if(!assets[key]){const im=new Image();assets[key]=im;im.src='dawn/'+key+'.webp'}
   return assets[key]
@@ -29129,13 +29149,7 @@ const dawnFX=(()=>{
  }
  const active=()=>epoch===0&&s.c.world===0
  function sheet(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
- function landscape(art,old,warm=false,cleanTrees=false){
-  if(!active()&&!cleanTrees)return old
-  const im=image(art.key)
-  if(!im||!old?.width)return warm?null:old
-  if(plates.has(old))return plates.get(old)
-  return seasonRasterPart(landscapeJobs,old,im,()=>landscapeWork(art,old,im),warm)
- }
+ function landscape(art,old,warm=false,cleanTrees=false){return art?.terrain?.naturalWidth?art.terrain:null}
  function* landscapeWork(art,old,im){
   const c=sheet(1536,1024),q=c.getContext('2d')
   q.drawImage(im,0,0,1536,1024)
@@ -29747,7 +29761,7 @@ function drawWorldFrame(ms,animate){
  if(!targetW||!targetH)return
  const [width,height]=stableMeadowRaster(targetW,targetH,performance.now(),animate)
  // A cold reset must not clear the canvas before its authored meadow exists.
- if(historicalEarth()&&epoch<=1&&!dawnFX.image(earthVisual().a.key)&&lastCleanValley?.owner!==s.c)return false
+ if(historicalEarth()&&!earthSceneAvailable(earthVisual().a)&&lastCleanValley?.owner!==s.c)return false
  airInspectTargets.length=0;airInspectRecords.reset();meadowWonderHit=null;hearthTapWaveAnchor=null;particleHearthNight.valid=false
  if(!width||!height)return
  if(map.width!==width||map.height!==height){map.width=width;map.height=height}
@@ -29820,7 +29834,7 @@ const dawnWinterRockPaths=[
  [[1048,1024],[1054,1013],[1068,1004],[1082,999],[1096,998],[1108,1001],[1117,1008],[1128,1024]]
 ]
 function dawnForegroundRockTile(art){
- const im=art?.terrain
+ const im=art?.rawSupport
  if(!im?.naturalWidth||!dawnFX.image(art.key))return null
  if(dawnForegroundRockTiles.has(im))return dawnForegroundRockTiles.get(im)
  const [x,y,w,h]=dawnForegroundRockRect,c=detachedTreeCanvas(w,h)
@@ -29867,11 +29881,11 @@ const leftRiverBoulderSnow=[
  [129,998],[111,1007],[92,1010],[73,1011],[51,1009],[33,1007],[15,1010],[0,1013]
 ]
 function leftRiverBoulderTile(art){
- if(!art?.terrain.naturalWidth)return null
+ if(!art?.rawSupport?.naturalWidth||!art?.riverSupport?.naturalWidth)return null
  // ISKRA_DAWN_RESTORE_WHOLE_LEFT_BOULDER_V1. The new meadow paints
  // grass over the former rock. Use its original seasonal RGB in this
  // fixed foreground mask, without restoring the old meadow or foliage.
- const visible=dawnFX.active()?art.terrain:mobileGroundAsync()?needPocketGround(art,1)?.ground??art.terrain:leafCleanTerrain(art)
+ const visible=dawnFX.active()?art.rawSupport:art.riverSupport
  if(leftRiverBoulderCanvas.has(visible))return leftRiverBoulderCanvas.get(visible)
  const [x,y,w,h]=leftRiverBoulderRect,c=detachedTreeCanvas(w,h),q=c.getContext('2d')
  const points=art.key==='winter'?leftRiverBoulderSnow:leftRiverBoulderPath
@@ -30100,6 +30114,7 @@ function hanHutAtlasReady(){
 }
 function hanCottageSource(id){return id===8||id===9?0:id===10?1:id===11?4:id}
 function hanHutFrame(id,season,phase,night=false){
+ if(phase<4){const s=hanHutConstructionSeason(earthVisual()),photo=hutConstructionPhoto(id,s.t>.5?s.b:s.a,phase);if(photo)return photo}
  if(!hanHutAtlasReady())return null
  id=hanCottageSource(id)
  const row=hanHutArt.ids.indexOf(id),si=hanHutArt.seasons.indexOf(season)
@@ -30197,6 +30212,7 @@ function hanCottageSurface(id,key,phase,day,level){
  return entry.frames[step]=c
 }
 function drawHanHut(v,flood,id,x,y,h,phase,uncovered=false){
+ if(phase<4&&drawHanHutConstructionPhoto(v,flood,id,x,y,h,phase))return;
  if(window.iskraHanPhotorealDraw?.(v,flood,id,x,y,h,phase,uncovered))return;
  const key=v.a.key,day=hanHutFrame(id,key,phase)
  if(!day)return
@@ -30354,8 +30370,60 @@ function dawnDecorHutPhase(id,earned=s.sum){
  const scale=epoch===0&&source!==id?1.20:1
  return (dawnDecorHutMilestones[source]??[]).reduce((stage,need)=>stage+(earned>=need*scale),0)
 }
+/* ISKRA_PHOTOREAL_HUT_CONSTRUCTION_V1
+   The mature housing atlas is untouched. Construction plates retain one
+   shared ground contact, actual visible silhouettes and seasonal lighting. */
+const hutConstructionArt={epoch:-1,im:null,ready:false,next:0,frames:new Map(),loads:0,crops:0,draws:0};
+const hutConstructionPhotoIds=[[0,1,4,7],[0,1,4,7,8,9,10,11]],hutConstructionSeasons=['spring','summer','autumn','winter'];
+function prewarmHutConstructionPhotos(){
+ const bank=hutConstructionArt,e=epoch;
+ if(bank.epoch!==e||s.c.world!==0){bank.epoch=s.c.world===0?e:-1;bank.im=null;bank.ready=false;bank.next=0;bank.frames.clear()}
+ if(e<0||e>1||s.c.world!==0)return false;
+ if(bank.ready&&bank.im)return true;
+ if(bank.im||performance.now()<bank.next)return false;
+ const ids=hutConstructionPhotoIds[e],im=bank.im=new Image();im.decoding='async';
+ im.src=e===0?'dawn-hut-stages-v1.webp':'han-hut-stages-v1.webp';
+ im.decode().then(()=>{if(bank.im!==im)return;if(im.naturalWidth!==576||im.naturalHeight!==ids.length*4*136)throw Error('Incorrect hut construction texture');bank.ready=true;bank.loads++}).catch(()=>{if(bank.im!==im)return;bank.im=null;bank.ready=false;bank.next=performance.now()+7000});
+ return false
+}
+function hutConstructionPhoto(id,key,phase){
+ if(phase<1||phase>3||!prewarmHutConstructionPhotos())return null;
+ const bank=hutConstructionArt,row=hutConstructionPhotoIds[epoch].indexOf(id),si=hutConstructionSeasons.indexOf(key);
+ if(row<0||si<0)return null;
+ const index=(si*hutConstructionPhotoIds[epoch].length+row)*3+phase-1;
+ if(bank.frames.has(index))return bank.frames.get(index);
+ const c=detachedTreeCanvas(192,136),q=c.getContext('2d');q.drawImage(bank.im,(phase-1)*192,(si*hutConstructionPhotoIds[epoch].length+row)*136,192,136,0,0,192,136);
+ c.cityGeneratorFoot={x:96,y:127,half:49};c.iskraHutConstructionPhoto=true;bank.frames.set(index,c);bank.crops++;return c
+}
+function dawnHutConstructionRect(x,y,w,h,body){
+ if(!body?.iskraHutConstructionPhoto)return [x-w*.61,y-h*.89,w*1.22,h*.98];
+ const H=h*136/127,W=H*192/136*Math.min(1,aspect);
+ return [x-W*.5,y-H*127/136,W,H]
+}
+function hanHutConstructionSeason(v){
+ let a=v.a.key,b=v.b?.key??a,t=a===b?0:clamp01(v.t??0);
+ const cold=clamp01(Math.max(winterBlend(v),objectSnowDepth())),expected=a==='winter'?1:b==='winter'?t:0;
+ if(cold>expected+.03&&a!=='winter'){b='winter';t=cold}
+ return {a,b,t}
+}
+function drawHanHutConstructionPhoto(v,flood,id,x,y,h,phase){
+ const {a,b,t}=hanHutConstructionSeason(v),day=hutConstructionPhoto(id,a,phase);
+ if(!day)return false;
+ const other=b!==a&&t>.001?hutConstructionPhoto(id,b,phase):null,dst=hanHutRect(x,y,h);
+ // Use native graded night surface and true alpha-derived dynamic rim.
+ const lit=body=>{if(!body)return null;const band=sceneNightBand(),base=(band&&sceneTone(body,'archMoon:'+band*.45+':sharedNight'))||body;return hanRelightBody(base,body,x,y,false,0)};
+ if(flood)floodDecorRipples(flood,x,y,dst,t>.5&&other?other:day,null,17);
+ ctx.save();clipFloodBuilding(flood,y,x,17);
+ seasonalSprite(ctx,wholeSeasonSprite(lit(day)),other?wholeSeasonSprite(lit(other)):null,other?t:0,dst);
+ if(!flood){paintLocalGlazeSprite(day,dst,other?1-t:1);if(other)paintLocalGlazeSprite(other,dst,t)}
+ ctx.restore();hutConstructionArt.draws++;return true
+}
+window.iskraHutConstructionStats=()=>({epoch:hutConstructionArt.epoch,ready:hutConstructionArt.ready,crops:hutConstructionArt.crops,loads:hutConstructionArt.loads,draws:hutConstructionArt.draws,cache:hutConstructionArt.frames.size});
+document.addEventListener('DOMContentLoaded',()=>{const advance=window.advance;window.advance=function(){const r=advance.apply(this,arguments);if(hutConstructionArt.epoch!==epoch||s.c.world!==0)prewarmHutConstructionPhotos();return r};prewarmHutConstructionPhotos()},{once:true});
+
 const dawnHutConstructionCache=new Map()
 function dawnHutConstruction(id,key,phase){
+ const photo=hutConstructionPhoto(id,key,phase);if(photo)return photo;
  const tag=id+':'+key+':'+phase
  if(dawnHutConstructionCache.has(tag))return dawnHutConstructionCache.get(tag)
  const c=detachedTreeCanvas(144,104),q=c.getContext('2d')
@@ -30405,7 +30473,7 @@ function dawnHutConstruction(id,key,phase){
  dawnHutConstructionCache.set(tag,c);return c
 }
 function drawDawnHutConstruction(v,id,x,y,w,h,phase,flood,mirror=false){
- const dest=[x-w*.61,y-h*.89,w*1.22,h*.98]
+ const dest=dawnHutConstructionRect(x,y,w,h,dawnHutConstruction(id,v.a.key,phase))
  const band=sceneNightBand()
  const raw=art=>dawnHutConstruction(id,art.key,phase)
  const decor=art=>{const im=raw(art);return mirror?dawnHutReflected(im):im}
@@ -30443,7 +30511,7 @@ function queueDawnDecorHuts(v,flood,add){
    if(epoch===1){drawHanHut(v,flood,id,x,y,h,phase,depth===y);return}
    const artId=dawnCottageSource(id),mirror=dawnHutMirrored(id)
    if(flood){
-    if(phase<4){const im=dawnHutConstruction(artId,v.a.key,phase);floodDecorRipples(flood,x,y,[x-w*.61,y-h*.89,w*1.22,h*.98],mirror?dawnHutReflected(im):im,null,17)}
+    if(phase<4){const im=dawnHutConstruction(artId,v.a.key,phase);floodDecorRipples(flood,x,y,dawnHutConstructionRect(x,y,w,h,im),mirror?dawnHutReflected(im):im,null,17)}
     else {
      const frame=valleyAtlas[artId],width=h*frame[2]/frame[3]*Math.min(1,aspect)
      const im=mirror?dawnHutReflected(shadowableDecorCrop(v.a.village,frame)):v.a.village
@@ -30694,6 +30762,14 @@ function tribeWarRoutesForScene(){
  if(key!==tribeRouteKey){tribeRouteKey=key;tribeRouteCache=tribeWarRoutes[Math.min(epoch,1)].map(pathTable)}
  return tribeRouteCache
 }
+// ISKRA_TRIBE_ADULT_DEPTH_V1 — share the resident's calibrated height
+// in the village and the expedition's smooth reduction toward each forest.
+// Era II's cutoff is the surveyed route end at (205,159) in 436×289 art.
+function tribeActorHeight(y){
+ const forest=epoch===1?104*H/289:133,upperValley=190;
+ const u=clamp01((y-forest)/(upperValley-forest));
+ return walkerSceneH(y)*(.24+.76*u*u*(3-2*u))
+}
 function queueTribeWarActors(t,ms,flood,enqueue=null){
  tribeWarRender.queued=tribeWarRender.drawn=0;tribeWarRender.frame++
  if(!booted||epoch>=2||!tribeKnown()||s.c.world||flood||streetSheltering()||calamityReduced())return
@@ -30709,8 +30785,12 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
   else{p=1-clamp01((age-23-j*.12)/Math.max(1,11-j*.12));sign=-1}
   const fallen=!!(f&&age>=20&&(j===0||j===5)&&(f.win?enemy:!enemy));if(fallen){p=1;sign=0}
   onRoute(route,route.len*clamp01(p),sign,a)
-  a.x+=(f?((enemy?-1:1)*(5.0+(index+2)*4.6)*clamp01(p)):index*2.8+(enemy?-6.5:6.5)*clamp01(p))*aspect;a.y+=f?(rank-.5)*8.2+(enemy?-1:1):index*3.2+(enemy?-2:2)
-  if(clash){const push=(1+Math.sin((fallen?20:age)*5+j*1.7))*.85;a.x+=(enemy?1:-1)*push*aspect;a.y+=(enemy?1:-1)*.45*push;a.xDir=enemy?1:-1;a.yDir=enemy?1:-1}
+  // The footprint of each formation scales with a normal local adult.
+  // Keep the 5×2 ranks and three merchants + host at every depth.
+  const h=tribeActorHeight(a.y);
+  a.x+=(f?((enemy?-1:1)*(.58+(index+2)*.60)*h*clamp01(p)):h*(index*.27+(enemy?-.56:.56)*clamp01(p)))*aspect;
+  a.y+=h*(f?(rank-.5)*.96+(enemy?-.08:.08):index*.29+(enemy?-.17:.17));
+  if(clash){const push=(1+Math.sin((fallen?20:age)*5+j*1.7))*h*.068;a.x+=(enemy?1:-1)*push*aspect;a.y+=(enemy?1:-1)*.45*push;a.xDir=enemy?1:-1;a.yDir=enemy?1:-1}
   a.attack=clash&&!fallen;a.weapon=f?(epoch===0?(rank?'sling':'club'):(rank?'bow':'spear')):null;a.team=enemy;a.peace=!f;a.greet=!f&&age>=18&&age<24;a.fall=fallen;a.fallProgress=fallen?clamp01((age-20)/1.4):0;a.hanExtraAppearance=enemy?1:0;a.bow=a.greet?Math.sin((age-18)/6*Math.PI)**2:0;a.moving=!fallen&&!a.greet;a.alpha=clamp01(Math.min(age*2,(f?34-age:35-age)*2))
   a.side=a.xDir<0?-1:1;a.walk=age*5.2+n*.37;a.gait=Math.floor(age*20)+n*7;a.yaw64=unisAngle(a.xDir,a.yDir)
   a.farmCargo=!f&&enemy&&!a.greet?(n%2?'grain':'wood'):null
@@ -30735,7 +30815,7 @@ function paintTribeWeapon(a,h,t){
  ctx.restore()
 }
 function paintTribeWarActor(a,t,flood){
- const h=walkerSceneH(a.y);ctx.save();ctx.globalAlpha*=a.alpha;clipFloodBuilding(flood,a.y,a.x)
+ const h=tribeActorHeight(a.y);ctx.save();ctx.globalAlpha*=a.alpha;clipFloodBuilding(flood,a.y,a.x)
  let painted=false
  if(!a.peace&&epoch===0){
   const yaw=(Math.atan2(a.yDir,a.xDir)*32/Math.PI+64)%64
@@ -36126,6 +36206,40 @@ function drawPrimitiveRivalFrontRoof(x,y,w,tone='none'){
  ctx.clip(primitiveRivalFrontRoof);drawTonedSprite(ctx,im,0,0,240,221,tone)
  ctx.restore()
 }
+// ISKRA_RIVAL_HAMLET_SHADOW_V2. The primitive eastern settlement is an
+// independent map decoration, not a resident hut. Replace its old fixed
+// .52/.22 shade() projection with the same moving celestial cast and
+// diffuse/contact system used by the historic buildings and trees.
+const primitiveRivalShadowStats={draws:0,last:null};
+function paintPrimitiveRivalGroundShadow(im,x,y,w){
+ if(!im?.width||!im?.height)return;
+ const g=seatGeometry(im,0,0,w),m=dawnSeatedShadowMask(im),dx=g.w/m.w,dy=g.h/m.h;
+ const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect),lights=valleyKeyLights();
+ const cover=solarCloudCoverAt(x,y),snow=shadowSnowStrength(),opacity=ctx.globalAlpha;
+ const peak=lights.reduce((p,l)=>Math.max(p,l.alpha),0),diffuseMix=1-seasonEase(clamp01(peak/.28));
+ const sun=lights.find(l=>!l.lunar)??{x:W*.5,y:H*.06,reach:.27},moon=lights.find(l=>l.lunar)??sun,n=seasonEase(clamp01((darkness-.30)/.40));
+ const diffuse={x:sun.x+(moon.x-sun.x)*n,y:sun.y+(moon.y-sun.y)*n,reach:.26,lunar:darkness>.5,soft:1,alpha:diffuseMix*.33};
+ const treeNightSoft=seasonEase(clamp01(darkness/.70))*.95,sum=lights.reduce((v,l)=>v+l.alpha*l.alpha,0);
+ let strongest=0;const actual=[];
+ ctx.save();ctx.translate(x,y);ctx.scale(rx,ry);
+ function emit(light,soft,alpha){
+  if(alpha<.002)return;
+  const ray=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft);
+  ctx.globalAlpha=opacity*alpha;ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy);
+  strongest=Math.max(strongest,alpha);actual.push([ray.x,ray.y,alpha]);
+ }
+ for(const light of lights){
+  if(light.alpha<=.002)continue;
+  const soft=Math.max(lightShadowCover(light.soft,cover),treeNightSoft,seasonEase(clamp01((light.soft-.08)/.25))*.92);
+  emit(light,soft,dawnHutTreeAlpha(light,soft,cover,diffuse,diffuseMix,treeNightSoft,snow,sum));
+ }
+ if(diffuseMix>.006)emit(diffuse,1,dawnHutTreeAlpha(diffuse,1,cover,diffuse,diffuseMix,treeNightSoft,snow,sum));
+ ctx.globalAlpha=opacity;
+ const contact=valleyContactFill(strongest*.70,(.216+.068*snow)*(1-.30*darkness));
+ paintDawnShadowJoin(ctx,m.contactEdge,g,null,contact);ctx.restore();
+ primitiveRivalShadowStats.draws++;primitiveRivalShadowStats.last={x,y,actual,contact};
+}
+window.iskraPrimitiveRivalShadowStats=()=>({...primitiveRivalShadowStats});
 function drawLegacy(t){
  let p=life(),d=ecology()
  if(d>.04){
@@ -36137,15 +36251,16 @@ function drawLegacy(t){
   ctx.restore()
  }
  function grounded(id,x,y,w,tone='none'){
+  const im=cleanRivalSprite(tile(id),id),primitive=id===180&&historicalEarth()&&epoch===0&&s.c.world===0;
+  if(primitive)paintPrimitiveRivalGroundShadow(im,x,y,w);
   ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
-  const im=cleanRivalSprite(tile(id),id)
   if(im){
    if(id===181){
     // A compact contact shade fits the distant footing; projecting the full
     // castle silhouette formed a dark artificial platform under the castle.
     const fp=seatGeometry(im,0,0,w)
     if(darkness<.95)oval(0,-.24,fp.half*.83,w*.029,'#27281857')
-   }else shade(im,0,0,w,w)
+   }else if(!primitive)shade(im,0,0,w,w)
    drawSeated(ctx,im,0,0,w,w,'normal',1,tone)
    if(im.rivalChimney){
     const g=seatGeometry(im,0,0,w),[u,v,r]=im.rivalChimney,quiet=calamityReduced(),puff=foundryPuff(darkness)
@@ -37328,7 +37443,7 @@ function actorFrame(im,id,columns){
  cv.getContext('2d').drawImage(im,x,y,size,size,0,0,size,size)
  cache.set(id,cv);return cv
 }
-const studies=['tech0','tech1','tech2'].map(asset),symbols=asset('symbols'),actors=asset('actors'),seasons=asset('seasons')
+const studies=['tech0','tech1','tech2'].map(asset),symbols=asset('symbols'),actors=asset('actors')
 let expandedSourceCard=null
 function sourceExpandA11y(r,on,label=r.dataset.sourceLabel||'источник'){
  const b=r.querySelector('.source-expand')
@@ -38133,11 +38248,9 @@ function sprite(im,id,x,y,h,dir=1){
  let n=im.width/6;ctx.save();ctx.translate(x,y);ctx.scale(aspect*dir,1);ctx.drawImage(im,n*(id%6)+1,Math.floor(id/6)*n+1,n-2,n-2,-h/2,-h,h,h);ctx.restore()
 }
 function seasonScene(t){
- if(s.c.world||!seasons.naturalWidth)return
- let w=seasons.width/2,h=seasons.height/2,f=seasonTime()%1
- function layer(i){ctx.drawImage(seasons,i%2*w+2,Math.floor(i/2)*h+2,w-4,h-4,0,0,W,H)}
- layer(climate())
- if(f>.97){ctx.save();ctx.globalAlpha=(f-.97)/.03;layer((climate()+1)%4);ctx.restore()}
+ if(s.c.world)return
+ const v=earthVisual()
+ if(v.a.terrain?.naturalWidth)paintOpaqueSeason(ctx,v.a.terrain,v.b.terrain?.naturalWidth&&isEarthBlend(v)?v.b.terrain:null,v.t)
 }
 function visibleAir(){
  const ice=activeFirstIce()
@@ -38180,7 +38293,7 @@ function setEarthSkyScene(v){earthSkySceneKey=(v.t>=.5?v.b:v.a).key}
 // same cutline as the transparent mountain layer, not a second survey.
 function dawnEarthSkyPath(){return dawnClearSkyPath()}
 function earthSkyPath(key=earthSkySceneKey){
- if(!arguments.length&&dawnFX.active()&&dawnFX.image(key)){
+ if(s.c.world===0){
   return dawnEarthSkyPath()
  }
  if(!earthSkyPaths.has(key)){
@@ -41056,11 +41169,11 @@ function showOfflineWelcome(earned,away){
 
 }
 // Startup only: use the same Image objects and scene-selection logic as the renderer.
-const earthSceneRoles=(city,era,plant)=>city?['terrain','houses','roads','back','front']:['terrain',...(era>0?['village','materials']:[])]
+const earthSceneRoles=(city,era,plant)=>city?['terrain','rawSupport','riverSupport','houses','roads','back','front']:['terrain','rawSupport','riverSupport',...(era>0?['village','materials']:[])]
 function earthSceneAvailable(art){
- return art.ready||earthSceneRoles(epoch>=5,epoch,!!s.l[10]).every(key=>art[key]?.complete&&art[key].naturalWidth)
+ return earthSceneRoles(epoch>=5,epoch,!!s.l[10]).every(key=>art[key]?.complete&&art[key].naturalWidth)
 }
-const loadRoleNames={terrain:'пейзаж',houses:'городские здания',roads:'улицы',back:'дальний край моста',front:'ближний край моста',plant:'электростанция',village:'архитектура долины',materials:'покрытия дорог'}
+const loadRoleNames={terrain:'чистая поляна',rawSupport:'исходные маски деревьев и валунов',riverSupport:'текстура реки',houses:'городские здания',roads:'улицы',back:'дальний край моста',front:'ближний край моста',plant:'электростанция',village:'архитектура долины',materials:'покрытия дорог'}
 const loadSeasonNames=['весна','лето','осень','зима']
 function firstScene(){
  warmLaterArt(epoch)
@@ -41069,8 +41182,7 @@ function firstScene(){
  const city=s.c.world===0&&epoch>=5
  if(s.c.world===0){
   const n=climate(),art=preloadEarthSet(earthSeasonNames[n]);key+='|'+art.key;description+=' · '+loadSeasonNames[n]
-  add('карта долины',urbanPlate)
-  if(epoch<=1)add('чистая поляна текущего сезона',dawnFX.requestImage(art.key))
+  if(city)add('карта долины',modernTerrainLoad(urbanPlate,'autumn','plate'))
   const style=historicBackdropStyle(epoch,leader),back=epoch===4?historicBackdropFrames.keep:historicBackdropFrames[style];if(back&&style!=='china')add('исторический фон эпохи',ensureViewPage(back[0]))
   add('кроны, ветки и снег текущего сезона',preloadLeafCycle(),true)
   for(const role of earthSceneRoles(city,epoch,!!s.l[10]))add(loadRoleNames[role],art[role])
