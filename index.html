@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds-visual-temple-v1.js?v=1"></script>
+<script src="./approved-sounds-shadow-river-v1.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -21846,7 +21846,7 @@ function earlyVisualSide(i){
  return (28+16*clamp01((earthSourceAnchors[i][1]-390)/565))/fill*scale*hanSourceScale
 }
 const earlyOwnedArt={1:[2,2],2:[3,2],3:[5,3],4:[9,4],15:[7,2],16:[6,1],20:[10,4],21:[11,4]}
-function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false){
+function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null){
  const frame=valleyAtlas[id],v=visual??earthVisual();if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
  const dst=[x-w/2,y-h,w,h]
@@ -21863,6 +21863,7 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
    return mirror?wholeSeasonSprite(dawnHutReflected(im||shadowableDecorCrop(set.village,frame))):im?wholeSeasonSprite(im):[set.village,...frame]
   }
   firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
+  if(shadowHutId!==null&&!activeFlood())paintDawnHutApronShadow(shadowHutId)
  }else if(band){
   const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*(epoch===1&&s.c.world===0?.45:.63),...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
@@ -27833,10 +27834,52 @@ function hanTempleTile(key){
  const im=v.image;if(im.naturalWidth!==256||im.naturalHeight!==976)return null
  const k=['spring','summer','autumn','winter'].indexOf(key);if(k<0)return null
  if(!v.tiles.has(key)){const c=document.createElement('canvas');c.width=256;c.height=244;
-  c.getContext('2d').drawImage(im,0,k*244,256,244,0,0,256,244);c.cityGeneratorFoot={x:128,y:234,half:107};v.tiles.set(key,c)}
+  c.getContext('2d').drawImage(im,0,k*244,256,244,0,0,256,244);c.cityGeneratorFoot={x:128,y:237,half:107};v.tiles.set(key,c)}
  return v.tiles.get(key)
 }
 function hanTempleRect(){const {x,y,w,h}=hanTemple;return [x-w/2,y-h,w,h]}
+// ISKRA_HAN_TEMPLE_SHADOW_V1. Both the native renderer and the later
+// tree-shadow override call this exact registered caster. Use the actual
+// seasonal pagoda/building silhouette and the existing retained native
+// contact/cast banks, never a generic oval or new per-frame raster.
+const hanTempleShadowStats={draws:0,casts:0,diffuse:0,contact:0,last:null}
+function paintHanTempleGroundShadow(v,skyLights,opacity=ctx.globalAlpha,snow=shadowSnowStrength()){
+ const im=hanTempleTile(v.a.key);if(!im)return
+ const [u,j,w,h]=hanTempleRect(),m=dawnSeatedShadowMask(im),foot=buildingContact(im),x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h
+ const cover=solarCloudCoverAt(x,y),peak=skyLights.reduce((p,l)=>Math.max(p,l.alpha),0),directMix=seasonEase(clamp01(peak/.28)),diffuseMix=1-directMix
+ let strongest=0,local=0,ambient=0
+ ctx.save();ctx.translate(x,y)
+ const cast=(ray,lunar,soft,a)=>{
+  if(a<.002)return
+  ctx.globalAlpha=opacity*a
+  if(!decorGLShadowOptIn)hanStaticCast(im,m,ray,lunar,soft,[dx,dy])
+  else {const mask=dawnUnifiedCast(-1,im,m,ray,lunar,soft);decorGLShadowDraw(ctx,mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy)}
+  strongest=Math.max(strongest,a);hanTempleShadowStats.casts++
+ }
+ for(const light of skyLights){
+  if(light.alpha<=.002)continue
+  const soft=Math.max(lightShadowCover(light.soft,cover),seasonEase(clamp01(darkness/.7))*.80)
+  const a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))*directMix
+  local=Math.max(local,a)
+  cast(dawnShadowDirection(light,x,y,1,1),light.lunar,soft,a)
+ }
+ // Crossfade to the same diffuse-light idea used for trees. The native
+ // silhouette remains the shape, even in cloud cover or moonless night.
+ // The soft direction follows the prevailing sky instead of popping.
+ if(diffuseMix>.006){
+  const sun=skyLights.find(l=>!l.lunar)??{x:W*.5,y:H*.06,reach:.27},moon=skyLights.find(l=>l.lunar)??sun,n=seasonEase(clamp01((darkness-.30)/.40))
+  const sky={x:sun.x+(moon.x-sun.x)*n,y:sun.y+(moon.y-sun.y)*n,reach:.26}
+  ambient=(.32+.10*n+.035*snow)*diffuseMix
+  cast(dawnShadowDirection(sky,x,y,1,1),darkness>.5,1,ambient);hanTempleShadowStats.diffuse++
+ }
+ ctx.globalAlpha=opacity
+ const fill=(.216+.068*snow)*(1-.30*darkness),contact=valleyContactFill(strongest*.70,fill)
+ paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,contact)
+ if(contact>.007)hanTempleShadowStats.contact++
+ ctx.restore()
+ hanTempleShadowStats.draws++;hanTempleShadowStats.last={season:v.a.key,x,y,local,ambient,contact,cover,peak,foot:{...foot}}
+}
+window.iskraHanTempleShadow=()=>({...hanTempleShadowStats,last:hanTempleShadowStats.last&&{...hanTempleShadowStats.last}})
 function hanTempleGlow(base){
  const v=hanTemple;if(v.glow)return v.glow;
  const c=document.createElement('canvas');c.width=base.width;c.height=base.height;const q=c.getContext('2d');
@@ -28034,7 +28077,88 @@ function decorGLShadowDraw(q,im,...args){
  b.cmd.push({im,args,m:q.getTransform(),a:alpha});b.refs.add(im);decorGLShadowStats.sprites++
 }
 
+// ISKRA_DAWN_HUT_SOLID_CAST_V1. The old cutout contained a painted grass
+// apron; treating its bottom as the building's foot buried short midday
+// shadows under that very apron. Use the actual walls/roof and receive their
+// existing cast on the visible grass of the artwork, without shading walls.
+const dawnHutCasterSpec={
+ 0:{foot:[86,105,66],body:[[7,96],[17,55],[39,7],[42,0],[137,8],[151,59],[163,64],[173,108],[149,114],[114,109],[86,101],[43,104],[13,101]],ground:[[5,103],[15,101],[43,104],[86,101],[114,109],[149,114],[171,110],[179,108],[174,119],[153,127],[108,132],[59,129],[17,118],[2,109]]},
+ 1:{foot:[91,146,69],body:[[8,81],[31,51],[72,12],[82,0],[99,0],[112,18],[150,53],[178,81],[172,136],[143,144],[106,150],[58,149],[23,139],[8,129]],ground:[[7,136],[23,139],[58,149],[106,150],[143,144],[173,138],[175,149],[159,158],[127,164],[64,165],[18,153],[5,143]]},
+ 4:{foot:[91,122,75],body:[[3,90],[37,1],[147,9],[184,76],[179,106],[155,121],[128,128],[99,121],[55,125],[16,120],[6,112]],ground:[[5,117],[16,120],[55,125],[99,121],[128,128],[155,121],[179,108],[184,120],[170,130],[123,143],[62,143],[13,134],[2,124]]},
+ 7:{foot:[103,110,67],body:[[23,57],[67,3],[141,0],[176,53],[174,95],[160,106],[133,112],[103,113],[74,107],[45,101],[25,96]],ground:[[7,101],[25,96],[45,101],[74,107],[103,113],[133,112],[160,106],[174,96],[181,112],[176,123],[147,137],[108,145],[70,144],[29,134],[7,124],[3,112]]}
+}
+const dawnHutCasterBank=new WeakMap(),dawnHutCastFrames=new Map()
+const dawnHutShadeStats={masks:0,maskHits:0,casts:0,receivers:0,ids:{}}
+function dawnHutPolygon(points,width,mirror){
+ const p=new Path2D()
+ for(let n=0;n<points.length;n++){const [x,y]=points[n];p[n?'lineTo':'moveTo'](mirror?width-x:x,y)}
+ p.closePath();return p
+}
+function dawnHutCaster(raw,art,mirror){
+ const spec=dawnHutCasterSpec[art];if(!raw?.width||!raw.height||!spec)return null
+ let bank=dawnHutCasterBank.get(raw);if(!bank){bank=[];dawnHutCasterBank.set(raw,bank)}
+ if(bank[+mirror]){dawnHutShadeStats.maskHits++;return bank[+mirror]}
+ const c=document.createElement('canvas');c.width=raw.width;c.height=raw.height
+ const q=c.getContext('2d')
+ q.save();q.clip(dawnHutPolygon(spec.body,c.width,mirror))
+ q.drawImage(mirror?dawnHutReflected(raw):raw,0,0);q.restore()
+ const [fx,fy,half]=spec.foot
+ c.cityGeneratorFoot={x:mirror?c.width-fx:fx,y:fy,half}
+ const receiver=dawnHutPolygon(spec.ground,c.width,mirror)
+ const r={c,receiver,m:dawnSeatedShadowMask(c),mirror,art}
+ bank[+mirror]=r;dawnHutShadeStats.masks++;return r
+}
+function dawnHutTreeAlpha(light,soft,cover,diffuse,diffuseMix,treeNightSoft,snow,sum){
+ const cloudSoft=seasonEase(clamp01((light.soft-.08)/.25))*.92
+ const night=treeNightSoft/.95,directMix=1-diffuseMix
+ const cast=Math.min(.68,Math.max(0,light.alpha*shadeLightVisibility(soft,cover))*worldShadowDensity*.79*1.32)
+ const floor=.40+.25*night+.070*Math.max(cloudSoft,cover)+.035*snow
+ const share=sum>0?light.alpha*light.alpha/sum:0
+ return light===diffuse?floor*diffuseMix:Math.max(cast,floor*share)*directMix
+}
+function paintDawnHutGroundCast(raw,dst,id,art,mirror,lights,diffuse,diffuseMix,treeNightSoft,snow){
+ const model=dawnHutCaster(raw,art,mirror);if(!model)return false
+ const [u,j,w,h]=dst,{c,m}=model,foot=buildingContact(c)
+ const x=u+w*foot.x/c.width,y=j+h*foot.y/c.height,dx=w/m.w,dy=h/m.h,cover=solarCloudCoverAt(x,y)
+ const opacity=ctx.globalAlpha,frame={model,dst,foot,casts:[]}
+ let strongest=0
+ const sum=lights.reduce((v,l)=>v+(l===diffuse?0:l.alpha*l.alpha),0)
+ ctx.save();ctx.translate(x,y)
+ const record={mirror,art,x,y,dir:[],maxAlpha:0}
+ for(const light of lights){
+  const cloudSoft=seasonEase(clamp01((light.soft-.08)/.25))*.92
+  const soft=Math.max(lightShadowCover(light.soft,cover),treeNightSoft,cloudSoft)
+  // Same density and soft under-cloud floor as the trees, never a separate
+  // extra dark directional cast. Real solar and lunar directions are preserved.
+  const a=dawnHutTreeAlpha(light,soft,cover,diffuse,diffuseMix,treeNightSoft,snow,sum)
+  if(a<.002)continue
+  const p=dawnShadowDirection(light,x,y,1,1),cast=dawnUnifiedCast(-1,c,m,p,light.lunar,soft)
+  ctx.globalAlpha=opacity*a
+  if(decorGLShadowOptIn)decorGLShadowDraw(ctx,cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+  else ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+  frame.casts.push({cast,a});record.dir.push([p.x,p.y,a,light===diffuse?'diffuse':light.lunar?'moon':'sun'])
+  strongest=Math.max(strongest,a);dawnHutShadeStats.casts++
+ }
+ ctx.globalAlpha=opacity
+ paintDawnShadowJoin(ctx,m.contactEdge,{x:u-x,y:j-y,w,h},null,valleyContactFill(strongest*.70,(.23+.065*snow)*(1-.18*darkness)))
+ ctx.restore()
+ record.maxAlpha=strongest;dawnHutShadeStats.ids[id]=record;dawnHutCastFrames.set(id,frame)
+ return true
+}
+function paintDawnHutApronShadow(id){
+ const frame=dawnHutCastFrames.get(id);if(!frame||!frame.casts.length)return
+ const {model,dst,foot,casts}=frame,{c,m,receiver}=model
+ const [u,j,w,h]=dst,opacity=ctx.globalAlpha,dx=c.width/m.w,dy=c.height/m.h
+ ctx.save();ctx.translate(u,j);ctx.scale(w/c.width,h/c.height);ctx.clip(receiver)
+ for(const {cast,a} of casts){
+  ctx.globalAlpha=opacity*a;ctx.drawImage(cast.c,foot.x+cast.left*dx,foot.y+cast.top*dy,cast.c.width*dx,cast.c.height*dy);dawnHutShadeStats.receivers++
+ }
+ ctx.restore()
+}
+window.iskraDawnHutShadeStats=()=>({...dawnHutShadeStats,active:epoch===0&&s.c.world===0,ids:{...dawnHutShadeStats.ids}})
+
 function paintValleyDecorShadows(){
+ dawnHutCastFrames.clear();dawnHutShadeStats.ids={}
  if(s.c.world!==0)return
  const decorUsingGL=decorGLShadowOptIn&&epoch<=1&&quakeView[2]===1&&lastEvent!==2&&decorGLShadowBegin(ctx)
  try{
@@ -28099,15 +28223,16 @@ function paintValleyDecorShadows(){
   const im=a.grove?(earlyGroveRigAlbedo.get(tile)??tile):tile
   if(im&&a.source)tree(im,nativeRect(a.displaySource??a.source),uxy(a.foot),a.flip)
  }
- const shadeHut=(im,dst)=>{
+ const shadeHut=(im,dst,dawn=false)=>{
   if(!im?.width||!im?.height)return
   const [u,j,w,h]=dst,m=dawnSeatedShadowMask(im),foot=buildingContact(im),
    x=u+w*foot.x/im.width,y=j+h*foot.y/im.height,dx=w/m.w,dy=h/m.h
   const cover=solarCloudCoverAt(x,y)
   ctx.save();ctx.translate(x,y)
   let strongest=0
-  for(const light of lights){
-   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
+  for(const light of dawn?treeLights:lights){
+   const soft=dawn?Math.max(lightShadowCover(light.soft,cover),treeNightSoft,seasonEase(clamp01((light.soft-.08)/.25))*.92):lightShadowCover(light.soft,cover)
+   const a=dawn?dawnHutTreeAlpha(light,soft,cover,diffuse,diffuseMix,treeNightSoft,snow,lights.reduce((v,l)=>v+l.alpha*l.alpha,0)):valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
    if(a<.002)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
    ctx.globalAlpha=opacity*a
@@ -28135,12 +28260,16 @@ function paintValleyDecorShadows(){
   if(!phase)continue
   if(epoch===1){const hu=hanHutFrame(id,v.a.key,phase);if(hu)shadeHut(hu,hanHutRect(x,y,h));continue}
   const mirror=dawnHutMirrored(id)
-  if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
-  else {const im=dawnHutConstruction(dawnCottageSource(id),v.a.key,phase);shadeHut(mirror?dawnHutReflected(im):im,[x-w*.61,y-h*.89,w*1.22,h*.98])}
+  if(phase===4&&epoch===0){
+   const art=dawnCottageSource(id),frame=valleyAtlas[art],width=h*frame[2]/frame[3]*Math.min(1,aspect)
+   const raw=shadowableDecorCrop(v.a.village,frame)
+   if(!paintDawnHutGroundCast(raw,[x-width/2,y-h,width,h],id,art,mirror,treeLights,diffuse,diffuseMix,treeNightSoft,snow))atlasHut(art,x,y,h,mirror)
+  }else if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
+  else {const im=dawnHutConstruction(dawnCottageSource(id),v.a.key,phase);shadeHut(mirror?dawnHutReflected(im):im,[x-w*.61,y-h*.89,w*1.22,h*.98],epoch===0)}
  }
  const market=hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
- const temple=hanTempleTile(v.a.key);if(temple)shadeHut(temple,hanTempleRect())
+ paintHanTempleGroundShadow(v,skyLights,opacity,snow)
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue
   const g=seatGeometry(im,0,0,side),rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
@@ -30055,7 +30184,7 @@ function queueDawnDecorHuts(v,flood,add){
    }
    ctx.save();clipFloodBuilding(flood,y,x,17)
    if(phase<4)drawDawnHutConstruction(v,artId,x,y,w,h,phase,flood,mirror)
-   else valleyBuilding(artId,x,y,h,null,1,v,mirror)
+   else valleyBuilding(artId,x,y,h,null,1,v,mirror,id)
    ctx.restore()
   },3)
  }
