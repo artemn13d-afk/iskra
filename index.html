@@ -4384,7 +4384,7 @@ body:not(.iskra-map-focus) #mobileDevelopment #list>.source-card>.source-ability
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./approved-sounds-drought-v1.js?v=1"></script>
+<script src="./approved-sounds-visual-nordost-v2.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -7425,6 +7425,7 @@ function eventAt(now){
  if(!(s.weatherEnd>now))return null
  if((s.weather===DROUGHT_EVENT||s.weather===FOREST_FIRE_EVENT)&&!window.iskraDroughtActive?.(now))return null
  if(s.weather===0&&hanFloodEpoch())return now>=s.weatherEnd-eventSeconds(0)*1000?hanFloodEvent:null
+ if(s.weather===NORDOST&&window.iskraExtremeNordost?.(now))return window.iskraExtremeNordostEvent();
  return events[s.weather]??null
 }
 function weatherTick(){
@@ -7446,6 +7447,7 @@ function weatherTick(){
  syncMeteorUrgent()
  const introProtected=introCalamityProtected()
  window.iskraDroughtTick?.(now,introProtected)
+ window.iskraNordostFrontTick?.(now,introProtected)
  if(!introProtected&&s.weatherEnd>now){
   const winter=climate()===3
   if(s.weather===0&&winter){
@@ -7464,10 +7466,8 @@ function weatherTick(){
   s.nextWeather=Math.max(s.nextWeather||0,now+Math.max(250,introCalamityGraceMS-(archive().introSafeMS||0)))
  }
  if(!s.nextWeather)s.nextWeather=now+45000+Math.random()*45000
- if(!introProtected&&s.weather!==DROUGHT_EVENT&&s.weather!==FOREST_FIRE_EVENT&&!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&!(s.c.world===0&&epoch>=4&&archive().meteorImpact?.stage===2)&&now>=s.nextWeather){
-  tick();s.weather=rollEvent()
-
-  report(2,s.weather,s.weather===0&&hanFloodEpoch()?1:0);addUnique(archive().events,s.weather);s.weatherEnd=now+eventSeconds(s.weather)*1000;s.nextWeather=now+95000+Math.random()*85000;save()
+ if(!introProtected&&!window.iskraNordostBlocksEvents?.()&&s.weather!==DROUGHT_EVENT&&s.weather!==FOREST_FIRE_EVENT&&!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&!(s.c.world===0&&epoch>=4&&archive().meteorImpact?.stage===2)&&now>=s.nextWeather){
+  tick();const rolled=rollEvent();if(!window.iskraScheduleNordost?.(rolled,now)){s.weather=rolled;report(2,s.weather,s.weather===0&&hanFloodEpoch()?1:0);addUnique(archive().events,s.weather);s.weatherEnd=now+eventSeconds(s.weather)*1000;s.nextWeather=now+95000+Math.random()*85000;save()}
  }
  let e=eventAt(now),meteorLeft=meteorHudSeconds()
  weatherPanel.hidden=!e&&meteorLeft===null
@@ -8874,7 +8874,7 @@ function firstEraWeatherImpact(i,at=clockNow(),era=epoch,details=true,withoutArt
    one(-1,[.20*seasonEase(clamp01((3.45-c.wind)/1.70)),'слабый ветер'],[.10*c.storm,'шторм мешает ровному ходу'],[.14*w[17],'обледенение лопастей'])
    break
   case 2:
-   one(1,[.20*c.carry*(1-c.frost),'вода после дождей'],[.15*c.spring*(1-c.frost),'весеннее таяние'])
+   one(1,[.20*c.carry*(1-c.frost),'вода после дождей'])
    one(-1,[.25*c.frost,'обледенение колеса'],[.20*c.dry,'низкий уровень реки'])
    break
   case 4:
@@ -8934,7 +8934,7 @@ function mysticProductionFactor(i,at=clockNow()){
  return f
 }
 function power(i,at=clockNow(),permanent=false,f=factors,era=epoch,weatherAt=at,rest=true){
- return (permanent?1:mysticProductionFactor(i,weatherAt))*sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*(window.iskraDroughtFactor?.(i,weatherAt,permanent)??1)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)*firstIcePowerFactor(era,permanent)
+ return (permanent?1:mysticProductionFactor(i,weatherAt))*sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*(window.iskraDroughtFactor?.(i,weatherAt,permanent)??1)*(window.iskraRiverHydroFactor?.(i,weatherAt,permanent)??1)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)*firstIcePowerFactor(era,permanent)
 }
 function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  if(!sourceEraOpen(i,era))return 0
@@ -9100,9 +9100,9 @@ const firstEraWeatherRelief=.60,firstEraWeatherStudies=Object.freeze({
 const firstWeatherReference=Object.freeze({
  0:'Ливень, метель и ледяной дождь ослабляют огонь.',
  1:'Ровный ветер помогает. Штиль, шторм и наледь снижают выработку.',
- 2:'Талая вода весной и дождь ускоряют колесо. Засуха и лёд тормозят его.',
+ 2:'Весеннее таяние снега: +30% выработки и быстрый поток. Дожди пополняют реку (до +20%). При засухе русло мелеет, отдача падает до 8%; при −15 °C вода замерзает, колесо и выработка останавливаются полностью. После потепления река оттаивает.',
  3:'Кузница под крышей: обычная погода и смена сезона не меняют её доход.',
- 4:'Летом заготавливать дрова легче. Зима и сильная непогода мешают.',
+ 4:'Летом заготавливать дрова легче. Зима и сильная непогода мешают. Во время лесного пожара заготовка прекращается полностью.',
  15:'Тёплое лето и влажная почва помогают урожаю. Зима, град и засуха вредят.',
  16:'Дождь и весенние талые воды пополняют колодец. Засуха и мороз снижают отдачу.',
  17:'Сырая глина дольше сохнет перед обжигом: в сырую погоду печь приносит меньше.',
@@ -9155,8 +9155,10 @@ function firstEraWeatherStudyNode(o){
 const firstWeatherEscape=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])
 const firstWeatherPercent=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
 function firstWeatherDescription(i){
- if(!firstSparkEconomy()||!s.l[i]||!sourceOnField(i))return null
- const impact=firstEraWeatherImpact(i),dry=window.iskraDroughtFactor?.(i,clockNow(),false)??1;if(dry<1){impact.factor*=dry;impact.notes=[...(impact.notes||[]),'Засуха: отдача '+Math.round(dry*100)+'%']};
+ if((!firstSparkEconomy()&&!(epoch===1&&s.c.world===0&&[2,4,15,16].includes(i)))||!s.l[i]||!sourceOnField(i))return null
+ const impact=epoch===0?firstEraWeatherImpact(i):{factor:1,notes:[]},dry=window.iskraDroughtFactor?.(i,clockNow(),false)??1;
+ if(dry<1){impact.factor*=dry;impact.notes=[...(impact.notes||[]),i===4&&dry===0?'Лесной пожар: заготовка древесины остановлена':'Засуха: отдача '+Math.round(dry*100)+'%']};
+ if(i===2){const h=window.iskraRiverHydro?.();if(h){impact.factor*=h.factor;if(h.frozen)impact.notes=['Река замёрзла: колесо и выработка остановлены'];else if(h.spring)impact.notes=['Весеннее таяние снега: +30% к выработке',...impact.notes];else if(h.rain&&epoch===1)impact.notes=['Дожди: +20% к выработке',...impact.notes]}}
  const change=Math.round((impact.factor-1)*1000)/10
  const trend=change<0?'down':change>0?'up':'steady'
  const text=change?(change>0?'+':'−')+firstWeatherPercent.format(Math.abs(change))+'% к доходу':'без изменений'
@@ -12118,7 +12120,7 @@ function paintMillWheelWater(q,g,t,night,winter,staticPose=false){
 }
 function drawMillWater(q,g,a,t,night,winter){
  t=millBladeTime(t);if(window.iskraDroughtWaterTime)t=window.iskraDroughtWaterTime(t)
- if(!millWaterLayout[a])return
+ if(!millWaterLayout[a]||(window.iskraRiverHydroSpeed?.()??1)===0)return
  if(a===0){paintMillWheelWater(q,g,t,night,winter,cityGeneratorMotionPreference.matches);return}
  if(cityGeneratorMotionPreference.matches)return
  const k=Math.floor(t*24)%32,parentAlpha=q.globalAlpha,alpha=parentAlpha*(1-.18*winter)
@@ -14369,7 +14371,7 @@ function placeHouse(i,x,y,side,t){
  const g=seatGeometry(im,x,y,side)
  ctx.save();ctx.filter='none'
  const dawn=epoch===0&&s.c.world===0
- if(dawn){firstHouse(i,im,g,t);if(stableLightBody&&!mobileMeadow.matches)rememberHouseLight(i,stableLightBody)}
+ if(dawn){firstHouse(i,im,g,t);if(i===15)paintFarmBedSelfShadow(im,g,x,y,false);if(stableLightBody&&!mobileMeadow.matches)rememberHouseLight(i,stableLightBody)}
  else if(im.instruments&&!cityGeneratorMotionPreference.matches)drawObservatory(ctx,im,g,t)
  else if(mobileMeadow.matches&&darkness>0&&darkness<1){
   const amount=clamp01(darkness)*8,step=Math.floor(amount),f=amount-step
@@ -15526,6 +15528,7 @@ function forge(t,d,night,snow){
   const frame=part==='ground'?rec.frame:hanRelightBody(rec.frame,shadowBody(i),x,y,false,rec.poseRevision)
   if(id==='river'||part==='full'||!snow){
    ctx.drawImage(frame,g.x,g.y,g.w,g.h)
+   if(id==='farm')paintFarmBedSelfShadow(d,g,x,y,true)
    if(id==='camp'&&part!=='ground')drawParticleHearth(ms/1000,g.x+g.w*.50,g.y+g.h*194/352,g.w*.91,g.h*.86,activeFlood(),x,y)
    return true
   }
@@ -27395,6 +27398,67 @@ function dawnUnifiedCastNative(i,im,m,ray0,lunar,soft=0){
 // full-strength shadow cap and ink gain; preserve low-light smoothstep.
 const valleyCastCover=a=>{const level=Math.max(0,a)*worldShadowDensity*.79*1.32;return Math.min(.68,level*seasonEase(clamp01(level/.038)))}
 const valleyContactFill=(cast,fallback)=>Math.max(0,fallback-cast)
+// ISKRA_FARM_BED_SELF_SHADOW_V1
+// A second, tightly clipped receiver for the visible beds. The native cast on the
+// valley remains unchanged; its footprint is that of the entire fenced lot.
+const farmBedCasters=new WeakMap()
+const farmBedShadeProfile={draws:0,skips:0,masks:0}
+let farmBedFrameLights=null
+const farmBedShadowSpecs=[
+ {w:320,h:320,fx:133,fy:201,half:97,
+  body:[[13,121],[41,98],[65,74],[90,63],[112,29],[176,28],[197,49],[230,73],[252,118],[238,164],[207,180],[181,193],[146,202],[120,213],[65,208],[23,196]],
+  // The Dawn native bed coordinates are 310-space, despite 320px art.
+  beds:farmBedArt.map(b=>b.outline.reduce((p,n,i)=>{if(!(i%2))p.push([n*320/310,b.outline[i+1]*320/310]);return p},[]))},
+ {w:320,h:352,fx:179,fy:207,half:105,
+  // This trace excludes the tree, soil, garden, and fence. Door/roof/lean-to
+  // match the actual farm.png silhouette; no new artwork is substituted.
+  body:[[72,126],[84,83],[242,83],[267,101],[266,138],[287,145],[290,170],[291,199],[266,209],[231,211],[193,204],[163,207],[142,201],[105,198],[76,192]],
+  beds:[[[76,205],[132,205],[138,211],[105,273],[22,271],[27,258]],
+        [[169,213],[275,218],[280,223],[251,282],[141,280],[144,266]]]}
+]
+function farmBedPath(polygons){
+ const p=new Path2D()
+ for(const points of polygons){
+  for(let n=0;n<points.length;n++)p[n?'lineTo':'moveTo'](...points[n])
+  p.closePath()
+ }
+ return p
+}
+function farmBedCaster(art,han){
+ let out=farmBedCasters.get(art);if(out)return out
+ const spec=farmBedShadowSpecs[+han],c=document.createElement('canvas')
+ c.width=spec.w;c.height=spec.h
+ const q=c.getContext('2d')
+ q.save();q.clip(farmBedPath([spec.body]));q.drawImage(art,0,0,spec.w,spec.h);q.restore()
+ c.cityGeneratorFoot={x:spec.fx,y:spec.fy,half:spec.half}
+ // Reuse the game's native projection, penumbra, quantization and bounded cache.
+ // Deliberately omit the atelier tag: the old hand-authored whole-lot shadow
+ // starts at the fence, not at the house's actual contact.
+ out={c,spec,clip:farmBedPath(spec.beds),mask:dawnSeatedShadowMask(c)}
+ farmBedCasters.set(art,out);farmBedShadeProfile.masks++
+ return out
+}
+function paintFarmBedSelfShadow(art,g,x,y,han,lights=farmBedFrameLights){
+ if(!art?.width||!art?.height||s.c.world!==0||epoch>1||activeFlood()||(!han&&art.atelier!==375)){farmBedShadeProfile.skips++;return}
+ const {c,spec,clip,mask:m}=farmBedCaster(art,han)
+ const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
+ const hx=spec.fx*g.w/spec.w+g.x,hy=spec.fy*g.h/spec.h+g.y
+ const wx=x+(hx-x)*rx,wy=y+(hy-y)*ry
+ const cover=solarCloudCoverAt(wx,wy),opacity=ctx.globalAlpha
+ const dx=spec.w/m.w,dy=spec.h/m.h
+ ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/spec.w,g.h/spec.h);ctx.clip(clip)
+ for(const light of lights||valleyKeyLights()){
+  const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
+  if(a<.002)continue
+  const p=dawnShadowDirection(light,wx,wy,rx,ry),cast=dawnUnifiedCast(15,c,m,p,light.lunar,soft)
+  ctx.globalAlpha=opacity*a
+  ctx.drawImage(cast.c,spec.fx+cast.left*dx,spec.fy+cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+  farmBedShadeProfile.draws++
+ }
+ ctx.restore()
+}
+window.iskraFarmBedShadeProfile=()=>({...farmBedShadeProfile})
+
 function paintDawnSourceShadow(i,im,x,y,side,lights){
  if(!im?.width||!im?.height)return
  const g=seatGeometry(im,0,0,side),m=dawnSeatedShadowMask(im),dx=g.w/m.w,dy=g.h/m.h
@@ -27466,7 +27530,19 @@ function decorTreeShadeMask(im,rootX,rootY,soft=0){
 // ISKRA_HAN_MARKET_V1. A visual market at the surveyed west meadow site.
 // Keep it out of source production, click targets and construction routing.
 const hanMarket={x:104.4,y:253.4,w:47,h:29,image:null,tiles:new Map(),glow:null}
-function hanMarketTile(key){
+// ISKRA_MARKET_CAMERA_REGISTER_V1 — one-time building-space raster correction.
+ // Keep the original depth/road anchor at the centre of the base. The gentle
+ // vertical shear follows adjacent right-facing eaves and leaves posts vertical.
+ const hanMarketCamera={slope:.045,height:.95,pad:12,cellH:240}
+ function hanMarketPerspectiveTile(im,sx,sy,w,h){
+  const {slope,height,pad,cellH}=hanMarketCamera,p=Math.ceil(pad*h/cellH);
+  const c=document.createElement('canvas');c.width=w;c.height=h+2*p;
+  const q=c.getContext('2d');q.imageSmoothingEnabled=true;q.imageSmoothingQuality='high';
+  q.setTransform(1,slope,0,height,0,p+h*(1-height)-slope*w*.5);
+  q.drawImage(im,sx,sy,w,h,0,0,w,h);
+  q.resetTransform();return c
+ }
+ function hanMarketTile(key){
  if(epoch!==1||s.c.world!==0)return null
  const a=hanMarket
  if(!a.image){
@@ -27478,14 +27554,13 @@ function hanMarketTile(key){
  if(!im.naturalWidth||im.naturalHeight%4)return null
  if(a.tiles.has(key))return a.tiles.get(key)
  const part=im.naturalHeight/4,k=Math.max(0,['spring','summer','autumn','winter'].indexOf(key))
- const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=part
- c.getContext('2d').drawImage(im,0,k*part,c.width,part,0,0,c.width,part)
+ const c=hanMarketPerspectiveTile(im,0,k*part,im.naturalWidth,part)
  a.tiles.set(key,c)
  return c
 }
 function hanMarketRect(){
- const {x,y,w,h}=hanMarket
- return [x-w*.5,y-h,w,h]
+ const {x,y,w,h}=hanMarket,p=h*hanMarketCamera.pad/hanMarketCamera.cellH
+ return [x-w*.5,y-h-p,w,h+2*p]
 }
 function hanMarketGlow(base){
  const a=hanMarket
@@ -27494,7 +27569,7 @@ function hanMarketGlow(base){
  c.width=base.width;c.height=base.height
  // Glow on the inner stall surfaces, not floating over the roof or landscape.
  for(const [u,v] of [[.352,.34],[.768,.53]]){
-  const x=u*c.width,y=v*c.height,r=c.width*.063,g=q.createRadialGradient(x,y,0,x,y,r)
+  const rawH=c.height-2*hanMarketCamera.pad,x=u*c.width,y=hanMarketCamera.pad+rawH*(1-hanMarketCamera.height+v*hanMarketCamera.height)+hanMarketCamera.slope*(x-c.width*.5),r=c.width*.063,g=q.createRadialGradient(x,y,0,x,y,r)
   g.addColorStop(0,'#ffa94de0');g.addColorStop(.28,'#ffc07977');g.addColorStop(1,'#e5963900')
   q.fillStyle=g;q.beginPath();q.ellipse(x,y,r,r*.79,0,0,2*Math.PI);q.fill()
   q.fillStyle='#ffe2a8ff';q.beginPath();q.ellipse(x,y,c.width*.009,c.height*.021,0,0,2*Math.PI);q.fill()
@@ -28030,6 +28105,7 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
  // Every built Earth source is a caster automatically. Use the same
  // moving sun/moon, contact edge and cloud softness as the first epoch.
  const study=valleyKeyLights()
+ farmBedFrameLights=study
  if(cityQueue){
   for(const a of cityQueue)if(a.kind==='building'){
    const i=a.id,mini=cityMiniLots[i],art=mini?cityMiniArt(i):buildingArt(i)
@@ -28054,6 +28130,13 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
   if(rows)rows.push({i,art,x,y,side,stage:a});else paintDawnSourceShadow(i,art,x,y,side,study)
  }
  if(rows)hanNightSourceContactFrame(rows,study)
+ if(epoch===1&&historic&&sourceOnField(15)&&((v)=>v.t<.5?v.a.key:v.b.key)(earthVisual())==='winter'){
+  const art=hanEra2.poster(15)
+  if(art){const [x,y]=worldSourceFoot(15),side=groundSourceSide(15,stage(15),true),g=seatGeometry(art,x,y,side)
+   const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect),lift=sourceUpgradeLift(15,t*1000)
+   ctx.save();hanScaleAround(x,y,sx*lift,sy*lift);paintFarmBedSelfShadow(art,g,x,y,true,study);ctx.restore()
+  }
+ }
 }
 
 function foundation(i,x,y,w){
@@ -30915,6 +30998,7 @@ function migrate(c,b,raw,local){
  h.airFlybys=airFlybySaved(a.airFlybys)
  h.skyCivilLedger=skyCivilLedger(a.skyCivilLedger)
  h.ridgeReward=normalizeRidgeReward(a.ridgeReward)
+ const nr=a.nordostFront;if(nr&&Number.isInteger(nr.run)&&nr.run===c.runs&&Number.isInteger(nr.era)&&nr.era>=0&&nr.era<=1&&Number.isInteger(nr.year)&&nr.year>=-1&&['front','gale','done'].includes(nr.stage)){h.nordostFront={run:nr.run,era:nr.era,year:nr.year,stage:nr.stage,remaining:Math.max(0,Math.min(nr.stage==='front'?240000:22000,Number(nr.remaining)||0)),due:0,galeStart:0,galeEnd:0}}
  const dry=a.summerDrought;if(dry&&Number.isInteger(dry.run)&&dry.run===c.runs&&Number.isInteger(dry.era)&&dry.era>=0&&dry.era<=20&&Number.isInteger(dry.year)&&dry.year>=-1){h.summerDrought={run:dry.run,era:dry.era,year:dry.year,active:dry.active===true,remaining:Math.max(0,Math.min(150000,Number(dry.remaining)||0)),spent:Math.max(0,Math.min(150000,Number(dry.spent)||0)),fire:dry.fire===true,start:0,segmentEnd:0,lastWetAt:Math.max(0,Math.min(clockNow(),Number(dry.lastWetAt)||0))}}
  h.longjiDiscovered=a.longjiDiscovered===true
  h.firstIce=normalizeFirstIce(a.firstIce)
@@ -36238,7 +36322,7 @@ function seeItem(i){
  soundFX('ui_info',3)
  let list=bySource[i].filter(glimpse).map(d=>'<button class="lineinfo" onclick="seeTech(discoveries['+discoveries.indexOf(d)+'])">'+(has(d.id)?'✓ ':d.level+' · ')+(remembered(d)?d.label:techShadow(d))+' ⓘ</button>').join('')
  show(nameOf(i),'<canvas id="portraitArt"></canvas><h3>'+branches[sector[i]]+' · '+s.l[i]+'/'+ISKRA_MAX_SOURCE_LEVEL+'</h3>'+(i?(firstSparkEconomy()?'':fmt(power(i),true)+' ϟ/сек'):hearthBreakdown())+artSourceMarkup(i)+(!i&&firstSparkEconomy()&&s.l[0]>=10?'<p><button id="arkNightWatch">'+(sparkFlow().auto?'Выключить':'Включить')+' Ночной дозор</button></p>':'')+
- (firstSparkEconomy()&&s.l[i]?'<section class="first-weather-info" data-source-weather-info="'+i+'" aria-label="Влияние погоды и сезона">'+firstWeatherInfoContents(i)+'</section>':'')+sourceRequirementsHtml(i)+(s.l[i]>25?'<p>Множитель стоимости уровня: <b>×'+ru.format(sourceLevelPriceMultiplier(s.l[i]))+'</b>. Чем выше уровень, тем он больше.</p>':'')+'<p>'+details(i)+'</p>'+(i===3?'Башня кузницы — вытяжная труба горна. При активации кузницы строительство временно дешевеет.<br>':i===24?'Стартовая башня обслуживает ракету. Соседняя диспетчерская вышка управляет полётами аэропорта.<br>':i===16?'Башня создаёт напор и хранит запас воды.<br>':i===18?'Мачта отводит разряд в накопитель.<br>':'')+'Мастерство · 100 / 200 / 300 / 400 / 500 ур. дают 1 / 2 / 3 / 5 / 25 хронитов один раз. На 500-м уровне выработка ×3 и +1,5% всем объектам.<br>После 500: мастерство 550 / 600 / 700 / 800 / 900 / 975 / 1000 усиливает выработку этого источника без новых платных наград.<p>Связи · '+links[i].map(p=>nearby(p)?nameOf(p):'?').join(' и ')+' (+'+Math.round((boost(i)-1)*100)+'%)<p>Каждый уровень усиливает направление «'+branches[sector[i]]+'» при выборе облика города.</p>'+appearanceRoadmap(i)+list)
+ ((firstSparkEconomy()||epoch===1&&s.c.world===0&&[2,4,15,16].includes(i))&&s.l[i]?'<section class="first-weather-info" data-source-weather-info="'+i+'" aria-label="Влияние погоды и сезона">'+firstWeatherInfoContents(i)+'</section>':'')+sourceRequirementsHtml(i)+(s.l[i]>25?'<p>Множитель стоимости уровня: <b>×'+ru.format(sourceLevelPriceMultiplier(s.l[i]))+'</b>. Чем выше уровень, тем он больше.</p>':'')+'<p>'+details(i)+'</p>'+(i===3?'Башня кузницы — вытяжная труба горна. При активации кузницы строительство временно дешевеет.<br>':i===24?'Стартовая башня обслуживает ракету. Соседняя диспетчерская вышка управляет полётами аэропорта.<br>':i===16?'Башня создаёт напор и хранит запас воды.<br>':i===18?'Мачта отводит разряд в накопитель.<br>':'')+'Мастерство · 100 / 200 / 300 / 400 / 500 ур. дают 1 / 2 / 3 / 5 / 25 хронитов один раз. На 500-м уровне выработка ×3 и +1,5% всем объектам.<br>После 500: мастерство 550 / 600 / 700 / 800 / 900 / 975 / 1000 усиливает выработку этого источника без новых платных наград.<p>Связи · '+links[i].map(p=>nearby(p)?nameOf(p):'?').join(' и ')+' (+'+Math.round((boost(i)-1)*100)+'%)<p>Каждый уровень усиливает направление «'+branches[sector[i]]+'» при выборе облика города.</p>'+appearanceRoadmap(i)+list)
  buildingThumb(document.getElementById('portraitArt'),i,stage(i),true)
  const watch=document.getElementById('arkNightWatch')
  if(watch)watch.onclick=()=>{tick();const f=sparkFlow();f.autoUnlocked=true;f.auto=!f.auto;save();render();artSourceOpen(0)}
@@ -36332,6 +36416,7 @@ const snowWeatherCodes=[lightSnowCode,8,heavySnowCode,9,wetSnowCode,snowShowerCo
 const coldLiquidWeather=[3,4,5,10],seasonClimateDegrees=[11,24,10,-7]
 // The same unsaturated temperature drives both the precipitation phase and HUD.
 function weatherAirTemperature(at,code,festive=holidayWinterActive()){
+ const polar=window.iskraExtremeCold?.(at);if(polar!==null&&polar!==undefined)return polar;
  const [cover,,offset]=weatherBriefTypes[code]??weatherBriefTypes[0]
  const calendar=calendarSeasonTime(at),year=Math.floor(calendar)
  const value=festive?Math.floor(year/4)*4+3.45:calendar
@@ -36873,7 +36958,7 @@ function windLean(x){
 // regardless of a chimney's individual emission clock or the train's clock.
 const smokeWindState={t:null,strength:.34,drift:.34}
 function weatherWindStrength(air,disaster=lastEvent){
- const dryWind=window.iskraDroughtWind?.()??0;if((air===7||air===5)&&dryWind>0)return dryWind;return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:.34
+ if(window.iskraExtremeNordost?.())return -3.66;const dryWind=window.iskraDroughtWind?.()??0;if((air===7||air===5)&&dryWind>0)return dryWind;return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:.34
 }
 function updateSmokeWind(t){
  const air=visibleAir(),s=smokeWindState
@@ -36979,7 +37064,7 @@ const cloudWeatherProfiles=[
  // The moving textured genera still scroll on the existing two depth planes.
 const severeCloudPrecipitation=[4,5,9,10,14,snowShowerCode,freezingRainCode]
 function cloudsSuppressHighWisps(weights,target){
- return severeCloudPrecipitation.includes(target)||severeCloudPrecipitation.reduce((sum,id)=>sum+(weights[id]??0),0)>.44
+ return !!window.iskraNordostPrelude?.()||severeCloudPrecipitation.includes(target)||severeCloudPrecipitation.reduce((sum,id)=>sum+(weights[id]??0),0)>.44
 }
 const precipitationCloudDeck=Object.freeze({
  4:[.89,[57,68,82]],       // downpour: dense, charcoal-blue
@@ -37051,8 +37136,8 @@ function stepMovingClouds(t,speed,quiet,air=smokeWindState.drift){
  const velocity=(.0055+.012*wind)*Math.max(.15,speed)
  s.velocity=s.t===null?velocity:s.velocity+(velocity-s.velocity)*(1-Math.exp(-dt*1.25))
  if(!quiet){
-  s.scroll=cloudWrap(s.scroll+s.velocity*dt,1)
-  s.nearScroll=cloudWrap(s.nearScroll+s.velocity*dt*1.58,1)
+  const direction=window.iskraExtremeNordost?.()?-1:1;s.scroll=cloudWrap(s.scroll+direction*s.velocity*dt,1)
+  s.nearScroll=cloudWrap(s.nearScroll+direction*s.velocity*dt*1.58,1)
  }
  s.t=t;return s
 }
@@ -37816,7 +37901,7 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
 // Smooth visual transitions over five seconds. The authoritative gameplay weather and its rewards do not change.
 const weatherVisual={target:-1,start:0,weights:new Float32Array(18),from:new Float32Array(18)}
 const weatherBlendDuration=5.0
-const visualWeatherTarget=()=>window.iskraDryThunder?.()?5:(lastEvent===DROUGHT_EVENT||lastEvent===FOREST_FIRE_EVENT)&&window.iskraDroughtActive?.()?7:lastEvent===NORDOST?12:lastEvent===0?resolveColdPrecipitation(4,clockNow()):visibleAir()
+const visualWeatherTarget=()=>window.iskraNordostPrelude?.()?0:window.iskraExtremeNordost?.()?6:window.iskraDryThunder?.()?5:(lastEvent===DROUGHT_EVENT||lastEvent===FOREST_FIRE_EVENT)&&window.iskraDroughtActive?.()?7:lastEvent===NORDOST?12:lastEvent===0?resolveColdPrecipitation(4,clockNow()):visibleAir()
 function weatherMixAt(now=performance.now()/1000,target=visualWeatherTarget(),state=weatherVisual){
  // A still-blending ice-rain sprite from era I must not leak into later scenes.
  if(epoch!==0){
@@ -38611,7 +38696,7 @@ events.push(
  ['Норд-ост',iskraInputText('Северо-восточный ветер со снегом · выработка ×0,8 · клики ×2'),.8,2],
  ['Шагающий хребет',iskraInputText('Каменный исполин у дальнего города · выработка ×0,6 · клики ×2'),.6,2],
   ['Засуха','Длительная жара выше +40 °C без осадков. Река мелеет: водяная мельница −92%, ферма −45%, колодец −50%. Общая выработка −10%.',.9,1],
-  ['Лесной пожар','Огонь в глубине леса. Дым и жара затрудняют работу; река остаётся мелкой.',.8,1]
+  ['Лесной пожар','Огонь в глубине леса. Древесина: выработка 0%. Река остаётся мелкой; общая выработка ×0,8, штрафы засухи сохраняются.',.8,1]
 )
 function rollEvent(){
  const winter=climate()===3
