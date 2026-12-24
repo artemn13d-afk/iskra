@@ -31768,11 +31768,22 @@ function dawnDepthBatchable(o){
 function dispatchDawnDepthPlates(records,t,ms,flood,historic,scene){
  const b=dawnDepthPlate;
  if((b.owner!==s.c||epoch!==0||s.c.world)&&b.cache.size)dawnDepthPlateReset();
- if(window.iskraDawnDepthPlateOptOut||epoch!==0||s.c.world||!historic||flood||
-   !scene||isEarthBlend(scene)||darkness!==1||
-   objectSnowDepth()>=.024||localGlazeAmount()>=.015||quakeView[2]!==1||lastEvent===2||
-   typeof OffscreenCanvas!=='function'||ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'||
-   ctx.filter!=='none'){
+ // The original experiment required darkness===1 and a single season.
+ // Draw commands now individually check immutable material identity, alpha
+ // and transform. Daylight and seasonal blends can use the same safe runs;
+ // transient backlight/mix/snow canvases still pass directly to the renderer.
+ const blocked=window.iskraDawnDepthPlateOptOut?'выключено':
+   epoch!==0||s.c.world||!historic?'не I эпоха':
+   flood?'наводнение':!scene?'нет сцены':
+   objectSnowDepth()>=.024?'сугробы меняются':localGlazeAmount()>=.015?'обледенение':
+   quakeView[2]!==1||lastEvent===2?'землетрясение':
+   typeof OffscreenCanvas!=='function'?'нет OffscreenCanvas':
+   ctx.globalAlpha!==1?'прозрачность слоя '+ctx.globalAlpha.toFixed(2):
+   ctx.globalCompositeOperation!=='source-over'?'режим смешивания '+ctx.globalCompositeOperation:
+   ctx.filter!=='none'?'фильтр '+ctx.filter:'';
+ b.stats.reason=blocked||'активно';b.stats.light=darkness;b.stats.seasonMix=scene?.t??0;
+ if(blocked){
+  b.stats.skipped=(b.stats.skipped||0)+1;
   for(const a of records){dispatchMeadowDepth(a,t,ms,flood,historic,scene);if(flood)flushFloodWaterline()}return;
  }
  if(b.owner!==s.c)dawnDepthPlateReset();
@@ -31793,7 +31804,7 @@ function dispatchDawnDepthPlates(records,t,ms,flood,historic,scene){
   // blending over underlying moving actors must remain untouched.
   if(list.length<2){for(const r of list)rawDraw(r);b.stats.raw+=list.length}
   else{
-   const {l,u,r,d}=box,w=r-l,h=d-u,bytes=w*h*4;
+   b.stats.candidates=(b.stats.candidates||0)+1;const {l,u,r,d}=box,w=r-l,h=d-u,bytes=w*h*4;
    const key=map.width+':'+map.height+'|'+list.map(x=>x.key).join('|');
    let hit=b.cache.get(key);
    if(hit){b.cache.delete(key);b.cache.set(key,hit);b.stats.hits++}
@@ -45304,7 +45315,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   const p={active:true,frames:[],layers:Object.create(null),long:[],loafWorst:null,loafSupported:false,last:0,start:performance.now(),lastText:'',peak:0};window.iskraLocalPerf=p;
   const box=document.createElement('section');box.id='iskraLocalPerfPanel';box.setAttribute('aria-label','Локальный профайлер');
   box.style.cssText='position:fixed;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));z-index:2147482000;max-width:min(310px,46vw);color:#e6f4f7;background:#14212ded;border:1px solid #6f9fa8;border-radius:8px;box-shadow:0 2px 9px #0008;font:11px/1.35 monospace;padding:7px;pointer-events:auto;user-select:text';
-  box.innerHTML='<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <span><button id="perfPlates" title="Экспериментальное объединение статичных слоёв I эпохи (только глубокая ночь)" style="font-size:10px;padding:2px 4px;margin-right:4px">Слои</button><button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></span></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button></div></div>';
+  box.innerHTML='<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <span><button id="perfPlates" title="Экспериментальное объединение совместимых слоёв I эпохи" style="font-size:10px;padding:2px 4px;margin-right:4px">Слои</button><button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></span></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button></div></div>';
   document.body.append(box);const pre=box.querySelector('#perfReadout'),body=box.querySelector('#perfBody'),stop=box.querySelector('#perfStop');
   box.querySelector('#perfFold').onclick=()=>{body.hidden=!body.hidden;box.querySelector('#perfFold').textContent=body.hidden?'+':'−'};
   const reset=()=>{p.frames.length=0;p.layers=Object.create(null);p.long.length=0;p.loafWorst=null;p.last=0;p.start=performance.now();p.peak=0};
@@ -45338,7 +45349,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   const n=x=>Number.isFinite(x)?x.toFixed(1):'–';
   const update=()=>{if(!p.active||body.hidden)return;const now=performance.now(),fs=p.frames.filter(f=>f.t>=now-3000),elapsed=fs.length>1?fs.at(-1).t-fs[0].t:0,dt=fs.map(f=>f.dt).filter(Boolean),cp=fs.map(f=>f.cpu),f=window.iskraTribeWarRender,head='I/II: '+(typeof epoch==='number'?epoch+1:'?')+' · '+innerWidth+'×'+innerHeight+' · '+(navigator.deviceMemory??'?')+' ГБ';
     const worst=p.loafWorst,loaf=worst?['Самый долгий кадр '+n(worst.duration)+' мс; блокировка '+n(worst.blocking),'Рендер '+n(worst.render)+'; стиль/разметка '+n(worst.layout),...worst.scripts.map(a=>a.name.slice(0,38)+' '+n(a.duration)+' мс; layout '+n(a.layout)+(a.file?' ['+a.file.slice(0,22)+':'+a.position+']':''))]:p.loafSupported?['Длинный кадр: нет данных']:['Атрибуция длинного кадра недоступна'];
-    const plate=window.iskraDawnDepthPlateOptOut?[]:(()=>{const v=window.iskraDawnDepthPlateStats();return ['Слои (эксперимент): '+v.hits+' попаданий / '+v.bakes+' запеканий','Сокращено drawImage: '+v.drawsAvoided+'; '+n(v.bytes/1048576)+' МБ']})();
+    const plate=window.iskraDawnDepthPlateOptOut?[]:(()=>{const v=window.iskraDawnDepthPlateStats();return ['Слои: '+(v.reason||'ожидание кадра')+'; кадров '+v.frames,'Серий '+(v.candidates||0)+'; '+v.hits+' попаданий / '+v.bakes+' запеканий','Сокращено drawImage: '+v.drawsAvoided+'; '+n(v.bytes/1048576)+' МБ','Темнота '+n((v.light||0)*100)+'%; смена сезона '+n((v.seasonMix||0)*100)+'%']})();
     const text=[head,...plate,'FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Среднее на кадр (вложенные слои):',...Object.entries(p.layers).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,frameCount))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
   setInterval(update,500);update();
  };
