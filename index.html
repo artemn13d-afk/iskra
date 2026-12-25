@@ -7243,15 +7243,39 @@ const firstEraPace=Object.freeze({
  revisitRate:2500,
 })
 function iceStartRate(attempt,era){return attempt===3?(era>=1?120:80):attempt===2?firstEraPace.survival.rate:firstEraPace.debut.rate}
-// ISKRA_ICE_CYCLE_INCOME_V1: use gross earnings of the current run, independently of spending and instantaneous output.
-const iceCycleIncomeGoals=Object.freeze({debut:3000000,survival:650000,revisit:250000,revisitChina:500000})
-function iceStartIncome(attempt,era){return attempt===1?iceCycleIncomeGoals.debut:attempt===2?iceCycleIncomeGoals.survival:era>=1?iceCycleIncomeGoals.revisitChina:iceCycleIncomeGoals.revisit}
-function iceIncomeReady(attempt,era,total=s.sum){return !!attempt&&total>=iceStartIncome(attempt,era)}
-function iceCycleIncomeLabel(n){return ru.format(Math.floor(Math.max(0,n)))+' ϟ'}
+// Every actual I-era source including the campfire must reach level 30.
+const firstIceLevelGate=30,firstIceBudgetVersion=3,firstIceOldBudgetVersion=2,firstIceSummerSeenMS=6000,firstIceDurationMS=300000,firstIceReserveSeconds=900
+function firstIceSources(){return [eraSignatureSources[0],...foundingEraSources]}
+function firstIceLevelsReady(era=epoch,levels=s.l){return era===0&&s.c.world===0&&firstIceSources().every(i=>levels[i]>=firstIceLevelGate)}
+function firstIceLevelCount(levels=s.l){return firstIceSources().filter(i=>levels[i]>=firstIceLevelGate).length}
+function firstIceLevelText(){return firstIceLevelCount()+' / '+firstIceSources().length+' источников ур. '+firstIceLevelGate}
+function firstIceArmed(){const p=archive()?.firstIce;return firstIceLevelsReady()&&!!requiredIceAttempt()&&p?.armedRun===s.c.runs&&p?.armedAttempt===requiredIceAttempt()}
+function firstIceGateText(){return firstIceLevelText()+'. '+(firstIceLevelsReady()?'Холодный фронт ожидается после появления зелёного лета.':'Поднимите каждый источник первой эпохи до 30 уровня.')}
+// New ice runs last five visible minutes, with a fixed 15-minute reserve
+// measured at entry income. Later cycles remove the actual prestige factor.
+function iceCurrentIncome(){const rate=uiRenderSnapshot().income();return Number.isFinite(rate)&&rate>0?Math.min(rate,Number.MAX_VALUE/4000):Math.max(1,civilOutput||1)}
+function firstIcePrestigeDivisor(){return s.c.runs>0?Math.max(1,prestigeMultiplier(s.m,epoch)):1}
+function iceCandidateReserve(attempt,rate=iceCurrentIncome(),divisor=firstIcePrestigeDivisor()){return Math.max(1,Math.ceil(rate*firstIceReserveSeconds/Math.max(1,divisor)))}
 function legacyIceProductionTarget(attempt,era){return attempt===1?2600:attempt===2?3200:era>=1?8600:5300}
 function iceProductionTarget(attempt,era){return attempt===1?firstEraPace.debut.work:attempt===2?firstEraPace.survival.work:legacyIceProductionTarget(attempt,era)}
 const firstIceGoal=p=>p.workTarget??legacyIceProductionTarget(p.attempt,p.era)
-const firstIceShare=p=>Math.max(0,Math.min(1,p.produced/firstIceGoal(p)))
+const firstIceTimed=p=>p?.budgetVersion===firstIceBudgetVersion
+const firstIceShare=p=>Math.max(0,Math.min(1,firstIceTimed(p)?p.elapsedPlayMS/firstIceDurationMS:p.produced/firstIceGoal(p)))
+const firstIceTimeRemaining=p=>Math.max(0,Math.ceil((firstIceDurationMS-p.elapsedPlayMS)/1000))
+function firstIceTimeLabel(p){const n=firstIceTimeRemaining(p);return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')}
+const firstIcePlayClock={owner:null,last:null}
+// Monotonic foreground clock, independent of income and wall-clock jumps.
+// Paused tabs, portrait, SDK overlays, initial briefing and sleep are excluded.
+function tickFirstIceClock(ms=performance.now()){
+ const p=activeFirstIce(),c=firstIcePlayClock
+ const playing=firstIceTimed(p)&&p.briefSeen&&booted&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!portalDialog.open&&!rotatePhone.matches
+ if(!playing){c.owner=null;c.last=null;return}
+ if(c.owner!==p||c.last===null){c.owner=p;c.last=ms;return}
+ const dt=ms-c.last
+ if(dt<0)return // An RAF timestamp can precede a synchronous tick().
+ c.last=ms
+ if(dt<=5000)p.elapsedPlayMS=Math.min(firstIceDurationMS,p.elapsedPlayMS+dt)
+}
 const firstIcePercent=p=>Math.min(100,Math.floor(firstIceShare(p)*100))
 // A continuous, separate cold-front modifier. Retain at least 20% yield
 // at the endpoint so earned progress can never stall just below 100%.
@@ -7266,13 +7290,13 @@ function firstIcePowerFactor(era,permanent){
 // ISKRA_FIRST_ICE_RESCUE_V2. Stored energy and the advancing cold front
 // are independent; players can prepare a reserve before reaching the gross cycle-earnings milestone.
 const firstIceRescueReserve=3000000,firstIceRelicId=150,firstIceRelicName='Уголёк в вечном льду'
-function firstIceReserveLabel(){return ru.format(Math.floor(Math.min(s.e,firstIceRescueReserve)))+' / '+ru.format(firstIceRescueReserve)+' ϟ'}
-const firstIceProgressCopy=p=>'Обледенение: '+firstIcePercent(p)+'%. Запас тепла: '+firstIceReserveLabel()+'. Накопите 3 млн ϟ до 100%, иначе начнётся новый цикл.'
+function firstIceReserveLabel(p=activeFirstIce()){const goal=p?.goal??iceCandidateReserve(requiredIceAttempt()||1);return ru.format(Math.floor(Math.min(s.e,goal)))+' / '+ru.format(goal)+' ϟ'}
+const firstIceProgressCopy=p=>'Обледенение: '+firstIcePercent(p)+'%.'+(firstIceTimed(p)?' Осталось: '+firstIceTimeLabel(p)+'.':'')+' Запас тепла: '+firstIceReserveLabel(p)+'. Накопите '+iceBudgetLabel(p.goal)+' до 100%, иначе начнётся новый цикл.'
 function firstIceSafeAdvance(){
  const p=archive().firstIce
  return s.c.world===0&&epoch===0&&p?.attempt===1&&p.survived&&p.safeAdvance&&!p.safeClaimed
 }
-const canCreditIceProduction=()=>FIRST_ICE_ENABLED&&epoch===0&&booted&&s.c.world===0&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!portalDialog.open&&!rotatePhone.matches
+const canCreditIceProduction=()=>{const p=activeFirstIce();return FIRST_ICE_ENABLED&&epoch===0&&booted&&s.c.world===0&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!portalDialog.open&&!rotatePhone.matches&&(!p||(!firstIceTimed(p)&&(p.budgetVersion!==firstIceOldBudgetVersion||p.briefSeen)))}
 const firstIceHeadlines=[
  'Ледниковый период · С гор идёт холодный фронт. Люди собираются у костра.',
  'Ледниковый период · Река затихает, снег заметает тропы. Нужно сохранить тепло.',
@@ -7281,7 +7305,8 @@ const firstIceHeadlines=[
  'Долина пережила Ледниковый период. Запаса энергии хватило на обогрев. Теперь можно перейти в следующую эпоху.',
  'Люди научились использовать холод. Зимой водные источники вырабатывают на 20% больше энергии.',
  'Поселение не успело накопить запас. Начинается новый цикл; знания о холоде сохранились.',
- 'Люди сохранили огонь в первую стужу. В леднике нашли «Уголёк в вечном льду». Путь в следующую эпоху открыт без сброса.'
+ 'Люди сохранили огонь в первую стужу. В леднике нашли «Уголёк в вечном льду». Путь в следующую эпоху открыт без сброса.',
+ 'Все источники достигли 30 уровня. Шаман предупреждает: после цветущей весны и зелёного лета долину настигнет холодный фронт.'
 ]
 const firstIcePanel=['Ледниковый период','Холод нарастает. Подробности и запас энергии указаны в событиях.',1,1]
 const firstIceGlyph='M8 1v14M2 4l12 8M2 12l12-8M6 3l2 2 2-2m-4 10 2-2 2 2M2 7l3-1-1-3m8 10-1-3 3-1M2 9l3 1-1 3m8-10-1 3 3 1'
@@ -7292,7 +7317,7 @@ function normalizeIceResetRecord(r){
  if(!r||!Number.isSafeInteger(r.run)||r.run<1||r.run>1e9||
     !Number.isInteger(r.attempt)||r.attempt<1||r.attempt>3||
     !Number.isFinite(r.reserve)||!Number.isFinite(r.need)||!Number.isFinite(r.multiplier)||
-    r.reserve<0||r.need<=r.reserve||r.need>1e8||r.multiplier<1)return null
+    r.reserve<0||r.need<=r.reserve||r.multiplier<1)return null
  return {run:r.run,attempt:r.attempt,reserve:Math.floor(r.reserve),need:Math.floor(r.need),
   multiplier:Math.min(1e9,r.multiplier),seen:r.seen===true}
 }
@@ -7301,7 +7326,10 @@ function normalizeFirstIce(r){
  const era=Math.max(0,Math.min(20,Math.floor(Number(r?.era)||0)))
  // Keep the existing clock for a player already inside the event. New
  // first attempts use the shorter original cold-front quota.
- const savedTarget=Number.isFinite(r?.workTarget)?Math.max(1,Math.min(1e8,r.workTarget)):legacyIceProductionTarget(attempt,era)
+ const budgetVersion=[firstIceOldBudgetVersion,firstIceBudgetVersion].includes(r?.budgetVersion)?r.budgetVersion:0
+ const elapsedPlayMS=budgetVersion===firstIceBudgetVersion&&Number.isFinite(r?.elapsedPlayMS)?Math.max(0,Math.min(firstIceDurationMS,r.elapsedPlayMS)):0
+ const entryPrestige=budgetVersion===firstIceBudgetVersion&&Number.isFinite(r?.entryPrestige)?Math.max(1,r.entryPrestige):1
+ const savedTarget=Number.isFinite(r?.workTarget)?Math.max(1,budgetVersion?r.workTarget:Math.min(1e8,r.workTarget)):legacyIceProductionTarget(attempt,era)
  const workTarget=savedTarget
  const entryRate=Number.isFinite(r?.entryRate)?Math.max(1,Math.min(1e8,r.entryRate)):attempt===3?(era>=1?120:80):55
  const run=Number.isSafeInteger(r?.run)&&r.run>=0&&r.run<=1e9?r.run:null
@@ -7312,7 +7340,9 @@ function normalizeFirstIce(r){
  const produced=Math.min(target,Math.max(0,Number.isFinite(r?.produced)?r.produced:legacy))
  return {started:r?.started===true||r?.active===true,survived:r?.survived===true,cold:r?.cold===true,active:r?.active===true&&era===0,
   attempt,
-  goal:attempt===1?firstIceRescueReserve:Math.max(0,Math.min(1e8,Number(r?.goal)||0)),
+  goal:budgetVersion&&Number.isFinite(r?.goal)&&r.goal>0?r.goal:attempt===1?firstIceRescueReserve:Math.max(0,Math.min(1e8,Number(r?.goal)||0)),
+  budgetVersion,elapsedPlayMS,entryPrestige,entryIncome:budgetVersion&&Number.isFinite(r?.entryIncome)&&r.entryIncome>0?r.entryIncome:null,
+  armedRun:Number.isSafeInteger(r?.armedRun)&&r.armedRun>=0?r.armedRun:null,armedAttempt:Number.isInteger(r?.armedAttempt)&&r.armedAttempt>=1&&r.armedAttempt<=3?r.armedAttempt:null,
   safeAdvance:attempt===1&&r?.survived===true&&r?.safeAdvance===true,
   safeClaimed:attempt===1&&r?.safeClaimed===true,
   briefSeen:r?.briefSeen===true,
@@ -7339,48 +7369,74 @@ const isFirstIcePrestige=()=>requiredIceAttempt()===1
 // The separate meteor story still starts from gross earnings in its cycle.
 const storyMeteorEnergy=Object.freeze([180000000,270000000])
 function pendingIceAttempt(){return requiredIceAttempt()}
+// The natural calendar never jumps for this event. At all six level-30
+// sources the cold front is announced durably, then starts over a loaded
+// green summer meadow (6 s visible online), never in an offline payout.
+const firstIceArrival={owner:null,year:-1,last:null,seen:0}
+function firstIceGreenSummer(now=clockNow()){
+ const t=calendarSeasonTime(now),f=t%1
+ if(Math.floor(t)%4!==1||f>=EARTH_BLEND_START||holidayWinterActive())return false
+ const v=earthVisual()
+ return v?.a?.key==='summer'&&earthSceneAvailable(v.a)&&(!isEarthBlend(v)||v.b?.key==='summer')&&winterBlend(v)<.025
+}
 function iceStoryTick(now){
- const attempt=pendingIceAttempt()
- if(iceIncomeReady(attempt,epoch)&&!eventAt(now)&&meteorCanPlay()&&
-    !rotatePhone.matches&&!navigatorOverlayOpen())startFirstIce(attempt)
+ const attempt=pendingIceAttempt(),a=firstIceArrival
+ if(!attempt||!firstIceLevelsReady()||!booted||offlineTick){a.owner=null;a.last=null;a.seen=0;return}
+ const p=archive().firstIce
+ if(p.armedRun!==s.c.runs||p.armedAttempt!==attempt){
+  p.armedRun=s.c.runs;p.armedAttempt=attempt
+  report(FIRST_ICE_NEWS,8,attempt);rememberHudEvent(firstIceHeadlines[8]);save()
+ }
+ if(calendarClimate()===1&&s.weather===0&&s.weatherEnd>now){tick();s.weather=-1;s.weatherEnd=0;lastEvent=-1;save()}
+ const visible=meteorCanPlay()&&!navigatorOverlayOpen()&&!introCalamityProtected()&&!eventAt(now)&&firstIceGreenSummer(now)
+ const ms=performance.now(),year=Math.floor(calendarSeasonTime(now)/4)
+ if(!visible){a.owner=null;a.last=null;a.seen=0;return}
+ if(a.owner!==p||a.year!==year||a.last===null){a.owner=p;a.year=year;a.last=ms;a.seen=0;return}
+ a.seen+=Math.min(300,Math.max(0,ms-a.last));a.last=ms
+ if(a.seen>=firstIceSummerSeenMS)startFirstIce(attempt)
 }
 function navigatorOverlayOpen(){return !!document.querySelector('dialog[open]')}
 // ISKRA_ICE_FIRST_ERA_ONLY: do not schedule the old repeat encounter in China or later.
 // Keep previous cold research / relic rewards in saves; this is only an event gate.
 function canResearchIce(){return false}
-function iceBudget(attempt){
- if(attempt===1)return firstIceRescueReserve
- if(attempt===2)return 1980
- return epoch>=1?6200:3000
-}
+function iceBudget(attempt,rate=iceCurrentIncome(),divisor=firstIcePrestigeDivisor()){return iceCandidateReserve(attempt,rate,divisor)}
 const iceBudgetLabel=(n)=>fmt(Math.floor(n))+' ϟ'
 function firstIceNews(id){
  if(story().news.some(r=>r[0]===FIRST_ICE_NEWS&&r[1]===id&&r[3]===(archive().firstIce.attempt||1)))return
  report(FIRST_ICE_NEWS,id,archive().firstIce.attempt||1);rememberHudEvent(firstIceHeadlines[id])
 }
-function startFirstIce(attempt){
- if(epoch!==0||s.c.world!==0||introCalamityProtected()||!attempt||attempt!==pendingIceAttempt()||!iceIncomeReady(attempt,epoch))return false
- tick()
- const season=Math.floor(seasonTime())%4
+function startFirstIce(attempt,testFixture=false){
+ if(epoch!==0||s.c.world!==0||introCalamityProtected()||offlineTick||!attempt||attempt!==pendingIceAttempt()||!firstIceLevelsReady())return false
+ const forced=testFixture&&!!window.iskraLabControls
+ if(!forced&&(!meteorCanPlay()||navigatorOverlayOpen()||eventAt(clockNow())||!firstIceGreenSummer()||firstIceArrival.owner!==archive().firstIce||firstIceArrival.seen<firstIceSummerSeenMS))return false
+ tick();advance();economy()
+ const entryIncome=iceCurrentIncome(),entryPrestige=firstIcePrestigeDivisor(),season=1
  archive().firstIce={...normalizeFirstIce(archive().firstIce),started:true,active:true,attempt,era:epoch,
-  briefSeen:false,goal:iceBudget(attempt),produced:0,phase:0,season,workTarget:iceProductionTarget(attempt,epoch),entryRate:iceStartRate(attempt,epoch),entryCycleIncome:s.sum,run:s.c.runs}
+  briefSeen:false,budgetVersion:firstIceBudgetVersion,entryIncome,entryPrestige,goal:iceBudget(attempt,entryIncome,entryPrestige),elapsedPlayMS:0,produced:0,phase:0,season,workTarget:firstIceDurationMS,entryRate:iceStartRate(attempt,epoch),entryCycleIncome:s.sum,run:s.c.runs}
  for(const row of Object.values(s.b?.spark?.work??{}))row[2]=0
  preloadEarthSet('winter')
  // The scripted front takes over the weather, not its normal random reward.
  s.weather=-1;s.weatherEnd=0;lastEvent=-1
  firstIceNews(0);soundFX('ui_notice',6);save();weatherTick();render();return true
 }
-function stepFirstIce(){
+function stepFirstIce(ms=performance.now()){
+ tickFirstIceClock(ms)
  const p=activeFirstIce()
- if(!p||!booted||document.hidden||overlayPause||vkHidden||portalDialog.open||rotatePhone.matches)return false
- if(p.attempt===1&&s.e>=firstIceRescueReserve){
-  s.e-=firstIceRescueReserve;p.active=false;p.survived=true;p.safeAdvance=true;p.safeClaimed=false;p.victorySeen=false;p.victoryMultiplier=null
+ if(!p||!booted||offlineTick||document.hidden||overlayPause||vkHidden||portalDialog.open||rotatePhone.matches)return false
+ if(p.budgetVersion>=firstIceOldBudgetVersion&&!p.briefSeen)return false
+ const progress=firstIceShare(p)
+ // Settle all energy earned through the end of the five-minute scenario.
+ if(firstIceTimed(p)&&progress>=1)tick()
+ // Legacy in-progress runs keep their original early rescue rule and budget.
+ // New events always reach 100% before a winner is determined.
+ if(p.attempt===1&&s.e>=p.goal&&(firstIceTimed(p)?progress>=1:p.budgetVersion!==firstIceOldBudgetVersion||progress>=firstIceSnowStart)){
+  s.e-=p.goal;p.active=false;p.survived=true;p.safeAdvance=true;p.safeClaimed=false;p.victorySeen=false;p.victoryMultiplier=null
   addUnique(s.c.relic,firstIceRelicId)
   firstIceAfterAt=performance.now();firstIceNews(7);soundFX('science_wonder',8)
   save();weatherTick();render()
   return true
  }
- const progress=firstIceShare(p),phase=progress>=32/42?2:progress>=12/42?1:0
+ const phase=progress>=32/42?2:progress>=12/42?1:0
  if(phase>p.phase){
   for(let n=p.phase+1;n<=phase;n++)firstIceNews(n)
   p.phase=phase;save();headlinesUI()
@@ -7716,7 +7772,7 @@ function weatherTick(){
   const progress=firstIcePercent(ice),target=firstIceGoal(ice)
   weatherPanel.hidden=false;lastEvent=-1;paintDisasterBadge(null,now,null,progress)
   const reserve=(ice.attempt===2?'Запас для обогрева: ':'Запас для запуска установки: ')+iceBudgetLabel(Math.min(s.e,ice.goal))+' / '+iceBudgetLabel(ice.goal)+'.'
-  const copy=document.getElementById('weatherCopy'),text=firstIceHeadlines[ice.phase]+' · '+(ice.attempt===1?firstIceProgressCopy(ice):'Выработано за событие: '+iceBudgetLabel(ice.produced)+' / '+iceBudgetLabel(target)+'. '+reserve)+' '+firstIceYieldLabel(ice)
+  const copy=document.getElementById('weatherCopy'),text=firstIceHeadlines[ice.phase]+' · '+(firstIceTimed(ice)||ice.attempt===1?firstIceProgressCopy(ice):'Выработано за событие: '+iceBudgetLabel(ice.produced)+' / '+iceBudgetLabel(target)+'. '+reserve)+' '+firstIceYieldLabel(ice)
   if(copy.textContent!==text)copy.textContent=text
   updateIceSummary(ice)
   return
@@ -9576,6 +9632,7 @@ function sparkResearchNode(o,learned){
 
 function tick(){
  if(!booted)return
+ tickFirstIceClock()
  if(overlayPause)return
  let now=clockNow(),t=timeline(),start=Math.max(Math.min(s.time,now),now-hours()*3600000)
  if(offlineTick&&!clockTrusted){s.time=now;return}
@@ -10060,7 +10117,8 @@ function calendarClimate(){return Math.floor(calendarSeasonTime())%4}
 function seasonTime(at=clockNow()){
  const season=calendarSeasonTime(at)
  const ice=activeFirstIce()
- if(ice&&firstIceShare(ice)>=23/42)return Math.floor(season/4)*4+3.45
+ // New onsets wait for natural summer; no artificial calendar jump.
+ if(ice&&ice.budgetVersion<firstIceOldBudgetVersion&&firstIceShare(ice)>=23/42)return Math.floor(season/4)*4+3.45
  // Stay in midwinter throughout the real-world holiday period. The underlying
  // five-day calendar keeps ticking so disabling this does not skip a game day.
  return holidayWinterActive()?Math.floor(season/4)*4+3.45:season
@@ -10256,12 +10314,12 @@ function firstJourneyDock(step){
  const j=firstJourneyData()
  if(step==='journey-first-era'){
   const g=eraGate(1),active=activeFirstIce(),target=eraOutputLabel(g.target),rate=eraOutputLabel(g.rate)
-  const m=introMilestone(),reserve=fmt(firstIceRescueReserve)+' ϟ'
+  const m=introMilestone(),reserve=fmt(active?.goal??iceBudget(requiredIceAttempt()||1))+' ϟ'
   const hint=active?'Запас тепла: '+firstIceReserveLabel()+'. Накопите '+reserve+' до полного обледенения.':
-   (g.powerReady?'Цель выработки выполнена.':rate+' из '+target+'.')+' '+m.hint
+   (g.powerReady?'Цель выработки выполнена.':rate+' из '+target+'.')+' '+firstIceGateText()+' '+m.hint
   const body=['Постройте ферму и водяную мельницу. Улучшайте источники Костёр на 10-м уровне включает Ночной дозор.',
    'Доведите устойчивую выработку до '+target+'. Временные усиления не считаются. Постройте одно чудо первой эпохи.',
-   'Оставьте '+reserve+' в запасе, чтобы пережить ледниковый период без сброса. Ледниковый период начнётся после достижения '+iceCycleIncomeLabel(iceStartIncome(requiredIceAttempt()||1,0))+' общего дохода за цикл; покупки не уменьшают этот доход. Запас энергии и условия перехода считаются отдельно.']
+   'Поднимите каждый из шести источников первой эпохи до 30 уровня. После этого холодный фронт придёт в зелёное лето. Обледенение длится пять минут активной игры. Для спасения нужен запас за 15 минут дохода на момент начала похолодания (после престижа — с делением на его множитель). Сумма затем не меняется. Сейчас ориентир: '+reserve+'. Запас энергии и условия перехода считаются отдельно.']
   return ['Доисторическая эпоха · Путь к следующей эпохе',hint,active||g.ready?'Условия перехода':m.action,body.join('<br><br>')]
  }
  if(step==='journey-wind')return [
@@ -13756,11 +13814,13 @@ function paintChimneyColumn(q,g,native,m,t,night,count=6,seed=0){
  q.drawImage(a,g.x+(m.x-w*.5)*sx,g.y+(m.y-w*.81)*sy,w*sx,w*.84*sy)
  q.globalAlpha=opacity
 }
-// ISKRA_DAWN_FARM_CHIMNEY_V2_DENSE. The left vent in the native 320px
-// timber farm is at (119,33); the second vent is not smoking in the reference.
-// No plume is put on the chimneyless Han farm. Rasterize each soft texture
-// once, never include the animated smoke in source pose/backlight/shadow keys.
-const dawnFarmSmokeTextures=Array.from({length:5},()=>[])
+// ISKRA_DAWN_FARM_CHIMNEY_V3_PINNED. Survey the actual left vent on
+// valleyModel(15,0), after its native 320px seating transform: (122.5,34.5)
+// is the centre of the opening immediately above the opaque rim (y35).
+// Seasonal light/snow layers preserve those same coordinates. The second
+// vent and chimneyless Han farm remain unchanged.
+const dawnFarmSmokeMouth=Object.freeze({x:122.5,y:34.5})
+const dawnFarmSmokeTextures=Array.from({length:5},()=>[]),dawnFarmSmokeRoots=[]
 const dawnFarmSmokeStats={frames:0,draws:0,tiles:0,x:0,y:0,wind:0}
 function dawnFarmSmokeTile(tone,shape){
  const row=dawnFarmSmokeTextures[tone]
@@ -13785,29 +13845,57 @@ function dawnFarmSmokeTile(tone,shape){
  }
  dawnFarmSmokeStats.tiles++;return row[shape]=tile
 }
+// A separate feathered, dense root is rasterized once per light palette.
+// It reaches the mouth without covering the adjacent roof, and fades upward
+// into the moving billows. No recycled particle contributes to the mouth.
+function dawnFarmSmokeRoot(tone){
+ if(dawnFarmSmokeRoots[tone])return dawnFarmSmokeRoots[tone]
+ const tile=document.createElement('canvas');tile.width=48;tile.height=64
+ const q=tile.getContext('2d'),im=q.createImageData(48,64),data=im.data,n=tone/4
+ const core=[179-83*n,182-79*n,185-67*n],edge=[230-106*n,232-101*n,233-91*n]
+ for(let py=0;py<64;py++){
+  const rise=(63.5-py)/64,spread=7.6+10.5*rise,center=24+1.3*rise*rise*Math.sin(rise*8)
+  const enter=clamp01(rise/.028),leave=clamp01((1-rise)/.42)
+  const opacity=.94*enter*enter*(3-2*enter)*leave*leave*(3-2*leave)*(1-.22*rise)
+  for(let px=0;px<48;px++){
+   const u=Math.abs(px+.5-center)/spread,feather=clamp01((1-u)/.38)
+   const a=opacity*feather*feather*(3-2*feather)*Math.exp(-1.28*u*u)
+   const mix=clamp01(.16+.66*u+.08*Math.sin(px*.65+py*.37)*rise),i=(py*48+px)*4
+   data[i]=core[0]+(edge[0]-core[0])*mix;data[i+1]=core[1]+(edge[1]-core[1])*mix;data[i+2]=core[2]+(edge[2]-core[2])*mix;data[i+3]=255*a
+  }
+ }
+ q.putImageData(im,0,0);dawnFarmSmokeStats.tiles++;return dawnFarmSmokeRoots[tone]=tile
+}
 function drawDawnFarmSmoke(q,g,t){
- const tone=Math.round(clamp01(darkness)*4),a=dawnFarmSmokeTile(tone,0),b=dawnFarmSmokeTile(tone,1),c=dawnFarmSmokeTile(tone,2)
- const quiet=cityGeneratorMotionPreference.matches,phase=quiet?.38:t/4.15
+ const tone=Math.round(clamp01(darkness)*4),a=dawnFarmSmokeTile(tone,0),b=dawnFarmSmokeTile(tone,1),c=dawnFarmSmokeTile(tone,2),root=dawnFarmSmokeRoot(tone)
+ const quiet=cityGeneratorMotionPreference.matches,phase=quiet?.38:t/4.15,clock=quiet?0:t
  const wind=smokeWindTravel(t,1,1),gust=clamp01((Math.abs(wind)-.6)/2.3)
  const snow=clamp01(winterBlend()),air=visibleAir(),wet=air===3||air===4||air===5||air===10||air===15||air===17
  const strength=(.94+.06*snow)*(wet?.90:1)*(1-.15*gust)
- const sx=g.w/320,sy=g.h/320,alpha=q.globalAlpha
- const x=119,y=33
+ const sx=g.w/320,sy=g.h/320,alpha=q.globalAlpha,{x,y}=dawnFarmSmokeMouth
  dawnFarmSmokeStats.frames++;dawnFarmSmokeStats.x=g.x+x*sx;dawnFarmSmokeStats.y=g.y+y*sy;dawnFarmSmokeStats.wind=wind
- // 9 analytic particles in stable slots: no per-frame array or raster,
- // and a continuous phase with smooth fade-in/out, not popping clouds.
- for(let j=8;j>=0;j--){
-  const u=phase+j/9,f=u-Math.floor(u),e=f**.83
-  const dx=wind*36*f*(.25+.75*f)+(quiet?0:Math.sin(f*9.7-t*.92)*5.5*e)
-  const dy=(78+12*snow)*(1-.35*gust)*e
-  const spread=clamp01((e-.24)/.76),billow=.94+.09*Math.sin(f*12+t*.65+j*1.7),w=(13+34*e)*(1+.30*spread)*(1+.16*gust)*billow,h=(20+23*e)*(1-.12*gust)
-  const slot=((Math.floor(u)+j)%3+3)%3,tex=slot===0?a:slot===1?b:c
-  q.globalAlpha=alpha*strength*clamp01(f*36)*(1-f)**1.05
-  q.drawImage(tex,g.x+(x+dx-w*.5)*sx,g.y+(y-dy-h*.53)*sy,w*sx,h*sy)
+ // Use the emission id (not the loop index) for variations. The eight
+ // retained puffs keep the same identity and draw order across each birth;
+ // the exiting and newly born puffs meet the recycle boundary at alpha 0.
+ const emissions=phase*9,latest=Math.floor(emissions),fraction=emissions-latest
+ for(let k=8;k>=0;k--){
+  const id=latest-k,f=(fraction+k)/9,e=f*(1.25-.25*f),seed=((id%7+7)%7)*1.73
+  const bend=clamp01(f/.38),bendEase=bend*bend*(3-2*bend)
+  const dx=wind*36*f*(.15+.85*f)+(quiet?0:Math.sin(f*9.7-clock*.92+seed)*5.5*e*bendEase)
+  const dy=(62+12*snow)*(1-.35*gust)*e
+  const spread=clamp01((e-.24)/.76),billow=.94+.09*Math.sin(f*12+clock*.65+seed),w=(13+34*e)*(1+.30*spread)*(1+.16*gust)*billow,h=(20+23*e)*(1-.12*gust)
+  const slot=(id%3+3)%3,tex=slot===0?a:slot===1?b:c
+  const birth=clamp01(f/.075),decay=clamp01((1-f)/.27)
+  q.globalAlpha=alpha*strength*birth*birth*(3-2*birth)*(1-f)**.95*decay*decay*(3-2*decay)
+  // At birth the bottom of every dynamic rectangle is y-7.6 or higher;
+  // it rises monotonically thereafter, even with snow or strong wind.
+  q.drawImage(tex,g.x+(x+dx-w*.5)*sx,g.y+(y-17-dy-h*.53)*sy,w*sx,h*sy)
  }
- // Dense, narrow, persistent base joins the actual vent without blank gaps.
- q.globalAlpha=alpha*strength*.94
- q.drawImage(a,g.x+(x-5.8)*sx,g.y+(y-15)*sy,11.6*sx,17*sy)
+ // The final draw is always the same 23x29 native-pixel feathered root.
+ // Its bottom is inside the aperture by one pixel, not over the roof.
+ // Weather modulates the plume above; the outlet mass is constant.
+ q.globalAlpha=alpha*.94
+ q.drawImage(root,g.x+(x-11.5)*sx,g.y+(y-28)*sy,23*sx,29*sy)
  q.globalAlpha=alpha
  dawnFarmSmokeStats.draws+=10
 }
@@ -14324,7 +14412,7 @@ function trimFirstViewBudget(current){
 
 // V31: exact native Canvas downscale for frequently-used early-era views.
 // Each independent PNG is packed by byte range; never download the whole bank.
-const firstViewPackedManifest={"man0":[0,382632,1720,580,432,29,54,0],"man1":[382632,787420,1660,560,432,28,54,0],"man2":[787420,1186405,1620,540,432,27,54,0],"man3":[1186405,1571698,1720,580,432,29,54,0],"man4":[1571698,1955078,1720,580,432,29,54,0],"man5":[1955078,2347076,1660,560,432,28,54,0],"man6":[2347076,2729935,1620,540,432,27,54,0],"man7":[2729935,3109712,1720,580,432,29,54,0],"woman0":[3109712,3500147,1720,580,432,29,54,0],"woman1":[3500147,3913771,1660,560,432,28,54,0],"woman2":[3913771,4321734,1620,540,432,27,54,0],"woman3":[4321734,4716729,1720,580,432,29,54,0],"woman4":[4716729,5111379,1720,580,432,29,54,0],"woman5":[5111379,5512978,1660,560,432,28,54,0],"woman6":[5512978,5904400,1620,540,432,27,54,0],"woman7":[5904400,6293605,1720,580,432,29,54,0],"elder0":[6293605,6656605,1220,420,416,21,52,0],"elder1":[6656605,7062175,1340,460,408,23,51,0],"elder2":[7062175,7464242,1340,460,408,23,51,0],"elder3":[7464242,7828053,1180,400,416,20,52,0],"elder4":[0,358926,1220,420,416,21,52,1],"elder5":[358926,763619,1340,460,416,23,52,1],"elder6":[763619,1165735,1340,460,416,23,52,1],"elder7":[1165735,1516596,1180,400,408,20,51,1],"idle0":[1516596,1851583,1180,400,416,20,52,1],"idle1":[1851583,2223425,1340,460,408,23,51,1],"idle2":[2223425,2610699,1340,460,408,23,51,1],"idle3":[2610699,2962483,1180,400,408,20,51,1],"idle4":[2962483,3293446,1180,400,416,20,52,1],"idle5":[3293446,3663429,1340,460,416,23,52,1],"idle6":[3663429,4046150,1340,460,416,23,52,1],"idle7":[4046150,4387692,1180,400,408,20,51,1],"wait0":[4387692,4729645,1180,400,416,20,52,1],"wait1":[4729645,5109121,1340,460,408,23,51,1],"wait2":[5109121,5505184,1340,460,408,23,51,1],"wait3":[5505184,5867702,1180,400,408,20,51,1],"wait4":[5867702,6209356,1180,400,416,20,52,1],"wait5":[6209356,6589002,1340,460,416,23,52,1],"wait6":[6589002,6980525,1340,460,416,23,52,1],"wait7":[6980525,7330630,1180,400,408,20,51,1],"water0":[0,378651,1720,580,432,29,54,2],"water1":[378651,772854,1840,620,432,31,54,2],"water2":[772854,1212508,1720,580,432,29,54,2],"water3":[1212508,1639118,1700,580,432,29,54,2],"water4":[1639118,2020284,1720,580,432,29,54,2],"water5":[2020284,2412226,1840,620,432,31,54,2],"water6":[2412226,2842737,1720,580,432,29,54,2],"water7":[2842737,3267491,1700,580,432,29,54,2],"grain0":[3267491,3701199,1740,580,432,29,54,2],"grain1":[3701199,4069568,1760,600,432,30,54,2],"grain2":[4069568,4477687,1480,500,440,25,55,2],"grain3":[4477687,4871727,1640,560,432,28,54,2],"grain4":[4871727,5307935,1740,580,432,29,54,2],"grain5":[5307935,5674263,1760,600,432,30,54,2],"grain6":[5674263,6071788,1480,500,432,25,54,2],"grain7":[6071788,6464073,1640,560,432,28,54,2],"wood0":[6464073,6789802,1760,600,432,30,54,2],"wood1":[6789802,7151792,1680,560,432,28,54,2],"wood2":[7151792,7555885,1620,540,432,27,54,2],"wood3":[7555885,7887155,1760,600,432,30,54,2],"wood4":[0,326292,1760,600,432,30,54,3],"wood5":[326292,656395,1680,560,432,28,54,3],"wood6":[656395,1026037,1620,540,432,27,54,3],"wood7":[1026037,1352160,1760,600,432,30,54,3],"keeper0":[1352160,2175104,5400,1800,504,45,63,3],"keeper1":[2175104,2984917,4720,1600,520,40,65,3],"keeper2":[2984917,3806908,4520,1520,520,38,65,3],"keeper3":[3806908,4630219,5360,1800,504,45,63,3],"keeper4":[4630219,5408934,5400,1800,464,45,58,3],"keeper5":[5408934,6163288,4720,1600,416,40,52,3],"keeper6":[6163288,6938708,4520,1520,416,38,52,3],"keeper7":[6938708,7733154,5360,1800,456,45,57,3],"walk0":[0,935404,4296,1440,352,60,44,4],"walk1":[935404,1608546,3672,1224,352,51,44,4],"walk2":[1608546,2207998,3456,1152,352,48,44,4],"walk3":[2207998,3143673,4296,1440,360,60,45,4],"walk4":[3143673,4098545,4296,1440,376,60,47,4],"walk5":[4098545,4797541,3672,1224,392,51,49,4],"walk6":[4797541,5385689,3456,1152,392,48,49,4],"walk7":[5385689,6305468,4296,1440,376,60,47,4],"rest0":[6305468,7209175,4296,1440,352,60,44,4],"rest1":[7209175,7859965,3528,1176,344,49,43,4],"rest2":[0,615935,3288,1104,344,46,43,5],"rest3":[615935,1517232,4296,1440,352,60,44,5],"rest4":[1517232,2418678,4296,1440,368,60,46,5],"rest5":[2418678,3081809,3528,1176,376,49,47,5],"rest6":[3081809,3723642,3288,1104,384,46,48,5],"rest7":[3723642,4601682,4296,1440,368,60,46,5],"calf0":[4601682,5492641,4008,1344,352,56,44,5],"calf1":[5492641,6138775,3312,1104,352,46,44,5],"calf2":[6138775,6758348,3120,1056,352,44,44,5],"calf3":[6758348,7651379,4008,1344,360,56,45,5],"calf4":[0,909806,4008,1344,376,56,47,6],"calf5":[909806,1575536,3312,1104,392,46,49,6],"calf6":[1575536,2212333,3120,1056,392,44,49,6],"calf7":[2212333,3089674,4008,1344,376,56,47,6],"calfrest0":[3089674,3946588,4008,1344,352,56,44,6],"calfrest1":[3946588,4494490,3168,1056,344,44,43,6],"calfrest2":[4494490,5090334,2952,984,344,41,43,6],"calfrest3":[5090334,5945633,4008,1344,352,56,44,6],"calfrest4":[5945633,6799844,4008,1344,368,56,46,6],"calfrest5":[6799844,7365681,3168,1056,376,44,47,6],"calfrest6":[7365681,7984829,2952,984,384,41,48,6],"calfrest7":[0,833941,4008,1344,368,56,46,7],"chop0":[833941,1544295,4320,1440,496,45,62,7],"build4":[1544295,1957587,2400,800,448,40,56,7],"build7":[1957587,2386919,2400,800,448,40,56,7],"guest1":[2386919,2784212,1340,460,408,23,51,7],"guest2":[2784212,3178563,1340,460,408,23,51,7]};
+const firstViewPackedManifest={"man0":[0,382632,1720,580,432,29,54,0],"man1":[382632,787420,1660,560,432,28,54,0],"man2":[0,415507,1620,540,432,27,54,0,"dawn/views/man2-photoreal-v2-mobile.png"],"man3":[1186405,1571698,1720,580,432,29,54,0],"man4":[1571698,1955078,1720,580,432,29,54,0],"man5":[1955078,2347076,1660,560,432,28,54,0],"man6":[2347076,2729935,1620,540,432,27,54,0],"man7":[2729935,3109712,1720,580,432,29,54,0],"woman0":[3109712,3500147,1720,580,432,29,54,0],"woman1":[3500147,3913771,1660,560,432,28,54,0],"woman2":[3913771,4321734,1620,540,432,27,54,0],"woman3":[4321734,4716729,1720,580,432,29,54,0],"woman4":[4716729,5111379,1720,580,432,29,54,0],"woman5":[5111379,5512978,1660,560,432,28,54,0],"woman6":[5512978,5904400,1620,540,432,27,54,0],"woman7":[5904400,6293605,1720,580,432,29,54,0],"elder0":[6293605,6656605,1220,420,416,21,52,0],"elder1":[6656605,7062175,1340,460,408,23,51,0],"elder2":[7062175,7464242,1340,460,408,23,51,0],"elder3":[7464242,7828053,1180,400,416,20,52,0],"elder4":[0,358926,1220,420,416,21,52,1],"elder5":[358926,763619,1340,460,416,23,52,1],"elder6":[763619,1165735,1340,460,416,23,52,1],"elder7":[1165735,1516596,1180,400,408,20,51,1],"idle0":[1516596,1851583,1180,400,416,20,52,1],"idle1":[1851583,2223425,1340,460,408,23,51,1],"idle2":[2223425,2610699,1340,460,408,23,51,1],"idle3":[2610699,2962483,1180,400,408,20,51,1],"idle4":[2962483,3293446,1180,400,416,20,52,1],"idle5":[3293446,3663429,1340,460,416,23,52,1],"idle6":[3663429,4046150,1340,460,416,23,52,1],"idle7":[4046150,4387692,1180,400,408,20,51,1],"wait0":[4387692,4729645,1180,400,416,20,52,1],"wait1":[4729645,5109121,1340,460,408,23,51,1],"wait2":[5109121,5505184,1340,460,408,23,51,1],"wait3":[5505184,5867702,1180,400,408,20,51,1],"wait4":[5867702,6209356,1180,400,416,20,52,1],"wait5":[6209356,6589002,1340,460,416,23,52,1],"wait6":[6589002,6980525,1340,460,416,23,52,1],"wait7":[6980525,7330630,1180,400,408,20,51,1],"water0":[0,378651,1720,580,432,29,54,2],"water1":[378651,772854,1840,620,432,31,54,2],"water2":[772854,1212508,1720,580,432,29,54,2],"water3":[1212508,1639118,1700,580,432,29,54,2],"water4":[1639118,2020284,1720,580,432,29,54,2],"water5":[2020284,2412226,1840,620,432,31,54,2],"water6":[2412226,2842737,1720,580,432,29,54,2],"water7":[2842737,3267491,1700,580,432,29,54,2],"grain0":[3267491,3701199,1740,580,432,29,54,2],"grain1":[3701199,4069568,1760,600,432,30,54,2],"grain2":[4069568,4477687,1480,500,440,25,55,2],"grain3":[4477687,4871727,1640,560,432,28,54,2],"grain4":[4871727,5307935,1740,580,432,29,54,2],"grain5":[5307935,5674263,1760,600,432,30,54,2],"grain6":[5674263,6071788,1480,500,432,25,54,2],"grain7":[6071788,6464073,1640,560,432,28,54,2],"wood0":[6464073,6789802,1760,600,432,30,54,2],"wood1":[6789802,7151792,1680,560,432,28,54,2],"wood2":[7151792,7555885,1620,540,432,27,54,2],"wood3":[7555885,7887155,1760,600,432,30,54,2],"wood4":[0,326292,1760,600,432,30,54,3],"wood5":[326292,656395,1680,560,432,28,54,3],"wood6":[656395,1026037,1620,540,432,27,54,3],"wood7":[1026037,1352160,1760,600,432,30,54,3],"keeper0":[1352160,2175104,5400,1800,504,45,63,3],"keeper1":[2175104,2984917,4720,1600,520,40,65,3],"keeper2":[2984917,3806908,4520,1520,520,38,65,3],"keeper3":[3806908,4630219,5360,1800,504,45,63,3],"keeper4":[4630219,5408934,5400,1800,464,45,58,3],"keeper5":[5408934,6163288,4720,1600,416,40,52,3],"keeper6":[6163288,6938708,4520,1520,416,38,52,3],"keeper7":[6938708,7733154,5360,1800,456,45,57,3],"walk0":[0,935404,4296,1440,352,60,44,4],"walk1":[935404,1608546,3672,1224,352,51,44,4],"walk2":[1608546,2207998,3456,1152,352,48,44,4],"walk3":[2207998,3143673,4296,1440,360,60,45,4],"walk4":[3143673,4098545,4296,1440,376,60,47,4],"walk5":[4098545,4797541,3672,1224,392,51,49,4],"walk6":[4797541,5385689,3456,1152,392,48,49,4],"walk7":[5385689,6305468,4296,1440,376,60,47,4],"rest0":[6305468,7209175,4296,1440,352,60,44,4],"rest1":[7209175,7859965,3528,1176,344,49,43,4],"rest2":[0,615935,3288,1104,344,46,43,5],"rest3":[615935,1517232,4296,1440,352,60,44,5],"rest4":[1517232,2418678,4296,1440,368,60,46,5],"rest5":[2418678,3081809,3528,1176,376,49,47,5],"rest6":[3081809,3723642,3288,1104,384,46,48,5],"rest7":[3723642,4601682,4296,1440,368,60,46,5],"calf0":[4601682,5492641,4008,1344,352,56,44,5],"calf1":[5492641,6138775,3312,1104,352,46,44,5],"calf2":[6138775,6758348,3120,1056,352,44,44,5],"calf3":[6758348,7651379,4008,1344,360,56,45,5],"calf4":[0,909806,4008,1344,376,56,47,6],"calf5":[909806,1575536,3312,1104,392,46,49,6],"calf6":[1575536,2212333,3120,1056,392,44,49,6],"calf7":[2212333,3089674,4008,1344,376,56,47,6],"calfrest0":[3089674,3946588,4008,1344,352,56,44,6],"calfrest1":[3946588,4494490,3168,1056,344,44,43,6],"calfrest2":[4494490,5090334,2952,984,344,41,43,6],"calfrest3":[5090334,5945633,4008,1344,352,56,44,6],"calfrest4":[5945633,6799844,4008,1344,368,56,46,6],"calfrest5":[6799844,7365681,3168,1056,376,44,47,6],"calfrest6":[7365681,7984829,2952,984,384,41,48,6],"calfrest7":[0,833941,4008,1344,368,56,46,7],"chop0":[833941,1544295,4320,1440,496,45,62,7],"build4":[1544295,1957587,2400,800,448,40,56,7],"build7":[1957587,2386919,2400,800,448,40,56,7],"guest1":[2386919,2784212,1340,460,408,23,51,7],"guest2":[2784212,3178563,1340,460,408,23,51,7]};
 const firstViewPackedCache=new Map(),firstViewPackedStats={rangeBytes:0,requests:0,ready:0,cacheHits:0,fallback:0,nativeLoads:0,nativeDecoded:0,packedDecoded:0,diskHits:0,diskWrites:0,diskEvictions:0};
 let firstViewPackedBytes=0,firstViewPackedGeneration=0,firstViewPackedFailedUntil=0
 window.iskraFirstViewPackedStats=firstViewPackedStats
@@ -14339,7 +14427,7 @@ function firstViewDiskCache(){
  return firstViewDiskPromise??=caches.open('iskra-early-view-png-v1').catch(()=>null)
 }
 function firstViewDiskKey(key,entry){
- const url=new URL('dawn-mobile-views-v1-'+entry[7]+'.bin',location.href)
+ const url=new URL(entry[8]||'dawn-mobile-views-v1-'+entry[7]+'.bin',location.href)
  url.searchParams.set('iskra-png',key+'-'+entry[0]+'-'+entry[1]);return url.href
 }
 async function readFirstViewDisk(key,entry){
@@ -14378,8 +14466,8 @@ function requestFirstViewPacked(key,placeholder,entry,fallback){
    blob=await readFirstViewDisk(key,entry);if(!active())return
    if(!blob){
     firstViewPackedStats.requests++
-    const response=await fetch('dawn-mobile-views-v1-'+entry[7]+'.bin',{headers:{Range:'bytes='+entry[0]+'-'+(entry[1]-1)}})
-    if(response.status!==206){try{await response.body?.cancel()}catch{};firstViewPackedFailedUntil=performance.now()+8000;throw Error('Range unavailable')}
+    const response=entry[8]?await fetch(entry[8]):await fetch('dawn-mobile-views-v1-'+entry[7]+'.bin',{headers:{Range:'bytes='+entry[0]+'-'+(entry[1]-1)}})
+    if(entry[8]?!response.ok:response.status!==206){try{await response.body?.cancel()}catch{};if(!entry[8])firstViewPackedFailedUntil=performance.now()+8000;throw Error('View unavailable')}
     blob=await response.blob()
     if(blob.size!==entry[1]-entry[0])throw Error('Short mobile view')
     firstViewPackedStats.rangeBytes+=blob.size
@@ -14485,7 +14573,7 @@ function firstStrip(role,octant){
    q.drawImage(im,0,0,c.width,c.height)
    firstViews.set(key,c);trimFirstViewBudget(key)
   }
-  const fallback=()=>{im.src='dawn/views/'+key+'.webp?v=photo64r3'}
+  const fallback=()=>{im.src=key==='man2'?'dawn/views/man2-photoreal-v2.webp':'dawn/views/'+key+'.webp?v=photo64r3'}
   const entry=firstViewPackedManifest[key]
   if(entry&&window.iskraFirstViewPackOptOut!==true&&!(window.iskraFirstViewCargoOptOut===true&&entry[7]>=2)&&!(window.iskraAnimalPackOptOut===true&&entry[7]>=4)&&location.protocol!=='file:'&&(mobileMeadow.matches||map.width<=1800)&&performance.now()>=firstViewPackedFailedUntil)requestFirstViewPacked(key,im,entry,fallback);else fallback()
  }else firstViews.delete(key)
@@ -33574,7 +33662,7 @@ function headline([type,id,year,extra]){
  if(type===CAVE_HUNT_NEWS)return caveHuntStories[id]?.[0]||"Вести с охоты"
  if(type===CAVE_BUILD_NEWS)return 'На поляне появился новый источник: '+(names[id]?.[0]||'постройка')+'.'
  if(type===CAVE_EXPEDITION_NEWS)return 'Отряд вернулся '+(id===0?'из леса':'с вылазки')+(extra>=0&&relics[extra]?' и принёс находку: '+relics[extra]+'.':'.')
- if(type===SHAMAN_OMEN_NEWS)return id===0?(shamanOmens[0].replace('достигнет порога','достигнет '+iceCycleIncomeLabel(extra>=iceCycleIncomeGoals.revisit?extra:iceStartIncome(requiredIceAttempt()||archive()?.firstIce?.attempt||1,epoch)))):(shamanOmens[id]??shamanOmens[1])+(clouds[extra]||'переменная погода').toLowerCase()+'».'
+ if(type===SHAMAN_OMEN_NEWS)return id===0?shamanOmens[0]:(shamanOmens[id]??shamanOmens[1])+(clouds[extra]||'переменная погода').toLowerCase()+'».'
 
  if(type===26)return 'Ночной дозор · Люди по очереди подбрасывают ветки в костёр.'
  if(type===FIRST_ICE_NEWS)return firstIceHeadlines[id]||'Ледниковый период'
@@ -33657,7 +33745,7 @@ function iskraNewsTopicKey(row){
 // First-era hunting bulletins are ambient stories, not expedition outcomes or rewards.
 const CAVE_HUNT_NEWS=27,SHAMAN_OMEN_NEWS=28,CAVE_BUILD_NEWS=29,CAVE_EXPEDITION_NEWS=30,EXPEDITION_OPPORTUNITY_NEWS=31
 const shamanOmens=[
- '«Снег ещё не виден, но холод уже идёт с гор. Когда общий доход за цикл достигнет порога, начнётся Ледниковый период».',
+ '«Когда все шесть источников достигнут 30-го уровня, после весны и зелёного лета придёт Ледниковый период. Заранее готовьте запас энергии».',
  '«Смотрите на облака над хребтом. Следующая погода: ',
  '«Небо над долиной меняется. За следующим поворотом погоды ждите: '
 ]
@@ -39810,7 +39898,7 @@ function panel(){
   if(museumTab===1){
    const basic=list.filter(i=>i<firstIceRelicId),wonIce=list.includes(firstIceRelicId)
    html+=card('Постоянные бонусы · '+basic.length+'/150','Общее производство +'+ru.format(basic.length*.5)+' п. п. · '+branches.map((v,j)=>v+' +'+basic.filter(i=>i%5===j).length+'%').join(' · '))
-   html+=card((wonIce?firstIceRelicIcon:'')+'Уникальный · '+firstIceRelicName,wonIce?relicEffect(firstIceRelicId)+'. Сохраните огонь, и он останется с вами после престижа.':'Сохраните поселение при первом обледенении: накопите 3 млн ϟ до полного замерзания.',wonIce?button('Итог спасения','ice-victory'):'')
+   html+=card((wonIce?firstIceRelicIcon:'')+'Уникальный · '+firstIceRelicName,wonIce?relicEffect(firstIceRelicId)+'. Сохраните огонь, и он останется с вами после престижа.':'Сохраните поселение при первом обледенении: накопите запас энергии, рассчитанный по доходу перед похолоданием, до полного замерзания.',wonIce?button('Итог спасения','ice-victory'):'')
    all=all.slice(0,firstIceRelicId)
   }
   if(museumTab===2){
@@ -42811,7 +42899,7 @@ function rollEvent(){
  let pool=[winter?NORDOST:0,1,2,4,6+Math.min(10,epoch)]
  if(night())pool.push(5)
  if(epoch===7&&!s.l[28])pool.splice(4,1)
- let valid=pool.filter(x=>x!==s.weather&&!(x===13&&!s.l[28]))
+ let valid=pool.filter(x=>x!==s.weather&&!(x===13&&!s.l[28])&&!(x===0&&calendarClimate()===1&&firstIceLevelsReady()&&requiredIceAttempt()))
  return valid[Math.floor(Math.random()*valid.length)]
 }
 const holidays=['Праздник первых цветов','День солнца','Праздник урожая','Ночь огней']
@@ -43138,7 +43226,7 @@ function ambientNews(){
  if(epoch===0){
   const hasBoarNote=a.news.some(row=>row[0]===CAVE_HUNT_NEWS&&row[1]===0)
   if(requiredIceAttempt()&&!a.news.some(row=>row[0]===SHAMAN_OMEN_NEWS&&row[1]===0)){
-   report(SHAMAN_OMEN_NEWS,0,iceStartIncome(requiredIceAttempt(),epoch));return
+   report(SHAMAN_OMEN_NEWS,0,firstIceLevelGate);return
   }
   if(a.news.length>1&&!a.news.slice(0,5).some(row=>row[0]===SHAMAN_OMEN_NEWS)&&Math.random()<.20){
    const slot=skyCycle()+1;report(SHAMAN_OMEN_NEWS,1+slot%2,air(slot));return
@@ -43640,8 +43728,9 @@ function runAd(which,premium=false,ev){
  return premium?claimPaidAd(which,reward,eligible,ev):showVkRewarded(reward,{authorized:which===2,eligible,kind:which})
 }
 function setOverlay(value){
- const was=overlayPause;overlayPause=value||sdkPaused
+ const was=overlayPause;tickFirstIceClock();overlayPause=value||sdkPaused
  if(was===overlayPause)return
+ firstIcePlayClock.owner=null;firstIcePlayClock.last=null
  soundReset()
  if(overlayPause){soundtrack?.pause();resumeAudio=audio?.state==='running';if(resumeAudio)audio.suspend().catch(()=>{})}
  else{s.time=clockNow();if(resumeAudio&&!document.hidden&&!vkHidden&&!window.iskraPortraitBlocked?.())audio?.resume().catch(()=>{});resumeAudio=false;soundtrack?.sync()}
@@ -44012,7 +44101,7 @@ const disasterGlyphs=[
 let disasterHudId=-1,eventDockOpener=null,disasterHudTitle=''
 function paintDisasterBadge(event,now,meteorLeft=null,iceLeft=null){
  const id=iceLeft!==null?FIRST_ICE_BADGE:event?s.weather:meteorLeft!==null?METEOR_BADGE:-1
- if(id===FIRST_ICE_BADGE)event=activeFirstIce()?.attempt===1?['Обледенение','Накопите 3 млн ϟ до полного замерзания.',1,1]:firstIcePanel
+ if(id===FIRST_ICE_BADGE)event=activeFirstIce()?.attempt===1?['Обледенение','Накопите '+iceBudgetLabel(activeFirstIce().goal)+' до полного замерзания.',1,1]:firstIcePanel
  if(id===METEOR_BADGE)event=archive().meteorImpact?.stage===4?['Новый цикл · Кратер за городом','Костёр снова горит. Постоянное наследие сохранено.',1,1]:meteorPanelEvent
  if(id!==disasterHudId||(event?.[0]||'')!==disasterHudTitle){
   disasterHudTitle=event?.[0]||''
@@ -44637,10 +44726,10 @@ function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
  iceSummary.dataset.ice=iceSummaryShown.kind
  iceSummaryText('iceSummaryKind',ice?'Ледниковый период · предупреждение':'Ледниковый период · принудительный сброс')
  iceSummaryText('iceSummaryTitle',ice?'Холодный фронт над долиной':'Долина замёрзла')
- iceSummaryText('iceSummaryCopy',ice?'С гор идёт холодный фронт. Река и тропы постепенно замерзают. Шкала обледенения растёт по мере выработки энергии, а не по таймеру. По мере замерзания выработка снижается до −80% дополнительно к погодным штрафам.':'Обледенение достигло 100%. Энергии на обогрев не хватило, и поселение пришлось начать заново.')
+ iceSummaryText('iceSummaryCopy',ice?'С гор идёт холодный фронт. Река и тропы постепенно замерзают. '+(firstIceTimed(ice)?'Обледенение длится ровно пять минут активной игры. Для спасения нужен запас за 15 минут дохода перед похолоданием (после престижа — с делением на его коэффициент). Исход решится на 100%.':'Шкала обледенения растёт по мере выработки энергии, а не по таймеру.')+' По мере замерзания выработка снижается до −80% дополнительно к погодным штрафам.':'Обледенение достигло 100%. Энергии на обогрев не хватило, и поселение пришлось начать заново.')
  if(ice){
   paintIceSummaryReserve(ice)
-  iceSummaryText('iceSummaryNext',ice.attempt===1?'Соберите нужный запас до полного замерзания. Обогрев включится автоматически. После спасения можно перейти в следующую эпоху без сброса, когда выполнены условия эпохи.':'Держите нужный запас к концу обледенения. '+(ice.attempt===3?'Эта энергия запустит установку, которая позволит использовать холод.':'Эта энергия сохранит тепло и откроет путь к следующей эпохе.'))
+  iceSummaryText('iceSummaryNext',ice.attempt===1?(firstIceTimed(ice)?'Держите нужный запас к концу пяти минут. Обогрев включится автоматически на 100%. После спасения можно перейти в следующую эпоху без сброса, когда выполнены условия эпохи.':'Соберите нужный запас до полного замерзания. Обогрев включится автоматически. После спасения можно перейти в следующую эпоху без сброса, когда выполнены условия эпохи.'):'Держите нужный запас к концу обледенения. '+(ice.attempt===3?'Эта энергия запустит установку, которая позволит использовать холод.':'Эта энергия сохранит тепло и откроет путь к следующей эпохе.'))
  }else{
   iceSummaryText('iceSummaryStats','В запасе было '+exactIceEnergy(r.reserve)+' из '+exactIceEnergy(r.need)+'. Не хватило '+exactIceEnergy(r.need-r.reserve)+'.')
   iceSummaryText('iceSummaryNext','Начался новый цикл с костра. Энергия, постройки и открытия этого цикла сброшены. Артефакты и постоянные улучшения сохранены. Множитель престижа: ×'+ru.format(r.multiplier)+'.')
@@ -44650,7 +44739,7 @@ function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
  return true
 }
 function paintIceSummaryReserve(ice){
- iceSummaryText('iceSummaryStats','Обледенение: '+firstIcePercent(ice)+'%. '+firstIceYieldLabel(ice)+' Запас: '+exactIceEnergy(Math.min(s.e,ice.goal))+' из '+exactIceEnergy(ice.goal)+'.')
+ iceSummaryText('iceSummaryStats','Обледенение: '+firstIcePercent(ice)+'%.'+(firstIceTimed(ice)?' Осталось: '+firstIceTimeLabel(ice)+'.':'')+' '+firstIceYieldLabel(ice)+' Запас: '+exactIceEnergy(Math.min(s.e,ice.goal))+' из '+exactIceEnergy(ice.goal)+'.')
 }
 function acknowledgeIceSummary(){
  const shown=iceSummaryShown
@@ -44686,7 +44775,7 @@ function showIceVictory(){
  const p=archive().firstIce
  if(!p?.survived||p.attempt!==1||!s.c.relic.includes(firstIceRelicId))return false
  const set=(id,txt)=>{iceVictoryTxt(id).textContent=txt}
- set('iceVictoryStats','Потрачено на обогрев: 3 млн ϟ. Обледенение остановилось на '+firstIcePercent(p)+'%.')
+ set('iceVictoryStats','Потрачено на обогрев: '+iceBudgetLabel(p.goal)+'. Обледенение остановилось на '+firstIcePercent(p)+'%.')
  iceVictoryTxt('iceVictoryIcon').innerHTML=firstIceRelicIcon
  set('iceVictoryArtifact',firstIceRelicName)
  set('iceVictoryArtifactEffect',relicEffect(firstIceRelicId)+'. Уже действует.')
@@ -44748,7 +44837,7 @@ function updateEraChoice(){
  if(eraStageButton.getAttribute('aria-haspopup')!=='dialog')eraStageButton.setAttribute('aria-haspopup','dialog')
  set(eraAdvanceLabel,ice?.attempt===1?'Обледенение':ice?'Ледниковый период':(transitionReady?'Готово · ':'Эпоха ')+(epoch+1)+'/'+eraOutputTargets.length)
  const shortRate='Уст. '+fmt(g.rate,true)+' / '+fmt(g.target,true)+' ϟ/с'
- set(eraSteadyHud,ice?.attempt===1?'Запас: '+(Math.floor(Math.min(s.e,firstIceRescueReserve)/10000)/100)+'/3млн':!open?'Последняя эпоха':shortRate.length<=17?shortRate:'Выработка: '+Math.floor(clamp01(g.rate/g.target)*100)+'%')
+ set(eraSteadyHud,ice?.attempt===1?'Запас: '+fmt(Math.min(s.e,ice.goal),true)+'/'+fmt(ice.goal,true):nextIce?firstIceLevelCount()+'/'+firstIceSources().length+' ур. 30':!open?'Последняя эпоха':shortRate.length<=17?shortRate:'Выработка: '+Math.floor(clamp01(g.rate/g.target)*100)+'%')
  const steadyTitle=ice?.attempt===1?firstIceProgressCopy(ice):open?'Устойчивая выработка: '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target):''
  if(eraSteadyHud.title!==steadyTitle)eraSteadyHud.title=steadyTitle
  const label=active+(open?(transitionReady?(safe?'. Перейти без сброса':'. Перейти в следующую эпоху'):'. Условия следующей эпохи')+(eraReached(g.next)?': '+epochs[g.next]:''):'. Посмотреть прогресс')
@@ -44765,10 +44854,10 @@ function updateEraChoice(){
  const iceTry=document.getElementById('eraReqTryIce')
  iceTry.hidden=true
  eraReqPrestige.hidden=!open||(!g.ready&&!cold&&!ice&&!nextIce&&!safe)
- if(ice)set(eraReqPrestige,ice.attempt===1?firstIceProgressCopy(ice):'Выработано за событие: '+iceBudgetLabel(ice.produced)+' / '+iceBudgetLabel(firstIceGoal(ice))+'. К концу события сохраните запас: '+iceBudgetLabel(Math.min(ice.goal,s.e))+' / '+iceBudgetLabel(ice.goal)+'.')
+ if(ice)set(eraReqPrestige,firstIceTimed(ice)||ice.attempt===1?firstIceProgressCopy(ice):'Выработано за событие: '+iceBudgetLabel(ice.produced)+' / '+iceBudgetLabel(firstIceGoal(ice))+'. К концу события сохраните запас: '+iceBudgetLabel(Math.min(ice.goal,s.e))+' / '+iceBudgetLabel(ice.goal)+'.')
  else if(nextIce||cold){
-  const stage=nextIce||3,goal=iceStartIncome(stage,epoch)
-  set(eraReqPrestige,'Ледниковый период: заработано за цикл '+iceCycleIncomeLabel(Math.min(s.sum,goal))+' / '+iceCycleIncomeLabel(goal)+'. '+(stage===1?'Событие начнётся автоматически. Чтобы пережить его без сброса, заранее готовьте запас 3 млн ϟ.':'Для испытания понадобится отдельный запас: '+iceBudgetLabel(iceBudget(stage))+'.'))
+  const stage=nextIce||3
+  set(eraReqPrestige,'Ледниковый период: '+firstIceGateText()+' Обледенение длится пять минут активной игры. Требуемый запас — доход за 15 минут до похолодания, после престижа делённый на его множитель. Сейчас ориентир: '+iceBudgetLabel(iceBudget(stage))+'.')
  }
  else if(safe)set(eraReqPrestige,'Долина спасена. Постройки, остаток энергии и открытия сохранятся. Множитель престижа станет ×'+ru.format(prestigeMultiplier(s.m+firstIcePrestigeBonus(),g.next))+'.')
  else if(open&&g.ready)set(eraReqPrestige,'Переход сохранит постройки, энергию и открытия. Перерождение можно запустить отдельно: оно вернёт долину в первую эпоху.')
@@ -44783,7 +44872,7 @@ function updateEraChoice(){
  set(eraReqAccept,safe?'Перейти без сброса':'Перейти в следующую эпоху')
  eraReqPin.hidden=!!ice||g.ready&&!s.b.eraGoal
  set(eraReqPin,s.b.eraGoal?'Удалить цель':'Закрепить цель')
- set(eraReqState,ice?.attempt===1?'Накопите 3 млн ϟ раньше, чем обледенение достигнет 100%.':ice?'Ледниковый период уже начался. Выработка продвигает обледенение.':nextIce?'Ледниковый период начнётся, когда общий доход за цикл достигнет указанного порога. Покупки его не уменьшают.':g.ready?(safe?'Условия выполнены. Можно перейти без сброса и получить бонус престижа.':'Условия выполнены. Можно начать следующую эпоху без сброса.'):!g.routes.length?'Нужны требуемая выработка и готовое чудо этой эпохи.':'Нужны требуемая выработка, готовое чудо этой эпохи и любой один из трёх путей.')
+ set(eraReqState,ice?.attempt===1?'Накопите '+iceBudgetLabel(ice.goal)+' раньше, чем обледенение достигнет 100%.':ice?(firstIceTimed(ice)?'До конца пяти минут: '+firstIceTimeLabel(ice)+'.':'Ледниковый период уже начался. Выработка продвигает обледенение.'):nextIce?firstIceGateText():g.ready?(safe?'Условия выполнены. Можно перейти без сброса и получить бонус престижа.':'Условия выполнены. Можно начать следующую эпоху без сброса.'):!g.routes.length?'Нужны требуемая выработка и готовое чудо этой эпохи.':'Нужны требуемая выработка, готовое чудо этой эпохи и любой один из трёх путей.')
  eraReqRoutes.hidden=false
  eraWonderButton.dataset.met=String(g.wonder.ready)
  set(eraWonderButton,g.wonder.ready?'✓ Чудо построено: '+feats[g.wonder.built]+' ›':
