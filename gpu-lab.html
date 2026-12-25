@@ -4559,7 +4559,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v21.js?v=1"></script>
+<script src="./event-lab-addon-v22.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -27309,7 +27309,7 @@ function* paintPocketRoad(c,visual,paths){
 }
 function requestPocketRoad(v,key){
  const z=pocketRoad,w=Math.min(1920,Math.max(1200,map.width)),h=Math.min(1440,Math.max(1020,map.height))
- const family=[s.c.world,epoch,plotKey,w,h,aspect,firstSoil.naturalWidth].join('/')
+ const family=[s.c.world,epoch,plotKey,w,h,aspect,firstSoil.naturalWidth,Number(barracksStage()>0)].join('/')
  if(z.family!==family){
   // Old season is fine while loading. An old layout or another era is not.
   const prev=z.epoch===epoch&&z.job?.layout===plotKey?z.last:null
@@ -27328,7 +27328,7 @@ function road(t){
  const v=historicalEarth()?earthVisual():null
  const han=v&&s.c.world===0&&epoch===1
  const seasonKey=v?han?v.a.key+':snow:'+Math.round(winterBlend(v)*64):v.a.key+':'+v.b.key+':'+Math.round(v.t*64):climate()
- const key=[plotKey,epoch,v&&valleyRoadStyle(),v?.a.materials?.naturalWidth,han?0:v?.b.materials?.naturalWidth,seasonKey,map.width,map.height,Number(!!earthRoadMaterials.naturalWidth)].join('/')
+ const key=[plotKey,epoch,v&&valleyRoadStyle(),v?.a.materials?.naturalWidth,han?0:v?.b.materials?.naturalWidth,seasonKey,map.width,map.height,Number(!!earthRoadMaterials.naturalWidth),Number(barracksStage()>0)].join('/')
  if(v&&pocketRoadEnabled()){
   const ready=requestPocketRoad(v,key)
   if(ready){pavement=ready;roadKey=null;paintSnowPath(ctx,'earth-roads',null,ready)}
@@ -27380,9 +27380,75 @@ function valleyRoadStyle(){
  const group=cityDevelopmentRoute().group
  return historicBackdropStyle(epoch,group)
 }
+// ISKRA_DAWN_BARRACKS_V1. Surveyed doorway and road share one immutable route.
+// The entrance is the actual front threshold; turn outward before approaching
+// the field. The same normal seasonal terrain raster prepares this trail.
+const dawnBarracksDoor=Object.freeze([365,174]);
+const dawnBarracksRoad=Object.assign([dawnBarracksDoor,[365,180],[356,182],[346,181],[336,176],[327,164],[325,151],[330,133]],{kind:'path'});
+// ISKRA_BARRACKS_CONSTRUCTION_V1. Each civilization and era keeps its own
+// staged construction record. Active-game seconds only; no offline skip,
+// no cost, and mending the relationship never removes existing progress.
+function normalizeBarracksConstruction(raw,run){
+ if(raw?.run!==run||!Array.isArray(raw.eras))return null
+ const eras=raw.eras.slice(0,2).map(r=>r&&Number.isInteger(r.stage)&&r.stage>=1&&r.stage<=4?{stage:r.stage,left:r.stage===4?0:Math.min(6,Math.max(0,Number.isFinite(r.left)?r.left:6)),pending:r.pending===true}:null);
+ return {run,eras:[eras[0]??null,eras[1]??null]}
+}
+function barracksEpochEnabled(e=epoch){return s.c.world===0&&(e===0||(e===1&&typeof hanBarracksTile==='function'))}
+function barracksRecord(e=epoch){
+ const b=archive().barracksConstructionV1;
+ return barracksEpochEnabled(e)&&b?.run===s.c.runs?b.eras[e]??null:null
+}
+function barracksStage(e=epoch){const r=barracksRecord(e);return r?.stage??(barracksEpochEnabled(e)&&life().tribe?.war?.fight?.era===e?4:0)}
+function barracksStageTile(e,season,stage){
+ return e===0?dawnBarracksTile(season,stage):e===1&&typeof hanBarracksTile==='function'?hanBarracksTile(season,stage):null
+}
+function barracksReady(e=epoch){return !barracksEpochEnabled(e)||barracksStage(e)===4&&!!barracksStageTile(e,'summer',4)}
+function dawnBarracksHere(){return epoch===0&&s.c.world===0&&barracksStage(0)>0}
+function barracksStart(d){
+ if(!barracksEpochEnabled()||!tribeKnown())return null
+ let r=barracksRecord();
+ if(r)return r
+ if(d.trust>-20&&!d.war?.fight)return null;
+ const a=archive();let b=a.barracksConstructionV1;
+ if(!b||b.run!==s.c.runs)b=a.barracksConstructionV1={run:s.c.runs,eras:[null,null]};
+ // Migrate a battle already underway in the previous version, never
+ // teleport previously saved soldiers to an empty parcel.
+ const oldFight=d.war?.fight?.era===epoch;
+ r=b.eras[epoch]={stage:oldFight?4:1,left:oldFight?0:6,pending:false}
+ roadKey=null;resetPocketRoad();
+ if(!oldFight)rememberHudEvent('Отношения с соседями ухудшились. Начато строительство казарм.')
+ return r
+}
+function barracksTick(d,dt){
+ if(!barracksEpochEnabled())return false
+ let r=barracksRecord(),began=false;
+ if(!r){r=barracksStart(d);began=!!r}
+ if(!r)return false
+ if(r.pending&&(d.war?.truce>0||!tribeWarActive(d)))r.pending=false
+ if(r.stage===4){barracksStageTile(epoch,'summer',4);barracksStageTile(epoch,'winter',4);return began}
+ // Load the next stage before requesting its turn, but only spend time
+ // when the current photo is decoded. One full stage on screen even
+ // after reload/background, no clock-source or timestamp catch-up.
+ const current=barracksStageTile(epoch,'summer',r.stage),next=barracksStageTile(epoch,'summer',r.stage+1);
+ if(!current)return began
+ barracksStageTile(epoch,'winter',r.stage);barracksStageTile(epoch,'winter',r.stage+1);
+ if(r.left>0){r.left=Math.max(0,r.left-Math.min(.5,Math.max(0,dt)));return began}
+ if(!next)return began
+ r.stage++;r.left=r.stage===4?0:6;
+ rememberHudEvent(r.stage===2?'Казармы: готов фундамент, устанавливается каркас.':r.stage===3?'Казармы: готов каркас, укладывается крыша.':'Казармы построены. Защитники готовы к выходу.')
+ return true
+}
+function barracksConstructionCopy(){
+ const r=barracksRecord(),stage=barracksStage();
+ if(!stage)return 'Начнут строиться, когда отношения опустятся до −20.';
+ if(stage===4)return 'Построены. Защитники готовы.';
+ return ['','Фундамент','Каркас и стены','Крыша'][stage]+' · '+Math.ceil((4-stage-1)*6+(r?.left??6))+' с активной игры до завершения.'+(r?.pending?' Набег начнётся после строительства.':'')
+}
 function valleyRoadPaths(){
  const style=valleyRoadStyle(),frame=historicBackdropFrames[style]
  const paths=streets.filter(p=>p.length>1)
+ if(dawnBarracksHere())paths.push(dawnBarracksRoad)
+ if(hanBarracksHere())paths.push(hanBarracksRoad)
  if(!frame)return paths
  const i=paths.findIndex(p=>p.kind==='main'),main=paths[i]
  const gateX={camp:205,china:188,rome:201,keep:201,frontier:196,foundry:204}[style]
@@ -29670,6 +29736,16 @@ function paintValleyDecorShadows(){
   }else if(phase===4)atlasHut(dawnCottageSource(id),x,y,h,mirror)
   else {const im=dawnHutConstruction(dawnCottageSource(id),buildingArtSet.key,phase);shadeHut(mirror?dawnHutReflected(im):im,dawnHutConstructionRect(x,y,w,h,im),epoch===0)}
  }
+ // The barracks uses the same weather-dependent directional and persistent
+ // contact shadow as village houses; pick the registered seasonal silhouette.
+ if(dawnBarracksHere()){
+  const body=dawnBarracksTile(winterBlend(v)>.5?'winter':'summer')||dawnBarracksTile('summer');
+  if(body){shadeHut(body,dawnBarracksRect(),true);dawnBarracksStats.shadows++}
+ }
+ if(hanBarracksHere()){
+  const body=hanBarracksTile(winterBlend(v)>.5?'winter':'summer')||hanBarracksTile('summer');
+  if(body){shadeHut(body,hanBarracksRect());hanBarracksStats.shadows++}
+ }
  // The same shadow projector as every house; seasonal art and the exact
  // shared ground anchor remain independent from the number of active towers.
  tribeTowerRenderStats.shadows=0;
@@ -30584,7 +30660,8 @@ function drawParticleHearthFrame(x,y,w,h,t,heat,wet,wind,flare,late=false){
  const span=w*.90*(1+.24*flare),rise=h*1.07*(.26+.74*heat)*grow
  // Late pass already owns the outer save/restore. Keep exact transform order.
  if(!late)ctx.save();ctx.translate(x,y);ctx.transform(1,0,-wind*.74,1,0,0)
- ctx.globalAlpha*=wet*heat*(late?clamp01(darkness*(.88+.12*flare)):1)
+ // ISKRA_HEARTH_NIGHT_WARMTH_V1: smooth night emission; never exceed heat/water attenuation.
+ ctx.globalAlpha*=wet*heat*(late?clamp01(darkness*(.88+.12*flare+.12*seasonEase(clamp01(darkness)))):1)
  ctx.globalCompositeOperation=late?'screen':'source-over'
  ctx.drawImage(atlas,frame%8*96,Math.floor(frame/8)*128,96,128,-span*.5,-rise*103/128,span,rise)
  if(!late)ctx.restore()
@@ -30596,8 +30673,9 @@ function drawParticleHearth(t,x,base,w,h,flood,worldX,worldY){
  const flare=hearthTapFlash(t*1000),damp=(lastEvent===0||lastEvent===1)?.76:1
  const wind=Math.max(-.22,Math.min(.22,(smokeWindState.drift||0)*.14+(lastEvent===NORDOST?.12:.025)))
  // Very soft and low heat on the fuel; never a bright round orb.
- ctx.save();ctx.globalAlpha*=wet*heat*(.16+.10*darkness+.20*flare)
- ctx.globalCompositeOperation='screen';drawWarmLight(x,base-h*.03,w*.12*(1+.38*flare),h*.10*(1+.3*flare));ctx.restore()
+ const nightWarmth=seasonEase(clamp01(darkness)),warmSpread=1+.22*nightWarmth
+ ctx.save();ctx.globalAlpha*=wet*heat*(.16+.10*darkness+.07*nightWarmth+.20*flare)
+ ctx.globalCompositeOperation='screen';drawWarmLight(x,base-h*.03,w*.12*(1+.38*flare)*warmSpread,h*.10*(1+.3*flare)*warmSpread);ctx.restore()
  if(!calamityReduced()){
   const smoke=hearthSmokeKernel||campfireTextures()[3];ctx.save()
   for(let j=0;j<3;j++){
@@ -31915,13 +31993,13 @@ const tribeWarActors=Array.from({length:20},(_,j)=>({j:j+2,x:0,y:0,xDir:0,yDir:0
 // poses only at those ticks skipped ~5-8 authored frames at once, causing
 // apparent freezing. Interpolate only visual pose progress between ticks.
 const tribeWarPoseClock={fight:null,age:0,stamp:0,speed:1};
-function tribeWarPoseAge(f,age){
+function tribeWarPoseAge(f,age,plan=null){
  if(!f)return age;
  // Diagnostic comparisons repeat the same route segment, but still render
  // the native animation in real time. Normal gameplay never sets this.
  if(Number.isFinite(window.iskraLabWarPoseAge))return window.iskraLabWarPoseAge;
  const c=tribeWarPoseClock,now=performance.now();
- if(c.fight!==f||c.age!==age){c.fight=f;c.age=age;c.stamp=now;c.speed=1}
+ if(c.fight!==f||c.age!==age){c.fight=f;c.age=age;c.stamp=now;c.speed=tribePaceFactor(age,false,plan)}
  if(document.hidden||modal.open||atlas.open||board.open||overlayPause){c.stamp=now;return age}
  return age+Math.min(.32,Math.max(0,(now-c.stamp)/1000))*c.speed;
 }
@@ -31930,7 +32008,7 @@ function tribeWarPoseAge(f,age){
 // poses. Timer jitter is absorbed as a small rate correction, never as
 // a step in the centreline/formation, native body scale or shadow anchor.
 const tribeWarMotionClock={owner:null,era:-1,logic:0,stamp:0,last:0,visual:0};
-function tribeWarMotionAge(w,f,age){
+function tribeWarMotionAge(w,f,age,plan=null){
  // The A/B tools intentionally compare the same prescribed route segment;
  // their separately controlled pose clock must not alter that segment.
  if(Number.isFinite(window.iskraLabWarPoseAge)){tribeWarMotionClock.owner=null;return age}
@@ -31939,12 +32017,12 @@ function tribeWarMotionAge(w,f,age){
  const warmWaiting=!!f&&age<=.001; // Do not advance before the first authoritative tick.
  const reset=c.owner!==owner||c.era!==epoch||age<c.logic||!Number.isFinite(dt)||warmWaiting||(age===0&&c.logic>0);
  if(reset){c.owner=owner;c.era=epoch;c.logic=age;c.stamp=c.last=now;c.visual=age;return age}
- if(paused){c.logic=age;c.stamp=c.last=now;return Math.min(f?34:35,c.visual)}
+ if(paused){c.logic=age;c.stamp=c.last=now;return Math.min(f?tribeBattleEnd:tribePeaceEnd,c.visual)}
  if(age!==c.logic){c.logic=age;c.stamp=now}
  c.last=now;
  // Battle speed includes existing weather slowdown. Peaceful caravan
  // moves in ordinary elapsed seconds, likewise without changing its state.
- const ideal=f?tribeWarPoseAge(f,age):age+Math.min(.32,Math.max(0,(now-c.stamp)/1000)),speed=f?tribeWarPoseClock.speed:1;
+ const ideal=f?tribeWarPoseAge(f,age,plan):age+Math.min(.32,Math.max(0,(now-c.stamp)/1000)),speed=f?tribeWarPoseClock.speed/tribePaceFactor(age,false,plan)*tribePaceFactor(c.visual,false,plan):1;
  // Never snap to a delayed authoritative tick after a long render stall.
  // A bounded step consumes visual time gradually even on a software GPU.
  const step=Math.max(0,Math.min(.4,dt))*speed,expected=c.visual+step;
@@ -31952,7 +32030,7 @@ function tribeWarMotionAge(w,f,age){
  // 25% correction is applied to speed, not to position, at each frame.
  const correction=Math.max(-step*.25,Math.min(step*.25,ideal-expected));
  c.visual=Math.max(c.visual,Math.min(age+.45*speed,expected+correction));
- return Math.min(f?34:35,c.visual);
+ return Math.min(f?tribeBattleEnd:tribePeaceEnd,c.visual);
 }
 const tribeWarRender={queued:0,drawn:0,frame:0,poseAge:0,motionAge:0,logicAge:0}
 window.iskraTribeWarRender=tribeWarRender
@@ -31970,7 +32048,12 @@ let tribeRouteCache=null,tribeRouteKey='',tribeRouteStreetPlan=null
 function tribeNearestRoadVertex(path,point){
  let best=0,dist=Infinity;for(let i=0;i<path.length;i++){const dx=path[i][0]-point[0],dy=path[i][1]-point[1],t=dx*dx+dy*dy;if(t<dist){best=i;dist=t}}return best
 }
-function tribeWarRoutesForScene(){
+// ISKRA_HAN_BARRACKS_V1. Chinese barracks in the surveyed east clearing.
+const hanBarracksDoor=Object.freeze([379,173]);
+const hanBarracksRoad=Object.assign([hanBarracksDoor,[379,176],[369,176],[358,171],[351,165],[349,156],[346,147],[343,133]],{kind:'path'});
+function hanBarracksHere(){return epoch===1&&s.c.world===0&&barracksStage(1)>0}
+const tribeBarracksRoutes=new WeakMap();
+function tribeWarRoutesForScene(battle=false){
  const key=epoch+':'+aspect+':'+plotKey
  if(key!==tribeRouteKey||tribeRouteStreetPlan!==streets){
   tribeRouteKey=key;tribeRouteStreetPlan=streets
@@ -31985,6 +32068,11 @@ function tribeWarRoutesForScene(){
    defender=connectRoad(defender,approach)
   }else defender=[e?[222,327]:[223,342],...approach]
   tribeRouteCache=[pathTable(enemy),pathTable(defender)]
+ }
+ if(battle&&epoch<2&&typeof dawnBarracksRoad!=='undefined'){
+  let routes=tribeBarracksRoutes.get(tribeRouteCache);
+  if(!routes){routes=[tribeRouteCache[0],pathTable(epoch===0?dawnBarracksRoad:hanBarracksRoad)];tribeBarracksRoutes.set(tribeRouteCache,routes)}
+  return routes
  }
  return tribeRouteCache
 }
@@ -32044,6 +32132,129 @@ function tribeTowerRect(site){
  const scale=site.h/200,w=256*scale*Math.min(1,aspect),h=256*scale;
  return [site.x-w*.5,site.y-h*225/256,w,h]
 }
+const dawnBarracksImages=new Map(),dawnBarracksTiles=new Map(),dawnBarracksStats={draws:0,shadows:0,snow:0,night:0,training:0,trainingFrames:0,trainingPose:[0,0]};
+const dawnBarracksTrainees=Array.from({length:2},()=>({team:false,side:-1,xDir:-1,yDir:0,weapon:'club',attack:true,gait:0,fall:false}));
+function dawnBarracksTile(season,stage=barracksStage(0)){
+ if(stage<1||stage>4)return null
+ const snow=season==='winter',key=stage+':'+(snow?'winter':'bare');
+ if(dawnBarracksTiles.has(key))return dawnBarracksTiles.get(key);
+ if(!dawnBarracksImages.has(key)){
+  const im=new Image();im.decoding='async';im.src=stage===4?(snow?'dawn/views/dawn-barracks-winter-v1.webp':'dawn/views/dawn-barracks-v1.webp'):'dawn/views/dawn-barracks-stage-'+stage+(snow?'-winter':'')+'-v1.webp';dawnBarracksImages.set(key,im);
+ }
+ const im=dawnBarracksImages.get(key);if(!im.naturalWidth)return null
+ const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight
+ c.getContext('2d').drawImage(im,0,0);dawnBarracksTiles.set(key,c);return c
+}
+// All seasons use an identical registered crop/door anchor. Width is the
+// approved map rectangle; height preserves sprite aspect in the logical
+// scene. Snow blends independently of tree phenology, including summer ice.
+function dawnBarracksRect(){
+ const w=61.1*Math.min(1,aspect),h=30.2;
+ return [dawnBarracksDoor[0]-w*.479,dawnBarracksDoor[1]-h*.892,w,h]
+}
+// A small cached warm interior fill is part of the depth-tested building
+// draw, not a screen overlay; people may therefore occlude it correctly.
+let dawnBarracksLamp=null;
+function dawnBarracksWarmth(){
+ if(dawnBarracksLamp)return dawnBarracksLamp
+ const c=document.createElement('canvas');c.width=160;c.height=80;const q=c.getContext('2d')
+ q.save();q.translate(76.5,55.5);q.scale(1,1.25)
+ q.beginPath();q.moveTo(-9,-12);q.lineTo(9,-12);q.lineTo(10,9);q.lineTo(-11,9);q.closePath();q.clip();
+ const g=q.createRadialGradient(0,4,.1,0,4,13);g.addColorStop(0,'rgba(255,176,69,.85)');g.addColorStop(.42,'rgba(231,121,34,.55)');g.addColorStop(1,'rgba(174,85,23,0)');q.fillStyle=g;q.fillRect(-14,-14,28,30);q.restore()
+ return dawnBarracksLamp=c
+}
+function queueDawnBarracks(v,flood,add){
+ dawnBarracksStats.visible=false;dawnBarracksStats.training=0;
+ if(!dawnBarracksHere())return
+ const stage=barracksStage(0),base=dawnBarracksTile('summer',stage),snow=dawnBarracksTile('winter',stage)
+ if(!base&&!snow)return
+ const dst=dawnBarracksRect(),[x,y]=dawnBarracksDoor,raw=base||snow
+ const mix=clamp01(Math.max(winterBlend(v),objectSnowDepth())),band=sceneNightBand()
+ const grade=im=>band?(sceneTone(im,'archMoon:'+band*.8+':sharedNight')||im):im;
+ const l=grade(raw),r=base&&snow?grade(snow):null
+ // Ground contact behind the front step: emerging soldiers below the
+ // threshold paint in front, whereas terrain and rear actors stay behind.
+ add(y+.09,'dawn-barracks',()=>{
+  if(flood)floodDecorRipples(flood,x,y,dst,raw,null,29)
+  ctx.save();clipFloodBuilding(flood,y,x,21)
+  firstHut(dst,wholeSeasonSprite(l),r?wholeSeasonSprite(r):null,mix)
+  if(!flood){
+   paintLocalGlazeSprite(mix>.5?snow||raw:raw,dst)
+   if(objectSnowDepth()>.024)paintObjectSnowBank(raw,{x:dst[0],y:dst[1],w:dst[2],h:dst[3]},null,false,false,'dawn-barracks')
+  }
+  const fire=seasonEase(clamp01((darkness-.17)/.67));
+  if(stage===4&&fire>.005){ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha*=fire*.9;ctx.drawImage(dawnBarracksWarmth(),...dst);ctx.restore()}
+  ctx.restore();dawnBarracksStats.draws++;dawnBarracksStats.visible=true;dawnBarracksStats.snow=mix;dawnBarracksStats.night=stage===4?fire:0
+ },3)
+ // Two purely decorative trainees use the already cached native idle/attack
+ // cells, original club swing and native shadow masks. No battle actor
+ // records, army strength, casualties or settlement work are touched.
+ if(stage===4&&!flood&&!streetSheltering()&&!activeFirstIce()&&!calamityReduced()&&darkness<.18&&[0,1].includes(visibleAir())&&!life().tribe?.war?.fight){
+  const [u,j,w,h]=dst,now=performance.now()/1000
+  for(let n=0;n<2;n++){
+   const a=dawnBarracksTrainees[n],ax=u+w*(n?.960:.865),ay=j+h*(n?.960:.938),size=tribeActorHeight(ay);
+   const elapsed=(now+n*1.35)%3.7,hit=elapsed<2.1,pose=Math.floor(elapsed*20)+n*7;
+   a.x=ax;a.y=ay;a.attack=hit;a.gait=pose;
+   add(ay,'dawn-barracks-training-'+n,()=>{
+    if(!firstPose('idle',48,ax,ay,size,pose,aspect,true,a))return
+    paintTribeWeapon(a,size,now);dawnBarracksStats.training++;dawnBarracksStats.trainingFrames++;dawnBarracksStats.trainingPose[n]=pose
+   },2)
+  }
+ }
+}
+window.iskraDawnBarracksStats=()=>({...dawnBarracksStats,season:groundBuildingSeason(),stage:barracksStage(0),construction:barracksRecord(0)?{...barracksRecord(0)}:null,door:[...dawnBarracksDoor],rect:dawnBarracksRect(),tiles:dawnBarracksTiles.size,road:dawnBarracksHere()?dawnBarracksRoad:null})
+const hanBarracksImages=new Map(),hanBarracksTiles=new Map(),hanBarracksStats={draws:0,shadows:0,snow:0,night:0,training:0,trainingFrames:0,trainingPose:[0,0]};
+const hanBarracksTrainees=Array.from({length:2},(_,i)=>({j:700+i,hanExtraAppearance:i,team:false,side:-1,xDir:-1,yDir:0,weapon:'spear',alpha:1,attack:true,gait:0,fall:false,peace:false,moving:false,yaw64:unisAngle(-1,0)}));
+function hanBarracksTile(season,stage=barracksStage(1)){
+ if(stage<1||stage>4)return null;
+ const key=(season==='winter'?'winter':'summer')+'-stage-'+stage;
+ if(hanBarracksTiles.has(key))return hanBarracksTiles.get(key);
+ let im=hanBarracksImages.get(key);
+ if(!im){im=new Image();im.decoding='async';im.src='han-barracks-'+key+'-v1.webp';hanBarracksImages.set(key,im)}
+ if(!im.naturalWidth)return null;
+ const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;c.getContext('2d').drawImage(im,0,0);hanBarracksTiles.set(key,c);return c
+}
+function hanBarracksRect(){const w=Math.min(32.8,40*Math.min(1,aspect)),h=40*198/336;return [hanBarracksDoor[0]-w*.365,hanBarracksDoor[1]-h*.918,w,h]}
+let hanBarracksLamp=null;
+function hanBarracksWarmth(){
+ if(hanBarracksLamp)return hanBarracksLamp;
+ const c=document.createElement('canvas');c.width=336;c.height=198;const q=c.getContext('2d');
+ // The open door and barred window have local, soft warm aperture lighting.
+ // Transparent masks keep the tile roof and terrain out of the emissive pass.
+ function lamp(x,y,w,h,opacity){q.save();q.beginPath();q.rect(x-w/2,y-h/2,w,h);q.clip();q.translate(x,y);q.scale(1,h/w);const g=q.createRadialGradient(0,0,0,0,0,w*.60);g.addColorStop(0,'rgba(255,219,140,'+opacity+')');g.addColorStop(.72,'rgba(245,157,63,'+(opacity*.85)+')');g.addColorStop(1,'rgba(188,83,24,0)');q.fillStyle=g;q.fillRect(-w,-w,w*2,w*2);q.restore()}
+ lamp(125,132,34,41,1);lamp(55,102,22,17,1);
+ return hanBarracksLamp=c
+}
+function queueHanBarracks(v,flood,add){
+ hanBarracksStats.visible=false;hanBarracksStats.training=0;
+ if(!hanBarracksHere())return;
+ const stage=barracksStage(1),base=hanBarracksTile('summer',stage),snow=hanBarracksTile('winter',stage);if(!base&&!snow)return;
+ const raw=base||snow,dst=hanBarracksRect(),[x,y]=hanBarracksDoor,mix=clamp01(Math.max(winterBlend(v),objectSnowDepth()));
+ const tone=hanStaticMeadowTone(true),grade=im=>tone==='none'?im:sceneTone(im,tone)||im;
+ const l=hanRelightBody(grade(raw),raw,x,y,false,0),r=base&&snow?hanRelightBody(grade(snow),snow,x,y,false,0):null;
+ add(y+.09,'han-barracks',()=>{
+  if(flood)floodDecorRipples(flood,x,y,dst,raw,null,29);
+  ctx.save();clipFloodBuilding(flood,y,x,21);
+  seasonalSprite(ctx,wholeSeasonSprite(l),r?wholeSeasonSprite(r):null,mix,dst);
+  if(!flood){paintLocalGlazeSprite(mix>.5?snow||raw:raw,dst);if(objectSnowDepth()>.024)paintObjectSnowBank(raw,{x:dst[0],y:dst[1],w:dst[2],h:dst[3]},null,false,false,'han-barracks')}
+  const fire=stage===4?seasonEase(clamp01((darkness-.17)/.67)):0;
+  if(fire>.005){ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha*=fire*.9;ctx.drawImage(hanBarracksWarmth(),...dst);ctx.restore()}
+  ctx.restore();hanBarracksStats.draws++;hanBarracksStats.visible=true;hanBarracksStats.snow=mix;hanBarracksStats.night=fire;
+ },3);
+ if(stage!==4||flood||streetSheltering()||calamityReduced()||darkness>=.18||![0,1].includes(visibleAir())||life().tribe?.war?.fight)return;
+ const [u,j,w,h]=dst,now=performance.now()/1000;
+ for(let n=0;n<2;n++){
+  const a=hanBarracksTrainees[n],ax=u+w*(n?.935:.82),ay=j+h*(n?.857:.863),size=tribeActorHeight(ay),elapsed=(now+n*1.35)%3.7,pose=Math.floor(elapsed*20)+n*7;
+  a.x=ax;a.y=ay;a.attack=elapsed<2.1;a.gait=pose;
+  // Trainees use the real authored native action cells and mask renderer,
+  // with independent lightweight decorative records; no battle counters.
+  add(y+.10+n*.004,'han-barracks-training-'+n,()=>{
+   if(!window.iskraHanExtraWalker?.(a,ax,ay,size,a.yaw64))return;
+   paintTribeWeapon(a,size,now);hanBarracksStats.training++;hanBarracksStats.trainingFrames++;hanBarracksStats.trainingPose[n]=pose
+  },2)
+ }
+}
+window.iskraHanBarracksStats=()=>({...hanBarracksStats,season:groundBuildingSeason(),stage:barracksStage(1),door:[...hanBarracksDoor],rect:hanBarracksRect(),tiles:hanBarracksTiles.size,road:hanBarracksHere()?hanBarracksRoad:null});
 function queueTribeTowers(v,flood,add){
  tribeTowerRenderStats.drawn=0;const sites=tribeTowerScene()
  tribeTowerRenderStats.built=sites.length;tribeTowerRenderStats.ready=sites.filter(a=>a.state===1).length;
@@ -32071,11 +32282,11 @@ function queueTribeTowers(v,flood,add){
 function paintTribeTowerFire(flood){
  tribeTowerRenderStats.arrows=0;if(flood||epoch>=2||s.c.world||!tribeKnown()||streetSheltering()||calamityReduced()||tribeWarRender.queued!==20)return
  const fight=life().tribe?.war?.fight;
- if(!fight||fight.elapsed<tribeEngageAt||fight.elapsed>=tribeRetreatAt)return
+ if(!fight||tribeWarRender.motionAge<tribeEngageAt||tribeWarRender.motionAge>=tribeRetreatAt)return
  // Purely graphical game projectiles. Existing battle probability already
  // accounts for intact towers; do not make a new battle outcome or actor.
  for(const site of tribeTowerScene())if(site.state===1){
-  const elapsed=fight.elapsed-tribeEngageAt-site.i*.16;if(elapsed<0)continue;const cycle=elapsed*.73,n=Math.floor(cycle),age=cycle-n;
+  const elapsed=tribeActionAge(tribeWarRender.poseAge)-tribeEngageAt-site.i*.16;if(elapsed<0)continue;const cycle=elapsed*.73,n=Math.floor(cycle),age=cycle-n;
   if(age<0||age>.67)continue
   const target=tribeWarActors[(n+site.i*3)%10];
   if(!target||target.alpha<.18||target.fall)continue
@@ -32092,7 +32303,57 @@ window.iskraTribeTowerStats=()=>({...tribeTowerRenderStats,sites:tribeTowerScene
 // ordered 0.48s departures. Both armies establish an actual horizontal
 // infantry line and a distinct rear covering line before either shoots.
 const tribeColumnTravel=7.20,tribeColumnStep=.48,tribeColumnInterleave=.24;
-const tribeFormAt=12,tribeEngageAt=13.6,tribeContactAt=15.6,tribeRetreatAt=23;
+const tribeFormAt=12,tribeEngageAt=13.6,tribeContactAt=15.6,tribeRetreatAt=23,tribeBattleEnd=35;
+// ISKRA_TRIBE_CALM_MARCH_V1: normalized saved phase clock; travel at
+// exact standard expedition pace. The stationary formation, battle and peace dwell keep
+// real duration. No change to probability, prize or number of warriors.
+const tribePeaceEnd=35,tribeExpeditionPaceMemo=new Map();
+function tribeExpeditionSpeed(){
+ const key=epoch+':'+W+':'+H;if(tribeExpeditionPaceMemo.has(key))return tribeExpeditionPaceMemo.get(key);
+ // The first expedition uses this exact native route and 44s leg. China
+ // uses the surveyed 436×289 route from ISKRA_HAN_EXPEDITION_TRAIL.
+ const points=epoch===0?firstExpeditionWaypoints:[[239,351],[243,343],[248,335],[253,331],[254,324],[254,314],[251,306],[248,300],[245,293],[239,286],[229,278],[226,271],[225,264],[223,257],[214,248],[209,244],[206,237],[206,220],[207,207],[210,197],[217,187],[219,181],[216,173],[211,165],[205,159]].map(([x,y])=>[x*W/436,(y-55)*H/289]);
+ const speed=UrbanMotion.path(points,{tension:epoch===0?.17:.15}).length/44;tribeExpeditionPaceMemo.set(key,speed);return speed
+}
+const tribeMarchScene={owner:null,era:-1,aspect:0,plan:null};
+function tribeMarchPlan(w,f){
+ // Freeze the surveyed route throughout one encounter, rather than letting
+ // a building purchase or street-plan invalidation teleport the column.
+ const c=tribeMarchScene;if(c.owner===f&&c.era===epoch&&c.aspect===aspect&&c.plan)return c.plan;
+ const routes=tribeWarRoutesForScene(true),formation=tribeWarFormation(routes),speed=tribeExpeditionSpeed(),dur=[0,0],out=[0,0];
+ const spacing=1.19,interleave=.595;let arrive=0,retreat=0;
+ for(let n=0;n<20;n++){const q=formation.slots[n],k=n<10?0:1;dur[k]=Math.max(dur[k],q.inPath.len/speed);out[k]=Math.max(out[k],q.outPath.len/speed)}
+ const max=Math.max(...dur);const slots=[];
+ for(let n=0;n<20;n++){
+  const q=formation.slots[n],k=n<10?0:1,j=n%10,delay=j*spacing+(k?interleave:0),start=delay+max-dur[k],travel=q.inPath.len/speed,back=q.outPath.len/speed;
+  slots.push({start,travel,delay,back});arrive=Math.max(arrive,start+travel);retreat=Math.max(retreat,delay+back)
+ }
+ const plan={routes,formation,slots,speed,arrivalSeconds:arrive+.30,retreatSeconds:retreat+.55};
+ plan.arrivalPace=tribeFormAt/plan.arrivalSeconds;plan.retreatPace=(tribeBattleEnd-tribeRetreatAt)/plan.retreatSeconds;
+ c.owner=f;c.era=epoch;c.aspect=aspect;c.plan=plan;return plan
+}
+function tribePaceFactor(age,peace=false,plan=null){return peace||!plan?1:age<tribeFormAt?plan.arrivalPace:age>=tribeRetreatAt?plan.retreatPace:1}
+function tribePaceDelta(age,dt,peace=false,plan=null){
+ if(peace||!plan)return Math.max(0,dt);
+ let left=Math.max(0,dt),cur=age;
+ while(left>1e-8){
+  const edge=cur<tribeFormAt?tribeFormAt:cur<tribeRetreatAt?tribeRetreatAt:Infinity,pace=tribePaceFactor(cur,false,plan),step=Math.min(left,(edge-cur)/pace);
+  if(!Number.isFinite(step)||step<=0)break;
+  cur+=step*pace;left-=step;
+  if(edge!==Infinity&&Math.abs(cur-edge)<1e-7)cur=edge
+ }
+ return cur-age
+}
+function tribeBattleSecondsLeft(age,plan){
+ const a=clamp01(age/tribeBattleEnd)*tribeBattleEnd;
+ const overlap=(lo,hi)=>Math.max(0,hi-Math.max(lo,a));
+ return tribeBattleEnd-a+overlap(0,tribeFormAt)*(1/plan.arrivalPace-1)+overlap(tribeRetreatAt,tribeBattleEnd)*(1/plan.retreatPace-1)
+}
+function tribeActionAge(age){return age}
+// Like the native expedition, use constant physical arc-length speed.
+// Physical speed is fixed across all approach segments; the existing
+// opacity fade covers departure and arrival without changing speed.
+function tribeWalkEase(u){return clamp01(u)}
 const tribeWarActorIds=Object.freeze(Array.from({length:20},(_,i)=>'tribe-war-'+i)); 
 const tribeDawnWarmViews=[['man',2],['man',6],['idle',2],['idle',6],['fallen',2],['fallen',6]];
 const tribeDawnWarm={key:'',next:0,at:0,wait:null,waitAt:0};
@@ -32228,6 +32489,44 @@ function tribeDawnBattleArtReady(){
  firstStrip('man',2);firstStrip('man',6);return false
 }
 const tribeWarFormationMemo=new WeakMap(),tribeFormationSlots=[-2,2,-1,1,0];
+function tribeCalmPath(points){
+ const clean=[];for(const p of points){const last=clean.at(-1);if(!last||Math.hypot(p[0]-last[0],p[1]-last[1])>.015)clean.push(p)}
+ if(clean.length<2)return pathTable(clean);
+ const rounded=[clean[0]],length=(a,b)=>Math.hypot(b[0]-a[0],b[1]-a[1]);
+ for(let j=1;j<clean.length-1;j++){
+  const a=clean[j-1],b=clean[j],c=clean[j+1],l=length(a,b),r=length(b,c),cut=Math.min(.75,l*.23,r*.23);
+  if(cut<.015){rounded.push(b);continue}
+  const ax=b[0]+(a[0]-b[0])*cut/l,ay=b[1]+(a[1]-b[1])*cut/l,cx=b[0]+(c[0]-b[0])*cut/r,cy=b[1]+(c[1]-b[1])*cut/r;
+  for(let k=0;k<=4;k++){const t=k/4,u=1-t;rounded.push([u*u*ax+2*u*t*b[0]+t*t*cx,u*u*ay+2*u*t*b[1]+t*t*cy])}
+ }
+ rounded.push(clean.at(-1));
+ const distances=[0];for(let j=1;j<rounded.length;j++)distances.push(distances.at(-1)+length(rounded[j-1],rounded[j]));
+ const route={path:rounded,distances,len:distances.at(-1)},dirs=[];
+ for(let j=0;j<rounded.length;j++){
+  const a=rounded[Math.max(0,j-1)],b=rounded[j],c=rounded[Math.min(rounded.length-1,j+1)],l=length(a,b)||1,r=length(b,c)||1;
+  let x=(b[0]-a[0])/l+(c[0]-b[0])/r,y=(b[1]-a[1])/l+(c[1]-b[1])/r;
+  if(Math.hypot(x/aspect,y)<.001){x=(c[0]-b[0])/r;y=(c[1]-b[1])/r}
+  dirs.push([x,y])
+ }
+ route.dirs=dirs;return route
+}
+function tribeSlotPath(slot,y){
+ const {route,start,bx,by,vx,vy,x}=slot,points=[];
+ for(let k=0;k<route.path.length&&route.distances[k]<start;k++)points.push(route.path[k]);
+ points.push([bx,by]);const dx=x-bx,dy=y-by,norm=Math.hypot(vx/aspect,vy)||1,control=Math.min(2.2,Math.hypot(dx/aspect,dy)*.26),px=bx+vx/norm*control,py=by+vy/norm*control;
+ for(let k=1;k<=12;k++){const t=k/12,u=1-t;points.push([u*u*bx+2*u*t*px+t*t*x,u*u*by+2*u*t*py+t*t*y])}
+ return tribeCalmPath(points)
+}
+function tribeCalmPose(route,progress,sign,a){
+ if(!route.dirs||route.path.length<2)return onRoute(route,route.len*clamp01(progress),sign,a);
+ const d=route.len*clamp01(progress),ds=route.distances,p=route.path,v=route.dirs;
+ let lo=1,hi=ds.length-1;while(lo<hi){const mid=(lo+hi)>>1;if(ds[mid]<d)lo=mid+1;else hi=mid}
+ const i=lo,k=i-1,f=clamp01((d-ds[k])/(ds[i]-ds[k]||1));
+ a.x=p[k][0]+(p[i][0]-p[k][0])*f;a.y=p[k][1]+(p[i][1]-p[k][1])*f;
+ a.xDir=(v[k][0]+(v[i][0]-v[k][0])*f)*sign;a.yDir=(v[k][1]+(v[i][1]-v[k][1])*f)*sign;
+ if(Math.hypot(a.xDir,a.yDir)<.001){a.xDir=(p[i][0]-p[k][0])*sign;a.yDir=(p[i][1]-p[k][1])*sign}
+ return a
+}
 function tribeWarFormation(routes){
  let result=tribeWarFormationMemo.get(routes);if(result)return result;
  // Stay inside the surveyed eastern clearing; the temple is left of all ranks.
@@ -32247,32 +32546,26 @@ function tribeWarFormation(routes){
   const x=cx+spacing*tribeFormationSlots[j%5],y=cy+side*(rank?rear:front),fightY=rank?y:cy+side*contact;
   const fan=Math.min(route.len*.86,Math.max(8,rear+5+Math.abs(end[1]-cy))),start=route.len-fan,p={};
   onRoute(route,start,1,p);
-  slots.push({route,start,fan,x,y,fightY,rank,team,side,bx:p.x,by:p.y,vx:p.xDir,vy:p.yDir});
+  const slot={route,start,fan,x,y,fightY,rank,team,side,bx:p.x,by:p.y,vx:p.xDir,vy:p.yDir};
+  const push=rank?0:(1+Math.sin(tribeRetreatAt*5+j*1.7))*tribeActorHeight(fightY)*.068;
+  slot.inPath=tribeSlotPath(slot,y);slot.outPath=tribeSlotPath(slot,fightY-side*push);slots.push(slot);
  }
  result={slots,cx,cy,spacing,front,rear,contact};tribeWarFormationMemo.set(routes,result);return result
 }
 // Walk on the same road centreline, then branch smoothly in the marked
 // clearing. The rear rank never has to pass through the infantry line.
-function tribeColumnPose(slot,progress,sign,a,y=slot.y,x=slot.x){
- const d=slot.route.len*clamp01(progress);
- if(d<=slot.start){onRoute(slot.route,d,sign,a);return}
- const f=clamp01((d-slot.start)/Math.max(.0001,slot.fan)),u=1-f;
- const dx=x-slot.bx,dy=y-slot.by,norm=Math.hypot(slot.vx/aspect,slot.vy)||1;
- const control=Math.min(2.2,Math.hypot(dx/aspect,dy)*.26);
- const px=slot.bx+slot.vx/norm*control,py=slot.by+slot.vy/norm*control;
- a.x=u*u*slot.bx+2*u*f*px+f*f*x;
- a.y=u*u*slot.by+2*u*f*py+f*f*y;
- a.xDir=(2*u*(px-slot.bx)+2*f*(x-px))*sign;
- a.yDir=(2*u*(py-slot.by)+2*f*(y-py))*sign
+function tribeColumnPose(slot,progress,sign,a){
+ return tribeCalmPose(sign>0?slot.inPath:slot.outPath,progress,sign,a)
 }
+
 function tribeBattlePhase(age){return age<tribeFormAt?'arrival':age<tribeEngageAt?'formation':age<tribeContactAt?'advance':age<tribeRetreatAt?'clash':'retreat'}
 function tribeBattlePhaseLabel(age){const phase=tribeBattlePhase(age);return phase==='arrival'?'Отряды идут к полю боя':phase==='formation'?'Армии строятся в шеренги':phase==='advance'?'Схождение пехоты · стрелки ведут огонь':phase==='clash'?'Сражение':'Отряды возвращаются'}
 function queueTribeWarActors(t,ms,flood,enqueue=null){
  const render=tribeWarRender;render.queued=render.drawn=render.shooters=render.melee=render.projectiles=0;render.phase='idle';render.frame++;
  if(!booted||epoch>=2||!tribeKnown()||s.c.world||flood||streetSheltering()||calamityReduced())return
  const w=life().tribe?.war;if(!w||(!w.fight&&!w.caravan)){tribeWarMotionClock.owner=null;return}if(!tribeHanReady())return
- const routes=tribeWarRoutesForScene(),f=w.fight,logicAge=f?f.elapsed:35-w.caravan,formation=f?tribeWarFormation(routes):null;
- const age=tribeWarMotionAge(w,f,logicAge),count=f?20:4,poseAge=Number.isFinite(window.iskraLabWarPoseAge)?window.iskraLabWarPoseAge:age;
+ const f=w.fight,plan=f?tribeMarchPlan(w,f):null,routes=plan?plan.routes:tribeWarRoutesForScene(),logicAge=f?f.elapsed:tribePeaceEnd-w.caravan,formation=plan?.formation;
+ const age=tribeWarMotionAge(w,f,logicAge,plan),count=f?20:4,poseAge=Number.isFinite(window.iskraLabWarPoseAge)?5.5+(window.iskraLabWarPoseAge-5.5)*(plan?.arrivalPace??1):age;
  render.logicAge=logicAge;render.motionAge=age;render.poseAge=poseAge;render.phase=f?tribeBattlePhase(age):'peace';
  for(let n=0;n<count;n++){
   const a=tribeWarActors[n],enemy=f?n<10:n<3,j=f?n%10:n%3;
@@ -32285,12 +32578,12 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
    const h=tribePlacementHeight(a.y);a.x+=h*(index*.27+(enemy?-.56:.56)*clamp01(p))*aspect;
    a.y+=h*(index*.29+(enemy?-.17:.17));
   }else{
-   const slot=formation.slots[n],delay=j*tribeColumnStep+(enemy?0:tribeColumnInterleave);
-   rank=slot.rank;fallen=logicAge>=20&&(j===0||j===5)&&(f.win?enemy:!enemy);
+   const slot=formation.slots[n],walk=plan.slots[n];
+   rank=slot.rank;fallen=age>=20&&(j===0||j===5)&&(f.win?enemy:!enemy);
    if(age<tribeFormAt){
-    const local=age-delay;if(local<0){a.alpha=0;continue}
-    const p=clamp01(local/tribeColumnTravel);alpha=clamp01(local/.34);marching=p<1;formed=p>=1;
-    tribeColumnPose(slot,p,1,a)
+    const labPose=Number.isFinite(window.iskraLabWarPoseAge),local=labPose?age-j*tribeColumnStep-(enemy?0:tribeColumnInterleave):age/plan.arrivalPace-walk.start;if(local<0){a.alpha=0;continue}
+    const p=clamp01(local/(labPose?tribeColumnTravel:walk.travel));alpha=clamp01(local/.34);marching=p<1;formed=p>=1;
+    tribeColumnPose(slot,tribeWalkEase(p),1,a)
    }else if(age<tribeRetreatAt||fallen){
     formed=true;marching=false;const runningAge=fallen?20:age;
     const advance=seasonEase(clamp01((runningAge-tribeEngageAt)/(tribeContactAt-tribeEngageAt)));
@@ -32304,14 +32597,13 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
     marching=!fallen&&!rank&&age>=tribeEngageAt&&age<tribeContactAt;
     clash=!fallen&&!rank&&age>=tribeContactAt;
     shooting=!fallen&&rank&&age>=tribeEngageAt&&age<tribeRetreatAt;
-    if(fallen)alpha=clamp01((34-age)*2)
+    if(fallen)alpha=clamp01((tribeBattleEnd-age)*2)
    }else{
-    const local=age-tribeRetreatAt-delay,p=1-clamp01(local/tribeColumnTravel);
+    const local=(age-tribeRetreatAt)/plan.retreatPace-walk.delay,p=1-clamp01(local/walk.back);
     marching=local>0&&p>0;formed=local<=0;
-    alpha=clamp01(Math.min((1-clamp01(local/tribeColumnTravel))/.05,(34-age)*2));
+    alpha=clamp01(Math.min((1-clamp01(local/walk.back))/.035,(tribeBattleEnd-age)*2));
     if(alpha<=.02){a.alpha=0;continue}
-    const push=rank?0:(1+Math.sin(tribeRetreatAt*5+j*1.7))*tribeActorHeight(slot.fightY)*.068;
-    tribeColumnPose(slot,p,-1,a,slot.fightY-slot.side*push);
+    tribeColumnPose(slot,tribeWalkEase(p),-1,a);
    }
    if(formed){a.xDir=0;a.yDir=age>=tribeRetreatAt&&!fallen?slot.side:-slot.side}
    if(shooting)render.shooters++;if(clash)render.melee++;
@@ -32321,12 +32613,17 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
   a.team=enemy;a.peace=!f;a.greet=!f&&age>=18&&age<24;a.fall=fallen;
   a.fallProgress=fallen?clamp01((poseAge-20)/1.4):0;a.hanExtraAppearance=enemy?1:0;
   a.bow=a.greet?Math.sin((age-18)/6*Math.PI)**2:0;a.moving=!fallen&&!a.greet&&marching;a.alpha=alpha;
-  a.side=formed?(enemy?1:-1):a.xDir<0?-1:1;a.walk=poseAge*5.2+n*.37;
+  a.side=formed?(enemy?1:-1):a.xDir<0?-1:1;
+  // Match the native expedition gait cadence to physical distance/time:
+  // native pack phase is 0.084 cycles/pixel+0.24 cycles/s (Han).
+  const walkingSeconds=f?(age<tribeFormAt?poseAge/plan.arrivalPace:age>=tribeRetreatAt?(poseAge-tribeRetreatAt)/plan.retreatPace:poseAge-tribeEngageAt):poseAge;
+  const stride=plan?plan.speed*.084+.24: .67;
+  a.walk=(f&&a.moving?walkingSeconds*stride*16/2.7:poseAge*5.2)+n*.37;
   // The eight authored Han action poses run at 10 fps; each ranged shot
   // has an eight-pose windup cycle, then a short pause. I uses the same
   // timing with the existing weapon animation and independent sprite art.
-  const shotAge=poseAge-tribeEngageAt-(j%5)*.11-(enemy?0:.16),shotPhase=shotAge<0?0:shotAge%1.35;
-  a.gait=shooting?Math.min(15,Math.floor(shotPhase*20)):Math.floor(poseAge*20)+n*7;
+  const shotAge=tribeActionAge(poseAge)-tribeEngageAt-(j%5)*.11-(enemy?0:.16),shotPhase=shotAge<0?0:shotAge%1.35;
+  a.gait=shooting?Math.min(15,Math.floor(shotPhase*20)):Math.floor((f&&a.moving?walkingSeconds*stride:poseAge)*20)+n*7;
   a.yaw64=unisAngle(a.xDir,a.yDir);a.height=f?tribeActorHeight(a.y):tribePlacementHeight(a.y);
   a.farmCargo=!f&&enemy&&!a.greet?(n%2?'grain':'wood'):null;
   if(a.alpha>.02){if(enqueue)enqueue(a.y,tribeWarActorIds[n],a);else pushMeadowTypedDepth(a.y,tribeWarActorIds[n],10,a,2);render.queued++}
@@ -32342,7 +32639,7 @@ function paintTribeRangedFire(flood){
  ctx.save();ctx.lineCap='round';const opacity=ctx.globalAlpha;
  for(let n=0;n<20;n++){
   const a=tribeWarActors[n];if(!a.shooting||a.fall||a.alpha<.18)continue;
-  const j=n%10-5,elapsed=tribeWarRender.poseAge-tribeEngageAt-j*.11-(a.team?0:.16);
+  const j=n%10-5,elapsed=tribeActionAge(tribeWarRender.poseAge)-tribeEngageAt-j*.11-(a.team?0:.16);
   if(elapsed<0)continue;const phase=elapsed%1.35,release=.38,duration=.58;
   if(phase<=release||phase>=release+duration)continue;
   const base=a.team?10:0;let target=tribeWarActors[base+j];
@@ -32630,6 +32927,8 @@ function paintGroundDepth(t,ms,flood,historic){
  animateGuest(t,add)
  if(historic){
   queueDawnDecorHuts(scene,flood,add)
+  queueDawnBarracks(scene,flood,add)
+  queueHanBarracks(scene,flood,add)
   queueTribeTowers(scene,flood,add)
   queueHanMarket(scene,flood,add)
   queueHanTemple(scene,flood,add)
@@ -33610,6 +33909,7 @@ function migrate(c,b,raw,local){
  if(a.valleyVersion===1||a.valleyVersion===2)h.valleyVersion=a.valleyVersion
  if(a.calendar>0&&a.calendar<=clockNow())h.calendar=Number(a.calendar)
  const savedGroundSnow=normalizePhysicalGroundSnow(a.groundSnowV1,c.runs);if(savedGroundSnow)h.groundSnowV1=savedGroundSnow;
+ const barracks=normalizeBarracksConstruction(a.barracksConstructionV1,c.runs);if(barracks)h.barracksConstructionV1=barracks;
  if(a.seasonClockVersion===2&&Number.isSafeInteger(a.seasonCalendar)&&a.seasonCalendar<=clockNow()&&a.seasonCalendar%celestialDayMS===0){
   h.seasonClockVersion=2;h.seasonCalendar=a.seasonCalendar
  }
@@ -38267,7 +38567,7 @@ function normalizeTribe(v,identity=1){
   for(const [k,max] of [['truce',650],['recovery',90],['cooldown',720],['caravan',35]])if(Number.isFinite(w[k]))z[k]=tribeBound(w[k],0,max)
   z.serial=Number.isSafeInteger(w.serial)?tribeBound(w.serial,0,1e9):0;z.notice=Number.isSafeInteger(w.notice)?tribeBound(w.notice,0,1e9):0;z.seenNotice=Number.isSafeInteger(w.seenNotice)?tribeBound(w.seenNotice,0,z.notice):0
   const f=w.fight
-  if(f&&Number.isFinite(f.elapsed)&&f.elapsed>=0&&f.elapsed<34&&[0,1].includes(f.mode)&&Number.isFinite(f.own)&&Number.isFinite(f.foe)&&f.own>0&&f.foe>0&&Number.isFinite(f.roll)&&f.roll>=0&&f.roll<=1&&Number.isFinite(f.rate)&&f.rate>=1&&f.rate<=1e80&&typeof f.win==='boolean')
+  if(f&&Number.isFinite(f.elapsed)&&f.elapsed>=0&&f.elapsed<tribeBattleEnd&&[0,1].includes(f.mode)&&Number.isFinite(f.own)&&Number.isFinite(f.foe)&&f.own>0&&f.foe>0&&Number.isFinite(f.roll)&&f.roll>=0&&f.roll<=1&&Number.isFinite(f.rate)&&f.rate>=1&&f.rate<=1e80&&typeof f.win==='boolean')
    z.fight={elapsed:f.elapsed,mode:f.mode,own:f.own,foe:f.foe,roll:f.roll,rate:f.rate,win:f.win,era:Number.isInteger(f.era)?tribeBound(f.era,0,31):0,wOwn:Number.isFinite(f.wOwn)?tribeBound(f.wOwn,0,60):0,wFoe:Number.isFinite(f.wFoe)?tribeBound(f.wFoe,0,60):0,wTime:Number.isFinite(f.wTime)?tribeBound(f.wTime,0,60):0,locked:f.locked===true}
   const a=w.last;if(a&&typeof a.win==='boolean'&&Number.isFinite(a.amount)&&a.amount>=0&&a.amount<1e86&&[0,1].includes(a.mode))z.last={win:a.win,amount:a.amount,mode:a.mode}
  }
@@ -38401,6 +38701,11 @@ function tribeWarMoodCopy(){const m=tribeWarMood();return (m.war?'<br>Война
 function tribeWarFactor(i,permanent){return !permanent&&i>0&&booted&&!offlineTick&&tribeKnown()&&life().tribe?tribeStrategyModifier(life().tribe):1}
 function tribeStartBattle(d,mode=0){
  const w=d.war;if(epoch>=2||w.fight||w.truce>0||!tribeHanReady())return false
+ if(barracksEpochEnabled()&&!barracksReady()){
+  const b=barracksRecord()||barracksStart(d);
+  if(b&&mode===0)b.pending=true;return false
+ }
+ const b=barracksRecord();if(b)b.pending=false
  if(epoch===0){prewarmTribeDawnWar(d);tribeDawnBattleArtReady()}
  const power=tribeArmyPower(d),weather=tribeBattleWeather(d),strength=power.own,foe=power.foe
  if(weather.halt)return false
@@ -38438,9 +38743,11 @@ function tribeBattleFinish(d){
 function tribeWarTick(d,dt){
  const w=d.war??=tribeWarBlank()
  if(!Number.isFinite(dt)||dt<=0||document.hidden||modal.open||atlas.open||board.open||overlayPause)return false
- dt=Math.min(2,dt);tribeEconomyTick(d,dt);if(epoch>=2){w.fight=null;w.declared=false;w.recovery=0}
+ dt=Math.min(2,dt);const barracksChanged=barracksTick(d,dt);tribeEconomyTick(d,dt);if(epoch>=2){w.fight=null;w.declared=false;w.recovery=0}
  w.truce=Math.max(0,w.truce-dt);w.cooldown=Math.max(0,w.cooldown-dt);w.recovery=Math.max(0,w.recovery-dt);if(tribeHanReady())w.caravan=Math.max(0,w.caravan-dt)
  if(d.trust>-60)w.declared=false
+ const pendingBarracks=barracksRecord();
+ if(!w.fight&&pendingBarracks?.pending&&barracksReady()&&tribeWarActive(d)&&!w.truce&&!tribeBattleWeather(d).halt)return tribeStartBattle(d,0)||barracksChanged
  if(w.fight){
   const weather=tribeBattleWeather(d),f=w.fight
   if(weather.halt){w.fight=null;w.cooldown=90;d.extremeWait=90;w.notice=Math.min(1e9,w.notice+1);rememberHudEvent('Стихия прервала столкновение: обе стороны отступили без боевых потерь.');return true}
@@ -38451,14 +38758,14 @@ function tribeWarTick(d,dt){
    const w=tribeDawnWarm,now=performance.now();if(w.wait!==f){w.wait=f;w.waitAt=now}
    if(now-w.waitAt<7000)return false
   }
-  const elapsed=dt*weather.speed
+  const plan=tribeMarchPlan(w,f),elapsed=tribePaceDelta(f.elapsed,dt*weather.speed,false,plan)
   f.wOwn=(f.wOwn||0)+weather.own*elapsed;f.wFoe=(f.wFoe||0)+weather.foe*elapsed;f.wTime=(f.wTime||0)+elapsed
-  f.elapsed+=elapsed;tribeWarPoseClock.fight=f;tribeWarPoseClock.age=f.elapsed;tribeWarPoseClock.stamp=performance.now();tribeWarPoseClock.speed=weather.speed;if(!f.locked){f.win=f.roll<tribeBattleChance(f,f.wOwn/Math.max(.001,f.wTime),f.wFoe/Math.max(.001,f.wTime));if(f.elapsed>=20)f.locked=true}
-  return f.elapsed>=34?tribeBattleFinish(d):false
+  f.elapsed+=elapsed;tribeWarPoseClock.fight=f;tribeWarPoseClock.age=f.elapsed;tribeWarPoseClock.stamp=performance.now();tribeWarPoseClock.speed=weather.speed*tribePaceFactor(f.elapsed,false,plan);if(!f.locked){f.win=f.roll<tribeBattleChance(f,f.wOwn/Math.max(.001,f.wTime),f.wFoe/Math.max(.001,f.wTime));if(f.elapsed>=20)f.locked=true}
+  return f.elapsed>=tribeBattleEnd?tribeBattleFinish(d):false
  }
  if(tribeWarActive(d)&&!w.truce){
   d.extremeWait=Math.max(0,d.extremeWait-dt)
-  if(d.extremeWait===0&&w.cooldown===0&&!tribeBattleWeather(d).halt)return tribeStartBattle(d,0)
+  if(d.extremeWait===0&&w.cooldown===0&&!tribeBattleWeather(d).halt)return tribeStartBattle(d,0)||barracksChanged
  }
  if(d.trust===100&&!w.declared){
   d.extremeWait=Math.max(0,d.extremeWait-dt)
@@ -38467,7 +38774,7 @@ function tribeWarTick(d,dt){
    rememberHudEvent(tribeName()+': Союзники прислали запасы · +'+fmt(amount)+' ϟ');return true
   }
  }
- return false
+ return barracksChanged
 }
 function tribeWarCommand(act,i=-1){
  if(epoch>=2||!tribeKnown())return false
@@ -38495,7 +38802,7 @@ function tribeWarCommand(act,i=-1){
   rememberHudEvent(tribeName()+': '+tribeReplyText(tribeReplyVoice(d,peace?'peace':'tribute',d.memory[peace?'peace':'tribute']||1))+' '+(peace?'Перемирие':'Передышка')+' · '+Math.ceil(w.truce)+' с.');return true
  }
  if(act==='tribe-counter'){
-  if(!tribeWarActive(d)||w.fight||w.truce||w.cooldown||s.e<cost||!tribeHanReady()||tribeBattleWeather(d).halt)return false
+  if(!tribeWarActive(d)||w.fight||w.truce||w.cooldown||s.e<cost||!tribeHanReady()||!barracksReady()||tribeBattleWeather(d).halt)return false
   s.e-=cost;w.declared=true;tribeRemember(d,'counter');return tribeStartBattle(d,1)
  }
  return false
@@ -38580,9 +38887,9 @@ function tribeWarPanel(){
  if(epoch>=2||!tribeKnown())return ''
  const d=tribeState(),w=d.war??=tribeWarBlank(),f=w.fight
  const seconds=v=>Math.ceil(v),towers=tribeTowerStates(w),ready=tribeTowerReadyCount(w)
- let body='<p><b>Дозорные вышки:</b> '+w.defence+' / 3 построено · '+ready+' / 3 боеготово.</p><p>Каждая исправная вышка стреляет во время боя и увеличивает силу защитников на 32%. После каждого завершённого боя вышки требуют ремонта; повреждённые не участвуют.</p><p>Мнение жителей: '+economicModel().joy+'% счастья. Чем ниже счастье, тем слабее боевой дух. '+tribeWarMoodCopy()+'</p>'
+ let body=(barracksEpochEnabled()?'<p><b>Казармы:</b> '+barracksConstructionCopy()+'</p>':'')+'<p><b>Дозорные вышки:</b> '+w.defence+' / 3 построено · '+ready+' / 3 боеготово.</p><p>Каждая исправная вышка стреляет во время боя и увеличивает силу защитников на 32%. После каждого завершённого боя вышки требуют ремонта; повреждённые не участвуют.</p><p>Мнение жителей: '+economicModel().joy+'% счастья. Чем ниже счастье, тем слабее боевой дух. '+tribeWarMoodCopy()+'</p>'
  const power=tribeArmyPower(d),weather=tribeBattleWeather(d);body+='<p>Сила армии: ваша <b>'+fmt(power.own*100)+'</b> · соседи <b>'+fmt(power.foe*100)+'</b>. Погода: ваша ×'+ru.format(weather.own)+' · соседи ×'+ru.format(weather.foe)+(weather.halt?' · бой невозможен из-за стихии':'')+'.</p>'
- if(f)body+='<p><b>'+(f.mode?'Ответный поход':'Набег')+'</b> · '+tribeBattlePhaseLabel(f.elapsed)+' · '+seconds(34-f.elapsed)+' с активной игры.</p>'
+ if(f)body+='<p><b>'+(f.mode?'Ответный поход':'Набег')+'</b> · '+tribeBattlePhaseLabel(f.elapsed)+' · '+seconds(tribeBattleSecondsLeft(f.elapsed,tribeMarchPlan(w,f)))+' с активной игры.</p>'
  else if(w.truce>0)body+='<p>Перемирие · '+seconds(w.truce)+' с активной игры.</p>'
  else if(tribeWarActive(d))body+='<p><b>Война:</b> следующий набег через '+seconds(Math.max(w.cooldown,d.extremeWait))+' с. Поражение отнимает до 5% запасов (не более 90 с выработки). Победа даёт +30%, поражение −30% к выработке источников на 300 с активной игры, без суммирования с соглашениями.</p>'
  else if(d.trust<=-60)body+='<p>Соседи угрожают нападением. Можно договориться или укрепить поселение.</p>'
@@ -38599,7 +38906,7 @@ function tribeWarPanel(){
    const tribute=tribeWarCost('tribe-tribute',d),peace=tribeWarCost('tribe-peace',d)
    actions+=button('Дань · '+fmt(tribute)+' ϟ · +20 · '+tribeTruceSeconds(d,false)+' с','tribe-tribute',0,s.e<tribute)+button('Перемирие · '+fmt(peace)+' ϟ · +30 · '+tribeTruceSeconds(d,true)+' с','tribe-peace',0,s.e<peace)
    if(d.trust<=-80&&!w.declared)actions+=button('Объявить войну','tribe-declare',0)
-   if(tribeWarActive(d)){const c=tribeWarCost('tribe-counter',d);actions+=button('Ответный поход · '+fmt(c)+' ϟ'+(!tribeHanReady()?' · подготовка армии':weather.halt?' · стихия':''),'tribe-counter',0,w.cooldown>0||s.e<c||!tribeHanReady()||weather.halt)}
+   if(tribeWarActive(d)){const c=tribeWarCost('tribe-counter',d);actions+=button('Ответный поход · '+fmt(c)+' ϟ'+(!barracksReady()?' · строятся казармы':!tribeHanReady()?' · подготовка армии':weather.halt?' · стихия':''),'tribe-counter',0,w.cooldown>0||s.e<c||!tribeHanReady()||!barracksReady()||weather.halt)}
   }
  }
  return '<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><strong>Война и защита</strong><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
@@ -38643,8 +38950,8 @@ function tribeUpdatePanelButtons(){
    }
    case 'tribe-counter':{
     const cost=tribeWarCost(act,d,currentRate()),ready=currentHanReady(),halt=currentWeather().halt;
-    off=epoch>=2||!war||!!f||!!w.truce||!!w.cooldown||s.e<cost||!ready||halt;
-    text='Ответный поход · '+fmt(cost)+' ϟ'+(!ready?' · подготовка армии':halt?' · стихия':'');break;
+    off=epoch>=2||!war||!!f||!!w.truce||!!w.cooldown||s.e<cost||!ready||!barracksReady()||halt;
+    text='Ответный поход · '+fmt(cost)+' ϟ'+(!barracksReady()?' · строятся казармы':!ready?' · подготовка армии':halt?' · стихия':'');break;
    }
    default:continue;
   }
