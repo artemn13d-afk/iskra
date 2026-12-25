@@ -16,7 +16,7 @@ label{display:grid;gap:3px;font-size:11px;color:#b9c9d1;font-weight:bold}
 select,input,button{font:600 13px/1.3 Arial,sans-serif;color:#eef3f8;background:#263947;border:1px solid #627886;border-radius:6px;min-height:36px;padding:7px 9px}
 button{cursor:pointer}button:hover,select:hover{border-color:#e4b96c}button:active{background:#40576a}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #ebc47a;outline-offset:2px}
 #model{min-width:170px}#ratio{min-width:95px}.size{display:flex;align-items:center;gap:4px}input[type=number]{width:75px}#bars{width:77px}
-#safeLabel{display:flex;align-items:center;gap:5px;align-self:center;cursor:pointer}#safeLabel input{appearance:auto;width:17px;height:17px;min-height:auto;accent-color:#e4b96c}
+#safeLabel,.checkLabel{display:flex;align-items:center;gap:5px;align-self:center;cursor:pointer}#safeLabel input,.checkLabel input{appearance:auto;width:17px;height:17px;min-height:auto;accent-color:#e4b96c}
 .actions{display:flex;gap:6px;flex-wrap:wrap}.actions button:last-child{border-color:#bca16f;color:#ffdc91}
 .summary{display:flex;gap:12px;flex-wrap:wrap;padding:9px clamp(12px,3vw,32px);font-size:12px;color:#bbcad5;background:#0e1a25;border-bottom:1px solid #344a59}
 #sizeReadout{color:#ffdc91;font-weight:bold}
@@ -36,21 +36,23 @@ footer{padding:10px 16px 14px;color:#91a5b3;font-size:11px;text-align:center}
 <header>
 <div class="heading"><h1>ИСКРА · ТЕСТ ДИСПЛЕЕВ</h1><span class="note">Живая игра · размеры в CSS-пикселях</span><a href="./index.html">Обычная игра ↗</a></div>
 <div class="controls">
+<label>Стенд<select id="labMode"><option value="game">Обычная игра (превью)</option><option value="event">События + профайлер</option><option value="gpu">WebGL / Canvas</option></select></label>
 <label>Модель<select id="model"></select></label>
 <label>Формат<select id="ratio">
 <option value="custom">Свой размер</option><option value="4:3">4:3</option><option value="3:2">3:2</option><option value="16:10">16:10</option><option value="16:9">16:9</option><option value="18:9">18:9</option><option value="19:9">19:9</option><option value="19.5:9">19.5:9</option><option value="20:9">20:9</option><option value="21:10">21:10</option><option value="21:9">21:9</option><option value="23:9">23:9</option><option value="5:2">5:2</option>
 </select></label>
-<label>Ориентация<select id="orientation"><option value="landscape">Альбомная</option><option value="portrait">Портретная</option></select></label>
-<label>Размер дисплея<span class="size"><input id="width" aria-label="Ширина" type="number" min="240" max="2000" step="1"> × <input id="height" aria-label="Высота" type="number" min="240" max="2000" step="1"></span></label>
+<label>Ориентация<select id="orientation"><option value="landscape">Альбомная</option><option value="portrait">Портретная (проверка блокировки)</option></select></label>
+<label>Размер дисплея<span class="size"><input id="width" aria-label="Ширина" type="number" min="240" max="4096" step="1"> × <input id="height" aria-label="Высота" type="number" min="180" max="2160" step="1"></span></label>
 <label>Панели браузера, px<input id="bars" type="number" min="0" max="200" value="0" step="1"></label>
+<label id="phoneLabel" class="checkLabel"><input id="phone" type="checkbox" checked> Телефонный интерфейс</label>
 <label id="safeLabel"><input id="safe" type="checkbox" checked> Вырез / safe area</label>
 <label>Масштаб<select id="scale"><option value="fit">Вписать</option><option value="1">100%</option><option value="1.25">125%</option><option value=".75">75%</option></select></label>
 <div class="actions"><button id="restart">Перезагрузить игру</button><button id="reset">Новая тестовая игра</button></div>
 </div>
 </header>
-<div class="summary" aria-live="polite"><span id="sizeReadout"></span><span id="aspectReadout"></span><span id="insetReadout"></span><span id="zoomReadout"></span></div>
-<main id="stage"><div id="shell"><div id="device"><iframe id="play" title="Интерактивная мобильная версия Искры" allow="autoplay"></iframe><div id="cutout"></div><div id="status" role="status">Загружаем актуальную сборку…</div></div></div></main>
-<footer>Модели — приблизительные логические размеры экранов. Высота панелей браузера изменяется вручную. Превью проверяет вёрстку, не эмулирует процессор, Safari или физический сенсор. Тестовые сохранения отделены от основной игры.</footer>
+<div class="summary" aria-live="polite"><span id="sizeReadout"></span><span id="aspectReadout"></span><span id="insetReadout"></span><span id="zoomReadout"></span><span id="actualReadout"></span></div>
+<main id="stage"><div id="shell"><div id="device"><iframe id="play" title="Интерактивная мобильная версия Искры" allow="autoplay; clipboard-read; clipboard-write; fullscreen"></iframe><div id="cutout"></div><div id="status" role="status">Загружаем актуальную сборку…</div></div></div></main>
+<footer>Модели — приблизительные логические размеры экранов. Высота панелей браузера изменяется вручную. Превью проверяет вёрстку, не эмулирует процессор, GPU, Safari, реальный DPR или физический сенсор. При включённом телефонном интерфейсе эмулируются только условия CSS и JS для coarse pointer. Тестовые сохранения отделены от основной игры.</footer>
 <script>
 (()=>{
 'use strict';
@@ -66,12 +68,19 @@ const profiles=[
  {id:'pixel8',name:'Google Pixel 8',w:412,h:915,top:24,bottom:24,side:24},
  {id:'redmi',name:'Redmi / Android 20:9',w:393,h:873,top:24,bottom:24,side:24},
  {id:'ipad',name:'iPad 4:3',w:768,h:1024,top:24,bottom:20,side:0},
- {id:'tablet',name:'Android-планшет 16:10',w:800,h:1280,top:0,bottom:20,side:0}
+ {id:'tablet',name:'Android-планшет 16:10',w:800,h:1280,top:0,bottom:20,side:0},
+ {id:'phone16x9',name:'Телефон 16:9',w:360,h:640,top:0,bottom:0,side:0},
+ {id:'phone20x9',name:'Телефон 20:9',w:360,h:800,top:0,bottom:0,side:0},
+ {id:'phone21x9',name:'Телефон 21:9',w:360,h:840,top:0,bottom:0,side:0},
+ {id:'pc2133',name:'ПК (со скрина) 2133 × 1058',w:1058,h:2133,top:0,bottom:0,side:0,desktop:true}
 ];
 const byId=id=>profiles.find(p=>p.id===id);
+const labMode=$('labMode'),phone=$('phone'),params=new URLSearchParams(location.search);
 const model=$('model'),ratio=$('ratio'),orientation=$('orientation'),width=$('width'),height=$('height'),bars=$('bars'),safe=$('safe'),scale=$('scale'),stage=$('stage'),shell=$('shell'),device=$('device'),cutout=$('cutout'),frame=$('play'),status=$('status');
-for(const p of profiles)model.add(new Option(p.name,p.id));model.add(new Option('Свой экран','custom'));model.value='iphone16pro';
-let source=null,view=null,activeLoad=0;
+for(const p of profiles)model.add(new Option(p.name,p.id));model.add(new Option('Свой экран','custom'));labMode.value=['game','event','gpu'].includes(params.get('lab'))?params.get('lab'):'game';
+model.value=(byId(params.get('model'))||params.get('model')==='custom')?params.get('model'):(labMode.value==='game'?'iphone16pro':'a30');
+phone.checked=params.has('phone')?params.get('phone')!=='0':!byId(model.value)?.desktop;
+let source=null,view=null,activeLoad=0,expectedLabUrl='',loaded=false;
 const clamp=(number,min,max)=>Math.max(min,Math.min(max,Math.round(Number(number)||min)));
 function applyDimensions(w,h){width.value=w;height.value=h}
 function setProfile(){
@@ -86,13 +95,28 @@ function insetValues(w,h){
 function syncInsets(){
  try{const root=frame.contentDocument?.documentElement;if(!root||!view)return;for(const [k,v] of Object.entries(view.insets))root.style.setProperty('--display-safe-'+k,v+'px');}catch{}
 }
+function showActual(){
+ if(!loaded)return;
+ try{
+  const c=frame.contentWindow;
+  $('actualReadout').textContent='Внутри стенда: '+c.innerWidth+' × '+c.innerHeight+' · DPR '+c.devicePixelRatio+
+    (labMode.value==='game'?'':(phone.checked?(c.iskraPhonePreview?.enabled?' · телефонный интерфейс':' · эмуляция не активна'):' · обычный интерфейс'));
+ }catch(_){}
+}
+function saveLink(){
+ const q=new URLSearchParams(location.search);
+ q.set('lab',labMode.value);q.set('model',model.value);q.set('phone',phone.checked?'1':'0');
+ if(model.value==='custom'){q.set('w',width.value);q.set('h',height.value);}else{q.delete('w');q.delete('h');}
+ q.set('orientation',orientation.value);q.set('bars',bars.value);q.set('safe',safe.checked?'1':'0');q.set('scale',scale.value);
+ history.replaceState(null,'','?'+q);
+}
 function fit(){
  if(!view)return;const {w,h}=view;const availableW=Math.max(100,stage.clientWidth-30),availableH=Math.max(100,stage.clientHeight-36);
  const z=scale.value==='fit'?Math.min(1,availableW/w,availableH/h):Number(scale.value);
  shell.style.width=(w*z)+'px';shell.style.height=(h*z)+'px';device.style.width=w+'px';device.style.height=h+'px';device.style.transform='scale('+z+')';$('zoomReadout').textContent='Масштаб '+Math.round(z*100)+'%';
 }
 function update(){
- const w=clamp(width.value,240,2000),full=clamp(height.value,240,2000),loss=clamp(bars.value,0,Math.min(200,full-160)),h=full-loss;
+ const w=clamp(width.value,240,4096),full=clamp(height.value,180,2160),loss=clamp(bars.value,0,Math.min(200,full-160)),h=full-loss;
  bars.value=loss;const insets=insetValues(w,full);view={w,h,insets};frame.style.width=w+'px';frame.style.height=h+'px';
  $('sizeReadout').textContent='Игровая область: '+w+' × '+h+' CSS px';$('aspectReadout').textContent='Дисплей '+w+' × '+full+' · '+(Math.max(w,full)/Math.min(w,full)).toFixed(2)+':1 · область '+(Math.max(w,h)/Math.min(w,h)).toFixed(2)+':1';
  $('insetReadout').textContent='Safe area: '+[insets.top,insets.right,insets.bottom,insets.left].join(' / ')+' px';
@@ -102,15 +126,15 @@ function update(){
    if(w>=full){cutout.style.cssText='left:8px;top:50%;width:30px;height:104px;transform:translateY(-50%)'}
    else{cutout.style.cssText='top:9px;left:50%;width:125px;height:30px;transform:translateX(-50%)'}
  }
- syncInsets();fit();
+ syncInsets();fit();requestAnimationFrame(showActual);saveLink();
 }
-model.addEventListener('change',setProfile);
+model.addEventListener('change',()=>{const p=byId(model.value),old=phone.checked;if(p)phone.checked=!p.desktop;setProfile();if(old!==phone.checked)loadGame()});
 orientation.addEventListener('change',()=>{const w=Number(width.value),h=Number(height.value);if((w>=h)!==(orientation.value==='landscape'))applyDimensions(h,w);update()});
 ratio.addEventListener('change',()=>{if(ratio.value==='custom')return;model.value='custom';const [a,b]=ratio.value.split(':').map(Number),short=Math.min(Number(width.value),Number(height.value)),long=Math.round(short*a/b);applyDimensions(...(orientation.value==='landscape'?[long,short]:[short,long]));update()});
-for(const el of [width,height])el.addEventListener('change',()=>{model.value='custom';ratio.value='custom';applyDimensions(clamp(width.value,240,2000),clamp(height.value,240,2000));orientation.value=Number(width.value)>=Number(height.value)?'landscape':'portrait';update()});
-bars.addEventListener('change',update);safe.addEventListener('change',update);scale.addEventListener('change',fit);
+for(const el of [width,height])el.addEventListener('change',()=>{model.value='custom';ratio.value='custom';applyDimensions(clamp(width.value,240,4096),clamp(height.value,180,2160));orientation.value=Number(width.value)>=Number(height.value)?'landscape':'portrait';update()});
+bars.addEventListener('change',update);safe.addEventListener('change',update);scale.addEventListener('change',()=>{fit();saveLink()});
 new ResizeObserver(fit).observe(stage);
-const namespace='iskraDisplayLabV1:';
+const namespaces={game:'iskraDisplayLabV1:',event:'iskraEventLab.v1.',gpu:'iskraGpuLab.v1.'};
 function installStorage(prefix,insets){
  for(const name of ['localStorage','sessionStorage']){
   const real=window[name],key=k=>prefix+String(k);
@@ -123,27 +147,57 @@ function installStorage(prefix,insets){
 }
 function prepare(raw,path){
  const escape=t=>t.replace(/&/g,'&amp;').replace(/"/g,'&quot;');
- const bootstrap='<script>('+installStorage.toString()+')('+JSON.stringify(namespace)+','+JSON.stringify(view.insets)+');<\/script>';
- return raw.replace(/<html\b[^>]*>(?:\s*<head\b[^>]*>)?/i,t=>t+'<base href="'+escape(path.href)+'">'+bootstrap)
-  .replace(/\(pointer:\s*coarse\)/gi,'(min-width:0px)')
-  .replace(/\(pointer:\s*fine\)/gi,'(min-width:99999px)')
-  .replace(/env\(safe-area-inset-(top|right|bottom|left)(?:\s*,\s*[^)]*)?\)/gi,'var(--display-safe-$1, 0px)');
+ const bootstrap='<script>('+installStorage.toString()+')('+JSON.stringify(namespaces.game)+','+JSON.stringify(view.insets)+');<\/script>';
+ let doc=raw.replace(/<html\b[^>]*>(?:\s*<head\b[^>]*>)?/i,t=>t+'<base href="'+escape(path.href)+'">'+bootstrap);
+ if(phone.checked)doc=doc.replace(/\(pointer:\s*coarse\)/gi,'(min-width:0px)').replace(/\(pointer:\s*fine\)/gi,'(min-width:99999px)');
+ return doc.replace(/env\(safe-area-inset-(top|right|bottom|left)(?:\s*,\s*[^)]*)?\)/gi,'var(--display-safe-$1, 0px)');
 }
 async function loadGame(){
- const seq=++activeLoad;status.hidden=false;status.textContent='Загружаем актуальную сборку…';
+ const seq=++activeLoad;loaded=false;status.hidden=false;status.textContent='Загружаем актуальную сборку…';$('actualReadout').textContent='';
+ saveLink();
+ if(labMode.value!=='game'){
+   const path=new URL(labMode.value==='gpu'?'./gpu-lab.html':'./event-lab.html',location.href);
+   if(labMode.value==='gpu')path.searchParams.set('gpu','auto');else path.searchParams.set('perf','1');
+   path.searchParams.set('displayPreview','1');if(phone.checked)path.searchParams.set('phonePreview','1');
+   expectedLabUrl=path.href;frame.src=expectedLabUrl;frame.removeAttribute('srcdoc');return;
+ }
+ expectedLabUrl='';
  try{
   const path=new URL('./index.html',location.href);
   if(!source){const r=await fetch(path,{cache:'no-cache'});if(!r.ok||new URL(r.url).origin!==location.origin)throw Error('Игра недоступна');const raw=await r.text();if(!/^\s*<!doctype html>/i.test(raw)||!/<html\b/i.test(raw))throw Error('Неверная сборка');source=raw}
   if(seq!==activeLoad)return;
-  frame.srcdoc=prepare(source,path);
+  frame.removeAttribute('src');frame.srcdoc=prepare(source,path);
  }catch(e){if(seq===activeLoad){status.hidden=false;status.textContent='Не удалось загрузить игру.\n'+e.message+'\nНажмите «Перезагрузить игру».'}}
 }
 frame.addEventListener('load',()=>{
- try{if(frame.contentDocument?.URL==='about:srcdoc'){syncInsets();status.hidden=true}}catch{}
+ try{
+  const url=frame.contentDocument?.URL;
+  if((labMode.value==='game'&&url==='about:srcdoc')||(labMode.value!=='game'&&url===expectedLabUrl)){
+   loaded=true;syncInsets();status.hidden=true;showActual();
+  }
+ }catch{}
 });
+labMode.addEventListener('change',loadGame);
+phone.addEventListener('change',loadGame);
 $('restart').addEventListener('click',()=>{source=null;loadGame()});
-$('reset').addEventListener('click',()=>{if(!confirm('Сбросить только тестовое сохранение? Основная игра не изменится.'))return;const fresh=()=>{for(const st of [localStorage,sessionStorage])for(const k of Object.keys(st))if(k.startsWith(namespace))st.removeItem(k);loadGame()};frame.addEventListener('load',fresh,{once:true});frame.srcdoc='<!doctype html><title>Сброс теста</title>'});
+$('reset').addEventListener('click',()=>{
+ if(!confirm('Сбросить только сохранение выбранного тестового стенда? Основная игра не изменится.'))return;
+ const mode=labMode.value,prefix=namespaces[mode];++activeLoad;loaded=false;expectedLabUrl='';
+ function fresh(){
+  if(frame.contentDocument?.URL!=='about:blank')return;
+  frame.removeEventListener('load',fresh);
+  for(const st of [localStorage,sessionStorage])for(const k of Object.keys(st))if(k.startsWith(prefix))st.removeItem(k);
+  loadGame();
+ }
+ frame.addEventListener('load',fresh);frame.src='about:blank';frame.removeAttribute('srcdoc');
+});
+if(params.get('orientation')==='portrait')orientation.value='portrait';
+if(params.has('bars'))bars.value=clamp(params.get('bars'),0,200);
+if(params.has('safe'))safe.checked=params.get('safe')!=='0';
+if([...scale.options].some(o=>o.value===params.get('scale')))scale.value=params.get('scale');
+if(model.value==='custom'&&params.has('w')&&params.has('h'))applyDimensions(clamp(params.get('w'),240,4096),clamp(params.get('h'),180,2160));
 setProfile();loadGame();
 })();
 </script>
 </body></html>
+

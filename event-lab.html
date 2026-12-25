@@ -1,4 +1,5 @@
 <!doctype html><html lang="ru"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#121c20"><title>Искра · тестовый стенд</title>
+<script src="iskra-phone-preview-v1.js"></script>
 <script>(()=>{ // All local/session Storage APIs are isolated before any game JS.
  const prefix='iskraEventLab.v1.'
  function isolated(raw){
@@ -4558,7 +4559,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v18.js?v=1"></script>
+<script src="./event-lab-addon-v19.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -31821,10 +31822,13 @@ const tribeWarRender={queued:0,drawn:0,frame:0}
 window.iskraTribeWarRender=tribeWarRender
 // ISKRA_TRIBE_COLUMN_ROUTES_V2: road geometry and the actor's centreline
 // are shared, so the two columns leave the forest/settlement on visible trails.
-// The terminal clearing remains the original battlefield in both epochs.
+// ISKRA_EAST_BATTLEFIELD_V1: the arrow marks the eastern meadow.
+// I uses the approved open clearing; II shares that clearing immediately
+// east of the temple. The western glade is reserved for wonders.
+const tribeBattleSites=Object.freeze([[330,133],[343,133]])
 const tribeWarRoadBranches=Object.freeze([
- [[[139,118.8],[142.5,123],[141,135]],[[196,201],[190,187],[186.6,182.5],[174,177],[164,164],[151,150],[141,135]]],
- [[[122,118.8],[123,125],[130,138],[137,146],[140,157]],[[167.03,210.19],[164,195],[155,181],[146,168],[140,157]]]
+ [[[324,118.8],[326,123],[330,133]],[[249,186],[255,178],[259,168],[271,158],[288,151],[306,149],[318,146],[330,133]]],
+ [[[339,118.8],[341,124],[343,133]],[[277.6,196.23],[284,189],[290,180],[297,169],[308,161],[321,154],[335,146],[343,133]]]
 ])
 let tribeRouteCache=null,tribeRouteKey='',tribeRouteStreetPlan=null
 function tribeNearestRoadVertex(path,point){
@@ -31838,7 +31842,7 @@ function tribeWarRoutesForScene(){
   let defender=[]
   if(main){
    const start=tribeNearestRoadVertex(main,e?[222,327]:[223,342]);
-   const branch=e?streets.find(p=>p.kind==='branch'&&p.length>1&&p.at(-1)[0]<p[0][0]):null
+   const branch=e?streets.find(p=>p.kind==='branch'&&p.length>1&&p.at(-1)[0]>p[0][0]):streets.find(p=>p.kind==='path'&&p.length>1&&p[0][1]>170&&p[0][1]<202&&p.at(-1)[0]>260&&p.at(-1)[1]<200)
    const junction=branch?branch[0]:approach[0],end=tribeNearestRoadVertex(main,junction),sign=start<end?1:-1
    for(let i=start;;i+=sign){defender.push(main[i]);if(i===end)break}
    if(branch){const last=tribeNearestRoadVertex(branch,approach[0]);for(let i=0;i<=last;i++)defender.push(branch[i])}
@@ -31871,8 +31875,8 @@ function tribePlacementHeight(y){
 // ISKRA_TRIBE_WATCHTOWER_VISUAL_V1. Two historical tower styles, identical
 // pivots across intact / damaged and snow-free / snowy authored sprite sheets.
 const tribeTowerLots=Object.freeze([
- [[119,133],[161,130],[162,147]],
- [[118,151],[159,144],[171,140]]
+ [[312,134],[348,128],[348,150]],
+ [[334,153],[362,128],[362,150]]
 ]);
 const tribeTowerTiles=new Map(),tribeTowerSheets=[null,null];
 const tribeTowerRenderStats={drawn:0,shadows:0,arrows:0,built:0,ready:0};
@@ -32090,9 +32094,8 @@ function tribeDawnBattleArtReady(){
 const tribeWarFormationMemo=new WeakMap(),tribeFormationSlots=[-2,2,-1,1,0];
 function tribeWarFormation(routes){
  let result=tribeWarFormationMemo.get(routes);if(result)return result;
- // Stay inside the surveyed clearing but before the foreground willow (I)
- // / house roof (II), so both rear lines remain visibly on the ground.
- const end=routes[0].path.at(-1),cx=end[0]-(epoch===0?7.2:0),cy=end[1]-(epoch===0?4:6.0),h=tribeActorHeight(cy);
+ // Stay inside the surveyed eastern clearing; the temple is left of all ranks.
+ const end=routes[0].path.at(-1),[cx,cy]=tribeBattleSites[Math.min(epoch,1)],h=tribeActorHeight(cy);
  // Body silhouettes were surveyed at native alpha>96 over all authored
  // walking views: I 90th-percentile width=.535h, II=.560h. Leave space
  // for a visibly separate body in each of the five straight columns.
@@ -32494,7 +32497,7 @@ function paintGroundDepth(t,ms,flood,historic){
   queueHanMarket(scene,flood,add)
   queueHanTemple(scene,flood,add)
   paintSagaHomesteads(flood,add)
-  queueMammothLife(add,flood,ms)
+  if(mammothFieldEnabled)queueMammothLife(add,flood,ms)
   if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++)
    pushMeadowTypedDepth(historicTreeSlots[i][6]*H/1024,'near-tree-'+i,6,i)
   if(typeof queueDetachedTerrainTrees==='function')queueDetachedTerrainTrees(scene,flood,false,add)
@@ -39996,6 +39999,7 @@ function landscape(t){
 }
 // Ground wonders share one mountain foundation in every Earth era.
 const earthWonderFoot=Object.freeze([418,310])
+const earlyWonderClearing=Object.freeze([514.56,427.67]) // western glade: world (134,142)
 const wonderForestFootClip=new Path2D('M-34-60H34V-2.8L19-2.8 15-5.3 13-4 9-6.8 7-5.1 3-5.6 0-3.1 -3-4.9 -5-3.2 -9-4.6 -12-3 -14-4.9 -18-2.6 -34-2.6Z')
 // Four registered Stonehenge construction cells; the existing wonder retains its ID.
 const stonehengeThresholds=Object.freeze([0,.27,.57,.84])
@@ -40037,15 +40041,21 @@ function monuments(t,city=false){
  const {a,id}=eraWonderDisplay()
  if(id<0||id===elysiumWonderId||(id===hanWallWonderId&&isHanWallScene()))return
  let h=40,f=a?Math.max(.05,Math.min(1,(clockNow()-a.start)/(a.end-a.start))):1
- const earth=s.c.world===0,[x,y]=earth?uxy(earthWonderFoot):s.c.world===1?[181,160]:[70,187]
- const scale=earth?.57:1
+ const earth=s.c.world===0,openClearing=earth&&epoch<2,[x,y]=earth?uxy(openClearing?earlyWonderClearing:earthWonderFoot):s.c.world===1?[181,160]:[70,187]
+ const scale=earth?(openClearing?1.03:.57):1
  ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect)*scale,Math.min(1,1/aspect)*scale)
- if(earth)ctx.clip(wonderForestFootClip)
+ if(earth&&!openClearing)ctx.clip(wonderForestFootClip)
  const stage=stonehengeStage(a?f:1)
  const stone=!earth?null:id===0?stonehengeCanvas(stage):id===50?barrowWonderCanvas(stage):null
  const im=stone||(chinaVisuals[id]?chinaWonderCanvas(id):tile(wonderSpriteId(id)))
  const box=im?seatGeometry(im,0,stone?-1.4:0,stone?50:h,h):null
- if(im)meadowWonderHit={id,kind:'ground',x,y,sx:Math.min(1,aspect)*scale,sy:Math.min(1,1/aspect)*scale,box,im,clip:earth?wonderForestFootClip:null,minY:stone?box.y:-h*f,maxY:3}
+ if(im)meadowWonderHit={id,kind:'ground',x,y,sx:Math.min(1,aspect)*scale,sy:Math.min(1,1/aspect)*scale,box,im,clip:earth&&!openClearing?wonderForestFootClip:null,minY:stone?box.y:-h*f,maxY:3}
+ // A wonder placed on the open meadow retains a local foot shadow rather than
+ // the old forest-overlap mask. Construction stages and artwork are unchanged.
+ if(openClearing&&box){
+  const q=ctx.createRadialGradient(0,0,0,0,0,23);q.addColorStop(0,'rgba(24,22,17,.36)');q.addColorStop(.55,'rgba(24,22,17,.21)');q.addColorStop(1,'rgba(24,22,17,0)');
+  ctx.save();ctx.scale(1,.20);ctx.fillStyle=q;ctx.fillRect(-24,-24,48,48);ctx.restore()
+ }
  const tone=(city||stone)&&darkness>.04?'archMoon:'+sceneNightBand()*(stone&&!city&&earlyMeadowOwnsNight()?.45:.70):'none'
  if(stone){
   ctx.save();ctx.beginPath();ctx.rect(-26,-h,52,h+3);ctx.clip()
@@ -45028,6 +45038,8 @@ cityRoutesDialog.addEventListener('cancel',e=>{if(cityRouteDraft>=0){e.preventDe
 /* ISKRA_MAMMOTH_HUNT_V1 — little vignettes on the Stone Age meadow.
    All world art is pre-rendered (eight true directions), no frame readback.
    Purely cosmetic: none of these states adds or removes energy or workers. */
+// ISKRA_MAMMOTH_FIELD_PAUSE_V1: live herd/hunts paused while this meadow is reassigned.
+const mammothFieldEnabled=false
 const mammothVisualMotion=matchMedia('(prefers-reduced-motion: reduce)')
 // ISKRA_MAMMOTH_MARKED_GLADE_V2. Five overlapping lanes across the surveyed
 // east clearing, with their footpaths inset from the hand-drawn boundary.
@@ -45047,7 +45059,7 @@ const mammothArtFiles={
 }
 const mammothAssets=Object.create(null)
 function mammothAtlas(name){
- if(!firstSparkEconomy())return null
+ if(!mammothFieldEnabled||!firstSparkEconomy())return null
  if(!mammothAssets[name]){
   const im=new Image();im.decoding='async';im.src=mammothArtFiles[name];mammothAssets[name]=im
  }
@@ -45080,11 +45092,11 @@ function mammothYearStart(anchor){
  return Number.isFinite(born)&&born>0?Math.max(anchor,born):Math.max(anchor,archive()?.calendar||anchor)
 }
 function mammothYearReady(at=clockNow(),anchor=seasonClockAnchor(at)){
- return epoch===0&&s.c.world===0&&at-mammothYearStart(anchor)>=4*seasonSpan
+ return mammothFieldEnabled&&epoch===0&&s.c.world===0&&at-mammothYearStart(anchor)>=4*seasonSpan
 }
 function mammothYearProgress(at=clockNow(),anchor=seasonClockAnchor(at)){
  const started=mammothYearStart(anchor),year=4*seasonSpan,elapsed=Math.max(0,at-started)
- return {ready:epoch===0&&s.c.world===0&&elapsed>=year,started,elapsed,year}
+ return {ready:mammothFieldEnabled&&epoch===0&&s.c.world===0&&elapsed>=year,enabled:mammothFieldEnabled,started,elapsed,year}
 }
 window.iskraMammothYearStats=()=>{
  const p=mammothYearProgress()
@@ -45092,6 +45104,7 @@ window.iskraMammothYearStats=()=>{
 }
 
 function mammothVisitAt(at=clockNow(),season=climate(),anchor=seasonClockAnchor(at)){
+ if(!mammothFieldEnabled)return null
  const forced=window.iskraLabControls.mammothAt
  if(epoch===0&&forced&&at>=forced&&at<forced+120000)return {elapsed:30+(at-forced)/1000,remaining:120-(at-forced)/1000,stamp:Math.floor(forced/1000)}
  if(!mammothYearReady(at,anchor))return null
@@ -45131,7 +45144,7 @@ function mammothVisitorPose(clock,i,visit,entryAge=visit.elapsed){
  return mammothPathLeg(i,p,mix,coming<=leaving,clock)
 }
 function mammothTapAt(x,y,scaleX,scaleY){
- if(epoch!==0||s.c.world!==0)return null
+ if(!mammothFieldEnabled||epoch!==0||s.c.world!==0)return null
  let hit=null
  for(const o of mammothTapTargets){
   const u=(x-o.x)/Math.max(o.rx,8/scaleX),v=(y-o.y)/Math.max(o.ry,8/scaleY),d=u*u+v*v
@@ -45146,7 +45159,7 @@ function mammothRewardClaimed(stamp){
      return item!==null&&mammothRewardStamp(Number(item))>=stamp}catch{return false}
 }
 function mammothDialog(o){
- if(modal.open||!o||o.stamp!==mammothVisitAt()?.stamp)return
+ if(!mammothFieldEnabled||modal.open||!o||o.stamp!==mammothVisitAt()?.stamp)return
  const adult=mammothMembers[o.i]?.age==='adult'
  const title=adult?'Шерстистый мамонт':'Молодой мамонт'
  const lore=adult?'Густая шерсть защищает его от ветра и снега. Мамонты приходят на дальнюю поляну за травой, а потом уходят обратно за лес.':
@@ -45336,6 +45349,7 @@ function mammothRenderActor(image,kind,pose,scale,rows,cell,foot,size){
  ctx.restore()
 }
 function queueMammothLife(add,flood,ms){
+ if(!mammothFieldEnabled){mammothTapTargets.length=0;return}
  const st=mammothSession,key=s.c.world+':'+epoch+':'+s.c.runs
  if(st.key!==key){Object.assign(st,{key,last:null,clock:0,next:54,cycle:0,job:null,missing:-1,replaceAt:0,stamp:-1,entryAt:0,depart:null,lastPos:[]})}
  if(epoch!==0||s.c.world!==0||!s.l[1]||document.hidden||vkHidden||overlayPause){st.last=null;return}
@@ -46008,7 +46022,7 @@ function guest(id){
  const p=life();p.guest=id;p.delay=120;guestPlacement={life:p,id,plot:plotKey,site};return apply()
 }
 function mystery(id){
- safe();closePanels();id=Number(id);if(!tales[id])throw Error('Нет такой тайны')
+ safe();id=Number(id);if(id===14)throw Error('Шествие временно недоступно: ближний участок стены убран');closePanels();if(!tales[id])throw Error('Нет такой тайны')
  // Lab-only reset of the single discovery permits repeatedly examining actual sprite.
  if([5,11,15].includes(id)){
   if(epoch!==0)setEra(0)
@@ -46028,7 +46042,7 @@ function mystery(id){
 }
 function ball(){safe();closePanels();if(epoch>1)setEra(0);season(1);daytime('evening');weather(0);if(!window.iskraLabBallLightning?.())throw Error('Эффект ещё загружается');return apply()}
 function circles(){safe();closePanels();if(epoch!==0)setEra(0);season(1);daytime('day');weather(0);const d=discoveries.find(v=>v.id==='wheat-field-v1');if(d&&!has(d.id))learnNews(d,false);if(!window.iskraLabCropCircles?.())throw Error('Поле пшеницы ещё не открыто или графика загружается');return apply()}
-function mammoths(){safe();closePanels();if(epoch!==0)setEra(0);season(0);daytime('day');weather(0);lab.mammothAt=clockNow();return apply()}
+function mammoths(){safe();if(!mammothFieldEnabled)throw Error('Мамонты временно отключены');closePanels();if(epoch!==0)setEra(0);season(0);daytime('day');weather(0);lab.mammothAt=clockNow();return apply()}
 function folklore(id){
  safe();closePanels();const r=folkloreById.get(id);if(!r)throw Error('Нет такого поверья')
  const spot=folkloreSpot(r);if(spot<0)throw Error('Нет свободного места для знака')
@@ -46091,8 +46105,8 @@ menu('Событие',[...events.map((x,i)=>[i,x[0]]).filter(x=>![17,19,20].incl
 btn('Завершить событие',stopEvents);btn('Вернуть естественную погоду / время',natural)
 menu('Бонус',[[0,'Энергия'],[1,'Усиление тапа'],[2,'Усиление выработки'],...Object.entries(rareStarTypes).map(([k,v])=>[k,v.name])],bonus)
 menu('Гости',guests.map((x,i)=>[i,x]),guest)
-menu('Тайны',tales.map((x,i)=>[i,x]),mystery)
-btn('Шаровая молния',ball);btn('Круги на поле',circles);btn('Стадо мамонтов',mammoths)
+menu('Тайны',tales.map((x,i)=>[i,x]).filter(([i])=>i!==14),mystery)
+btn('Шаровая молния',ball);btn('Круги на поле',circles);if(mammothFieldEnabled)btn('Стадо мамонтов',mammoths)
 menu('Редкие знаки',folkloreRows.map(r=>[r[0],r[1]]),folklore)
 menu('Небесные явления',airFlybys.map((r,i)=>[i,r[1]]),sky)
 menu('Экспедиция',voyages.map((x,i)=>[i,x]),expedition)
