@@ -4728,7 +4728,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v38.js?v=1"></script>
+<script src="./event-lab-addon-v39.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -8151,6 +8151,47 @@ function eventAt(now){
  if(s.weather===NORDOST&&window.iskraExtremeNordost?.(now))return window.iskraExtremeNordostEvent();
  return events[s.weather]??null
 }
+// ISKRA_ONE_BORA_PER_WINTER_V1. The underlying calendar (not the holiday
+// art) owns this quota; the saved archive survives a render/era/prestige change.
+function normalizeBoraWinter(raw,oldFront){
+ const year=v=>Number.isSafeInteger(v)&&v>=0?v:-1;
+ return {year:Math.max(year(raw?.year),oldFront?.manual===true?-1:year(oldFront?.year))};
+}
+function naturalBoraYear(at=clockNow()){
+ const season=Math.floor(calendarSeasonTime(at));return season%4===3?Math.floor(season/4):-1;
+}
+function naturalBoraAvailable(at=clockNow()){
+ const y=naturalBoraYear(at),a=archive();
+ return y>=0&&!activeFirstIce()&&y>(a.boraWinterV1?.year??-1);
+}
+function naturalBoraMark(at=clockNow()){
+ const y=naturalBoraYear(at),a=archive();
+ if(y>=0&&y>(a.boraWinterV1?.year??-1)){a.boraWinterV1={year:y};return true}
+ return false
+}
+function naturalBoraObserve(at=clockNow()){
+ // A pending natural precursor or paused gale may resume next winter;
+ // that winter is then already occupied. Explicit event-lab fixtures
+ // are intentionally not counted and remain independently repeatable.
+ const forced=window.iskraLabControls?.disaster,r=archive().nordostFront;
+ if(forced||r?.manual===true)return;
+ const pending=r&&r.run===s.c.runs&&r.era===epoch&&(r.stage==='front'||r.stage==='gale');
+ const active=s.weather===NORDOST&&s.weatherEnd>at;
+ if((pending||active)&&naturalBoraMark(at))save()
+}
+function tryNaturalBora(at){
+ if(!naturalBoraAvailable(at))return false;
+ const a=archive(),previous=a.boraWinterV1;
+ // Reserve before the addon's save() so a successfully scheduled front and
+ // its quota are persisted atomically. Rollback if scheduling declines.
+ naturalBoraMark(at);
+ if(s.c.world===0&&epoch<=1){
+  if(window.iskraScheduleNordost?.(NORDOST,at))return 'scheduled';
+  if(previous===undefined)delete a.boraWinterV1;else a.boraWinterV1=previous;
+  return false
+ }
+ return 'direct'
+}
 function weatherTick(){
  if(window.iskraPortraitBlocked?.())return
  let now=clockNow()
@@ -8172,6 +8213,7 @@ function weatherTick(){
  syncMeteorUrgent()
  const introProtected=introCalamityProtected()
  const forced=window.iskraLabControls.disaster
+ naturalBoraObserve(now)
  if(!['drought','fire'].includes(forced))window.iskraDroughtTick?.(now,introProtected)
  if(!['front','gale'].includes(forced))window.iskraNordostFrontTick?.(now,introProtected)
  if(forced&&['drought','fire','gale'].includes(forced)&&s.weatherEnd<=now){window.iskraLabControls.disaster=null;archive().summerDrought=null;if(forced==='gale'&&archive().nordostFront){const r=archive().nordostFront;r.coolRecover=r.galeEnd||now;r.stage='done';r.due=0;r.remaining=0}else archive().nordostFront=null}
@@ -8180,8 +8222,10 @@ function weatherTick(){
  if(!introProtected&&s.weatherEnd>now){
   const winter=climate()===3
   if(s.weather===0&&winter){
-   tick();s.weather=NORDOST
-   report(2,NORDOST);addUnique(archive().events,NORDOST);save()
+   // A flood crossing into winter cannot bypass the natural bora quota.
+   // In the early eras, preserve the weather system's genuine precursor.
+   const bora=tryNaturalBora(now);
+   if(bora==='direct'){tick();s.weather=NORDOST;report(2,NORDOST);addUnique(archive().events,NORDOST);save()}
   }else if(s.weather===NORDOST&&!winter||s.weather===RIDGE_WALKER&&(s.c.world!==0||epoch<5)){
    tick();s.weatherEnd=0
   }
@@ -8196,7 +8240,11 @@ function weatherTick(){
  }
  if(!s.nextWeather)s.nextWeather=now+45000+Math.random()*45000
  if(!introProtected&&!window.iskraNordostBlocksEvents?.()&&s.weather!==DROUGHT_EVENT&&s.weather!==FOREST_FIRE_EVENT&&!document.hidden&&!modal.open&&!atlas.open&&!portalDialog.open&&!overlayPause&&!meteorScene&&!(s.c.world===0&&epoch>=4&&archive().meteorImpact?.stage===2)&&now>=s.nextWeather){
-  tick();const rolled=rollEvent();if(!window.iskraScheduleNordost?.(rolled,now)){s.weather=rolled;report(2,s.weather,s.weather===0&&hanFloodEpoch()?1:0);addUnique(archive().events,s.weather);s.weatherEnd=now+eventSeconds(s.weather)*1000;s.nextWeather=now+95000+Math.random()*85000;save()}
+  tick();let rolled=rollEvent(),bora=rolled===NORDOST?tryNaturalBora(now):false;
+  // Old fallback immediately emitted raw NORDOST whenever the addon refused
+  // (including after a completed bora). Re-roll an ordinary event instead.
+  if(rolled===NORDOST&&!bora)rolled=rollEvent(true);
+  if(bora!=='scheduled'){s.weather=rolled;report(2,s.weather,s.weather===0&&hanFloodEpoch()?1:0);addUnique(archive().events,s.weather);s.weatherEnd=now+eventSeconds(s.weather)*1000;s.nextWeather=now+95000+Math.random()*85000;save()}
  }
  let e=eventAt(now),meteorLeft=meteorHudSeconds()
  weatherPanel.hidden=!e&&meteorLeft===null
@@ -13895,7 +13943,10 @@ function treeHaulNativeRoute(a){
  const near=treeHaulDist(source,tree)<Math.max(46,w*2.7)
  const remainsBehind=tree[1]<source[1]+ry*.3
  const rearOutside=[source[0]+rx*side,source[1]-ry*.76]
- const rear=[source[0]+rx*side*.17,source[1]-ry*.76]
+ // Cross the rear yard past the centreline; the final straight, lateral
+ // approach draws the timber along the back of the actual workshop, not
+ // across its front foundation. The building's real depth covers it.
+ const rear=[source[0]-rx*side*.30,source[1]-ry*.76]
  const shoulder=[source[0]+rx*side,source[1]+ry*.44]
  // ISKRA_TREE_HAUL_PRIORITY_ROUTE_V2. The surveyed south-east tree,
  // east-lower-copper [1245,826], uses the user's marked east-side approach.
@@ -13968,8 +14019,10 @@ function treeLifeHaulPlan(a,rec,now){
  if(!treeFallCrop(a,rec))return null
  const {out,back}=treeHaulRoute(a,null)
  const start=Math.floor(now),arrive=start+Math.round(Math.max(1.0,out.len/11.4)*1000)
- const pickup=arrive+780,end=pickup+Math.round(Math.max(1.6,back.len/7.15)*1000)+650
- return {start,arrive,pickup,end,walkLength:out.len,haulLength:back.len,outPath:treeHaulEncodePath(out),backPath:treeHaulEncodePath(back)}
+ // The worker reaches the back yard, then pulls the final rope-length
+ // of the tree to the same rear endpoint before the crown is stored.
+ const deliveryMs=1100,pickup=arrive+780,end=pickup+Math.round(Math.max(1.6,back.len/7.15)*1000)+deliveryMs
+ return {start,arrive,pickup,end,deliveryMs,walkLength:out.len,haulLength:back.len,outPath:treeHaulEncodePath(out),backPath:treeHaulEncodePath(back)}
 }
 function treeLifeHaulBusy(now=clockNow()){
  if(typeof treeLifeFallenEntries!=='function')return false
@@ -14108,7 +14161,11 @@ function treeHaulProgress(a,r,now,c){
  const h=r.hauling
  if(!h||now<h.start||now>=h.end)return null
  const route=treeHaulRoute(a,h)
- let actor=treeHaulActorPose,log=null,rope=false
+ let actor=treeHaulActorPose,log=null,rope=false,delivery=false
+ // Old jobs have the original 650ms tail and keep their saved timetable.
+ // New jobs hold the complete disappearing pose for a longer final pull.
+ const tail=Math.max(300,Math.min(1400,Number.isFinite(h.deliveryMs)?h.deliveryMs:650));
+ const rearAt=h.end-tail,pull=tail*.60,store=tail-pull;
  if(now<h.arrive){
   const u=clamp01((now-h.start)/Math.max(1,h.arrive-h.start))
   const d=route.out.len*u
@@ -14118,12 +14175,18 @@ function treeHaulProgress(a,r,now,c){
   onRoute(route.out,route.out.len,1,actor)
   actor.moving=false;actor.farmBend=.17*Math.sin(Math.PI*clamp01((now-h.arrive)/Math.max(1,h.pickup-h.arrive)))
  }else{
-  const k=clamp01((now-h.pickup)/Math.max(1,h.end-h.pickup-650))
+  const k=clamp01((now-h.pickup)/Math.max(1,rearAt-h.pickup))
   const d=route.back.len*k
   onRoute(route.back,d,1,actor);actor.walk=(route.out.len+d)/Math.max(1,walkerSceneH(actor.y)*.24)
   actor.moving=k<.999;actor.farmBend=.075
   const f=treeHaulSettle(clamp01((now-h.pickup)/550))
-  const len=walkerSceneH(actor.y)*.42,dBehind=Math.max(0,d-len*f)
+  const len=walkerSceneH(actor.y)*.42;
+  // Previously the worker stopped at the rear but the crown forever
+  // retained the trailing offset. Pull that offset all the way in while
+  // the worker is in the yard. No scale trick or teleport of the trunk.
+  delivery=now>=rearAt;
+  const receive=delivery?treeHaulSettle(clamp01((now-rearAt)/Math.max(1,pull))):0;
+  const dBehind=Math.max(0,d-len*f*(1-receive));
   const trail=onRoute(route.back,dBehind,1,treeHaulPathPose)
   const xx=trail.x,yy=trail.y
   // Follow the actual reverse arc, not a straight offset in world space.
@@ -14141,8 +14204,10 @@ function treeHaulProgress(a,r,now,c){
   rope=true
  }
  actor.j=8;actor.farmCargo=null;actor.cargo=false;actor.alpha=Math.min(1,(now-h.start)/220)
- const fade=clamp01((h.end-now)/550);actor.alpha*=fade
- return {actor,log,rope,fade}
+ // Fade the single real tree only after its cut end has actually been
+ // pulled to the workshop's rear endpoint, never on the open trail.
+ const fade=clamp01((h.end-now)/Math.max(1,store));actor.alpha*=fade
+ return {actor,log,rope,fade,delivery}
 }
 function treeHaulRope(actor,log,opacity){
  if(!log||opacity<=0)return
@@ -14168,17 +14233,27 @@ function treeLifeHaulFrame(ms,flood,add){
   let job=null
   const paused=Number.isFinite(r.hauling?.pausedAt)
   const jobNow=paused?r.hauling.pausedAt:now
+  // The persisted lifecycle advances on its 1s cadence. At the exact
+  // visual delivery deadline the tree is already stored. Never revert
+  // to the original static crown in the intervening frame(s), including
+  // a delayed browser tick or a saved job loaded at its end.
+  if(r.reason==='wind'&&r.hauling&&jobNow>=r.hauling.end)continue;
   if(!workerTaken&&r.reason==='wind'&&r.hauling&&jobNow>=r.hauling.start&&jobNow<r.hauling.end){
    job=treeHaulProgress(a,r,jobNow,c)
    if(job){workerTaken=true;treeHaulFrameStats.plan=r.hauling
-    if(job.log){p=job.log;alpha=paused?1:job.fade;treeHaulFrameStats.carried++}
+    if(job.log){p=job.log;alpha=job.fade;treeHaulFrameStats.carried++}
    }
   }
   if(r.reason==='flood'){treeHaulFrameStats.flood++;treeHaulFrameStats.floodPositions.push({id:a.id,x:p.x,y:p.y,floating:!!p.floating,drifting:!!p.drifting,finish:r.floodMotion?.finish??null})}
   else {treeHaulFrameStats.wind++;treeHaulFrameStats.windPositions.push({id:a.id,x:p.x,y:p.y,theta:p.theta,ground:p.ground,shadow:!!c.v.mask})}
   // A fallen crown is independently depth sorted. Its grounded midpoint is
   // used as the sort key; drifting timber is sorted by its current waterline.
-  const depth=p.y+Math.cos(p.theta)*(-c.dh*.18)*(p.ground??0)
+  let depth=p.y+Math.cos(p.theta)*(-c.dh*.18)*(p.ground??0)
+  // The delivery endpoint and the final trunk pull are physically behind
+  // the same building whose render key is its registered source foot.
+  // Its facade must occlude the crown/shadow even if the long crown's
+  // midpoint heuristic would incorrectly put it above the facade.
+  if(job?.delivery)depth=Math.min(depth,worldSourceFoot(4)[1]-.08);
   const item=p,opacity=alpha
   add(depth,'fallen-tree-'+a.id,()=>{
    ctx.save()
@@ -14189,7 +14264,7 @@ function treeLifeHaulFrame(ms,flood,add){
   },3)
   if(job&&!paused){
    const {actor,log,rope,fade}=job,{x,y}=actor
-   treeHaulFrameStats.workerPose={id:a.id,x,y,phase:log?'drag':jobNow<r.hauling.arrive?'walk':'pickup',log:log&&{x:log.x,y:log.y}}
+   treeHaulFrameStats.workerPose={id:a.id,x,y,phase:log?(job.delivery?'store':'drag'):jobNow<r.hauling.arrive?'walk':'pickup',log:log&&{x:log.x,y:log.y,depth,opacity:alpha}}
    add(y,'tree-woodcutter-haul',()=>{
     if(rope)treeHaulRope(actor,log,fade)
     drawWalker(actor,x,y,ms/1000)
@@ -21775,11 +21850,17 @@ function paintTreeGrowthStage(a,flood,city=false){
  const [fx,fy]=uxy(a.foot),cut=floodCutY(flood,fy)
  if(cut!==null&&cut<=to[1])return true
  if(flood)floodDecorRipples(flood,fx,fy,to,v.legacy?v.tile:v.image,v.legacy?null:v.cell,31,fx,a.flip)
- const lean=(v.stage==='broken'||v.stage==='sawn')?0:growthWind(a,v,fx),state=!!flood||!!a.flip||lean!==0
+ const stump=v.stage==='broken'||v.stage==='sawn',bora=stump?0:boraTreeLean(fx,fy)*(a.flip?-1:1),lean=stump||bora?0:growthWind(a,v,fx),state=!!flood||!!a.flip||lean!==0||bora!==0
  if(state)ctx.save();if(flood)clipFloodBuilding(flood,fy,fx)
  if(a.flip){ctx.translate(2*fx,0);ctx.scale(-1,1)}
- if(lean)ctx.transform(1,0,lean,1,-lean*fy,0)
- if(v.legacy)ctx.drawImage(v.tile,...to);else ctx.drawImage(v.image,...v.cell,...to);if(state)ctx.restore()
+ if(bora){
+  const im=v.legacy?v.tile:v.image,cell=v.legacy?[0,0,im.width,im.height]:v.cell;
+  boraFlexDraw(ctx,im,...cell,...to,fy,to[3],bora,to[3]<8)
+ }else{
+  if(lean)ctx.transform(1,0,lean,1,-lean*fy,0)
+  if(v.legacy)ctx.drawImage(v.tile,...to);else ctx.drawImage(v.image,...v.cell,...to)
+ }
+ if(state)ctx.restore()
  if(v.stage!=='broken'&&v.stage!=='sawn')paintRootSnowBank(fx,fy,to[2]*.42,to[3]*.26,flood)
  return true
 }
@@ -22185,8 +22266,9 @@ function paintPhenologyTree(a,flood,city=false){
  drawTreeLight(wholeSeasonSprite(tile),null,0,dest,darkness*(city?1:.53),atlasTreeFoot(a.foot,rect,lean,p.green<=.004))
  if(festive){
   ctx.globalAlpha=festiveAlpha;ctx.filter='none'
-  ctx.transform(1,0,lean*.40,1,-lean*.40*anchor,0)
-  festiveStaticMasked(ctx,wholeSeasonSprite(tile),null,0,dest,'grove',festiveStaticSeed(a.id),darkness>.32)
+  const bora=boraTreeLean(f[0],anchor);
+  if(bora){const trim=festiveStaticTile(wholeSeasonSprite(tile),'grove',festiveStaticSeed(a.id),festiveStaticMode(),darkness>.32);if(trim)boraFlexDraw(ctx,trim,0,0,trim.width,trim.height,...dest,anchor,dest[3],bora,dest[3]<8)}
+  else{ctx.transform(1,0,lean*.40,1,-lean*.40*anchor,0);festiveStaticMasked(ctx,wholeSeasonSprite(tile),null,0,dest,'grove',festiveStaticSeed(a.id),darkness>.32)}
  }
  if(state)ctx.restore()
  if(a.kind!=='rail')paintRootSnowBank(f[0],f[1],dest[2]*.43,dest[3]*.28,flood)
@@ -22207,7 +22289,7 @@ let introTreeView=null
 function setIntroTreeView(flood){
  const [dx,dy,z]=meadowView
  if(s.c.world!==0||epoch!==0||z<=1.004||quakeView[2]!==1||lastEvent===2||
-    treeQuakeImpulse.energy>.001||flood||iskraFestiveArtActive()){
+    treeQuakeImpulse.energy>.001||boraTreeFlex.level||flood||iskraFestiveArtActive()){
   introTreeView=null;return
  }
  const guardX=2+2*W/(z*map.width),guardY=2+2*H/(z*map.height)
@@ -22530,7 +22612,8 @@ function firstForestDrawOrder(sites){
  firstForestClusters.set(sites,out);return out
 }
 function paintFirstForestBatch(a){
- 
+ // A rigid cluster cannot bend at independent ground anchors in a gale.
+ if(boraTreeFlex.level){for(const tree of a.firstForestBatch)paintEarlyGrove(tree,null,false);return}
  const m=ctx.getTransform()
  if(m.b||m.c||m.a<=0||m.d<=0||m.e||m.f){
   for(const tree of a.firstForestBatch)paintEarlyGrove(tree,null,false)
@@ -24958,6 +25041,60 @@ function groveWindPatch(source,k,lean){
  q.drawImage(bank.sprite,0,0);q.restore()
  bank.pose=pose;return bank.composite
 }
+// ISKRA_BORA_ROOT_FLEX_V1. Strong one-way bending in the actual Bora,
+// including the strengthening cold front and gradual recovery. No new
+// texture, canvas, image bitmap or wind-pose atlas is built for a gust.
+const boraTreeFlex={owner:null,era:-1,t:null,level:0,direction:-1,body:0,shadow:0,split:0,single:0};
+function updateBoraTreeFlex(t){
+ const b=boraTreeFlex;
+ if(b.owner!==s.c||b.era!==epoch){b.owner=s.c;b.era=epoch;b.t=null;b.level=0;b.direction=-1}
+ if(s.c.world!==0||epoch>1||calamityReduced()){b.t=t;b.level=0;return}
+ const raw=window.iskraBoraWind?.(clockNow(),visibleAir(),lastEvent);
+ const gale=lastEvent===NORDOST||window.iskraScheduledGale?.()===true||visibleAir()===12;
+ // A front is not yet a full storm. Its actual cooling wind supplies the
+ // increasing envelope; the fully active disaster reaches the strong pose.
+ const target=gale?1:raw<0?seasonEase(clamp01((-raw-1.15)/2.51)):0;
+ if(target>0)b.direction=raw<0?Math.sign(raw):-1;
+ const dt=b.t===null?0:t-b.t;
+ if(b.t===null||dt<0||dt>6)b.level=target;
+ else b.level+=(target-b.level)*(1-Math.exp(-Math.min(.4,dt)*(target>b.level?1.15:.85)));
+ b.t=t;if(!target&&b.level<.004)b.level=0;
+}
+function boraTreeLean(x,y){
+ const b=boraTreeFlex;if(!b.level)return 0;
+ // Wind remains on the same side. A low-duty, broad easing trough gives
+ // a brief natural recoil each ~11 seconds, then the next heavy gust.
+ // Closely spaced trees share the wind but their crowns are not synchronous.
+ const phase=b.t*(Math.PI*2/10.8)+x*.018+y*.012,
+       release=Math.pow(.5+.5*Math.cos(phase),6),flutter=.95+.05*Math.sin(b.t*2.7+x*.114-y*.041);
+ return -b.direction*b.level*aspect*(.13+.65*(1-release))*flutter;
+}
+function boraTreeMatrix(q,m,shear,offset){q.setTransform(m.a,m.b,m.a*shear+m.c,m.b*shear+m.d,m.a*offset+m.e,m.b*offset+m.f)}
+// Piecewise continuous affine bending: the bottom trunk flexes gently, the
+// crown much harder. Both strips join at the exact same height and x; the
+// surveyed root cannot move. Reuse an existing RGBA/mask frame, no raster bake.
+function boraFlexDraw(q,im,sx,sy,sw,sh,x,y,w,h,rootY,bodyH,lean,single=false,shadow=false){
+ const m=q.getTransform(),b=boraTreeFlex,hinge=rootY-bodyH*.43,at=(hinge-y)/h;
+ if(shadow)b.shadow++;else b.body++;
+ try{
+  if(single||at<=.015||at>=.985){
+   b.single++;boraTreeMatrix(q,m,lean,-lean*rootY);
+   if(shadow&&decorGLShadowOptIn)decorGLShadowDraw(q,im,sx,sy,sw,sh,x,y,w,h);else q.drawImage(im,sx,sy,sw,sh,x,y,w,h);
+   return;
+  }
+  b.split++;
+  const lower=lean*.38,upper=lean*1.43,cut=sh*at,dh=h*at;
+  // Transform the full top & bottom source rectangles, preserving the
+  // existing straight horizontal seam under both the body and its cast.
+  boraTreeMatrix(q,m,upper,-lower*rootY+(lower-upper)*hinge);
+  if(shadow&&decorGLShadowOptIn)decorGLShadowDraw(q,im,sx,sy,sw,cut,x,y,w,dh);else q.drawImage(im,sx,sy,sw,cut,x,y,w,dh);
+  boraTreeMatrix(q,m,lower,-lower*rootY);
+  if(shadow&&decorGLShadowOptIn)decorGLShadowDraw(q,im,sx,sy+cut,sw,sh-cut,x,y+dh,w,h-dh);else q.drawImage(im,sx,sy+cut,sw,sh-cut,x,y+dh,w,h-dh);
+ }finally{q.setTransform(m)}
+}
+function boraAtlasLean(point,w,h){return point?boraTreeLean(point.x,point.y)*(point.flip?-1:1)*(point.h/h)/(point.w/w):0}
+window.iskraBoraTreeStats=()=>({level:boraTreeFlex.level,direction:boraTreeFlex.direction,t:boraTreeFlex.t,body:boraTreeFlex.body,shadow:boraTreeFlex.shadow,split:boraTreeFlex.split,single:boraTreeFlex.single});
+
 /* ISKRA_SMOOTH_TREE_CLIPS_V2: slow continuous envelopes and denser baked poses. */
 const treeWindFrame={t:0,quiet:false,power:0,foliage:0,strength:null}
 const coniferSwayRate=5
@@ -24971,7 +25108,7 @@ function updateTreeWindFrame(t){
  const b=treeWindFrame,s=smokeWindState
  const bakeDt=bakedTreePhaseAt===null?0:Math.min(.2,Math.max(0,t-bakedTreePhaseAt))
  bakedTreePhaseAt=t;bakedTreePhase+=bakeDt*(12+6*b.power)
- b.t=t;b.quiet=calamityReduced()
+ b.t=t;b.quiet=calamityReduced();updateBoraTreeFlex(t)
  // Do not jerk the crown when a weather slot changes or reverses its wind.
  if(b.strength===null)b.strength=s.strength
  else b.strength+=(s.strength-b.strength)*(1-Math.exp(-bakeDt*.62))
@@ -25574,6 +25711,29 @@ function groundWeatherOverlay(v){
  if(s.c.world!==0||epoch>1||activeFirstIce())return null;
  const physical=winterBlend(v),native=seasonWinterBlend(v),cal=calendarClimate(),autumn=cal===2,spring=cal===0,bare=autumn?autumnBareWeight():spring?springBareWeight():0;
  const grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none',q=physicalGroundArt;
+ // Winter open ground is always bare soil beneath the *physical* snow.
+ // Do not infer the base from the weight of the seasonal raster: winter
+ // can begin while the prior autumn/spring plate is still on screen, and
+ // the festive season may hold the visible season in winter even when
+ // the underlying calendar has advanced. The ground mask does not touch
+ // trees, mountains, river, architecture, or the seasonal sky.
+ if(cal===3||climate()===3){
+  const n=Math.round(clamp01(physical)*32)/32;
+  // Fully loaded winter plate is already snowy. The fast single bare
+  // overlay gives exactly the old native winter pixels at the same snow
+  // level without ever rebuilding a composite in the normal case.
+  if(native>=.99999){
+   if(n>=1)return null;
+   const im=groundArtTile('bare',grade,v);if(!im)return null;
+   return {im,kind:'bare',bounds:q.bounds,weight:1-n,bare:1,snow:n};
+  }
+  // On a stale or seasonal crossfade plate, overwrite all masked terrain
+  // with the actual bare / snow material, including zero and full cover.
+  if(n<=0||n>=1){const kind=n<=0?'bare':'snow',im=groundArtTile(kind,grade,v);if(!im)return null;
+   return {im,kind,bounds:q.bounds,weight:1,bare:1,snow:n};}
+  if(!groundArtReady(true))return null;
+  return groundSeasonComposite(v,grade,physical,1,'winter');
+ }
  // Late autumn's seasonal raster also starts blending toward winter.
  // Replace only the open ground with true autumn/bare/snow material so
  // the winter forest/mountains and phenology keep their seasonal blend.
@@ -27083,6 +27243,15 @@ function drawBakedTree(q,owner,im,dst,rx,ry,lean,leafless,point,prepared=null){
 }
 
 function paintAtlasTreeLayers(q,day,image,dest,rootXRatio,rootYRatio,lean,leafless=false,point=null,prepared=null){
+ const bora=boraTreeFlex.level?boraAtlasLean(point,dest[2],dest[3]):0;
+ if(bora){
+  if(prepared)day=image=detachedVariantImage(prepared.item);
+  const [x,y,w,h]=dest,rootY=y+clamp01(rootYRatio)*h;
+  boraFlexDraw(q,image,0,0,image.width,image.height,x,y,w,h,rootY,h,bora,point.h<8);
+  // Transparent freezing-rain highlights inherit the same rooted bend.
+  paintLocalGlazeTree(q,day,dest,rootXRatio,rootYRatio,lean,leafless,point);
+  return;
+ }
  if(drawBakedTree(q,day,image,dest,rootXRatio,rootYRatio,lean,leafless,point,prepared)){paintLocalGlazeTree(q,day,dest,rootXRatio,rootYRatio,lean,leafless,point);return}
  if(prepared)day=image=detachedVariantImage(prepared.item)
  if(point?.conifer){paintConiferSprite(q,image,dest,rootXRatio,rootYRatio,lean,point);paintLocalGlazeTree(q,day,dest,rootXRatio,rootYRatio,lean,leafless,point);return}
@@ -28825,7 +28994,7 @@ function barracksStage(e=epoch){const r=barracksRecord(e);return r?.stage??(barr
 function barracksStageTile(e,season,stage){
  return e===0?dawnBarracksTile(season,stage):e===1&&typeof hanBarracksTile==='function'?hanBarracksTile(season,stage):null
 }
-function barracksReady(e=epoch){return !barracksEpochEnabled(e)||barracksStage(e)===4&&!!barracksStageTile(e,'summer',4)}
+function barracksReady(e=epoch){return !barracksEpochEnabled(e)||barracksStage(e)===4&&!!barracksStageTile(e,'summer',4)&&!!barracksStageTile(e,'winter',4)}
 function dawnBarracksHere(){return epoch===0&&s.c.world===0&&barracksStage(0)>0}
 function barracksStart(d){
  if(!barracksEpochEnabled()||!tribeKnown())return null
@@ -28881,10 +29050,10 @@ function barracksTick(d,dt){
  // when the current photo is decoded. One full stage on screen even
  // after reload/background, no clock-source or timestamp catch-up.
  const current=barracksStageTile(epoch,'summer',r.stage),next=barracksStageTile(epoch,'summer',r.stage+1);
- if(!current)return began
- barracksStageTile(epoch,'winter',r.stage);barracksStageTile(epoch,'winter',r.stage+1);
+ const currentSnow=barracksStageTile(epoch,'winter',r.stage),nextSnow=barracksStageTile(epoch,'winter',r.stage+1);
+ if(!current||!currentSnow)return began
  if(r.left>0){r.left=Math.max(0,r.left-Math.min(.5,Math.max(0,dt)));return began}
- if(!next)return began
+ if(!next||!nextSnow)return began
  r.stage++;r.left=r.stage===4?0:6;
  rememberHudEvent(r.stage===2?'Казармы: готов фундамент, устанавливается каркас.':r.stage===3?'Казармы: готов каркас, укладывается крыша.':'Казармы построены. Защитники готовы к выходу.')
  return true
@@ -31128,6 +31297,52 @@ function paintDawnHutApronShadow(id){
 }
 window.iskraDawnHutShadeStats=()=>({...dawnHutShadeStats,active:epoch===0&&s.c.world===0,ids:{...dawnHutShadeStats.ids}})
 
+// ISKRA_STUMP_GROUND_SHADOW_V1. A sawn/broken tree is a low, broad
+// caster: use its actual remaining stump silhouette, never the old crown.
+// A separate soft base contact must remain visible even in cloudy darkness.
+const stumpShadowSeats=new WeakMap();
+function stumpShadowSeat(im,root){
+ let m=stumpShadowSeats.get(im);if(m)return m;
+ const w=im.width,h=im.height,alpha=im.getContext('2d').getImageData(0,0,w,h).data;
+ const start=Math.max(0,Math.floor(clamp01(root[1])*h-h*.29));
+ let left=w,right=-1,bottom=-1;
+ // Measure only the opaque lower roots. Translucent snow/soil edging and
+ // the jagged top do not expand the ground contact. One scan per real mask.
+ for(let y=start;y<h;y++)for(let x=0;x<w;x++)if(alpha[(y*w+x)*4+3]>=158){left=Math.min(left,x);right=Math.max(right,x);bottom=Math.max(bottom,y)}
+ m=right>=left?{center:(left+right+1)/(2*w),width:(right-left+1)/w,bottom:(bottom+1)/h}:{center:root[0],width:.55,bottom:root[1]};
+ stumpShadowSeats.set(im,m);return m
+}
+function paintStumpGroundCast(v,dst,root,flip,lights,diffuse,diffuseMix,treeNightSoft,snow,opacity,tune=null){
+ const im=v.mask;if(!im?.width||!im?.height)return;
+ const [u,j,w,h]=dst,[x,y]=root;if(x<-w||x>W+w||y<0||y>H+h)return;
+ const ux=(x-u)/w,uy=(y-j)/h,cover=solarCloudCoverAt(x,y),seat=stumpShadowSeat(im,v.rootRatio);
+ let strongest=0,sum=0;for(const light of lights)if(light!==diffuse)sum+=light.alpha*light.alpha;
+ ctx.save();ctx.translate(x,y);
+ for(const light of lights){
+  const cloudSoft=seasonEase(clamp01((light.soft-.08)/.25))*.92;
+  // The stump is much shorter than the tree. Reuse its exact native mask
+  // and surveyed root, with a shorter local penumbra (no crown stretch).
+  const soft=Math.min(.76,Math.max(lightShadowCover(light.soft,cover),treeNightSoft,cloudSoft));
+  const a=dawnHutTreeAlpha(light,soft,cover,diffuse,diffuseMix,treeNightSoft,snow,sum);if(a<.002)continue;
+  const m=decorTreeShadeMask(im,ux,uy,soft);if(!m)continue;
+  const wx=w/m.w,hy=h/m.h,ray=dawnShadowDirection(light,x,y,1,1),mask=tune?tune(m):m.c;
+  ctx.save();ctx.globalAlpha=opacity*a;ctx.transform(flip?-1:1,0,-ray.x*.82,-ray.y*.78,0,.13);
+  if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask,u-x-m.pad*wx,j-y-m.pad*hy,mask.width*wx,mask.height*hy);
+  else ctx.drawImage(mask,u-x-m.pad*wx,j-y-m.pad*hy,mask.width*wx,mask.height*hy);
+  ctx.restore();strongest=Math.max(strongest,a);
+ }
+ // Place a single feathered ground contact around the actual root span,
+ // not a thin mature-tree root dot. Night and overcast retain this basal
+ // contact while the direct cast follows the real sun/moon direction.
+ const contactWidth=Math.max(.85,Math.min(w*1.35,w*(seat.width*1.32+.15))),
+       contactHeight=Math.max(.56,Math.min(contactWidth/Math.max(.5,aspect)*.48,h*.44+.40)),
+       center=(seat.center-ux)*w*(flip?-1:1),bottom=Math.max(-h*.20,Math.min(h*.10,(seat.bottom-uy)*h));
+ ctx.globalAlpha=opacity*Math.max(.24,.38+.055*clamp01(treeNightSoft/.95)+.04*snow-.12*strongest);
+ if(decorGLShadowOptIn)decorGLShadowDraw(ctx,valleyRootStamp(),center-contactWidth*.5,bottom-contactHeight*.42,contactWidth,contactHeight);
+ else ctx.drawImage(valleyRootStamp(),center-contactWidth*.5,bottom-contactHeight*.42,contactWidth,contactHeight);
+ ctx.restore()
+}
+
 function paintValleyDecorShadows(){
  dawnHutCastFrames.clear();dawnHutShadeStats.ids={}
  if(s.c.world!==0)return
@@ -31149,14 +31364,15 @@ function paintValleyDecorShadows(){
   const site=firstWorkTorchSite(i);if(site)paintHistoricTorchShadow(...site,lights,seasonEase(clamp01((darkness-.47)/.48)))
  }
  const opacity=ctx.globalAlpha
- const tree=(im,dst,root,flip=false,weight=1,growthLean=0,growthStage=false)=>{
+ const tree=(im,dst,root,flip=false,weight=1,growthLean=0,growthStage=false,boraAllowed=true)=>{
   if(!im||weight<=.01)return
   const [u,j,w,h]=dst,[x,y]=root
   if(x < -w || x > W+w || y<0 || y>H+h)return
   const ux=(x-u)/w,uy=(y-j)/h,cover=solarCloudCoverAt(x,y)
   ctx.save();ctx.translate(x,y)
   let strongest=0
-  const pose=growthStage?null:bakedTreeShadowPose(root,dst)
+  const bora=boraAllowed?boraTreeLean(x,y)*(flip?-1:1):0;
+  const pose=growthStage||bora?null:bakedTreeShadowPose(root,dst)
   for(const light of treeLights){
    const cloudSoft=seasonEase(clamp01((light.soft-.08)/.25))*.92
    const soft=Math.max(lightShadowCover(light.soft,cover),treeNightSoft,cloudSoft)
@@ -31169,7 +31385,7 @@ function paintValleyDecorShadows(){
    const wx=pose?0:w/m.w,hy=pose?0:h/m.h
    const ray=dawnShadowDirection(light,x,y,1,1)
    ctx.save();ctx.globalAlpha=opacity*a
-   ctx.transform(flip?-1:1,0,-ray.x*.82+growthLean*(flip?-1:1),-ray.y*.78,0,.13)
+   ctx.transform(flip?-1:1,0,-ray.x*.82+(bora?0:growthLean*(flip?-1:1)),-ray.y*.78,0,.13)
    if(pose){
     const c=pose.clip,k=pose.frame,pw=c.pad*w/c.w,ph=c.padY*h/c.h
     const scaleX=(w+2*pw)/c.mw,scaleY=(h+2*ph)/c.mh
@@ -31178,7 +31394,8 @@ function paintValleyDecorShadows(){
     const sx=k%bakedTreeColumns*mw,sy=Math.floor(k/bakedTreeColumns)*mh,dx=u-x-pw+(ox-c.margin)*scaleX,dy=j-y-ph+(oy-c.margin)*scaleY
     if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask,sx,sy,mw,mh,dx,dy,mw*scaleX,mh*scaleY)
     else ctx.drawImage(mask,sx,sy,mw,mh,dx,dy,mw*scaleX,mh*scaleY)
-   }else {if(decorGLShadowOptIn)decorGLShadowDraw(ctx,m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy);else ctx.drawImage(m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy);}
+   }else if(bora){boraFlexDraw(ctx,m.c,0,0,m.c.width,m.c.height,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy,0,h,bora,h<8,true)}
+   else {if(decorGLShadowOptIn)decorGLShadowDraw(ctx,m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy);else ctx.drawImage(m.c,u-x-m.pad*wx,j-y-m.pad*hy,m.c.width*wx,m.c.height*hy);}
    ctx.restore()
    strongest=Math.max(strongest,a)
   }
@@ -31190,7 +31407,7 @@ function paintValleyDecorShadows(){
  const nativeRect=a=>[a[0]*W/1536,a[1]*H/1024,a[2]*W/1536,a[3]*H/1024]
  const grove=a=>{
   if(a.firstForestBatch){for(const p of a.firstForestBatch)grove(p);return}
-  if(growthHasStage(a)){const v=growthFrame(a);if(v){tree(v.mask,nativeRect(v.rect),uxy(a.foot),a.flip,1,growthWind(a,v,uxy(a.foot)[0]),true);return}}
+  if(growthHasStage(a)){const v=growthFrame(a);if(v){if(v.stage==='broken'||v.stage==='sawn'){paintStumpGroundCast(v,nativeRect(v.rect),uxy(a.foot),a.flip,treeLights,diffuse,diffuseMix,treeNightSoft,snow,opacity);return}tree(v.mask,nativeRect(v.rect),uxy(a.foot),a.flip,1,growthWind(a,v,uxy(a.foot)[0]),true,v.stage!=='broken'&&v.stage!=='sawn');return}}
   const tile=a.grove?earlyGroveTile(a,false):leafCycleTile(a,leafCycleProfile(seasonTime(),a.index))
   const im=a.grove?(earlyGroveRigAlbedo.get(tile)??tile):tile
   if(im&&a.source)tree(im,nativeRect(a.displaySource??a.source),uxy(a.foot),a.flip)
@@ -33625,16 +33842,43 @@ const tribeTowerLots=Object.freeze([
  [[295,137],[379,156],[332,153],[310,149],[353,153]],
  [[295,137],[380,146],[332,153],[310,149],[355,153]]
 ]);
+// ISKRA_DEFENCE_ASSET_RECOVERY_V1. Keep the original authored assets and
+// their valid tiles. A transient failed request may not remain cached
+// forever. Reattempt the same active URL with bounded 1..30s backoff,
+// never preload an unbuilt site or another historical era.
+const defenceImageMeta=new WeakMap();
+function defenceImageValid(im){
+ if(!im?.naturalWidth||!im.naturalHeight)return false;
+ const m=defenceImageMeta.get(im);
+ return !m||(!m.w||im.naturalWidth===m.w)&&(!m.h||im.naturalHeight===m.h)&&im.naturalWidth>=m.minW&&im.naturalHeight>=m.minH
+}
+function defenceImageRequest(bank,key,src,w=0,h=0,minW=1,minH=1){
+ let im=bank.get(key);
+ if(!im){
+  im=new Image();im.decoding='async';bank.set(key,im);
+  defenceImageMeta.set(im,{src,w,h,minW,minH,failures:0,retryAt:0});im.src=src;
+ }else if(booted&&!window.iskraBootPreview&&im.complete&&!defenceImageValid(im)){
+  const m=defenceImageMeta.get(im),now=performance.now();
+  if(!m.retryAt)m.retryAt=now+1000;
+  else if(now>=m.retryAt){
+   m.failures++;m.retryAt=now+Math.min(30000,1000*Math.pow(2,Math.min(5,m.failures)));
+   const url=new URL(m.src,location.href);url.searchParams.set('iskraDefenceRetry',String(Date.now()));im.src=url.href;
+  }
+ }
+ return im
+}
 const tribeTowerTiles=new Map(),tribeTowerTierSheets=new Map();let tribeTowerTierEra=-1;
+function tribeTowerSheet(e,snow){
+ if(e<0||e>1)return null;
+ if(tribeTowerTierEra!==e){tribeTowerTierEra=e;tribeTowerTierSheets.clear();tribeTowerTiles.clear()}
+ return defenceImageRequest(tribeTowerTierSheets,e+':'+Number(snow),'tribe-watchtowers-'+(e?'han':'dawn')+'-'+(snow?'winter':'summer')+'-levels-v2.webp',1280,512)
+}
 const tribeTowerRenderStats={drawn:0,shadows:0,arrows:0,built:0,ready:0,shots:0,damage:0};
 function tribeTowerTile(state,snow=false,level=1){
  if(epoch>1||!state)return null;
- if(tribeTowerTierEra!==epoch){tribeTowerTierEra=epoch;tribeTowerTierSheets.clear();tribeTowerTiles.clear()}
  level=tribeBound(level||1,1,tribeTowerMaxLevel);
- const index=Number(snow),sheetKey=epoch+':'+index;
- let sheet=tribeTowerTierSheets.get(sheetKey);
- if(!sheet){sheet=new Image();sheet.decoding='async';sheet.src='tribe-watchtowers-'+(epoch?'han':'dawn')+'-'+(snow?'winter':'summer')+'-levels-v2.webp';tribeTowerTierSheets.set(sheetKey,sheet)}
- if(sheet.naturalWidth===1280&&sheet.naturalHeight===512){
+ const index=Number(snow),sheet=tribeTowerSheet(epoch,snow);
+ if(defenceImageValid(sheet)){
   const key='tier:'+epoch+':'+state+':'+index+':'+level;
   if(tribeTowerTiles.has(key))return tribeTowerTiles.get(key);
   const c=document.createElement('canvas');c.width=c.height=256;c.getContext('2d').drawImage(sheet,(level-1)*256,state===2?256:0,256,256,0,0,256,256);
@@ -33669,14 +33913,15 @@ function barracksSeasonPair(base,snow,mix){
  if(mix>=.99999)return {a:snow,b:null,t:0};
  return {a:base,b:snow,t:mix}
 }
+function dawnBarracksImage(season,stage){
+ const snow=season==='winter',key=stage+':'+(snow?'winter':'bare'),src=stage===4?(snow?'dawn/views/dawn-barracks-winter-v1.webp':'dawn/views/dawn-barracks-v1.webp'):'dawn/views/dawn-barracks-stage-'+stage+(snow?'-winter':'')+'-v1.webp';
+ return defenceImageRequest(dawnBarracksImages,key,src,320,155)
+}
 function dawnBarracksTile(season,stage=barracksStage(0)){
  if(stage<1||stage>4)return null
  const snow=season==='winter',key=stage+':'+(snow?'winter':'bare');
  if(dawnBarracksTiles.has(key))return dawnBarracksTiles.get(key);
- if(!dawnBarracksImages.has(key)){
-  const im=new Image();im.decoding='async';im.src=stage===4?(snow?'dawn/views/dawn-barracks-winter-v1.webp':'dawn/views/dawn-barracks-v1.webp'):'dawn/views/dawn-barracks-stage-'+stage+(snow?'-winter':'')+'-v1.webp';dawnBarracksImages.set(key,im);
- }
- const im=dawnBarracksImages.get(key);if(!im.naturalWidth)return null
+ const im=dawnBarracksImage(season,stage);if(!defenceImageValid(im))return null
  const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight
  c.getContext('2d').drawImage(im,0,0);dawnBarracksTiles.set(key,c);return c
 }
@@ -33750,13 +33995,16 @@ function queueDawnBarracks(v,flood,add){
 window.iskraDawnBarracksStats=()=>({...dawnBarracksStats,season:groundBuildingSeason(),stage:barracksStage(0),construction:barracksRecord(0)?{...barracksRecord(0)}:null,door:[...dawnBarracksDoor],rect:dawnBarracksRect(),tiles:dawnBarracksTiles.size,road:dawnBarracksHere()?dawnBarracksRoad:null})
 const hanBarracksImages=new Map(),hanBarracksTiles=new Map(),hanBarracksStats={draws:0,shadows:0,snow:0,night:0,training:0,trainingFrames:0,trainingPose:[0,0]};
 const hanBarracksTrainees=Array.from({length:2},(_,i)=>({j:700+i,hanExtraAppearance:i,team:false,side:-1,xDir:-1,yDir:0,weapon:'spear',alpha:1,attack:true,gait:0,fall:false,peace:false,moving:false,yaw64:unisAngle(-1,0)}));
+function hanBarracksImage(season,stage){
+ const key=(season==='winter'?'winter':'summer')+'-stage-'+stage;
+ return defenceImageRequest(hanBarracksImages,key,'han-barracks-'+key+'-v1.webp',336,198)
+}
 function hanBarracksTile(season,stage=barracksStage(1)){
  if(stage<1||stage>4)return null;
  const key=(season==='winter'?'winter':'summer')+'-stage-'+stage;
  if(hanBarracksTiles.has(key))return hanBarracksTiles.get(key);
- let im=hanBarracksImages.get(key);
- if(!im){im=new Image();im.decoding='async';im.src='han-barracks-'+key+'-v1.webp';hanBarracksImages.set(key,im)}
- if(!im.naturalWidth)return null;
+ const im=hanBarracksImage(season,stage);
+ if(!defenceImageValid(im))return null;
  const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;c.getContext('2d').drawImage(im,0,0);c.hanBarracksCaster=true;hanBarracksTiles.set(key,c);return c
 }
 function hanBarracksRect(){const w=Math.min(32.8,40*Math.min(1,aspect)),h=40*198/336;return [hanBarracksDoor[0]-w*.365,hanBarracksDoor[1]-h*.918,w,h]}
@@ -33887,13 +34135,29 @@ function tribePalisadeScene(){
  }
  cache.key=key;cache.segments=segments;return segments
 }
+function tribePalisadeSheet(e,snow){
+ return defenceImageRequest(tribePalisadeImages,e+':'+Number(snow),'tribe-palisade-'+(e?'han':'dawn')+'-'+(snow?'winter':'summer')+'-spans-v4.webp',e?510:504,e?673:778)
+}
 function tribePalisadeTile(site,snow=false){
  const key=epoch+':'+site.id+':'+Number(snow),cache=tribePalisadeTiles;if(cache.has(key))return cache.get(key);
- const iconKey=epoch+':'+Number(snow);let im=tribePalisadeImages.get(iconKey);
- if(!im){im=new Image();im.decoding='async';im.src='tribe-palisade-'+(epoch?'han':'dawn')+'-'+(snow?'winter':'summer')+'-spans-v4.webp';tribePalisadeImages.set(iconKey,im)}
- if(!im.naturalWidth||!im.naturalHeight)return null;
+ const im=tribePalisadeSheet(epoch,snow);
+ if(!defenceImageValid(im))return null;
  const [sx,sy,sw,sh,x,y,w,h]=site.cell,c=document.createElement('canvas');c.width=sw;c.height=sh;
- c.getContext('2d').drawImage(im,sx,sy,sw,sh,0,0,sw,sh);
+ const q=c.getContext('2d');q.drawImage(im,sx,sy,sw,sh,0,0,sw,sh);
+ // HAN_CONTINUOUS_LEFT_PALISADE_V1: the misplaced opening at world x322–327
+ // occurs in three equivalent authored spans as towers are added. Close
+ // those 29 transparent columns with this season's adjacent intact panel.
+ // The existing framed gate farther right, other spans and both grades
+ // are untouched. Shift the replacement to meet the left/right ground
+ // contacts exactly (five integer offset bands; no alpha interpolation).
+ if(epoch===1&&(site.id==='0-1'||site.id==='0-2'||site.id==='3-2')){
+  const start=site.id==='3-2'?74:164,gap=29;let begin=0;
+  for(let i=1;i<=gap;i++){
+   const shift=-5+Math.round(4*begin/(gap-1));
+   if(i<gap&&(-5+Math.round(4*i/(gap-1)))===shift)continue;
+   const width=i-begin;q.drawImage(im,sx+start+gap+begin,sy,width,sh,start+begin,shift,width,sh);begin=i;
+  }
+ }
  const out={tile:c,rect:[x,y,w,h]};cache.set(key,out);tribeTowerRenderStats.fenceBuilds=(tribeTowerRenderStats.fenceBuilds||0)+1;return out
 }
 // ISKRA_FENCE_GRADE_SHADOW_V1: the palisade follows a curved grade, unlike a house.
@@ -35677,6 +35941,8 @@ function migrate(c,b,raw,local){
  h.skyCivilLedger=skyCivilLedger(a.skyCivilLedger)
  h.ridgeReward=normalizeRidgeReward(a.ridgeReward)
  const nr=a.nordostFront;if(nr&&Number.isInteger(nr.run)&&nr.run===c.runs&&Number.isInteger(nr.era)&&nr.era>=0&&nr.era<=1&&Number.isInteger(nr.year)&&nr.year>=-1&&['front','gale','done'].includes(nr.stage)){h.nordostFront={run:nr.run,era:nr.era,year:nr.year,stage:nr.stage,remaining:Math.max(0,Math.min(nr.stage==='front'?240000:22000,Number(nr.remaining)||0)),due:0,galeStart:0,galeEnd:0,treePairKey:typeof nr.treePairKey==='string'?nr.treePairKey.slice(0,120):null,coolEntry:typeof nr.coolEntry==='number'&&Number.isFinite(nr.coolEntry)?Math.max(-80,Math.min(60,nr.coolEntry)):null,coolStart:Number.isFinite(nr.coolStart)?Math.max(0,nr.coolStart):0,coolRecover:Number.isFinite(nr.coolRecover)?Math.max(0,nr.coolRecover):0,coolWind:typeof nr.coolWind==='number'&&Number.isFinite(nr.coolWind)?Math.max(-3.66,Math.min(3.66,nr.coolWind)):null}}
+ h.boraWinterV1=normalizeBoraWinter(a.boraWinterV1,nr);
+ if(h.nordostFront&&nr?.manual===true)h.nordostFront.manual=true;
  const dry=a.summerDrought;if(dry&&Number.isInteger(dry.run)&&dry.run===c.runs&&Number.isInteger(dry.era)&&dry.era>=0&&dry.era<=20&&Number.isInteger(dry.year)&&dry.year>=-1){h.summerDrought={run:dry.run,era:dry.era,year:dry.year,active:dry.active===true,remaining:Math.max(0,Math.min(150000,Number(dry.remaining)||0)),spent:Math.max(0,Math.min(150000,Number(dry.spent)||0)),fire:dry.fire===true,start:0,segmentEnd:0,lastWetAt:Math.max(0,Math.min(clockNow(),Number(dry.lastWetAt)||0))}}
  h.longjiDiscovered=a.longjiDiscovered===true
  h.firstIce=normalizeFirstIce(a.firstIce)
@@ -41457,6 +41723,9 @@ function hydrate(obj,initial){
 function restoreLegacy(c,b,raw,local){
  let m=c.long=hydrate(raw.long,legacyTemplate()),p=b.life=hydrate(local.life,lifeTemplate())
  p.tribe=normalizeTribe(local.life?.tribe,tribeIdentity(p.start,b.story.seed,c.runs,c.world))
+ // A previously built barracks/tower is proof that the neighbor encounter
+ // was unlocked, including older migrations lacking the reply flag.
+ if(c.world===0&&(p.tribe.war.towers.some(Boolean)||p.tribe.war.fight||(Array.isArray(c.library.barracksConstructionV1?.eras)&&c.library.barracksConstructionV1.eras.some(r=>r?.stage>0)))){c.library.smokeNeighbourReply=true;c.library.smokeSignalAnswered=true;c.library.smokeSignalUnlocked=true;}
  for(let [key,size] of [['relic',6],['visitors',guestTotal],['solved',8]])m[key]=[...new Set((Array.isArray(raw.long?.[key])?raw.long[key]:[]).filter(i=>Number.isInteger(i)&&i>=0&&i<size))]
  m.visitorOrder=normalizeGuestOrder(raw.long?.visitorOrder)
  let valid=(a,n)=>Array.isArray(a)?a.filter(row=>Array.isArray(row)&&row.length===n&&row.every(x=>Number.isFinite(x)&&x>=-1&&x<1e90)).slice(-60):[]
@@ -43709,7 +43978,9 @@ function paintLocalGlazeTree(q,day,dest,rx,ry,lean,leafless,point){
  const amount=localGlazeAmount();if(amount<.015||q!==ctx)return
  const mask=window.iskraLocalFrostMask?.(day);if(!mask)return
  q.save();q.globalAlpha*=amount*.60
- if(point?.conifer)paintConiferSprite(q,mask,dest,rx,ry,lean,point)
+ const bora=boraTreeFlex.level?boraAtlasLean(point,dest[2],dest[3]):0;
+ if(bora){const [x,y,w,h]=dest;boraFlexDraw(q,mask,0,0,mask.width,mask.height,x,y,w,h,y+clamp01(ry)*h,h,bora,point.h<8)}
+ else if(point?.conifer)paintConiferSprite(q,mask,dest,rx,ry,lean,point)
  else{
   // Use native wind-pose cache with precisely the same hinges instead of
   // a static rim that would float off branches.
@@ -46341,13 +46612,13 @@ events.push(
   ['Засуха','Длительная жара выше +40 °C без осадков. Река мелеет: водяная мельница −92%, ферма −45%, колодец −50%. Общая выработка −10%.',.9,1],
   ['Лесной пожар','Огонь в глубине леса. Древесина: выработка 0%. Река остаётся мелкой; общая выработка ×0,8, штрафы засухи сохраняются.',.8,1]
 )
-function rollEvent(){
+function rollEvent(excludeBora=false){
  const winter=climate()===3
  if(s.c.world===0&&epoch>=5&&s.weather!==RIDGE_WALKER&&Math.random()<.067)return RIDGE_WALKER
  let pool=[winter?NORDOST:0,1,2,4,6+Math.min(10,epoch)]
  if(night())pool.push(5)
  if(epoch===7&&!s.l[28])pool.splice(4,1)
- let valid=pool.filter(x=>x!==s.weather&&!(x===13&&!s.l[28])&&!(x===0&&calendarClimate()===1&&firstIceLevelsReady()&&requiredIceAttempt()))
+ let valid=pool.filter(x=>x!==s.weather&&!(x===NORDOST&&(excludeBora||!naturalBoraAvailable()))&&!(x===13&&!s.l[28])&&!(x===0&&calendarClimate()===1&&firstIceLevelsReady()&&requiredIceAttempt()))
  return valid[Math.floor(Math.random()*valid.length)]
 }
 const holidays=['Праздник первых цветов','День солнца','Праздник урожая','Ночь огней']
@@ -47278,6 +47549,22 @@ function earthSceneAvailable(art){
 }
 const loadRoleNames={terrain:'чистая поляна',rawSupport:'исходные маски деревьев и валунов',riverSupport:'текстура реки',houses:'городские здания',roads:'улицы',back:'дальний край моста',front:'ближний край моста',plant:'электростанция',village:'архитектура долины',materials:'покрытия дорог'}
 const loadSeasonNames=['весна','лето','осень','зима']
+// Explicitly enumerate only current saved defence objects (both variants
+// are used by their normal seasonal renderer). The legacy boot manifest
+// omitted them, and Dawn's views directory is deliberately excluded from
+// general transient pose tracking. Existing/failed requests are required too.
+function activeDefenceAssets(){
+ const assets=[];if(s.c.world!==0||epoch<0||epoch>1)return assets;
+ const stage=barracksStage(),war=tribeKnown()?life().tribe?.war:null;
+ const towers=war?tribeTowerStates(war).filter(Boolean).length:0;
+ for(const snow of [false,true]){
+  const season=snow?'winter':'summer',label=snow?' (снег)':'';
+  if(stage>0)assets.push({label:'казармы · этап '+stage+label,im:epoch===0?dawnBarracksImage(season,stage):hanBarracksImage(season,stage)});
+  if(towers)assets.push({label:'сторожевые башни'+label,im:tribeTowerSheet(epoch,snow)});
+  if(towers>1)assets.push({label:'частокол'+label,im:tribePalisadeSheet(epoch,snow)});
+ }
+ return assets
+}
 function firstScene(){
  warmLaterArt(epoch)
  const map=new Map(),add=(label,im,optional=false)=>{if(im&&!map.has(im)){im.fetchPriority=optional?'auto':'high';map.set(im,{label,im,optional})}}
@@ -47292,7 +47579,7 @@ function firstScene(){
   if(!city)add('три дерева перед тропой',historicForegroundTrees,epoch>1)
   add('Ели на склоне',forgeConifers,epoch>1)
   if(epoch===0&&dawnHutDecorPlan().some(h=>dawnDecorHutPhase(h.id)>0))add('жилые хижины',art.village)
-  if(epoch<2){add('фактура тропинок',firstSoil);add('маска реки',riverSheet)}
+  if(epoch<2){add('фактура тропинок',firstSoil);add('маска реки',riverSheet);for(const item of activeDefenceAssets()){add(item.label,item.im);key+='|'+item.label}}
   if(city){
    add('основные городские слои',cityHouseImage);add('маски улиц',cityRoadImage)
    add('маска моста',bridgeBackImage);add('маска настила',bridgeFrontImage)
@@ -47366,7 +47653,7 @@ function firstScene(){
 function waitSceneImageOnce(im,label,deadline){
  return new Promise((resolve,reject)=>{
   let done=false;const fail=()=>finish(false);
-  const check=()=>{if(!im.naturalWidth||!im.naturalHeight)return fail();if(typeof im.decode==='function')im.decode().then(()=>finish(!!im.naturalWidth&&!!im.naturalHeight),fail);else finish(true)};
+  const check=()=>{if(!defenceImageValid(im))return fail();if(typeof im.decode==='function')im.decode().then(()=>finish(defenceImageValid(im)),fail);else finish(true)};
   const finish=ok=>{if(done)return;done=true;clearTimeout(timer);im.removeEventListener('load',check);im.removeEventListener('error',fail);ok?resolve():reject(new Error(label))};
   const timer=setTimeout(fail,Math.max(1,deadline-performance.now()));
   if(im.complete)check();else{im.addEventListener('load',check,{once:true});im.addEventListener('error',fail,{once:true})}
@@ -47377,7 +47664,7 @@ async function waitSceneImage({im,label,optional},deadline){
   if(optional||performance.now()+300>=deadline)throw error;
   await new Promise(resolve=>setTimeout(resolve,80));
   const src=im.currentSrc||im.src;
-  if(!im.complete||im.naturalWidth)return waitSceneImageOnce(im,label,deadline);
+  if(!im.complete||defenceImageValid(im))return waitSceneImageOnce(im,label,deadline);
   let url;try{url=new URL(src,location.href)}catch{throw error}
   if(!/^https?:$/.test(url.protocol)||url.origin!==location.origin)throw error;
   url.searchParams.set('iskraBootRetry',String(Date.now()));im.src=url.href;
@@ -47398,7 +47685,7 @@ async function verifyActiveScene(){
  // running harvest/weather/hauling simulation or advancing the saved cursor.
  if(treeLifeEnabled()){const y=treeLifeYear(),z=treeLifeState(y);treeLifeOwner=s;treeLifeEra=epoch;treeLifeCurrent=z;treeLifeRefresh(z,Math.max(y,z.cursor),treeLifeRegistry(),true)}
  const sourceName=im=>{try{return new URL(im.currentSrc||im.src,location.href).pathname.split('/').pop()}catch{return 'изображение'}};
- const relevant=src=>{if(!src||/^(?:data:|blob:)/.test(src))return false;return /(?:^|\/)(?:dawn\/|han-|tribe-|meadow-wide-v1\/|source-art\/|seasons-art\/|leaf-art\/growth-)/.test(src)&&!/(?:dawn\/views\/|han-legacy-rickshaw|han-legacy-worker|han-legacy64|han-saw-baked|portrait)/.test(src)};
+ const relevant=src=>{if(!src||/^(?:data:|blob:)/.test(src))return false;if(/dawn\/views\/dawn-barracks-/.test(src))return true;return /(?:^|\/)(?:dawn\/|han-|tribe-|meadow-wide-v1\/|source-art\/|seasons-art\/|leaf-art\/growth-)/.test(src)&&!/(?:dawn\/views\/|han-legacy-rickshaw|han-legacy-worker|han-legacy64|han-saw-baked|portrait)/.test(src)};
  const pose=window.firstPose,walker=window.iskraHanExtraWalker,growth=window.growthFrame;
  if(typeof pose==='function')window.firstPose=function(){const ok=pose.apply(this,arguments);peopleAsked++;if(!ok)peopleMissing++;return ok};
  if(typeof walker==='function')window.iskraHanExtraWalker=function(){const ok=walker.apply(this,arguments);peopleAsked++;if(!ok)peopleMissing++;return ok};
@@ -47448,13 +47735,14 @@ async function verifyActiveScene(){
     if(expected>1)require(pending,tribeTowerRenderStats.fences>=expected-1,'частокол');
    }
    if(barracksStage()>0){const db=epoch===0?window.iskraDawnBarracksStats?.():window.iskraHanBarracksStats?.();require(pending,db?.visible,'казармы')}
+   for(const item of activeDefenceAssets()){const m=defenceImageMeta.get(item.im);if(m)records.set(new URL(m.src,location.href).href,item.im)}
    for(const [key,im] of records){
     // Dynamic owners may discard a failed request and retry with a new image.
     // The next dry draw replaces the same canonical URL in this small bank.
     if(!im.getAttribute('src'))continue;
-    if(im.complete&&im.naturalWidth&&im.naturalHeight){failedAt.delete(key);continue}
+    if(im.complete&&defenceImageValid(im)){failedAt.delete(key);continue}
     pending.push(sourceName(im));
-    if(im.complete&&!im.naturalWidth){
+    if(im.complete&&!defenceImageValid(im)){
      const at=performance.now();if(!failedAt.has(key))failedAt.set(key,at);
      if(!retried.has(im)){let url;try{url=new URL(im.src,location.href)}catch{};if(url&&/^https?:$/.test(url.protocol)&&url.origin===location.origin){retried.add(im);url.searchParams.set('iskraBootRetry',String(Date.now()));im.src=url.href}}
      else if(at-failedAt.get(key)>14000)throw new Error(sourceName(im))
@@ -49489,7 +49777,7 @@ function disaster(id){
   season(3);lab.weather=0;lab.disaster=id
   const now=clockNow(),duration=id==='front'?celestialDayMS:22000
   const entry=id==='gale'?-28:weatherAirTemperature(now,0,holidayWinterActive(),true)
-  archive().nordostFront={run:s.c.runs,era:epoch,year:Math.floor(calendarSeasonTime()/4),stage:id==='front'?'front':'gale',remaining:duration,due:now+duration,galeStart:id==='gale'?now:0,galeEnd:id==='gale'?now+duration:0,coolEntry:entry,coolStart:now,coolRecover:0,coolWind:id==='gale'?-3.66:-Math.abs(weatherWindStrength(0,-1,now,true))}
+  archive().nordostFront={manual:true,run:s.c.runs,era:epoch,year:Math.floor(calendarSeasonTime()/4),stage:id==='front'?'front':'gale',remaining:duration,due:now+duration,galeStart:id==='gale'?now:0,galeEnd:id==='gale'?now+duration:0,coolEntry:entry,coolStart:now,coolRecover:0,coolWind:id==='gale'?-3.66:-Math.abs(weatherWindStrength(0,-1,now,true))}
   s.weather=id==='gale'?NORDOST:-1;s.weatherEnd=id==='gale'?now+duration:0
  }else if(id==='ice'){
   season(1);lab.weather=null;lab.disaster=id;archive().firstIce=normalizeFirstIce()
