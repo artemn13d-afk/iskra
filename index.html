@@ -4633,7 +4633,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa37.js?v=1"></script>
+<script src="./wa38.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -5219,7 +5219,7 @@ function artFindTick(){
  const a=s.c?.equipArtifacts
  if(!a?.finds?.length){artFindHide();return}
  // Skip receipts for items sold/dismantled before their card could open.
- while(a.finds.length&&!a.items.some(o=>o.uid===a.finds[0].uid&&artById.has(o.id)))a.finds.shift()
+ while(a.finds.length&&((!folkloreEventsEnabled&&a.finds[0].origin==='folklore')||!a.items.some(o=>o.uid===a.finds[0].uid&&artById.has(o.id))))a.finds.shift()
  if(!a.finds.length){artFindHide();return}
  if(artFindBlocked()){artFindHide();artFindTimer=setTimeout(artFindTick,450);return}
  const receipt=a.finds[0],item=a.items.find(o=>o.uid===receipt.uid),d=artById.get(item.id)
@@ -10436,7 +10436,7 @@ function villageHud(){
  bar.hidden=score<5
  const text='♥ Счастье: '+joy+'%'
  if(bar.textContent!==text)bar.textContent=text
- bar.title='Счастье даёт +'+ru.format(joy/2)+'% к выработке. Потребности жителей — '+demandLabels[chapter()]
+ bar.title='Счастье даёт +'+ru.format(joy/2)+'% к выработке. Учитываются источники текущей эпохи.'
  const b=document.getElementById('storyWatch')
  b.hidden=!p||sagaReady(p)
  if(!b.hidden){
@@ -25318,7 +25318,7 @@ function groundArtTile(kind,grade,v){
  const q=physicalGroundArt,key=kind+'|'+grade;let im=q.bank.get(key);if(im)return im;
  if(!groundArtReady(kind==='snow'))return null;
  let source=kind==='bare'?q.bareMask:kind==='snow'?q.winter:null;
- if(kind==='autumn'||kind==='spring'){
+ if(kind==='autumn'||kind==='spring'||kind==='summer'){
   if(v?.a?.key===kind&&v.a.terrain?.naturalWidth)source=v.a.terrain;
   else if(v?.b?.key===kind&&v.b.terrain?.naturalWidth)source=v.b.terrain;
   if(!source){if(!q[kind]){q[kind]=new Image();q[kind].decoding='async';q[kind].src='meadow-wide-v1/'+kind+'-plate.webp'}source=q[kind]}
@@ -25333,19 +25333,31 @@ function groundArtTile(kind,grade,v){
  while(q.bank.size>5)q.bank.delete(q.bank.keys().next().value);
  return im
 }
+// ISKRA_BARE_GROUND_CALENDAR_V2. Five displayed game dates per season:
+// last autumn date is 18–30 November, first two spring dates are March.
+// A frost or early snowfall can change snow amount, never expose bare soil
+// underneath until this actual calendar window. Eased endpoints avoid a pop.
+function groundBareCalendarWindow(cal){
+ if(!Number.isFinite(cal))return 0;
+ const season=Math.floor(cal)%4,f=cal-Math.floor(cal);
+ if(season===3)return 1;
+ if(season===2)return f<4/seasonGameDays?0:seasonEase(clamp01((f-4/seasonGameDays)/.04));
+ if(season===0)return f>=2/seasonGameDays?0:1-seasonEase(clamp01((f-(2/seasonGameDays-.04))/.04));
+ return 0;
+}
 function autumnBareWeight(at=clockNow()){
  if(s.c.world!==0||epoch>1||activeFirstIce())return 0;
- const cal=calendarSeasonTime(at),season=Math.floor(cal)%4;if(season!==2)return 0;
+ const cal=calendarSeasonTime(at),season=Math.floor(cal)%4,window=groundBareCalendarWindow(cal);if(season!==2||window<=0)return 0;
  const g=physicalGroundSnow(at),year=Math.floor(cal/4),late=g.autumnThermalYear===year?seasonEase(clamp01((g.autumnColdDose||0)/110)):0;
  const prior=g.autumnBareYear===year?seasonEase(clamp01((at-g.autumnBareSince)/18000)):0;
- return Math.max(late,prior)
+ return window*Math.max(late,prior)
 }
 function springBareWeight(at=clockNow()){
  if(s.c.world!==0||epoch>1||activeFirstIce())return 0;
- const cal=calendarSeasonTime(at),season=Math.floor(cal)%4;if(season!==0)return 0;
+ const cal=calendarSeasonTime(at),season=Math.floor(cal)%4,window=groundBareCalendarWindow(cal);if(season!==0||window<=0)return 0;
  const g=physicalGroundSnow(at),year=Math.floor(cal/4),natural=g.springThermalYear===year?seasonEase(clamp01((g.springWarmDose||0)/105)):0;
  const prior=g.springGreenYear===year?seasonEase(clamp01((at-g.springGreenSince)/12000)):0;
- return 1-Math.max(natural,prior)
+ return window*(1-Math.max(natural,prior))
 }
 function groundSeasonComposite(v,grade,snow,bare,season){
  const q=physicalGroundArt,n=Math.round(clamp01(snow)*32),b=Math.round(clamp01(bare)*32),key=season+'|'+grade+'|'+n+'|'+b;
@@ -25377,6 +25389,12 @@ function groundWeatherOverlay(v){
   return groundSeasonComposite(v,grade,physical,bare,autumn?'autumn':'spring');
  }
  if(Math.abs(physical-native)<.004)return null;
+ // A stale native winter plate can occur while summer assets decode.
+ // Its melting correction must reveal summer grass, not the bare mask.
+ if(physical<native&&cal!==3){
+  if(!groundArtReady(physical>.001))return null;
+  return groundSeasonComposite(v,grade,physical,bare,autumn?'autumn':spring?'spring':'summer');
+ }
  const kind=physical>native?'snow':'bare',weight=physical>native?(physical-native)/Math.max(.001,1-native):(native-physical)/Math.max(.001,native);
  const im=groundArtTile(kind,grade,v);if(!im)return null;
  return {im,kind,bounds:q.bounds,weight:Math.round(clamp01(weight)*32)/32}
@@ -27537,7 +27555,7 @@ const festiveHeadlines=[
 let festiveBulletin=null
 function festiveNewsRows(live=true){
  const opportunity=ensureExpeditionOpportunityNews(),year=festiveYear()
- const rows=story().news.filter(row=>(holidaySeasonEnabled||row[0]!==20)&&(humorousNewsEnabled||!humorousNewsType(row[0]))&&(!live||ordinaryGuestsEnabled||row[0]!==21||isTimeGuest(row[1])))
+ const rows=story().news.filter(row=>(folkloreEventsEnabled||row[0]!==18)&&!(row[0]===SHAMAN_OMEN_NEWS&&row[1]===0)&&(holidaySeasonEnabled||row[0]!==20)&&(humorousNewsEnabled||!humorousNewsType(row[0]))&&(!live||ordinaryGuestsEnabled||row[0]!==21||isTimeGuest(row[1])))
  const visible=live&&!FIRST_ICE_ENABLED?rows.filter(row=>!(row[0]===FIRST_ICE_NEWS&&row[1]<3||row[0]===SHAMAN_OMEN_NEWS&&row[1]===0)):rows
  // Keep the first unanswered invitation at the top of the NEWS ARCHIVE,
  // but do not suppress a newer headline or an urgent disaster ticker.
@@ -34933,6 +34951,7 @@ const questResidentId=(a,i)=>a.quest>=0
 const capNumber=(n,max=1e15)=>Number.isFinite(n)&&n>=0?Math.min(max,Math.floor(n)):0
 // ISKRA_FOLKLORE_V1 — persistent active-time clock; append entries, keeping IDs stable.
 // [id, name, tradition, place, motif, seasons, solar band, min era, Earth alternative worlds, hint, headline, echo, fabled?]
+const folkloreEventsEnabled=false; // Disable ambient mythical micro-events; keep the saved chronicle and authored easter eggs.
 const folkloreRows=[
  ['domovoi','Домовой','Славянские поверья','дома','key',[0,2,3],'night',0,[],'У крыльца лежит ключ от двери, которой никто не строил.','Кто-то убрал дрова и оставил счёт на блюдце молока.','Медный ключик'],
  ['leshii','Леший','Славянские поверья','опушка','track',[1,2],'dusk',0,[6],'У опушки следы ведут внутрь леса, а носки смотрят наружу.','Лесник трижды обошёл один пень. Пень уверяет, что тоже впервые здесь.','Берестяной след'],
@@ -34996,7 +35015,7 @@ function normalizeFolklore(raw){
  const found=Array.isArray(r.found)?[...new Set(r.found.filter(id=>folkloreById.has(id)))]:[]
  const wait=Number.isFinite(r.wait)?Math.min(5400000,Math.max(0,Math.floor(r.wait))):folkloreWindow(seed/4294967296,true)
  let p=r.pending,q=folkloreById.get(p?.id),pending=null
- if(q&&!found.includes(p.id)&&Number.isInteger(p.slot)&&p.slot>=0&&p.slot<4&&Number.isInteger(p.world)&&p.world>=0&&p.world<=8&&Number.isInteger(p.run)&&p.run>=0&&Number.isFinite(p.left)&&p.left>0){
+ if(folkloreEventsEnabled&&q&&!found.includes(p.id)&&Number.isInteger(p.slot)&&p.slot>=0&&p.slot<4&&Number.isInteger(p.world)&&p.world>=0&&p.world<=8&&Number.isInteger(p.run)&&p.run>=0&&Number.isFinite(p.left)&&p.left>0){
   pending={id:p.id,slot:p.slot,world:p.world,run:p.run,left:Math.min(95000,Math.floor(p.left))}
  }
  return {seed,wait,pending,found}
@@ -35010,6 +35029,7 @@ function folkloreEligible(r,c){
  return c.era>=r[7]&&(c.world===0||r[8].includes(c.world))&&r[5].includes(c.season)&&time[r[6]]
 }
 function folkloreStep(f,dt,c,spot){
+ if(!folkloreEventsEnabled){const changed=!!f.pending;f.pending=null;return changed}
  if(f.pending){
   if(f.pending.run!==c.run){f.pending=null;return true}
   f.pending.left-=dt
@@ -35422,6 +35442,8 @@ function scalePanel(){
  card('III · Энергия галактики','Игровая цель 10³⁷ Вт. Освойте 100 миллиардов звёзд. Освоено '+a.stars+' млрд.',button('+1 млрд · 1 квинтиллион ϟ','stars',0,a.stage!==2||a.stars===100||s.e<1e18))
 }
 function report(type,id,extra=0){
+ if(type===SHAMAN_OMEN_NEWS&&id===0)return; // obsolete prophecy; actual disaster warnings remain.
+ if(type===18&&!folkloreEventsEnabled)return;
  if(!humorousNewsEnabled&&humorousNewsType(type))return;
  if(type===21&&!ordinaryGuestsEnabled&&!isTimeGuest(id))return;
  let a=story();a.news.unshift([type,id,Math.floor(life().year),extra]);if(soundAutomating||offlineTick||offlineAbilityCast)silentSoundNews.add(a.news[0]);a.news.length=Math.min(80,a.news.length)
@@ -35843,7 +35865,7 @@ function encyclopediaKnown(i){
   case 5:return a.encyclopediaPeaks.length>0
   case 6:return a.past.length>0||c.runs>0
   case 7:return a.mystic.some(v=>v[0]>0)||!!ridgeRecord().event||completedEraWonders().length>0||c.relic.length>0
-  case 8:return a.folklore.found.length>0||a.smokeSignalUnlocked===true
+  case 8:return folkloreEventsEnabled&&(a.folklore.found.length>0||a.smokeSignalUnlocked===true)
   case 9:return encyclopediaArtifactKnown()
   default:return false
  }
@@ -35852,7 +35874,7 @@ function indexPanel(){
  let a=archive(),h=''
  if(!encyclopediaKnown(pageType))pageType=0
  const cats=splitWords('Источники|Открытия|Эпохи|Миры|События|Горы|Перерождения|Коллекции|Легенды|Артефакты')
- h+='<p class="encyclopedia-categories">'+cats.map((v,i)=>EARTH_ONLY&&i===3?'':encyclopediaKnown(i)?button(v,'cat',i,pageType===i):'<button type="button" class="encyclopedia-unknown" disabled aria-label="Неизвестный раздел">?</button>').join(' ')+'</p>'
+ h+='<p class="encyclopedia-categories">'+cats.map((v,i)=>EARTH_ONLY&&i===3||!folkloreEventsEnabled&&i===8?'':encyclopediaKnown(i)?button(v,'cat',i,pageType===i):'<button type="button" class="encyclopedia-unknown" disabled aria-label="Неизвестный раздел">?</button>').join(' ')+'</p>'
  if(inspect>=0&&discoveries[inspect]&&remembered(discoveries[inspect])){let d=discoveries[inspect];h+=card(d.label,names[d.i][0]+' · '+d.level+' ур. · '+infoEffect(d))}
  if(pageType===0)h+=viewOrder.filter(nearby).map(i=>{
   const level=Math.max(a.levels[i]||0,s.l[i]||0)
@@ -36715,12 +36737,14 @@ function folkloreSpot(row){
  const best=Math.max(...values);return best>0?values.indexOf(best):-1
 }
 function folkloreTick(dt){
+ if(!folkloreEventsEnabled){const f=archive().folklore;if(f?.pending){f.pending=null;save()}folklorePoint.hidden=true;return}
  if(folkloreBlocked())return
  const f=archive().folklore,world=s.c.world
  if(folkloreStep(f,Math.round(dt*1000),{world,run:s.c.runs,era:epoch,season:climate(),light:world===5?.96:skyModulo(solar()-seasonalSolarDay().rise,1),day:dayLength()},folkloreSpot))save()
  folklorePaint()
 }
 function folklorePaint(){
+ if(!folkloreEventsEnabled){folklorePoint.hidden=true;return}
  const p=archive().folklore.pending,r=folkloreById.get(p?.id)
  folklorePoint.hidden=!r||p.world!==s.c.world||p.run!==s.c.runs||folkloreBlocked()
  if(folklorePoint.hidden)return
@@ -36735,6 +36759,7 @@ function folklorePaint(){
  folkloreStroke.setAttribute('d',folkloreMotifs[r[4]])
 }
 folklorePoint.onclick=()=>{
+ if(!folkloreEventsEnabled)return;
  const f=archive().folklore,p=f.pending,r=folkloreById.get(p?.id)
  if(!r||p.world!==s.c.world||p.run!==s.c.runs||f.found.includes(r[0])||folkloreBlocked())return
  f.pending=null;f.found.push(r[0]);artGrant(artRoll(epoch,r[12]?3:2,artGlobal('rarity')),{origin:'folklore'});folklorePaint()
@@ -36742,6 +36767,7 @@ folklorePoint.onclick=()=>{
  show(r[1],'<p>'+r[9]+'</p><p><strong>След в хронике: '+r[11]+'.</strong> '+r[2]+' · '+r[3]+'.</p><p>'+r[10]+'</p>')
 }
 function folklorePanel(){
+ if(!folkloreEventsEnabled)return '';
  const f=archive().folklore, marks=new Set(f.found)
  let h='<h3>Легенды · '+marks.size+'/'+folkloreRows.length+'</h3><p>Иногда в долине появляются необычные знаки. Осмотрите их, чтобы оставить след в хронике. Это отдельная коллекция: энергия и производство не меняются.</p>'
  h+='<p>Ищите у воды, на опушке, на тропах и в небе. Некоторые встречи возможны лишь в свой сезон, час или эпоху. На других мирах встречаются отголоски земных сказаний.</p>'
@@ -37302,11 +37328,8 @@ function groundSnowStep(state,sample,seconds){
   else if(temp<=0)state.banks=Math.min(state.amount,state.banks+seconds*rate*.08);
   else state.banks=Math.max(0,state.banks-seconds*.008);
   const calendar=sample.calendar,year=Math.floor(calendar/4);
-  // Once real snow has covered late/autumn grass, its melting exposes soil.
-  // Persist the year and transition timestamp rather than retriggering it.
-  if(Number.isFinite(calendar)&&Math.floor(calendar)%4===2&&state.amount>=.10&&state.autumnBareYear!==year){
-   state.autumnBareYear=year;state.autumnBareSince=Number.isFinite(sample.at)?sample.at:state.at;
-  }
+  // Early autumn snow melts back to autumn grass. The late-November
+  // latch is set below, after snowfall/melt, including lingering old snow.
  }else if(temp>0){
   // Positive temperature melts both field cover and the denser drift.
   const melt=Math.min(.12,.008+temp*.006+([3,4,5].includes(code)?.009:0));
@@ -37314,6 +37337,11 @@ function groundSnowStep(state,sample,seconds){
   state.banks=clamp01(state.banks-seconds*melt*.67);
  }else if(temp===0){
   state.amount=clamp01(state.amount-seconds*.0005);state.banks=clamp01(state.banks-seconds*.0002);
+ }
+ // A real remaining snowpack during the late-autumn calendar window
+ // leaves cold exposed soil when it melts. Earlier snow never sets this latch.
+ if(autumn&&sample.calendar%1>=4/seasonGameDays&&state.amount>=.10&&state.autumnBareYear!==autumnYear){
+  state.autumnBareYear=autumnYear;state.autumnBareSince=Number.isFinite(sample.at)?sample.at:state.at;
  }
  if(spring&&snow&&code!==15&&state.amount>=.10)state.springSnowYear=springYear;
  if(spring&&temp>0&&state.amount<=.025&&state.springSnowYear===springYear&&state.springGreenYear!==springYear){state.springGreenYear=springYear;state.springGreenSince=Number.isFinite(sample.at)?sample.at:state.at}
@@ -41370,6 +41398,21 @@ function happinessSourceScore(era=epoch,levels=s.l){
  let total=0;for(let i=0;i<levels.length;i++)if(sourceEraOpen(i,era))total+=Math.max(0,Number(levels[i])||0)
  return total
 }
+// ISKRA_ALL_ERA_NEEDS_V1: every source currently in the era contributes.
+// The total needs budget stays at +60; opening a new era adds its sources,
+// but unreached eras do not depress happiness. The required level is unchanged.
+function happinessNeedIds(era=epoch){
+ const ids=[];for(let i=0;i<names.length;i++)if(sourceEraOpen(i,era)&&(sourceEraGates[i]??0)<=era)ids.push(i)
+ return ids
+}
+function happinessNeeds(era=epoch,levels=s.l,req=happinessRequiredLevel()){
+ const ids=happinessNeedIds(era),max=60/Math.max(1,ids.length);
+ return ids.map(id=>{const lv=Math.max(0,Number(levels[id])||0),points=max*Math.min(1,lv/req);return {id,name:nameOf(id),lv,req,points,max,short:max-points}})
+}
+function happinessNeedPoints(era,levels,required){
+ const ids=happinessNeedIds(era);let total=0;for(const id of ids)total+=Math.min(1,Math.max(0,Number(levels[id])||0)/required);
+ return 60*total/Math.max(1,ids.length)
+}
 function happinessCycleEarned(){return Math.max(0,Number(s.sum)||0)}
 function happinessRequiredLevel(earned=happinessCycleEarned()){
  earned=Math.max(0,Number(earned)||0)
@@ -41380,7 +41423,7 @@ function happinessResearchTier(earned=happinessCycleEarned()){
 }
 const happinessResearchById=new Map(discoveries.filter(d=>!d.high&&!d.network).map(d=>[d.id,d]))
 const happinessResearchCost=5;
-const happinessNeedsCopy='Требуемый уровень зависит от всей энергии, полученной за текущий цикл, а не от остатка или дохода в секунду. Расходы не уменьшают требования. После престижа они начинаются заново. Каждый из трёх источников даёт до +20 п. п. счастья.'
+const happinessNeedsCopy='Уровни источников текущей эпохи влияют на счастье жителей.'
 function happinessResearchRelevant(d,era){
  return !!d&&sourceEraOpen(d.i,era)&&(sourceEraGates[d.i]??0)<=era&&Number(s.l[d.i])>0
 }
@@ -42045,7 +42088,7 @@ function economicModel(permanent=false,era=epoch){
  }
  const levelScore=happinessSourceScore(era,l),demand=happinessRequiredLevel(),researchNeed=happinessResearchNeed(era,!permanent),warNeed=permanent?null:happinessWarNeed(era,true)
  const skyMood=!permanent&&!offlineTick&&s.c.world===0&&era<=1&&era===epoch&&weatherJoyView.owner===s.c&&weatherJoyView.era===era?weatherJoyView:null;
- let joy=Math.min(100,Math.round(20+(skyMood?.positive??0)+(permanent?0:civicJoy()+25*boostedBy(16))+60*sumOf(demands[need].map(i=>Math.min(1,l[i]/demand)))/3+20*active(3)+10*(Number(a[0]===2)+Number(a[2]===2)+Number(a[3]===0))))
+ let joy=Math.min(100,Math.round(20+(skyMood?.positive??0)+(permanent?0:civicJoy()+25*boostedBy(16))+happinessNeedPoints(era,l,demand)+20*active(3)+10*(Number(a[0]===2)+Number(a[2]===2)+Number(a[3]===0))))
  const warMood=tribeWarMood(permanent);joy=Math.max(0,joy-warMood.war-warMood.loss-(skyMood?.negativePoints??0)-(researchNeed?.penalty??0)-(warNeed?.penalty??0))
  let popCount=Math.max(1,Math.floor(levelScore**1.32*(.5+joy/100)*(1+.2*c.tree[1])*(active(2)?1.5:1)))
  let network=chains.map(([,m,...ids])=>Math.floor(Math.min(...ids.map(i=>l[i]))/10))
@@ -42396,7 +42439,7 @@ function panel(){
   html='<h3>'+cityTitle(epoch,cityDevelopmentRoute().group)+' · '+eraOutputLabel(civilOutput)+'</h3>'+card(['Весна','Лето','Осень','Зима'][climate()]+' · '+(night()?'Ночь':'День'),branches[calendarClimate()]+' +10%'+(holidayWinterActive()?' по игровому календарю':'')+' · чем больше счастливых жителей, тем выше выработка')
   html+=tribePanel()+tribeWarPanel()
   html+=card('Счастье жителей · '+joy+'%', 'Сейчас выработка источников выше на '+ru.format(joy/2)+'%, множитель населения ×'+ru.format(.5+joy/100)+'. Каждые 10 пунктов счастья дают +5 п. п. к выработке и +0,1 к множителю населения. Чем больше жителей в городе, тем выше дополнительный бонус к производству. Повышайте уровни источников из списка потребностей, активируйте колодец или постройте Колизей.'+tribeWarMoodCopy()+weatherJoyCopy())
-  html+=card('Что нужно жителям · '+demandLabels[n],demands[n].map(i=>!nearby(i)?'?':names[i][0]+' '+s.l[i]+'/'+happinessRequiredLevel()).join(' · ')+'<br>Получено за цикл: '+fmt(happinessCycleEarned())+' ϟ. '+happinessNeedsCopy+happinessResearchHtml()+happinessWarHtml())
+  html+=card('Что нужно жителям',happinessNeeds().map(x=>esc(x.name)+' '+x.lv+'/'+x.req+' ур. · +'+ru.format(x.points)+' / '+ru.format(x.max)).join('<br>')+happinessResearchHtml()+happinessWarHtml())
   if(expeditionSignalKnown()&&!c.trips&&!c.trip)html+=card('Первая экспедиция','Откройте новость о разведке, выберите маршрут и оплатите снаряжение. Минутный поход даёт энергию и ресурсы, но не экипируемые артефакты.',button('К новостям','tab',13))
   if(issue())html+=card('Люди ждут вашего решения',topics[a][0],button('К совету','tab',1))
   else if(civicReady())html+=card('Новая повестка Совета',civicCouncilCases[b.council.pending.i].title,button('К совету','tab',1))
@@ -45872,9 +45915,7 @@ function ambientNews(){
  let a=story(),now=clockNow()
  if(epoch===0){
   const hasBoarNote=a.news.some(row=>row[0]===CAVE_HUNT_NEWS&&row[1]===0)
-  if(requiredIceAttempt()&&!a.news.some(row=>row[0]===SHAMAN_OMEN_NEWS&&row[1]===0)){
-   report(SHAMAN_OMEN_NEWS,0,firstIceLevelGate);return
-  }
+
   if(a.news.length>1&&!a.news.slice(0,5).some(row=>row[0]===SHAMAN_OMEN_NEWS)&&Math.random()<.20){
    const slot=skyCycle()+1;report(SHAMAN_OMEN_NEWS,1+slot%2,air(slot));return
   }
