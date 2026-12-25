@@ -4665,7 +4665,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v34.js?v=1"></script>
+<script src="./event-lab-addon-v35.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -15104,20 +15104,30 @@ function firstViewEstimatedBytes(key,im){
  const [,,w,h]=firstRects[key];const frames=/^keeper/.test(key)?40:/^(walk|rest|calf|calfrest)/.test(key)?24:20
  return Math.ceil(w/3)*Math.ceil(h/3)*frames*8*4
 }
+// ISKRA_DAWN_VIEW_WORKING_SET_V2: keep the complete actively used
+// reduced-resolution citizen working set on memory-capable hardware.
+// A layout breakpoint is not a hardware limit. Do not retain native
+// full-size atlases on small devices or after leaving the first era.
+function firstViewCacheLimits(){
+ const mem=Number(navigator.deviceMemory??0),enabled=window.iskraViewBudgetOptOut!==true;
+ const small=mobileMeadow.matches||map.width<=1800;
+ const roomy=enabled&&small&&mem>=8;
+ const mobile=enabled&&mobileMeadow.matches&&mem>=4;
+ return {roomy,count:roomy?112:mobile?40:30,bytes:roomy?112*1048576:mobile?40*1048576:Infinity}
+}
 function trimFirstViewBudget(current){
- const mobile=mobileMeadow.matches&&window.iskraViewBudgetOptOut!==true&&Number(navigator.deviceMemory??0)>=4
- const max=mobile?40:30,limit=40*1048576;
- let bytes=0;if(mobile)for(const [k,v] of firstViews)bytes+=firstViewEstimatedBytes(k,v)
- while(firstViews.size>max||mobile&&bytes>limit){
+ const {count:max,bytes:limit}=firstViewCacheLimits(),bounded=Number.isFinite(limit)
+ let bytes=0;if(bounded)for(const [k,v] of firstViews)bytes+=firstViewEstimatedBytes(k,v)
+ while(firstViews.size>max||bounded&&bytes>limit){
   const activePack=mountainParty&&mountainParty.packArt==='pack'&&firstSparkEconomy()
   let removed=false
   for(const [old,v] of firstViews){if(old===current||activePack&&old.startsWith('pack'))continue;
-   if(mobile)bytes-=firstViewEstimatedBytes(old,v);firstViews.delete(old);retireFirstViewRaster(v);firstViewBudgetStats.trimmed++;removed=true;break
+   if(bounded)bytes-=firstViewEstimatedBytes(old,v);firstViews.delete(old);retireFirstViewRaster(v);firstViewBudgetStats.trimmed++;removed=true;break
   }
   if(!removed)break
  }
  firstViewBudgetStats.peakEntries=Math.max(firstViewBudgetStats.peakEntries,firstViews.size)
- if(mobile)firstViewBudgetStats.peakBytes=Math.max(firstViewBudgetStats.peakBytes,bytes)
+ if(bounded)firstViewBudgetStats.peakBytes=Math.max(firstViewBudgetStats.peakBytes,bytes)
 }
 
 // V31: exact native Canvas downscale for frequently-used early-era views.
@@ -15317,7 +15327,7 @@ function syncActorMaskEra(){
  meadowActorMaskEra=epoch;meadowActorMaskWorld=s.c.world
 }
 function rememberActorMask(entry){
- const bytes=entry.c.width*entry.c.height*4,budget=mobileMeadow.matches?6*1048576:12*1048576
+ const bytes=entry.c.width*entry.c.height*4,budget=epoch===0&&s.c.world===0&&firstViewCacheLimits().roomy?18*1048576:mobileMeadow.matches?6*1048576:12*1048576
  while(meadowActorMaskBytes+bytes>budget&&meadowActorMaskLRU.size){
    forgetActorMask(meadowActorMaskLRU.keys().next().value);meadowActorMaskProfile.evicted++
  }
@@ -49250,7 +49260,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const aCache=window.iskraActorCacheProfile?.(),views=window.iskraFirstViewImmutableStats?.(),warCache=window.iskraWarArtStats?.();
     const cacheNow={miss:aCache?.nativeMasks?.miss||0,hit:aCache?.nativeMasks?.hit||0,retired:views?.retired||0,decoded:views?.bitmapReady||0,removed:views?.maskEntriesRetired||0,warm:aCache?.maskWarm||0};
     const cb=p.cacheStart??(p.cacheStart=cacheNow),delta=k=>cacheNow[k]-cb[k];
-    const diagnostic=aCache?['Маски людей: +'+delta('hit')+' hit / +'+delta('miss')+' miss','Фоновые задачи: '+aCache.queued+'; готово масок +'+delta('warm'),...(epoch===0&&views?['Атлас жителей: '+views.liveViews+'; '+n(views.liveBytes/1048576)+' МБ','Декод +'+delta('decoded')+' / вытесн. +'+delta('retired'),'Утрата масок: +'+delta('removed'),'Атлас войны: '+n((warCache?.bytes||0)/1048576)+' МБ']:[])]:[];
+    const diagnostic=aCache?['Маски людей: +'+delta('hit')+' hit / +'+delta('miss')+' miss','Фоновые задачи: '+aCache.queued+'; маски в очереди '+(aCache.queuedMaskWarm??0)+' / 32; готово +'+delta('warm'),...(epoch===0&&views?['Атлас жителей: '+views.liveViews+'; '+n(views.liveBytes/1048576)+' МБ / '+(Number.isFinite(firstViewCacheLimits().bytes)?Math.round(firstViewCacheLimits().bytes/1048576)+' МБ':'лимит по ячейкам'),'Декод +'+delta('decoded')+' / вытесн. +'+delta('retired'),'Утрата масок: +'+delta('removed'),'Атлас войны: '+n((warCache?.bytes||0)/1048576)+' МБ']:[])]:[];
     const weatherId=typeof visibleAir==='function'?visibleAir():-1;
     const weatherDesc=typeof weatherCompactNames!=='undefined'?(weatherCompactNames[weatherId]??'—'):'—';
     const snowState=window.iskraPhysicalGroundSnow?.(),wet=window.iskraWetSnowPatches?.(),arch=window.iskraArchitectureShadowStats?.();
