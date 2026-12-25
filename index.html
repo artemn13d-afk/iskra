@@ -4535,7 +4535,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa29.js?v=1"></script>
+<script src="./wa30.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -9215,7 +9215,7 @@ function firstEraWeatherContext(at){
  for(let k=1;k<=4&&k<=slot;k++)carry+=liquid(air(slot-k,sample,festive))*[0,.38,.28,.20,.14][k]
  carry=clamp01(carry+wet*.23)
  for(let i=0;i<weights.length;i++)if(weights[i]>.0001){
-  wind+=weights[i]*weatherWindStrength(i,i===12?NORDOST:-1)
+  wind+=weights[i]*weatherWindStrength(i,i===12?NORDOST:-1,sample)
   temp+=weights[i]*weatherAirTemperature(sample,i,festive)
  }
  if(iceType>=0)temp=Math.min(temp,-4-(ice.phase??0)*9)
@@ -34673,7 +34673,7 @@ function migrate(c,b,raw,local){
  h.airFlybys=airFlybySaved(a.airFlybys)
  h.skyCivilLedger=skyCivilLedger(a.skyCivilLedger)
  h.ridgeReward=normalizeRidgeReward(a.ridgeReward)
- const nr=a.nordostFront;if(nr&&Number.isInteger(nr.run)&&nr.run===c.runs&&Number.isInteger(nr.era)&&nr.era>=0&&nr.era<=1&&Number.isInteger(nr.year)&&nr.year>=-1&&['front','gale','done'].includes(nr.stage)){h.nordostFront={run:nr.run,era:nr.era,year:nr.year,stage:nr.stage,remaining:Math.max(0,Math.min(nr.stage==='front'?240000:22000,Number(nr.remaining)||0)),due:0,galeStart:0,galeEnd:0,treePairKey:typeof nr.treePairKey==='string'?nr.treePairKey.slice(0,120):null}}
+ const nr=a.nordostFront;if(nr&&Number.isInteger(nr.run)&&nr.run===c.runs&&Number.isInteger(nr.era)&&nr.era>=0&&nr.era<=1&&Number.isInteger(nr.year)&&nr.year>=-1&&['front','gale','done'].includes(nr.stage)){h.nordostFront={run:nr.run,era:nr.era,year:nr.year,stage:nr.stage,remaining:Math.max(0,Math.min(nr.stage==='front'?240000:22000,Number(nr.remaining)||0)),due:0,galeStart:0,galeEnd:0,treePairKey:typeof nr.treePairKey==='string'?nr.treePairKey.slice(0,120):null,coolEntry:typeof nr.coolEntry==='number'&&Number.isFinite(nr.coolEntry)?Math.max(-80,Math.min(60,nr.coolEntry)):null,coolStart:Number.isFinite(nr.coolStart)?Math.max(0,nr.coolStart):0,coolRecover:Number.isFinite(nr.coolRecover)?Math.max(0,nr.coolRecover):0,coolWind:typeof nr.coolWind==='number'&&Number.isFinite(nr.coolWind)?Math.max(-3.66,Math.min(3.66,nr.coolWind)):null}}
  const dry=a.summerDrought;if(dry&&Number.isInteger(dry.run)&&dry.run===c.runs&&Number.isInteger(dry.era)&&dry.era>=0&&dry.era<=20&&Number.isInteger(dry.year)&&dry.year>=-1){h.summerDrought={run:dry.run,era:dry.era,year:dry.year,active:dry.active===true,remaining:Math.max(0,Math.min(150000,Number(dry.remaining)||0)),spent:Math.max(0,Math.min(150000,Number(dry.spent)||0)),fire:dry.fire===true,start:0,segmentEnd:0,lastWetAt:Math.max(0,Math.min(clockNow(),Number(dry.lastWetAt)||0))}}
  h.longjiDiscovered=a.longjiDiscovered===true
  h.firstIce=normalizeFirstIce(a.firstIce)
@@ -36819,7 +36819,7 @@ function groundSnowSample(at,live=false){
  const code=live?visibleAir():air(skyCycle(at),at),raw=weatherAirTemperature(at,code);
  const snow=code!==wetSnowCode&&snowWeatherCodes.includes(code);
  // Same precipitation-phase temperature constraints as the HUD.
- const temp=[8,9,13,14].includes(code)?Math.min(0,raw):code===grainWeatherCode?Math.max(-4,Math.min(1,raw)):code===wetSnowCode?raw:code===snowShowerCode?Math.min(1,raw):raw;
+ const temp=window.iskraExtremeCold?.(at,code)??([8,9,13,14].includes(code)?Math.min(0,raw):code===grainWeatherCode?Math.max(-4,Math.min(1,raw)):code===wetSnowCode?raw:code===snowShowerCode?Math.min(1,raw):raw);
  return {code,temp,snow,at,calendar:calendarSeasonTime(at)};
 }
 function groundSnowStep(state,sample,seconds){
@@ -40551,6 +40551,19 @@ const activeWonderId=i=>wonderSelection(s.c,wonderEra(i))===i&&s.c.wonders.inclu
 const chains=[['Огненная эпоха',2,0,4,3],['Аграрная революция',3,15,16,1],['Промышленная революция',5,5,6,22],['Цифровая революция',7,8,23,28],['Звёздная экспансия',10,10,24,29]]
 const demands=[[0,15,16],[21,17,1],[4,20,19],[8,6,5],[28,23,9],[27,28,29]]
 const demandLabels=['Огонь · Пища · Вода','Жильё · Культура · Торговля','Ремёсла · Медицина · Образование','Электричество · Транспорт · Тепло','Интернет · Комфорт · Экология','Импланты · Симуляция · Бессмертие']
+// ISKRA_RISING_NEEDS_V1 — one deterministic total-level requirement for
+// economic output, permanent previews and both happiness detail surfaces.
+// Increases by one per eight early upgrades, then gradually slows; no
+// dependence on income/happiness/weather or persisted peak progress.
+function happinessSourceScore(era=epoch,levels=s.l){
+ let total=0;for(let i=0;i<levels.length;i++)if(sourceEraOpen(i,era))total+=Math.max(0,Number(levels[i])||0)
+ return total
+}
+function happinessRequiredLevel(total=happinessSourceScore()){
+ total=Math.max(0,Number(total)||0)
+ return Math.max(1,Math.floor(Math.min(total/8,5+Math.sqrt(2*total))))
+}
+const happinessNeedsCopy='Требуемый уровень растёт по мере развития: сначала примерно на 1 за каждые 8 суммарных уровней доступных источников, позднее медленнее. Каждый из трёх указанных источников даёт до +20 п. п. счастья. С престижем потребности пересчитываются по новым уровням.'
 const pathsHidden=splitWords('Атлантида|Мир машин|Зелёная планета|Вечный пар|Небесный союз|Цифровой рай|Рой|Хранители времени')
 const hints=splitWords('Вода лидирует, мельница на воде 25|Литейная и вычислительный центр по 25|Природа лидирует, без угля и нефти|Паровая машина 25, без динамо|Великая Китайская стена и динамо 25|Вычислительный центр 50|Принять общий разум на совете|Пять ступеней времени и полёт к звезде')
 // ISKRA_LIVING_COUNCIL_V1 — add new IDs; do not reorder the ledger/report catalog.
@@ -40986,11 +40999,11 @@ function economicModel(permanent=false,era=epoch){
   else if(kind==='production')wonderProduction+=pct/100
   else if(kind==='tap')wonderTap+=pct/100
  }
- let demand=Math.max(1,Math.floor(score/45))
+ const levelScore=happinessSourceScore(era,l),demand=happinessRequiredLevel(levelScore)
  const skyMood=!permanent&&!offlineTick&&s.c.world===0&&era<=1&&era===epoch&&weatherJoyView.owner===s.c&&weatherJoyView.era===era?weatherJoyView:null;
  let joy=Math.min(100,Math.round(20+(skyMood?.positive??0)+(permanent?0:civicJoy()+25*boostedBy(16))+60*sumOf(demands[need].map(i=>Math.min(1,l[i]/demand)))/3+20*active(3)+10*(Number(a[0]===2)+Number(a[2]===2)+Number(a[3]===0))))
  const warMood=tribeWarMood(permanent);joy=Math.max(0,joy-warMood.war-warMood.loss-(skyMood?.negativePoints??0))
- let popCount=Math.max(1,Math.floor(score**1.32*(.5+joy/100)*(1+.2*c.tree[1])*(active(2)?1.5:1)))
+ let popCount=Math.max(1,Math.floor(levelScore**1.32*(.5+joy/100)*(1+.2*c.tree[1])*(active(2)?1.5:1)))
  let network=chains.map(([,m,...ids])=>Math.floor(Math.min(...ids.map(i=>l[i]))/10))
  const commonRelics=c.relic.filter(i=>i<firstIceRelicId),iceRelicBonus=c.relic.includes(firstIceRelicId)?1.05:1
  let complete=[c.wins.length===300,commonRelics.length===150,c.heroes.length===100,c.ends.length===30,activeWonders.length===wondersByEra.length].filter(Boolean).length
@@ -41339,7 +41352,7 @@ function panel(){
   html='<h3>'+cityTitle(epoch,cityDevelopmentRoute().group)+' · '+eraOutputLabel(civilOutput)+'</h3>'+card(['Весна','Лето','Осень','Зима'][climate()]+' · '+(night()?'Ночь':'День'),branches[calendarClimate()]+' +10%'+(holidayWinterActive()?' по игровому календарю':'')+' · чем больше счастливых жителей, тем выше выработка')
   html+=tribePanel()+tribeWarPanel()
   html+=card('Счастье жителей · '+joy+'%', 'Сейчас выработка источников выше на '+ru.format(joy/2)+'%, множитель населения ×'+ru.format(.5+joy/100)+'. Каждые 10 пунктов счастья дают +5 п. п. к выработке и +0,1 к множителю населения. Чем больше жителей в городе, тем выше дополнительный бонус к производству. Повышайте уровни источников из списка потребностей, активируйте колодец или постройте Колизей.'+tribeWarMoodCopy()+weatherJoyCopy())
-  html+=card('Что нужно жителям · '+demandLabels[n],demands[n].map(i=>!nearby(i)?'?':names[i][0]+' '+s.l[i]+'/'+Math.max(1,Math.floor(score/45))).join(' · '))
+  html+=card('Что нужно жителям · '+demandLabels[n],demands[n].map(i=>!nearby(i)?'?':names[i][0]+' '+s.l[i]+'/'+happinessRequiredLevel()).join(' · ')+'<br>'+happinessNeedsCopy)
   if(expeditionSignalKnown()&&!c.trips&&!c.trip)html+=card('Первая экспедиция','Откройте новость о разведке, выберите маршрут и оплатите снаряжение. Минутный поход даёт энергию и ресурсы, но не экипируемые артефакты.',button('К новостям','tab',13))
   if(issue())html+=card('Люди ждут вашего решения',topics[a][0],button('К совету','tab',1))
   else if(civicReady())html+=card('Новая повестка Совета',civicCouncilCases[b.council.pending.i].title,button('К совету','tab',1))
@@ -41772,8 +41785,8 @@ function seasonalFrontTemperature(calendar,festive=false){
  const value=i=>{const r=seasonalPrecipitationRoll(i,181),v=seasonalPrecipitationRoll(i,182);return r<.19?4+7*v:r>.80?-8-6*v:(v-.5)*4};
  return weight*(value(n)+(value(n+1)-value(n))*u)
 }
-function weatherAirTemperature(at,code,festive=holidayWinterActive()){
- const polar=window.iskraExtremeCold?.(at);if(polar!==null&&polar!==undefined)return polar;
+function weatherAirTemperature(at,code,festive=holidayWinterActive(),ignoreBora=false){
+ const polar=ignoreBora?null:window.iskraExtremeCold?.(at,code,festive);if(polar!==null&&polar!==undefined)return polar;
  const [cover,,offset]=weatherBriefTypes[code]??weatherBriefTypes[0]
  const calendar=calendarSeasonTime(at),year=Math.floor(calendar)
  const value=festive?Math.floor(year/4)*4+3.45:calendar
@@ -42424,8 +42437,8 @@ const smokeWindState={t:null,strength:.34,drift:.34}
 // Shared strength and conversion for the HUD and river freezing. Historical
 // production samples use the same weather functions at their sampled time.
 function weatherWindMeters(strength){return Math.max(1,Math.round(2+11*Math.max(0,Math.abs(strength)-.20)))}
-function weatherWindStrength(air,disaster=lastEvent,at=clockNow()){
- if(window.iskraExtremeNordost?.(at))return -3.66;const dryWind=window.iskraDroughtWind?.(at)??0;if((air===7||air===5)&&dryWind>0)return dryWind;return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:air===grainWeatherCode?.45:.34
+function weatherWindStrength(air,disaster=lastEvent,at=clockNow(),ignoreBora=false){
+ const bora=ignoreBora?null:window.iskraBoraWind?.(at,air,disaster);if(bora!==null&&bora!==undefined)return bora;const dryWind=window.iskraDroughtWind?.(at)??0;if((air===7||air===5)&&dryWind>0)return dryWind;return disaster===NORDOST||air===12?-1.21:air===9?1.05:air===6?.87:air===5?.77:air===4?.54:air===snowShowerCode?.65:air===heavySnowCode?.51:air===grainWeatherCode?.45:.34
 }
 function updateSmokeWind(t){
  const air=visibleAir(),s=smokeWindState
@@ -44740,6 +44753,7 @@ function weatherCloudCover(n){
 }
 // Shared physical temperature: the HUD, river and watermill must use the same resolved precipitation.
 function weatherHudTemperature(at,code,ice=null){
+ const bora=window.iskraExtremeCold?.(at,code);if(bora!==null&&bora!==undefined&&!ice)return bora;
  let deg=weatherAirTemperature(at,code)
  if([8,9,13,14].includes(code))deg=Math.min(0,deg)
  if(code===grainWeatherCode)deg=Math.max(-4,Math.min(1,deg))
@@ -44757,9 +44771,10 @@ function weatherBriefAt(at=clockNow(),code=dominantWeatherVisual(),predict=false
  const extreme=isExtremePrecipitation(code,skyCycle(at),at)
  const ice=activeFirstIce()
  const deg=weatherHudTemperature(at,code,ice)
- const northeasterly=code===12||(!predict&&lastEvent===NORDOST)
- const target=weatherWindStrength(code,northeasterly?NORDOST:-1)
- const actual=!predict&&smokeWindState.t!==null?smokeWindState.strength:target
+ const boraWind=window.iskraBoraWind?.(at,code);
+ const northeasterly=code===12||window.iskraNordostPrelude?.(at)||(!predict&&lastEvent===NORDOST)
+ const target=weatherWindStrength(code,northeasterly?NORDOST:-1,at)
+ const actual=boraWind!==null&&boraWind!==undefined?target:!predict&&smokeWindState.t!==null?smokeWindState.strength:target
  const wind=weatherWindMeters(actual)
  const dir=northeasterly||actual<-.22?'СВ':'З',gust=wind>=8?' · порывы до '+(wind+4)+' м/с':''
  const speed=(wind<=2?'Слабый':wind<=6?'Умеренный':'Сильный')+' · '+dir+', '+wind+' м/с'+gust
