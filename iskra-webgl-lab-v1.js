@@ -250,15 +250,22 @@ function install(){
  drawWorldFrame=function(...a){
   const t=performance.now();
   if(replay)return false;
+  const oldPose=window.iskraLabWarPoseAge;
   if(run){
    const index=Math.floor((t-run.start)/5000);
    if(index>=4||epoch!==run.era||document.hidden){finish(index>=4?'A/B завершён':'A/B остановлен: изменилась сцена')}
    else{
     if(index!==run.index){run.index=index;run.last=0;select(run.modes[index]);run.baseline=snapshot()}
-    if(run.fight&&tribeState().war.fight===run.fight)run.fight.elapsed=5.5+((t-run.start)%5000)/5000*.8;
+    if(run.fight&&tribeState().war.fight===run.fight){
+     run.fight.elapsed=5.5+((t-run.start)%5000)/5000*.8;
+     // Keep the controlled movement sample but exercise the actual native
+     // animation at full speed for both the GPU and Canvas comparison.
+     window.iskraLabWarPoseAge=5.5+((t-run.start)%5000)/1000;
+    }
    }
   }
   try{return orig.apply(this,a)}finally{
+   window.iskraLabWarPoseAge=oldPose;
    const end=performance.now();if(t-last>1&&t-last<1000){if(!meter)meter={d:[],cpu:[]};meter.d.push(t-last);meter.cpu.push(end-t);if(meter.d.length>150){meter.d.shift();meter.cpu.shift()}}
    last=t;
    if(run&&run.last&&((t-run.start)%5000)>1200){const d=t-run.last;if(d>0){const k=run.modes[run.index];run.samples[k].push({dt:d,cpu:end-t})}}
