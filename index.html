@@ -26836,7 +26836,7 @@ function bakedTreeShadowRelease(rec){
 }
 function bakedTreeEvict(key,clip){
  const b=bakedTreeBank
- b.ready.delete(key);b.bytes-=clip.cost;clip.closed=true;bakedTreePaletteClose(clip);clip.atlas?.close();bakedTreeShadowRelease(clip.shadowRef)
+ b.ready.delete(key);b.bytes-=clip.cost;clip.closed=true;bakedTreePaletteClose(clip);landscapeTreeTintReleaseSource(clip.atlas);clip.atlas?.close();bakedTreeShadowRelease(clip.shadowRef)
  for(const [k,v] of b.last)if(v===clip)b.last.delete(k)
  for(const [k,v] of b.lastColor)if(v===clip)b.lastColor.delete(k)
  bakedTreeInfo.evictions++
@@ -26844,7 +26844,7 @@ function bakedTreeEvict(key,clip){
 function bakedTreeReset(){
  const b=bakedTreeBank
  b.worker?.terminate();b.worker=null
- for(const c of b.ready.values()){c.closed=true;bakedTreePaletteClose(c);c.atlas?.close()}
+ for(const c of b.ready.values()){c.closed=true;bakedTreePaletteClose(c);landscapeTreeTintReleaseSource(c.atlas);c.atlas?.close()}
  for(const rec of b.shadows.values()){rec.closed=true;for(const m of rec.masks)m.close()}
  b.shadows.clear()
  b.ready.clear();b.last.clear();b.lastColor.clear();b.pending.clear();b.required.clear();b.families.clear();bakedTreeShadowRoots.clear();bakedTreeShadowLeases.clear();b.flight=null;b.bytes=0;b.owner=null;bakedTreeInfo.bytes=0
@@ -27006,7 +27006,7 @@ function bakedTreePaletteTag(im,day,night,step,den,max,factor,type){
 }
 function bakedTreePaletteClose(clip){
  if(!clip?.paletteVariants)return
- for(const [k,v] of clip.paletteVariants)if(v!==clip.atlas)v.close()
+ for(const [k,v] of clip.paletteVariants)if(v!==clip.atlas){landscapeTreeTintReleaseSource(v);v.close()}
  bakedTreePaletteStats.bytes=Math.max(0,bakedTreePaletteStats.bytes-(clip.paletteBlobCost||0))
  clip.paletteVariants.clear();clip.paletteBlobs=null
 }
@@ -27014,7 +27014,7 @@ function bakedTreePaletteTrim(clip,keep){
  if(!clip?.paletteVariants)return
  const b=bakedTreeBank
  for(const [k,v] of clip.paletteVariants)if(!keep.has(k)){
-  v.close();if(v===clip.atlas)clip.atlas=null;clip.paletteVariants.delete(k);b.bytes-=clip.paletteSingleCost;clip.cost-=clip.paletteSingleCost
+  landscapeTreeTintReleaseSource(v);v.close();if(v===clip.atlas)clip.atlas=null;clip.paletteVariants.delete(k);b.bytes-=clip.paletteSingleCost;clip.cost-=clip.paletteSingleCost
  }
 }
 function bakedTreePalettePreload(clip,k){
@@ -30233,21 +30233,62 @@ function paintWeatherAtmosphere(t,w,night,amount){
  ctx.restore()
 }
 const landscapeTreeTintByImage=new WeakMap(),landscapeTreeTintLRU=new Map();let landscapeTreeTintBytes=0,landscapeTreeTintEra=-1,landscapeTreeTintOwner=null
-function landscapeTreeTintClear(){for(const r of landscapeTreeTintLRU.keys()){r.bank.delete(r.key);r.c.width=0;r.c.height=0}landscapeTreeTintLRU.clear();landscapeTreeTintBytes=0;landscapeCacheStats.treeBytes=0}
+// ISKRA_TREE_TINT_LIFETIME_V1: a weather-graded frame cannot be
+// reused once its parent wind/palette atlas has been retired. Release those
+// copies immediately from the byte budget; retire native surfaces after the
+// current draw, so an already queued Canvas command is never overwritten.
+const landscapeTreeTintLife={retired:0,retiredBytes:0,evicted:0}
+const landscapeTreeTintRetired=[];let landscapeTreeTintRetireQueued=false
+function landscapeTreeTintRetireSurface(c){
+ if(!c)return
+ landscapeTreeTintRetired.push(c)
+ if(!landscapeTreeTintRetireQueued){landscapeTreeTintRetireQueued=true;setTimeout(()=>{
+  landscapeTreeTintRetireQueued=false
+  for(const im of landscapeTreeTintRetired){if(typeof im.close==='function')im.close();else{im.width=0;im.height=0}}
+  landscapeTreeTintRetired.length=0
+ },0)}
+}
+function landscapeTreeTintDrop(r,sourceRetired=false){
+ if(!landscapeTreeTintLRU.delete(r))return
+ r.bank.delete(r.key);landscapeTreeTintBytes-=r.bytes
+ landscapeCacheStats.treeBytes=landscapeTreeTintBytes
+ landscapeTreeTintRetireSurface(r.c)
+ if(sourceRetired){landscapeTreeTintLife.retired++;landscapeTreeTintLife.retiredBytes+=r.bytes}
+ else landscapeTreeTintLife.evicted++
+}
+function landscapeTreeTintReleaseSource(im){
+ if(!im)return
+ dawnTreePhysicalReleaseSource(im)
+ const bank=landscapeTreeTintByImage.get(im)
+ if(bank){for(const r of bank.values())landscapeTreeTintDrop(r,true);landscapeTreeTintByImage.delete(im)}
+}
+function landscapeTreeTintClear(){for(const r of landscapeTreeTintLRU.keys())landscapeTreeTintDrop(r);landscapeTreeTintBytes=0;landscapeCacheStats.treeBytes=0}
+window.iskraTreeTintLifeStats=()=>({...landscapeTreeTintLife,bytes:landscapeTreeTintBytes,entries:landscapeTreeTintLRU.size})
 // Exact physical destination tint: apply the same source sampling, scale,
 // pixel phase and filter in a size-stable tile, then blit it without filtering.
 const dawnTreePhysicalBanks=new WeakMap(),dawnTreePhysicalLRU=new Map();
 let dawnTreePhysicalBytes=0,dawnTreePhysicalOwner=null,dawnTreePhysicalEra=-1;
-const dawnTreePhysicalStats={hits:0,bakes:0,evicted:0,fallback:0};
+const dawnTreePhysicalStats={hits:0,bakes:0,evicted:0,fallback:0,retired:0,retiredBytes:0};
 const dawnTreePhysicalRetired=[];let dawnTreePhysicalRetirePending=false;
 function dawnTreePhysicalRetire(c){
  if(typeof c.close!=='function')return;
  dawnTreePhysicalRetired.push(c);
  if(!dawnTreePhysicalRetirePending){dawnTreePhysicalRetirePending=true;setTimeout(()=>{dawnTreePhysicalRetirePending=false;for(const im of dawnTreePhysicalRetired)im.close();dawnTreePhysicalRetired.length=0},0)}
 }
+function dawnTreePhysicalDrop(r,sourceRetired=false){
+ if(!dawnTreePhysicalLRU.delete(r))return
+ r.bank.delete(r.key);dawnTreePhysicalBytes-=r.bytes;dawnTreePhysicalRetire(r.c);
+ if(sourceRetired){dawnTreePhysicalStats.retired++;dawnTreePhysicalStats.retiredBytes+=r.bytes}
+ else dawnTreePhysicalStats.evicted++
+}
+function dawnTreePhysicalReleaseSource(im){
+ if(!im)return
+ const bank=dawnTreePhysicalBanks.get(im)
+ if(bank){for(const r of bank.values())dawnTreePhysicalDrop(r,true);dawnTreePhysicalBanks.delete(im)}
+}
 function dawnTreePhysicalClear(){
- for(const r of dawnTreePhysicalLRU.keys()){r.bank.delete(r.key);dawnTreePhysicalRetire(r.c)}
- dawnTreePhysicalLRU.clear();dawnTreePhysicalBytes=0
+ for(const r of dawnTreePhysicalLRU.keys())dawnTreePhysicalDrop(r)
+ dawnTreePhysicalBytes=0
 }
 window.iskraDawnTreePhysicalStats=()=>({...dawnTreePhysicalStats,bytes:dawnTreePhysicalBytes,size:dawnTreePhysicalLRU.size});
 function dawnTreePhysicalTint(q,im,coords){
@@ -30264,7 +30305,7 @@ function dawnTreePhysicalTint(q,im,coords){
  let hit=bank.get(key);
  if(hit){dawnTreePhysicalLRU.delete(hit);dawnTreePhysicalLRU.set(hit,true);dawnTreePhysicalStats.hits++}
  else{
-  while(dawnTreePhysicalBytes+bytes>limit&&dawnTreePhysicalLRU.size){const old=dawnTreePhysicalLRU.keys().next().value;dawnTreePhysicalLRU.delete(old);old.bank.delete(old.key);dawnTreePhysicalBytes-=old.bytes;dawnTreePhysicalRetire(old.c);dawnTreePhysicalStats.evicted++}
+  while(dawnTreePhysicalBytes+bytes>limit&&dawnTreePhysicalLRU.size)dawnTreePhysicalDrop(dawnTreePhysicalLRU.keys().next().value)
   try{
    const temp=typeof OffscreenCanvas==='function'?new OffscreenCanvas(width,height):Object.assign(document.createElement('canvas'),{width,height}),p=temp.getContext('2d');
    p.setTransform(m.a,0,0,m.d,m.e-l,m.f-t);p.filter=filter;p.imageSmoothingEnabled=q.imageSmoothingEnabled;p.imageSmoothingQuality=q.imageSmoothingQuality;p.drawImage(im,...coords);
@@ -30287,7 +30328,7 @@ function landscapeTreeWeatherDraw(q,im,...coords){
  if(r){landscapeTreeTintLRU.delete(r);landscapeTreeTintLRU.set(r,true);landscapeCacheStats.treeHits++}
  else{
   const limit=(mobileMeadow.matches?6:12)*1024*1024;if(bytes>limit)return q.drawImage(im,...coords)
-  while(landscapeTreeTintBytes+bytes>limit&&landscapeTreeTintLRU.size){const old=landscapeTreeTintLRU.keys().next().value;landscapeTreeTintLRU.delete(old);old.bank.delete(old.key);landscapeTreeTintBytes-=old.bytes;old.c.width=0;old.c.height=0}
+  while(landscapeTreeTintBytes+bytes>limit&&landscapeTreeTintLRU.size)landscapeTreeTintDrop(landscapeTreeTintLRU.keys().next().value)
   const c=document.createElement('canvas');c.width=sw;c.height=sh;const p=c.getContext('2d');p.filter=q.filter;p.drawImage(im,sx,sy,sw,sh,0,0,sw,sh);p.filter='none';
   r={bank,key,c,bytes};bank.set(key,r);landscapeTreeTintLRU.set(r,true);landscapeTreeTintBytes+=bytes;landscapeCacheStats.treeBakes++;landscapeCacheStats.treeBytes=landscapeTreeTintBytes
  }
