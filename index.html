@@ -4535,7 +4535,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa28.js?v=1"></script>
+<script src="./wa29.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -6220,7 +6220,7 @@ const epicExpanded=[
   'После паводка люди нашли на берегу карту древнего русла. Мельницы сверяют с ней ход воды.',
   'Мощность водяной мельницы, колодца и акведука +110%.',
   {power:[{extra:1.10,source:[2,16,21]}]},
-  epicReq('Застаньте хотя бы одно из событий: наводнение или норд-ост',()=>epicEvents(0,17),1),
+  epicReq('Застаньте хотя бы одно из событий: наводнение или бору',()=>epicEvents(0,17),1),
   epicReq('Застаньте разные вершины на дальнем хребте',()=>archive().mountains.length,2)),
  newEpic('igneous-forges','Кузницы огненного стекла','▸',3800000,0,
   'Остывающая порода сохранила рисунок идеального теплообменника.',
@@ -7251,11 +7251,18 @@ function firstIceLevelCount(levels=s.l){return firstIceSources().filter(i=>level
 function firstIceLevelText(){return firstIceLevelCount()+' / '+firstIceSources().length+' источников ур. '+firstIceLevelGate}
 function firstIceArmed(){const p=archive()?.firstIce;return firstIceLevelsReady()&&!!requiredIceAttempt()&&p?.armedRun===s.c.runs&&p?.armedAttempt===requiredIceAttempt()}
 function firstIceGateText(){return firstIceLevelText()+'. '+(firstIceLevelsReady()?'Холодный фронт ожидается после появления зелёного лета.':'Поднимите каждый источник первой эпохи до 30 уровня.')}
-// New ice runs last five visible minutes, with a fixed 15-minute reserve
-// measured at entry income. Later cycles remove the actual prestige factor.
-function iceCurrentIncome(){const rate=uiRenderSnapshot().income();return Number.isFinite(rate)&&rate>0?Math.min(rate,Number.MAX_VALUE/4000):Math.max(1,civilOutput||1)}
+// ISKRA_ICE_ENTRY_BALANCE_V1: five active minutes; the frozen total target
+// includes ALL balance at the start plus 15 minutes of the entry income.
+// Prestige divides only the income component; not the existing balance.
+// The previous v3 timed save format keeps its clock, goal and outcome.
+function iceCurrentIncome(){const rate=uiRenderSnapshot().income();return Number.isFinite(rate)&&rate>=0?Math.min(rate,Number.MAX_VALUE/4000):Math.max(1,civilOutput||1)}
 function firstIcePrestigeDivisor(){return s.c.runs>0?Math.max(1,prestigeMultiplier(s.m,epoch)):1}
-function iceCandidateReserve(attempt,rate=iceCurrentIncome(),divisor=firstIcePrestigeDivisor()){return Math.max(1,Math.ceil(rate*firstIceReserveSeconds/Math.max(1,divisor)))}
+function iceCandidateReserve(attempt,rate=iceCurrentIncome(),divisor=firstIcePrestigeDivisor(),balance=s.e){
+ const start=Number.isFinite(balance)?Math.max(0,balance):0;
+ const gained=Number.isFinite(rate)?Math.max(0,rate)*firstIceReserveSeconds/Math.max(1,divisor):0;
+ // Round the final required balance up, not either component separately.
+ return Math.max(1,Math.ceil(Math.min(Number.MAX_VALUE,start+gained)))
+}
 function legacyIceProductionTarget(attempt,era){return attempt===1?2600:attempt===2?3200:era>=1?8600:5300}
 function iceProductionTarget(attempt,era){return attempt===1?firstEraPace.debut.work:attempt===2?firstEraPace.survival.work:legacyIceProductionTarget(attempt,era)}
 const firstIceGoal=p=>p.workTarget??legacyIceProductionTarget(p.attempt,p.era)
@@ -7291,7 +7298,15 @@ function firstIcePowerFactor(era,permanent){
 // are independent; players can prepare a reserve before reaching the gross cycle-earnings milestone.
 const firstIceRescueReserve=3000000,firstIceRelicId=150,firstIceRelicName='Уголёк в вечном льду'
 function firstIceReserveLabel(p=activeFirstIce()){const goal=p?.goal??iceCandidateReserve(requiredIceAttempt()||1);return ru.format(Math.floor(Math.min(s.e,goal)))+' / '+ru.format(goal)+' ϟ'}
-const firstIceProgressCopy=p=>'Обледенение: '+firstIcePercent(p)+'%.'+(firstIceTimed(p)?' Осталось: '+firstIceTimeLabel(p)+'.':'')+' Запас тепла: '+firstIceReserveLabel(p)+'. Накопите '+iceBudgetLabel(p.goal)+' до 100%, иначе начнётся новый цикл.'
+function firstIceMissing(p=activeFirstIce()){return Math.max(0,(p?.goal??iceCandidateReserve(requiredIceAttempt()||1))-s.e)}
+function firstIceMissingLabel(p=activeFirstIce()){const need=firstIceMissing(p);return need>0?'Не хватает '+iceBudgetLabel(Math.ceil(need)):'Запас собран'}
+function firstIceEntryFormula(p){
+ if(!firstIceTimed(p))return '';
+ if(!Number.isFinite(p.entryBalance))return 'Для уже начавшегося события ранее зафиксированная цель сохранена.';
+ const extra=Math.max(0,p.goal-p.entryBalance),coef=Math.max(1,p.entryPrestige||1);
+ return 'На старте: запас '+ru.format(p.entryBalance)+' ϟ + '+ru.format(extra)+' ϟ (15 минут дохода'+(coef>1?', делённых на ×'+ru.format(coef):'')+'). Общая цель '+iceBudgetLabel(p.goal)+' не изменится.';
+}
+const firstIceProgressCopy=p=>'Обледенение: '+firstIcePercent(p)+'%.'+(firstIceTimed(p)?' Осталось: '+firstIceTimeLabel(p)+'.':'')+' Запас тепла: '+firstIceReserveLabel(p)+'. '+firstIceMissingLabel(p)+'. Накопите общую цель до 100%, иначе начнётся новый цикл.'
 function firstIceSafeAdvance(){
  const p=archive().firstIce
  return s.c.world===0&&epoch===0&&p?.attempt===1&&p.survived&&p.safeAdvance&&!p.safeClaimed
@@ -7341,7 +7356,7 @@ function normalizeFirstIce(r){
  return {started:r?.started===true||r?.active===true,survived:r?.survived===true,cold:r?.cold===true,active:r?.active===true&&era===0,
   attempt,
   goal:budgetVersion&&Number.isFinite(r?.goal)&&r.goal>0?r.goal:attempt===1?firstIceRescueReserve:Math.max(0,Math.min(1e8,Number(r?.goal)||0)),
-  budgetVersion,elapsedPlayMS,entryPrestige,entryIncome:budgetVersion&&Number.isFinite(r?.entryIncome)&&r.entryIncome>0?r.entryIncome:null,
+  budgetVersion,elapsedPlayMS,entryPrestige,entryIncome:budgetVersion&&Number.isFinite(r?.entryIncome)&&r.entryIncome>=0?r.entryIncome:null,entryBalance:budgetVersion===firstIceBudgetVersion&&Number.isFinite(r?.entryBalance)&&r.entryBalance>=0?r.entryBalance:null,
   armedRun:Number.isSafeInteger(r?.armedRun)&&r.armedRun>=0?r.armedRun:null,armedAttempt:Number.isInteger(r?.armedAttempt)&&r.armedAttempt>=1&&r.armedAttempt<=3?r.armedAttempt:null,
   safeAdvance:attempt===1&&r?.survived===true&&r?.safeAdvance===true,
   safeClaimed:attempt===1&&r?.safeClaimed===true,
@@ -7399,7 +7414,11 @@ function navigatorOverlayOpen(){return !!document.querySelector('dialog[open]')}
 // ISKRA_ICE_FIRST_ERA_ONLY: do not schedule the old repeat encounter in China or later.
 // Keep previous cold research / relic rewards in saves; this is only an event gate.
 function canResearchIce(){return false}
-function iceBudget(attempt,rate=iceCurrentIncome(),divisor=firstIcePrestigeDivisor()){return iceCandidateReserve(attempt,rate,divisor)}
+function iceBudget(attempt,rate,divisor,balance){
+ const active=activeFirstIce();
+ if(arguments.length<=1&&active)return active.goal;
+ return iceCandidateReserve(attempt,rate??iceCurrentIncome(),divisor??firstIcePrestigeDivisor(),balance??s.e)
+}
 const iceBudgetLabel=(n)=>fmt(Math.floor(n))+' ϟ'
 function firstIceNews(id){
  if(story().news.some(r=>r[0]===FIRST_ICE_NEWS&&r[1]===id&&r[3]===(archive().firstIce.attempt||1)))return
@@ -7410,9 +7429,9 @@ function startFirstIce(attempt,testFixture=false){
  const forced=testFixture&&!!window.iskraLabControls
  if(!forced&&(!meteorCanPlay()||navigatorOverlayOpen()||eventAt(clockNow())||!firstIceGreenSummer()||firstIceArrival.owner!==archive().firstIce||firstIceArrival.seen<firstIceSummerSeenMS))return false
  tick();advance();economy()
- const entryIncome=iceCurrentIncome(),entryPrestige=firstIcePrestigeDivisor(),season=1
+ const entryBalance=Math.max(0,s.e),entryIncome=iceCurrentIncome(),entryPrestige=firstIcePrestigeDivisor(),season=1
  archive().firstIce={...normalizeFirstIce(archive().firstIce),started:true,active:true,attempt,era:epoch,
-  briefSeen:false,budgetVersion:firstIceBudgetVersion,entryIncome,entryPrestige,goal:iceBudget(attempt,entryIncome,entryPrestige),elapsedPlayMS:0,produced:0,phase:0,season,workTarget:firstIceDurationMS,entryRate:iceStartRate(attempt,epoch),entryCycleIncome:s.sum,run:s.c.runs}
+  briefSeen:false,budgetVersion:firstIceBudgetVersion,entryBalance,entryIncome,entryPrestige,goal:iceBudget(attempt,entryIncome,entryPrestige,entryBalance),elapsedPlayMS:0,produced:0,phase:0,season,workTarget:firstIceDurationMS,entryRate:iceStartRate(attempt,epoch),entryCycleIncome:s.sum,run:s.c.runs}
  for(const row of Object.values(s.b?.spark?.work??{}))row[2]=0
  preloadEarthSet('winter')
  // The scripted front takes over the weather, not its normal random reward.
@@ -7771,7 +7790,7 @@ function weatherTick(){
  if(ice){
   const progress=firstIcePercent(ice),target=firstIceGoal(ice)
   weatherPanel.hidden=false;lastEvent=-1;paintDisasterBadge(null,now,null,progress)
-  const reserve=(ice.attempt===2?'Запас для обогрева: ':'Запас для запуска установки: ')+iceBudgetLabel(Math.min(s.e,ice.goal))+' / '+iceBudgetLabel(ice.goal)+'.'
+  const reserve=(ice.attempt===2?'Запас для обогрева: ':'Запас для запуска установки: ')+iceBudgetLabel(Math.min(s.e,ice.goal))+' / '+iceBudgetLabel(ice.goal)+'. '+firstIceMissingLabel(ice)+'.'
   const copy=document.getElementById('weatherCopy'),text=firstIceHeadlines[ice.phase]+' · '+(firstIceTimed(ice)||ice.attempt===1?firstIceProgressCopy(ice):'Выработано за событие: '+iceBudgetLabel(ice.produced)+' / '+iceBudgetLabel(target)+'. '+reserve)+' '+firstIceYieldLabel(ice)
   if(copy.textContent!==text)copy.textContent=text
   updateIceSummary(ice)
@@ -10337,11 +10356,11 @@ function firstJourneyDock(step){
  if(step==='journey-first-era'){
   const g=eraGate(1),active=activeFirstIce(),target=eraOutputLabel(g.target),rate=eraOutputLabel(g.rate)
   const m=introMilestone(),reserve=fmt(active?.goal??iceBudget(requiredIceAttempt()||1))+' ϟ'
-  const hint=active?'Запас тепла: '+firstIceReserveLabel()+'. Накопите '+reserve+' до полного обледенения.':
+  const hint=active?'Запас тепла: '+firstIceReserveLabel()+'. '+firstIceMissingLabel(active)+'. Накопите общую цель до полного обледенения.':
    (g.powerReady?'Цель выработки выполнена.':rate+' из '+target+'.')+' '+firstIceGateText()+' '+m.hint
   const body=['Постройте ферму и водяную мельницу. Улучшайте источники Костёр на 10-м уровне включает Ночной дозор.',
    'Доведите устойчивую выработку до '+target+'. Временные усиления не считаются. Постройте одно чудо первой эпохи.',
-   'Поднимите каждый из шести источников первой эпохи до 30 уровня. После этого холодный фронт придёт в зелёное лето. Обледенение длится пять минут активной игры. Для спасения нужен запас за 15 минут дохода на момент начала похолодания (после престижа — с делением на его множитель). Сумма затем не меняется. Сейчас ориентир: '+reserve+'. Запас энергии и условия перехода считаются отдельно.']
+   'Поднимите каждый из шести источников первой эпохи до 30 уровня. После этого холодный фронт придёт в зелёное лето. Обледенение длится пять минут активной игры. Для спасения нужен весь ваш запас на момент начала похолодания плюс выработка за 15 минут (после престижа только выработка делится на его множитель). Общая цель фиксируется при начале и затем не меняется. Сейчас ориентир: '+reserve+'. Запас энергии и условия перехода считаются отдельно.']
   return ['Доисторическая эпоха · Путь к следующей эпохе',hint,active||g.ready?'Условия перехода':m.action,body.join('<br><br>')]
  }
  if(step==='journey-wind')return [
@@ -29566,7 +29585,16 @@ function paint_drawValleyApproaches(q){
  if(!paths){paths=[];for(const [when,path,width] of valleyApproaches){
   if(epoch<when)continue;const p=new Path2D();p.moveTo(...path[0]);
   for(let i=1;i<path.length-1;i++){const a=path[i],b=path[i+1];p.quadraticCurveTo(...a,(a[0]+b[0])/2,(a[1]+b[1])/2)}p.lineTo(...path.at(-1));paths.push([p,width]);
- }if(epoch===1){const trail=new Path2D();trail.moveTo(316,141);trail.quadraticCurveTo(312,149,300,150);trail.quadraticCurveTo(287,151,275,154);paths.push([trail,1.15])}
+ }if(epoch===1){
+  // Connect the shrine doorway to the nearby settlement branch. The
+  // former eastern spur is gone; bend through the open space between
+  // the existing residences without entering the new defensive area.
+  const trail=new Path2D();trail.moveTo(hanTemple.x-2.7,hanTemple.y-1);
+  trail.quadraticCurveTo(249,152,246,159);
+  trail.quadraticCurveTo(241,173,241,185);
+  trail.quadraticCurveTo(243,197,245,210);
+  paths.push([trail,1.15])
+ }
  // Both sides use this exact trail centreline. Branch starts are joined
  // to the existing road; static path art is baked with the usual snow mask.
  for(const points of tribeWarRoadBranches[epoch]){const p=new Path2D();p.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)p.lineTo(points[i][0],points[i][1]);paths.push([p,1.13])}
@@ -30153,7 +30181,7 @@ function drawHanMarket(v,flood,base,alt){
  ctx.restore()
 }
 // ISKRA_HAN_TEMPLE_V1 — ornamental Han-era shrine, depth-sorted with houses.
-const hanTemple={x:316.5,y:141,w:30,h:28.6,image:null,tiles:new Map(),glow:null,draws:0}
+const hanTemple={x:255,y:145,w:30,h:28.6,image:null,tiles:new Map(),glow:null,draws:0}
 function hanTempleTile(key){
  if(epoch!==1||s.c.world!==0)return null
  const v=hanTemple
@@ -32991,12 +33019,12 @@ function tribeTowerTile(state,snow=false,level=1){
  level=tribeBound(level||1,1,tribeTowerMaxLevel);
  const index=Number(snow),sheetKey=epoch+':'+index;
  let sheet=tribeTowerTierSheets.get(sheetKey);
- if(!sheet){sheet=new Image();sheet.decoding='async';sheet.src='tribe-watchtowers-'+(epoch?'han':'dawn')+'-'+(snow?'winter':'summer')+'-levels-v1.webp';tribeTowerTierSheets.set(sheetKey,sheet)}
+ if(!sheet){sheet=new Image();sheet.decoding='async';sheet.src='tribe-watchtowers-'+(epoch?'han':'dawn')+'-'+(snow?'winter':'summer')+'-levels-v2.webp';tribeTowerTierSheets.set(sheetKey,sheet)}
  if(sheet.naturalWidth===1280&&sheet.naturalHeight===512){
   const key='tier:'+epoch+':'+state+':'+index+':'+level;
   if(tribeTowerTiles.has(key))return tribeTowerTiles.get(key);
   const c=document.createElement('canvas');c.width=c.height=256;c.getContext('2d').drawImage(sheet,(level-1)*256,state===2?256:0,256,256,0,0,256,256);
-  c.cityGeneratorFoot={x:128,y:225,half:56};
+  c.cityGeneratorFoot={x:128,y:225,half:[[84,99,98,101,102],[77,94,93,95,86]][epoch][level-1]};
   if(tribeTowerTiles.size>=18)tribeTowerTiles.delete(tribeTowerTiles.keys().next().value);
   tribeTowerTiles.set(key,c);return c
  }
@@ -33024,7 +33052,7 @@ function tribeTowerScene(){
  return sites
 }
 function tribeTowerRect(site){
- const scale=site.h/200,w=256*scale*Math.min(1,aspect),h=256*scale;
+ const scale=site.h/200,side=epoch===0&&site.level>=4?.86:1,w=256*scale*Math.min(1,aspect)*side,h=256*scale;
  return [site.x-w*.5,site.y-h*225/256,w,h]
 }
 const dawnBarracksImages=new Map(),dawnBarracksTiles=new Map(),dawnBarracksStats={draws:0,shadows:0,snow:0,night:0,training:0,trainingFrames:0,trainingPose:[0,0]};
@@ -33163,37 +33191,39 @@ function queueHanBarracks(v,flood,add){
  }
 }
 window.iskraHanBarracksStats=()=>({...hanBarracksStats,season:groundBuildingSeason(),stage:barracksStage(1),door:[...hanBarracksDoor],rect:hanBarracksRect(),tiles:hanBarracksTiles.size,road:hanBarracksHere()?hanBarracksRoad:null});
-const tribePalisadeOrder=[0,3,2,4,1],tribePalisadeImages=new Map(),tribePalisadeTiles=new Map(),tribePalisadeMemo={key:'',street:null,segments:[]};
+// ISKRA_AUTHORED_PALISADE_SPANS_V2. Each complete curved section
+// has its independently baked seasonal RGBA sprite: 1-2 first, split as
+// intermediate towers are built, always the same persistent geometry.
+// No perspective transforms, repeated tiles or clipped wedges at runtime.
+const tribePalisadeOrder=[0,3,2,4,1],tribePalisadeManifest=[{"0-1":[0,0,504,174,295,130,84,29],"0-2":[0,176,222,150,295,130,37,25],"2-1":[0,328,282,96,332,143,47,16],"0-3":[0,426,90,126,295,130,15,21],"3-2":[0,554,132,90,310,140,22,15],"2-4":[0,646,126,72,332,143,21,12],"4-1":[0,720,156,96,353,143,26,16]},{"0-1":[0,0,510,150,295,130,85,25],"0-2":[0,152,222,150,295,130,37,25],"2-1":[0,304,288,96,332,139,48,16],"0-3":[0,402,90,126,295,130,15,21],"3-2":[0,530,132,78,310,142,22,13],"2-4":[0,610,138,54,332,146,23,9],"4-1":[0,666,150,96,355,139,25,16]}],tribePalisadeImages=new Map(),tribePalisadeTiles=new Map(),tribePalisadeMemo={key:'',segments:[]};
 function tribePalisadeScene(){
  if(!booted||epoch>=2||s.c.world||!tribeKnown())return [];
- const states=tribeTowerStates(tribeState().war),mask=states.reduce((m,state,i)=>m+(state?1<<i:0),0),key=[epoch,mask,plotKey,aspect].join('/');
- const cache=tribePalisadeMemo;if(cache.key===key&&cache.street===streets)return cache.segments;
- const lots=tribeTowerLots[epoch],roads=valleyRoadPaths().concat(tribeWarRoadBranches[epoch],[epoch===0?dawnBarracksRoad:hanBarracksRoad]),segments=[];
- for(let k=1;k<tribePalisadeOrder.length;k++){
-  const i=tribePalisadeOrder[k-1],j=tribePalisadeOrder[k];if(!states[i]||!states[j])continue;
-  const a=lots[i],b=lots[j],dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx/aspect,dy);if(length<5)continue;
-  const trim=Math.min(.32,2.4/length),steps=Math.max(12,Math.ceil(length*3));let from=null,serial=0;
-  const clear=t=>{const x=a[0]+dx*t,y=a[1]+dy*t;return !roads.some(path=>path.some((p,n)=>n>0&&sceneryPointSegment(x,y,path[n-1],p)<2.7))};
-  const push=(u,v)=>{if((v-u)*length<1.6)return;const x=a[0]+dx*u,y=a[1]+dy*u,ex=a[0]+dx*v,ey=a[1]+dy*v;segments.push({id:i+'-'+j+'-'+serial++,i,j,x,y,ex,ey,depth:(y+ey)*.5})};
-  for(let n=0;n<=steps;n++){
-   const t=trim+(1-2*trim)*n/steps,open=clear(t);
-   if(open&&from===null)from=t;
-   if((!open||n===steps)&&from!==null){push(from,open?t:trim+(1-2*trim)*(n-1)/steps);from=null}
+ const states=tribeTowerStates(tribeState().war),mask=states.reduce((m,state,i)=>m+(state?1<<i:0),0),key=epoch+':'+mask;
+ const cache=tribePalisadeMemo;if(cache.key===key)return cache.segments;
+ const lots=tribeTowerLots[epoch],present=tribePalisadeOrder.filter(i=>states[i]),segments=[];
+ for(let k=1;k<present.length;k++){
+  const i=present[k-1],j=present[k],id=i+'-'+j,cell=tribePalisadeManifest[epoch][id];
+  // Normal sequential construction always produces these seven authored
+  // span sprites. Legacy partial/damaged saves may skip isolated sites;
+  // use the actual equivalent short pre-baked pieces below.
+  const push=(id,a,b)=>{const entry=tribePalisadeManifest[epoch][id];if(!entry)return;
+   const [x,y]=lots[a],[ex,ey]=lots[b],path=tribePalisadeOrder.slice(tribePalisadeOrder.indexOf(a),tribePalisadeOrder.indexOf(b)+1),depth=Math.min(...path.map(t=>lots[t][1]));
+   segments.push({id,i:a,j:b,x,y,ex,ey,depth,cell:entry})};
+  if(cell)push(id,i,j);
+  else {const k0=tribePalisadeOrder.indexOf(i),k1=tribePalisadeOrder.indexOf(j);
+   for(let n=k0;n<k1;n++){const a=tribePalisadeOrder[n],b=tribePalisadeOrder[n+1];push(a+'-'+b,a,b)}
   }
  }
- cache.key=key;cache.street=streets;cache.segments=segments;tribePalisadeTiles.clear();return segments
+ cache.key=key;cache.segments=segments;return segments
 }
 function tribePalisadeTile(site,snow=false){
  const key=epoch+':'+site.id+':'+Number(snow),cache=tribePalisadeTiles;if(cache.has(key))return cache.get(key);
  const iconKey=epoch+':'+Number(snow);let im=tribePalisadeImages.get(iconKey);
- if(!im){im=new Image();im.decoding='async';im.src='tribe-palisade-'+(epoch?'han':'dawn')+'-'+(snow?'winter':'summer')+'-v1.webp';tribePalisadeImages.set(iconKey,im)}
+ if(!im){im=new Image();im.decoding='async';im.src='tribe-palisade-'+(epoch?'han':'dawn')+'-'+(snow?'winter':'summer')+'-spans-v2.webp';tribePalisadeImages.set(iconKey,im)}
  if(!im.naturalWidth||!im.naturalHeight)return null;
- const w=site.ex-site.x,dy=site.ey-site.y,h=Math.max(2.8,tribeActorHeight(site.depth)*1.30),z=5,top=Math.min(site.y,site.ey)-h*.90,H=h+Math.abs(dy);
- const c=document.createElement('canvas');c.width=Math.max(1,Math.ceil(w*z));c.height=Math.max(1,Math.ceil(H*z));const q=c.getContext('2d');
- q.setTransform(c.width/w,dy/w*z,0,z,0,(site.y-top-h*.90)*z);
- const pitch=Math.max(2,h*im.naturalWidth/im.naturalHeight*aspect);
- for(let x=0;x<w;x+=pitch){const width=Math.min(pitch,w-x);q.drawImage(im,0,0,im.naturalWidth*width/pitch,im.naturalHeight,x,0,width,h)}
- const out={tile:c,rect:[site.x,top,w,H]};cache.set(key,out);tribeTowerRenderStats.fenceBuilds=(tribeTowerRenderStats.fenceBuilds||0)+1;return out
+ const [sx,sy,sw,sh,x,y,w,h]=site.cell,c=document.createElement('canvas');c.width=sw;c.height=sh;
+ c.getContext('2d').drawImage(im,sx,sy,sw,sh,0,0,sw,sh);
+ const out={tile:c,rect:[x,y,w,h]};cache.set(key,out);tribeTowerRenderStats.fenceBuilds=(tribeTowerRenderStats.fenceBuilds||0)+1;return out
 }
 function queueTribePalisades(v,flood,add){
  tribeTowerRenderStats.fences=0;
@@ -33209,7 +33239,7 @@ function queueTribePalisades(v,flood,add){
   },3)
  }
 }
-const tribeTowerApertures=[[[.579,.346],[.582,.338],[.587,.330],[.592,.321],[.60,.317]],[[.566,.319],[.57,.306],[.58,.299],[.586,.293],[.598,.341]]];
+const tribeTowerApertures=[[[.57,.322],[.59,.316],[.58,.308],[.61,.270],[.61,.306]],[[.58,.350],[.58,.340],[.60,.332],[.59,.323],[.56,.365]]];
 let tribeTowerTorchTile=null;
 function tribeTowerTorch(){
  if(tribeTowerTorchTile)return tribeTowerTorchTile;
@@ -35081,7 +35111,7 @@ const caveHuntFrames={
 }
 // ISKRA_CAVE_FULL_ATLAS_V1. One semantic key per motif, shared by
 // bulletin, story strips, collection, and the standalone asset export.
-const caveEraIcons={"campfire":["Костёр","<path d=\"M6 26l19-4M7 22l18 5m-13-6q-5-7 0-12l3 5q0-6 4-9 0 7 3 10t-3 6\"/>"],"mill":["Мельница","<path d=\"M9 27l2-13m10 0 2 13M7 27h18m-11 0v-5h4v5M16 12 9 5l-3 3 7 7m3-3 7-7 3 3-7 7m-3-3 7 7-3 3-7-7m3-3-7 7-3-3 7-7\"/>"],"watermill":["Водяная мельница","<path d=\"M4 23V12l7-6 7 6v4M3 13l8-8 9 8m-11 9v-6h5v4m-11 5q3-3 6 0t6 0m3-4a6 6 0 1 0 12 0 6 6 0 1 0-12 0m6-6v12m-6-6h12m-10-4 8 8m0-8-8 8\"/>"],"forge":["Кузница","<path d=\"M4 14h24l-4 4h-7v4l4 4H9l4-4v-4H8zM13 11l5-6 3 2-4 4M8 7l1 2m15 1 2-1\"/>"],"sawmill":["Хижина дровосека","<path d=\"M4 22h23v5H4zm2-6 16-9 3 5-2 2-2-1-2 3-2-1-2 3-2-1-3 3zM6 16l-3-3 5-3 2 3m14 11h.1m-15 0h8\"/>"],"farm":["Ферма","<path d=\"M4 15 13 7l9 8M6 13v13h14V13m-11 13v-7h6v7m9-14v15m0-9 4-3m-4 7 4-3m-4-1-2-2m-19 9h26\"/>"],"well":["Колодец","<path d=\"M5 11 16 5l11 6zm3 1v12m16-12v12m-8-12v7m-4 0h8l-1 4h-6zM5 24q11-4 22 0v4H5zm2 2h2m4 0h2m4 0h2\"/>"],"potteryKiln":["Гончарная печь","<path d=\"M4 26V15q0-5 5-8h8l4 5v14zm5 0v-5q0-5 4-5t4 5v5M12 12h3m8 6h5l-1 4 2 3-1 2h-5l-1-2 2-3z\"/>"],"greenhouse":["Оранжерея","<path d=\"M4 27V12l12-6 12 6v15zm0-14h24M16 6v21m6-15v15M10 12v15m-4-6 2 2 4-5m6 4 2 1 5-5\"/>"],"aqueduct":["Акведук","<path d=\"M3 8h26v5H3zm2 5v14m22-14v14M5 23v-2q3-7 7 0v6m0-4v-2q4-7 8 0v6m0-4v-2q4-7 7 0v6M6 10h6m3 0h5m3 0h4\"/>"],"woodGatherer":["Сборщик хвороста","<path d=\"M10 8a2 2 0 1 0 .1 0M11 12l2 7-5 7m5-7 5 7m-6-13 6 3 5-2m-13 0-4 6m14-8 7 5m-10-1 9-5\"/>"],"elder":["Старейшина","<path d=\"M12 8a3 3 0 1 0 .1 0m0 6q6 0 7 7l-6 1-3 5m9-6 1 6m0-14 3 2 2-2m0-2v16m0-16q2-5 4-1\"/>"],"riverBend":["Изгиб реки","<path d=\"M4 9q20-6 19 2Q21 17 10 18t3 9m2-18q15-1 12 4-2 6-14 8t7 6m-5-12 4-2\"/>"],"woodland":["Лес","<path d=\"M5 25h23M10 25V10m-5 9 5-7 5 7m-4-5-1-7-3 7m14 11V8m-6 13 6-8 6 8m-10-5 4-11 4 11\"/>"],"clearing":["Поляна","<path d=\"M4 23q9-9 24 0M6 26q9-7 20 0m-15-9-2-4m3 4 3-6m7 6 1-4m-4 4-2-4M7 10a2 2 0 1 0 .1 0\"/>"],"trail":["Тропа","<path d=\"M5 27q2-8 12-10t4-10m-6 20q0-5 9-8t2-12M6 16l2-5m0 5 4-2m12 11 3 2m0-6 2 2\"/>"],"stoneRidge":["Каменная гряда","<path d=\"M3 24l7-9 3 2 6-11 10 18zm7-9 3 9m6-18 2 9 4 2m-10 4 4 3\"/>"],"caveMouth":["Пещера","<path d=\"M3 26 6 14l5-7 11 1 5 7 2 11zm7 0 1-8 5-4 5 3 2 9zM8 13l4-2m13 7 2 4\"/>"],"clear":["Ясно","<path d=\"M16 4v3m0 18v3M4 16h3m18 0h3M7 7l3 3m12 12 3 3M7 25l3-3M22 10l3-3\"/><circle cx=\"16\" cy=\"16\" r=\"6\"/>"],"overcast":["Облачно","<path d=\"M5 18q-2-3 2-5 0-4 4-4 3-4 7 0 5-2 7 3 5 1 3 5-1 2-5 2H8q-2 0-3-1ZM6 23h18\"/>"],"fog":["Туман","<path d=\"M5 10q5-2 10 0t11 0M8 15q5-2 10 0t9 0M5 20q4-2 9 0t11 0m-16 5h10\"/>"],"drizzle":["Морось","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"m11 20-1 2m9-2-1 2m8-1-1 2m-10 2-1 2\"/>"],"downpour":["Ливень","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"m10 20-3 6m8-6-3 7m8-7-3 6m8-6-3 7\"/>"],"thunder":["Гроза","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"m18 15-6 7h5l-3 6 9-9h-5l3-4\"/>"],"wind":["Ветер","<path d=\"M5 11h13q5 0 5-3 0-2-3-2m-16 9h20q4 0 3 4-1 3-4 1M7 22h8q3 0 3 3 0 2-3 2\"/>"],"drought":["Засуха","<path d=\"M9 10V7m0 15v2M5 12l-2-1m11 0 2-2m-2 8 3 1M5 20l-2 2M4 27l9-2 6 2 9-3m-10 3 1-4 5-3m-5 3-4-2\"/><circle cx=\"9\" cy=\"16\" r=\"4\"/>"],"snow":["Снег","<path d=\"M16 7v18m-8-13 16 8m-16 0 16-8M14 9l2 2 2-2m-4 14 2-2 2 2\"/><path d=\"m9 12 3 1 1-3m6 12 1-3 3 1m-15 0 4-1-1 3m12-10-4 1 1-3\"/>"],"blizzard":["Метель","<path d=\"M4 14q4-8 12-7 8 1 7 6-1 4-5 3-3-1-1-3m-11 5q6-7 11 0 4 4 10-1m-21 7 5-2m1 5 5-2m8-2 3-2\"/>"],"hail":["Град","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><circle cx=\"9\" cy=\"22\" r=\"1.7\"/><circle cx=\"16\" cy=\"26\" r=\"1.7\"/><circle cx=\"23\" cy=\"22\" r=\"1.7\"/>"],"rainbow":["Радуга","<path d=\"M4 23a12 12 0 0 1 24 0M7 23a9 9 0 0 1 18 0M10 23a6 6 0 0 1 12 0M5 26h6m10 0h6\"/>"],"northeast":["Норд-ост","<path d=\"m4 10 16-3 4 3-9 5 12 1-5 4-12 2 4 4m9-22 2 4 4 1m-23 8 5-1m-5 7 3-1\"/>"],"flurries":["Небольшой снег","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"M10 21v4m-2-3 4 2m6-4v5m-2-4 4 2m5-2h.1\"/>"],"heavy-snow":["Снегопад","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"M10 20v6m-2-5 4 4m-4 0 4-4m5 1v6m-2-5 4 4m-4 0 4-4m5-3v6m-2-5 4 4m-4 0 4-4\"/>"],"flood":["Наводнение","<path d=\"m7 17 6-6 7 6m-11 0v5m9-5v5M4 22q3-3 6 0t6 0 6 0 6 0M4 26q3-3 6 0t6 0 6 0 6 0\"/>"],"eruption":["Извержение вулкана","<path d=\"m5 25 8-11 3 2 4-2 7 11H5m9-11 1 6-2 3m6-9 2 5m-9-9-3-2m9 1 2-4m3 7 4-1M15 8q-4-2-1-4\"/>"],"earthquake":["Землетрясение","<path d=\"m4 23 5-1 5 2 3-8 3 7 8-2m-16-3 2-7 4 2 2-3 4 7M7 8l2 3 3-2m11-2 1 3 4 1\"/>"],"strange-light":["НЛО","<path d=\"M8 17q8-11 16 0m-12 5-3 5m7-5v6m4-6 3 5m-5-17 1-3m-8 4-2-3\"/><ellipse cx=\"16\" cy=\"17\" rx=\"11\" ry=\"3\"/>"],"meteor-shower":["Звездопад","<path d=\"m16 6-8 8m11-2L7 24M27 8l-7 8m8 0-9 10m-3 1h.1M7 8h.1M25 25h.1\"/>"],"aurora":["Северное сияние","<path d=\"M5 14q4-8 7-5t7 0 8-2M5 19q4-8 7-5t7 0 7-2m-21 12q4-8 7-5t7 0 7-2\"/>"],"ridge-walker":["Шагающий хребет","<path d=\"m4 23 3-8 7-4 5 2 3-4 5 4-2 5-6 2-2 6m-5-8-4 8m16-13h.1\"/>"],"ice-age":["Ледниковый период","<path d=\"M16 7v18m-8-13 16 8m-16 0 16-8M14 9l2 2 2-2m-4 14 2-2 2 2\"/><path d=\"M4 26h24m-23-4 3 4m16-1 3-4\"/>"],"meteor":["Метеорит","<path d=\"m21 5-10 9m15-7-8 10m9-1-5 4m-8-7q-5-1-8 5-3 6 2 8 6 3 10-3 3-5-1-8m-9 7 1-1 1 1-1 1Z\"/>"],"dawn":["Рассвет","<path d=\"M5 23h22m-17-2a6 6 0 0 1 12 0M16 6v5M7 11l4 4m10 0 4-4m-19 6h3m14 0h3m-12-7 2-4 2 4\"/>"],"day":["День","<circle cx=\"16\" cy=\"12\" r=\"4.5\"/><path d=\"M16 5v2m-7 5H7m16 0h2M10.7 6.7 12 8m8 0 1.3-1.3M7 25l5-5 4 3 4-4 5 6H7Z\"/>"],"dusk":["Закат","<path d=\"M5 21h22m-17-1a6 6 0 0 1 12 0M7 13l4 3m10 0 4-3m-9-7v6m-3-2 3 3 3-3M8 25h16\"/>"],"night":["Ночь","<path d=\"M18 7q-4 7 4 11-3 6-9 4-7-3-4-10 2-4 9-5ZM23 7v5m-2.5-2.5h5m-2 14h.1\"/>"],"spring":["Весна","<path d=\"M16 27V15m0 6Q7 22 6 13q8-2 10 8Zm0-3q3-9 10-8-1 8-10 8ZM10 7l1-2m11 1 1 2M5 27h22\"/>"],"summer":["Лето","<path d=\"M5 26l3-5m1 6 2-6m4 6 1-6m3 6 2-6m3 5 3-5M15 5v2m0 12v2M5 13h3m14 0h3M8 7l2 2m10 8 2 2\"/><circle cx=\"15\" cy=\"13\" r=\"5\"/>"],"autumn":["Осень","<path d=\"M8 22Q5 16 13 10l8-5-1 9 3 4-6 2q-6 8-9 2Zm1 3Q13 17 19 11M20 24l3 3m1-5 3 2m-5 3 2 1\"/>"],"winter":["Зима","<path d=\"m5 26 5-3 4 3 5-2 7 2M16 5v16m-7-12 14 8m-14 0 14-8m-9-2 2 2 2-2m-4 12 2-2 2 2\"/>"],"new-moon":["Новолуние","<path d=\"M9 15h.1m3-5h.1m4-2h.1m5 3h.1m2 5h.1m-2 5h.1m-5 2h.1m-5-2h.1m-2-4h.1\"/>"],"waxing-crescent":["Растущий серп","<path d=\"M16 8a8 8 0 1 1 0 16q8-8 0-16Zm-5 5h.1m-2 4h.1\"/>"],"first-quarter":["Первая четверть","<path d=\"M16 8a8 8 0 0 1 0 16V8Zm3 4v8m2-6v4M10 13h.1m-1 5h.1\"/>"],"waxing-gibbous":["Растущая Луна","<path d=\"M16 8a8 8 0 1 1 0 16q-7-8 0-16Zm1 3v10m3-9v8m2-6v4\"/>"],"full-moon":["Полнолуние","<path d=\"M12 12q4-2 7 1m-9 3 3 1m4 4 4-3\"/><circle cx=\"16\" cy=\"16\" r=\"8\"/>"],"waning-gibbous":["Убывающая Луна","<path d=\"M16 8a8 8 0 1 0 0 16q7-8 0-16Zm-1 3v10m-3-9v8m-2-6v4\"/>"],"last-quarter":["Последняя четверть","<path d=\"M16 8a8 8 0 0 0 0 16V8Zm-3 4v8m-2-6v4M22 13h.1m1 5h.1\"/>"],"waning-crescent":["Убывающий серп","<path d=\"M16 8a8 8 0 1 0 0 16q-8-8 0-16Zm5 5h.1m2 4h.1\"/>"],"merchant":["Странствующий купец","<circle cx=\"11\" cy=\"7\" r=\"2\"/><path d=\"m10 10-3 10h8l-1-10m-5 10-2 6m5-6 2 6m-5-14-4 3m9-3 5 4m0-4h5l-1 3q6 4 5 10H17q-1-6 5-10z\"/>"],"neanderthal":["Последний неандерталец","<path d=\"M9 10q0-5 5-5h7v4l3 2-3 2v3h-8l-4-4zM10 9h11m-2 2h.1M5 26q0-7 9-9l7 3 6 6M15 22l3 4m-7-5-4 3\"/>"],"emberKeeper":["Смотритель углей","<circle cx=\"11\" cy=\"8\" r=\"2.5\"/><path d=\"m11 11 2 8-5 7m5-7 4 7m-6-13 6 4 4-2m-2 3h8v8h-8zm2-1q-2-3 1-5 0 2 2 2l1-3q3 4 0 6\"/>"],"potter":["Гончарка с дальнего берега","<circle cx=\"10\" cy=\"7\" r=\"2.5\"/><path d=\"m10 10-4 13h8l-2-13m-4 13-1 4m5-4 1 4m-2-11 7 3m1-5h6m-5 0v3q-5 4-3 8h10q2-4-3-8v-3m-6 8 6-2 3 2\"/>"],"leshii":["Леший","<path d=\"m16 27-1-7-5-4m6 11 4-7 5-4m-12 3 2-4m5 4-1-5m-8 3-3-8 6 1 2-5 3 5 6-1-3 8M12 13h1m6 0h1m-6 3 2 1 2-1\"/>"],"domovoi":["Домовой","<path d=\"M5 15 15 5l11 10m-4-3v13H8V13m5 12v-8h4v8m-7-9 2-2m6 1 2 2m4 8h4m-1-1v-3\"/>"],"rusalka":["Русалка","<circle cx=\"15\" cy=\"8\" r=\"3\"/><path d=\"m12 9-4 6 3 2m6-5 5 5m-8-5-4 8q6 6 12 0l4-4 2 6-5 1q-8 7-14 3M5 25q3-3 6-1m11 4q4-3 7-3\"/>"],"kikimora":["Кикимора","<path d=\"m6 13 9-7 6 7H6m4 0q1 7 5 7t5-7m-7 4h.1m3 0h.1M8 26l5-6m5 0 4 6m1-10q6-5 6 0m-6 2q6-6 6 0m-5 3q5-1 3 5\"/>"],"nightHorse":["Ночной конь","<path d=\"m4 20 1-9 4 2 9-1 4-5 4 4 2 5-5 1-2-2-2 4H8l-2 7m7-7v6m4-6 3 7M5 13l-2 3m20-5h.1M10 6l1-2m5 2 1-2\"/>"],"firebird":["Жар-птица","<path d=\"m12 17 2-7 5-1 3-4 3 2-3 4-4 5m-4-2L6 8l2 7 6 5m4-5 6-2 3 4-6 2-5 2m-1 0-5 6m7-6-2 7m-5-9-5 1m17-14h.1\"/>"],"greyWolf":["Серый волк","<path d=\"m6 19-1-7 4 2 7-1 5-6 2 5 5 2-3 4-4-1-4 4H7m-3 3 4-4 2 5m7-4 4 5m2-13h.1M5 14 2 10\"/>"],"kolobok":["Странствующая булочка","<circle cx=\"16\" cy=\"16\" r=\"8\"/><path d=\"M12 15h.1m7 0h.1m-7 3q4 5 8 0M3 22l4-2m-4-4h4m19 5 3-1\"/>"],"morozko":["Дух мороза","<circle cx=\"12\" cy=\"10\" r=\"3\"/><path d=\"m8 7 4-3 5 3M9 14 6 27h13l-4-13m-1 3 7 2m3-8v16m-3-11 6-4m-6 0 6 4m-3-6v8\"/>"],"selkie":["Селки","<path d=\"M4 23q4-5 8-5 3-9 10-7l5 3-3 4-5 1q-2 7-8 7L4 23m2-1-3-4m11 4 6 3m1-12h.1M4 28h23\"/>"],"squirrel":["Белка-посыльная","<path d=\"m13 26-1-6 3-6 3-4 5 2 2 4-4 3-1 7m-5-10-4 2m0 4q-9-1-8-9 0-5 5-6 5 0 6 6-6-2-6 3m9 10h7m-5-13h.1\"/>"],"frostGuest":["Зимний волшебник","<path d=\"m5 13 6-8 4 5h4l-2 4H5m3 0q0 8 5 9 5-1 5-9m-7 4h5m-8 4-3 5h15l-2-5m7-14v20m-3-16h6M23 7l4 4m-4 0 4-4\"/>"],"snowMaiden":["Зимняя волшебница","<path d=\"M7 12l6-8 5 8-5 3zm3 3q0 6 3 6t3-6m-4 6-6 7h15l-6-7m10-15v12m-5-9 10 6m-10 0 10-6\"/>"],"snowPostman":["Снеговик-почтальон","<circle cx=\"13\" cy=\"17\" r=\"5\"/><circle cx=\"13\" cy=\"25\" r=\"4\"/><path d=\"m7 11 3-5h6l2 5H7m5 4h.1m3 0 4 1-4 1m-4 3 8 1m0-2 9 1v6h-9zm1 0 4 3 3-3\"/>"],"gingerbread":["Пряничный гость","<path d=\"M13 13q-4-1-4-5 0-4 7-4t7 4q0 4-4 5l8 3-2 5-6-2v8h-5l-1-5-2 5H6l2-8-5 2-2-5zm1-5h.1m4 0h.1m-4 3q2 2 4 0m-2 5h.1m-1 3h.1\"/>"],"woodCart":["Повозка","<circle cx=\"9\" cy=\"23\" r=\"4\"/><circle cx=\"22\" cy=\"23\" r=\"4\"/><path d=\"m4 12 22 1-4 7H8zm22 2 4-3M8 12l1-5m14 6-3-5\"/>"],"flint":["Кремень","<path d=\"m7 25 6-14 8-7 5 4-4 12-10 7zm6-14 9 9m-10 6 4-9 10-9M5 10l3 2m-4 3h3\"/>"],"amulet":["Амулет","<path d=\"M8 5q0 6 8 9 8-3 8-9m-8 7 6 8-6 8-6-8zm-3 8h6m-3-3v6\"/>"],"clayVessel":["Сосуд","<path d=\"M11 5h10m-8 1v4q-5 3-5 9 0 7 8 7t8-7q0-6-5-9V6m-6 12 3-3 3 3 3-2m-9 6h6\"/>"],"seal":["Печать","<path d=\"M12 7q0-3 4-3t4 3q0 3-2 6l4 4v5H10v-5l4-4q-2-3-2-6zm-5 19h18m-15 2h12\"/>"],"coin":["Монета","<circle cx=\"16\" cy=\"16\" r=\"10\"/><circle cx=\"16\" cy=\"16\" r=\"7\"/><path d=\"m13 17 3-5 3 5-3 3z\"/>"],"compass":["Компас","<circle cx=\"16\" cy=\"17\" r=\"10\"/><circle cx=\"16\" cy=\"5\" r=\"2\"/><path d=\"m20 11-2 8-7 4 4-7zm-4-4v3m0 14v3m-10-10h3m14 0h3\"/>"],"hourglass":["Песочные часы","<path d=\"M8 5h16M8 27h16M11 5q0 7 5 11 5 4 5 11M21 5q0 7-5 11-5 4-5 11m0-4h10m-5-7h.1\"/>"],"mapRelic":["Карта","<path d=\"m4 9 8-3 8 3 8-3v17l-8 3-8-3-8 3zm8-3v17m8-14v17M7 20l5-5 5 1 6-5m-3 0 4-1-1 4\"/>"],"lens":["Линза","<circle cx=\"13\" cy=\"13\" r=\"7\"/><path d=\"m18 18 9 9M9 11l3-3m-2 8 7-7\"/>"],"crystal":["Кристалл","<path d=\"m8 9 8-5 8 5 3 12-11 7-11-7zm0 0 8 4 8-4m-8 4v15M5 21l11-8 11 8\"/>"],"chest":["Мешок с находкой","<path d=\"m11 6 5 3 5-3-2 7q8 6 8 10-1 4-11 5-10-1-11-5 0-4 8-10zm2 7h6m-3 3-3 5 3 2 3-2z\"/>"],"stoneCircle":["Каменный круг","<path d=\"M5 24v-9l4-2 3 2v9m2-3V9l4-1 4 1v12m2 3v-9l3-1 2 2v8M4 26h25M12 10l1-4h10l1 4z\"/>"],"nightWatch":["Ночной дозор","<path d=\"M7 15q8 0 8-9 5 9-3 13-6 2-8-2zM16 26h13m-10-1q-2-3 2-7 0 3 3 2l2-3q3 5-1 8m-7-10 1-1m6 0 1-2\"/>"],"bronzeWheel":["Колесо","<circle cx=\"16\" cy=\"16\" r=\"10\"/><circle cx=\"16\" cy=\"16\" r=\"2.5\"/><path d=\"M16 6v7m0 6v7M6 16h7m6 0h7M9 9l5 5m4 4 5 5M9 23l5-5m4-4 5-5\"/>"],"bellows":["Кузнечные мехи","<path d=\"m5 19 11-8 10 3v4l-9 5H5zm2 0 11-2 8-3M5 22l12-1 9-3m1-3h3m-6-7 2-3m-5 2v-3\"/>"],"pump":["Насос","<path d=\"M9 25h10v-8H9zm5-8V8m-6 2L22 5m-5 14h8l2 4m-2 4 2-3 2 3M5 27h17\"/>"],"spark":["Редкая искра","<path d=\"m16 4 3 9 9 3-9 3-3 9-3-9-9-3 9-3zm9 1 1-2m2 6 2-1M4 23l3-2\"/>"],"birdFlock":["Стая птиц","<path d=\"M4 13q3-4 6 0 3-4 6 0m-4 8q3-4 6 0 3-4 6 0m-5-11q2-3 4 0 2-3 4 0M6 24l3-1\"/>"],"pine":["Сосна","<path d=\"M16 4 8 15h5L6 21h7l-4 3h6v4h2v-4h6l-4-3h7l-7-6h5z\"/>"],"broadleaf":["Дерево с кроной","<path d=\"M16 27v-8l-4-4m4 8 5-7m-6 3H8q-5-4-2-8l5-2q2-6 7-4l5 4 5 4-2 5h-7M11 27h10\"/>"],"boulder":["Валун","<path d=\"M3 25 6 16l5-4 6-7 8 4 5 10-3 6H3zm8-13 6 6 8-9m-8 9 2 7M7 25l2-4\"/>"],"smokeSign":["Дымовой знак","<path d=\"m3 25 7-7 4 4 4-3 8 6m-13-7q-2-3 2-5 5-2 3-5-2-3-7-2m7 11q5-2 6-6 1-3-2-5M9 29h15\"/>"],"meteorSwarm":["Метеорный рой","<path d=\"m4 13 10-8m-6 13 10-8m0 15 10-8m-7 4 7-6m-8-4 5-4\"/><circle cx=\"6\" cy=\"21\" r=\"1.6\"/><circle cx=\"14\" cy=\"27\" r=\"1.4\"/>"],"holidayFir":["Праздничная ёлка","<path d=\"m16 7-6 8h4l-7 7h8v4h3v-4h7l-7-7h4zM16 4v3m-2-2h4M12 19h.1m9 .5h.1m-6-4h.1\"/>"],"giftBox":["Праздничный подарок","<path d=\"M6 13h20v14H6zm-2 0V9h24v4M16 9v18m0-18C5 9 7 2 12 5l4 4c11 0 9-7 4-4z\"/>"],"winterSled":["Сани","<path d=\"M7 17h17l3 4H4m4-4v7m11-7v7m-16 0q1 3 6 3h16q4 0 5-4M7 11l2-3 4 1 4 4h7m-9-1 1-6m-3 0h6\"/>"],"seedBasket":["Семена и урожай","<path d=\"M7 16h18l-3 10H10zm2 0q1-9 7-9t7 9M12 20l2 3m2-4 1 4m4-3-1 3m-4-16V4m3 5 3-3\"/>"],"ropeCoil":["Верёвка","<path d=\"M25 25q-2 3-10 2-9-1-11-8-1-8 7-11 9-2 14 4 4 5-2 10-7 5-13-2-3-4 1-7 5-3 8 1 2 3-1 5-4 2-5-1m11-4 4-7\"/>"],"oldKey":["Старинный ключ","<circle cx=\"10\" cy=\"10\" r=\"5\"/><path d=\"m14 14 13 13m-8-8 4-1m-1 4 4-1m-1 4-1 4\"/>"],"stoneTablet":["Каменная табличка","<path d=\"m6 22 2-14 8-3 9 4 2 14-7 4-10-1zm5-10 3-1 2 2m4-3 3 2m-13 5 6-1m-5 5 10-1\"/>"],"hearthAsh":["Рассыпанные угли","<path d=\"M5 24h22m-19-3 6-2 5 4 4-6m-12-2q-4-4 0-7m5 7q-1-3 1-5t0-5m5 7 3-3\"/>"],"handPrint":["Наскальный отпечаток","<path d=\"M10 19 6 13q-2-3 0-4l5 5V6q0-2 2-2t2 2v7l1-9q0-2 2-2t2 2v9l2-7q0-2 2-2t2 2l-1 10 2-4q2-3 4-1l-4 11-7 6-7-2z\"/>"],"timeMark":["Знак времени","<circle cx=\"16\" cy=\"16\" r=\"10\"/><path d=\"M16 9v7l4 4m-10-4h1m13 0h1m-9 9v-1M8 5l-3 2m18-2 3 2\"/>"],"coreRelic":["Сердцевина находки","<path d=\"m6 9 10-5 10 5v13l-10 6-10-6zm0 0 10 6 10-6m-10 6v13m-4-16 4-3 4 3m-4 7 4-3m-4 7 4-3\"/>"],"matrixRelic":["Матрица","<path d=\"M6 6h20v20H6zm7 0v20m6-20v20M6 13h20M6 19h20m-15-8h.1m11 10h.1\"/>"]}
+const caveEraIcons={"campfire":["Костёр","<path d=\"M6 26l19-4M7 22l18 5m-13-6q-5-7 0-12l3 5q0-6 4-9 0 7 3 10t-3 6\"/>"],"mill":["Мельница","<path d=\"M9 27l2-13m10 0 2 13M7 27h18m-11 0v-5h4v5M16 12 9 5l-3 3 7 7m3-3 7-7 3 3-7 7m-3-3 7 7-3 3-7-7m3-3-7 7-3-3 7-7\"/>"],"watermill":["Водяная мельница","<path d=\"M4 23V12l7-6 7 6v4M3 13l8-8 9 8m-11 9v-6h5v4m-11 5q3-3 6 0t6 0m3-4a6 6 0 1 0 12 0 6 6 0 1 0-12 0m6-6v12m-6-6h12m-10-4 8 8m0-8-8 8\"/>"],"forge":["Кузница","<path d=\"M4 14h24l-4 4h-7v4l4 4H9l4-4v-4H8zM13 11l5-6 3 2-4 4M8 7l1 2m15 1 2-1\"/>"],"sawmill":["Хижина дровосека","<path d=\"M4 22h23v5H4zm2-6 16-9 3 5-2 2-2-1-2 3-2-1-2 3-2-1-3 3zM6 16l-3-3 5-3 2 3m14 11h.1m-15 0h8\"/>"],"farm":["Ферма","<path d=\"M4 15 13 7l9 8M6 13v13h14V13m-11 13v-7h6v7m9-14v15m0-9 4-3m-4 7 4-3m-4-1-2-2m-19 9h26\"/>"],"well":["Колодец","<path d=\"M5 11 16 5l11 6zm3 1v12m16-12v12m-8-12v7m-4 0h8l-1 4h-6zM5 24q11-4 22 0v4H5zm2 2h2m4 0h2m4 0h2\"/>"],"potteryKiln":["Гончарная печь","<path d=\"M4 26V15q0-5 5-8h8l4 5v14zm5 0v-5q0-5 4-5t4 5v5M12 12h3m8 6h5l-1 4 2 3-1 2h-5l-1-2 2-3z\"/>"],"greenhouse":["Оранжерея","<path d=\"M4 27V12l12-6 12 6v15zm0-14h24M16 6v21m6-15v15M10 12v15m-4-6 2 2 4-5m6 4 2 1 5-5\"/>"],"aqueduct":["Акведук","<path d=\"M3 8h26v5H3zm2 5v14m22-14v14M5 23v-2q3-7 7 0v6m0-4v-2q4-7 8 0v6m0-4v-2q4-7 7 0v6M6 10h6m3 0h5m3 0h4\"/>"],"woodGatherer":["Сборщик хвороста","<path d=\"M10 8a2 2 0 1 0 .1 0M11 12l2 7-5 7m5-7 5 7m-6-13 6 3 5-2m-13 0-4 6m14-8 7 5m-10-1 9-5\"/>"],"elder":["Старейшина","<path d=\"M12 8a3 3 0 1 0 .1 0m0 6q6 0 7 7l-6 1-3 5m9-6 1 6m0-14 3 2 2-2m0-2v16m0-16q2-5 4-1\"/>"],"riverBend":["Изгиб реки","<path d=\"M4 9q20-6 19 2Q21 17 10 18t3 9m2-18q15-1 12 4-2 6-14 8t7 6m-5-12 4-2\"/>"],"woodland":["Лес","<path d=\"M5 25h23M10 25V10m-5 9 5-7 5 7m-4-5-1-7-3 7m14 11V8m-6 13 6-8 6 8m-10-5 4-11 4 11\"/>"],"clearing":["Поляна","<path d=\"M4 23q9-9 24 0M6 26q9-7 20 0m-15-9-2-4m3 4 3-6m7 6 1-4m-4 4-2-4M7 10a2 2 0 1 0 .1 0\"/>"],"trail":["Тропа","<path d=\"M5 27q2-8 12-10t4-10m-6 20q0-5 9-8t2-12M6 16l2-5m0 5 4-2m12 11 3 2m0-6 2 2\"/>"],"stoneRidge":["Каменная гряда","<path d=\"M3 24l7-9 3 2 6-11 10 18zm7-9 3 9m6-18 2 9 4 2m-10 4 4 3\"/>"],"caveMouth":["Пещера","<path d=\"M3 26 6 14l5-7 11 1 5 7 2 11zm7 0 1-8 5-4 5 3 2 9zM8 13l4-2m13 7 2 4\"/>"],"clear":["Ясно","<path d=\"M16 4v3m0 18v3M4 16h3m18 0h3M7 7l3 3m12 12 3 3M7 25l3-3M22 10l3-3\"/><circle cx=\"16\" cy=\"16\" r=\"6\"/>"],"overcast":["Облачно","<path d=\"M5 18q-2-3 2-5 0-4 4-4 3-4 7 0 5-2 7 3 5 1 3 5-1 2-5 2H8q-2 0-3-1ZM6 23h18\"/>"],"fog":["Туман","<path d=\"M5 10q5-2 10 0t11 0M8 15q5-2 10 0t9 0M5 20q4-2 9 0t11 0m-16 5h10\"/>"],"drizzle":["Морось","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"m11 20-1 2m9-2-1 2m8-1-1 2m-10 2-1 2\"/>"],"downpour":["Ливень","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"m10 20-3 6m8-6-3 7m8-7-3 6m8-6-3 7\"/>"],"thunder":["Гроза","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"m18 15-6 7h5l-3 6 9-9h-5l3-4\"/>"],"wind":["Ветер","<path d=\"M5 11h13q5 0 5-3 0-2-3-2m-16 9h20q4 0 3 4-1 3-4 1M7 22h8q3 0 3 3 0 2-3 2\"/>"],"drought":["Засуха","<path d=\"M9 10V7m0 15v2M5 12l-2-1m11 0 2-2m-2 8 3 1M5 20l-2 2M4 27l9-2 6 2 9-3m-10 3 1-4 5-3m-5 3-4-2\"/><circle cx=\"9\" cy=\"16\" r=\"4\"/>"],"snow":["Снег","<path d=\"M16 7v18m-8-13 16 8m-16 0 16-8M14 9l2 2 2-2m-4 14 2-2 2 2\"/><path d=\"m9 12 3 1 1-3m6 12 1-3 3 1m-15 0 4-1-1 3m12-10-4 1 1-3\"/>"],"blizzard":["Метель","<path d=\"M4 14q4-8 12-7 8 1 7 6-1 4-5 3-3-1-1-3m-11 5q6-7 11 0 4 4 10-1m-21 7 5-2m1 5 5-2m8-2 3-2\"/>"],"hail":["Град","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><circle cx=\"9\" cy=\"22\" r=\"1.7\"/><circle cx=\"16\" cy=\"26\" r=\"1.7\"/><circle cx=\"23\" cy=\"22\" r=\"1.7\"/>"],"rainbow":["Радуга","<path d=\"M4 23a12 12 0 0 1 24 0M7 23a9 9 0 0 1 18 0M10 23a6 6 0 0 1 12 0M5 26h6m10 0h6\"/>"],"northeast":["Бора","<path d=\"m4 10 16-3 4 3-9 5 12 1-5 4-12 2 4 4m9-22 2 4 4 1m-23 8 5-1m-5 7 3-1\"/>"],"flurries":["Небольшой снег","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"M10 21v4m-2-3 4 2m6-4v5m-2-4 4 2m5-2h.1\"/>"],"heavy-snow":["Снегопад","<path d=\"M6 16q-2-4 3-5 0-5 5-5 5-1 7 4 5-1 6 3 1 4-4 4H9q-2 0-3-1Z\"/><path d=\"M10 20v6m-2-5 4 4m-4 0 4-4m5 1v6m-2-5 4 4m-4 0 4-4m5-3v6m-2-5 4 4m-4 0 4-4\"/>"],"flood":["Наводнение","<path d=\"m7 17 6-6 7 6m-11 0v5m9-5v5M4 22q3-3 6 0t6 0 6 0 6 0M4 26q3-3 6 0t6 0 6 0 6 0\"/>"],"eruption":["Извержение вулкана","<path d=\"m5 25 8-11 3 2 4-2 7 11H5m9-11 1 6-2 3m6-9 2 5m-9-9-3-2m9 1 2-4m3 7 4-1M15 8q-4-2-1-4\"/>"],"earthquake":["Землетрясение","<path d=\"m4 23 5-1 5 2 3-8 3 7 8-2m-16-3 2-7 4 2 2-3 4 7M7 8l2 3 3-2m11-2 1 3 4 1\"/>"],"strange-light":["НЛО","<path d=\"M8 17q8-11 16 0m-12 5-3 5m7-5v6m4-6 3 5m-5-17 1-3m-8 4-2-3\"/><ellipse cx=\"16\" cy=\"17\" rx=\"11\" ry=\"3\"/>"],"meteor-shower":["Звездопад","<path d=\"m16 6-8 8m11-2L7 24M27 8l-7 8m8 0-9 10m-3 1h.1M7 8h.1M25 25h.1\"/>"],"aurora":["Северное сияние","<path d=\"M5 14q4-8 7-5t7 0 8-2M5 19q4-8 7-5t7 0 7-2m-21 12q4-8 7-5t7 0 7-2\"/>"],"ridge-walker":["Шагающий хребет","<path d=\"m4 23 3-8 7-4 5 2 3-4 5 4-2 5-6 2-2 6m-5-8-4 8m16-13h.1\"/>"],"ice-age":["Ледниковый период","<path d=\"M16 7v18m-8-13 16 8m-16 0 16-8M14 9l2 2 2-2m-4 14 2-2 2 2\"/><path d=\"M4 26h24m-23-4 3 4m16-1 3-4\"/>"],"meteor":["Метеорит","<path d=\"m21 5-10 9m15-7-8 10m9-1-5 4m-8-7q-5-1-8 5-3 6 2 8 6 3 10-3 3-5-1-8m-9 7 1-1 1 1-1 1Z\"/>"],"dawn":["Рассвет","<path d=\"M5 23h22m-17-2a6 6 0 0 1 12 0M16 6v5M7 11l4 4m10 0 4-4m-19 6h3m14 0h3m-12-7 2-4 2 4\"/>"],"day":["День","<circle cx=\"16\" cy=\"12\" r=\"4.5\"/><path d=\"M16 5v2m-7 5H7m16 0h2M10.7 6.7 12 8m8 0 1.3-1.3M7 25l5-5 4 3 4-4 5 6H7Z\"/>"],"dusk":["Закат","<path d=\"M5 21h22m-17-1a6 6 0 0 1 12 0M7 13l4 3m10 0 4-3m-9-7v6m-3-2 3 3 3-3M8 25h16\"/>"],"night":["Ночь","<path d=\"M18 7q-4 7 4 11-3 6-9 4-7-3-4-10 2-4 9-5ZM23 7v5m-2.5-2.5h5m-2 14h.1\"/>"],"spring":["Весна","<path d=\"M16 27V15m0 6Q7 22 6 13q8-2 10 8Zm0-3q3-9 10-8-1 8-10 8ZM10 7l1-2m11 1 1 2M5 27h22\"/>"],"summer":["Лето","<path d=\"M5 26l3-5m1 6 2-6m4 6 1-6m3 6 2-6m3 5 3-5M15 5v2m0 12v2M5 13h3m14 0h3M8 7l2 2m10 8 2 2\"/><circle cx=\"15\" cy=\"13\" r=\"5\"/>"],"autumn":["Осень","<path d=\"M8 22Q5 16 13 10l8-5-1 9 3 4-6 2q-6 8-9 2Zm1 3Q13 17 19 11M20 24l3 3m1-5 3 2m-5 3 2 1\"/>"],"winter":["Зима","<path d=\"m5 26 5-3 4 3 5-2 7 2M16 5v16m-7-12 14 8m-14 0 14-8m-9-2 2 2 2-2m-4 12 2-2 2 2\"/>"],"new-moon":["Новолуние","<path d=\"M9 15h.1m3-5h.1m4-2h.1m5 3h.1m2 5h.1m-2 5h.1m-5 2h.1m-5-2h.1m-2-4h.1\"/>"],"waxing-crescent":["Растущий серп","<path d=\"M16 8a8 8 0 1 1 0 16q8-8 0-16Zm-5 5h.1m-2 4h.1\"/>"],"first-quarter":["Первая четверть","<path d=\"M16 8a8 8 0 0 1 0 16V8Zm3 4v8m2-6v4M10 13h.1m-1 5h.1\"/>"],"waxing-gibbous":["Растущая Луна","<path d=\"M16 8a8 8 0 1 1 0 16q-7-8 0-16Zm1 3v10m3-9v8m2-6v4\"/>"],"full-moon":["Полнолуние","<path d=\"M12 12q4-2 7 1m-9 3 3 1m4 4 4-3\"/><circle cx=\"16\" cy=\"16\" r=\"8\"/>"],"waning-gibbous":["Убывающая Луна","<path d=\"M16 8a8 8 0 1 0 0 16q7-8 0-16Zm-1 3v10m-3-9v8m-2-6v4\"/>"],"last-quarter":["Последняя четверть","<path d=\"M16 8a8 8 0 0 0 0 16V8Zm-3 4v8m-2-6v4M22 13h.1m1 5h.1\"/>"],"waning-crescent":["Убывающий серп","<path d=\"M16 8a8 8 0 1 0 0 16q-8-8 0-16Zm5 5h.1m2 4h.1\"/>"],"merchant":["Странствующий купец","<circle cx=\"11\" cy=\"7\" r=\"2\"/><path d=\"m10 10-3 10h8l-1-10m-5 10-2 6m5-6 2 6m-5-14-4 3m9-3 5 4m0-4h5l-1 3q6 4 5 10H17q-1-6 5-10z\"/>"],"neanderthal":["Последний неандерталец","<path d=\"M9 10q0-5 5-5h7v4l3 2-3 2v3h-8l-4-4zM10 9h11m-2 2h.1M5 26q0-7 9-9l7 3 6 6M15 22l3 4m-7-5-4 3\"/>"],"emberKeeper":["Смотритель углей","<circle cx=\"11\" cy=\"8\" r=\"2.5\"/><path d=\"m11 11 2 8-5 7m5-7 4 7m-6-13 6 4 4-2m-2 3h8v8h-8zm2-1q-2-3 1-5 0 2 2 2l1-3q3 4 0 6\"/>"],"potter":["Гончарка с дальнего берега","<circle cx=\"10\" cy=\"7\" r=\"2.5\"/><path d=\"m10 10-4 13h8l-2-13m-4 13-1 4m5-4 1 4m-2-11 7 3m1-5h6m-5 0v3q-5 4-3 8h10q2-4-3-8v-3m-6 8 6-2 3 2\"/>"],"leshii":["Леший","<path d=\"m16 27-1-7-5-4m6 11 4-7 5-4m-12 3 2-4m5 4-1-5m-8 3-3-8 6 1 2-5 3 5 6-1-3 8M12 13h1m6 0h1m-6 3 2 1 2-1\"/>"],"domovoi":["Домовой","<path d=\"M5 15 15 5l11 10m-4-3v13H8V13m5 12v-8h4v8m-7-9 2-2m6 1 2 2m4 8h4m-1-1v-3\"/>"],"rusalka":["Русалка","<circle cx=\"15\" cy=\"8\" r=\"3\"/><path d=\"m12 9-4 6 3 2m6-5 5 5m-8-5-4 8q6 6 12 0l4-4 2 6-5 1q-8 7-14 3M5 25q3-3 6-1m11 4q4-3 7-3\"/>"],"kikimora":["Кикимора","<path d=\"m6 13 9-7 6 7H6m4 0q1 7 5 7t5-7m-7 4h.1m3 0h.1M8 26l5-6m5 0 4 6m1-10q6-5 6 0m-6 2q6-6 6 0m-5 3q5-1 3 5\"/>"],"nightHorse":["Ночной конь","<path d=\"m4 20 1-9 4 2 9-1 4-5 4 4 2 5-5 1-2-2-2 4H8l-2 7m7-7v6m4-6 3 7M5 13l-2 3m20-5h.1M10 6l1-2m5 2 1-2\"/>"],"firebird":["Жар-птица","<path d=\"m12 17 2-7 5-1 3-4 3 2-3 4-4 5m-4-2L6 8l2 7 6 5m4-5 6-2 3 4-6 2-5 2m-1 0-5 6m7-6-2 7m-5-9-5 1m17-14h.1\"/>"],"greyWolf":["Серый волк","<path d=\"m6 19-1-7 4 2 7-1 5-6 2 5 5 2-3 4-4-1-4 4H7m-3 3 4-4 2 5m7-4 4 5m2-13h.1M5 14 2 10\"/>"],"kolobok":["Странствующая булочка","<circle cx=\"16\" cy=\"16\" r=\"8\"/><path d=\"M12 15h.1m7 0h.1m-7 3q4 5 8 0M3 22l4-2m-4-4h4m19 5 3-1\"/>"],"morozko":["Дух мороза","<circle cx=\"12\" cy=\"10\" r=\"3\"/><path d=\"m8 7 4-3 5 3M9 14 6 27h13l-4-13m-1 3 7 2m3-8v16m-3-11 6-4m-6 0 6 4m-3-6v8\"/>"],"selkie":["Селки","<path d=\"M4 23q4-5 8-5 3-9 10-7l5 3-3 4-5 1q-2 7-8 7L4 23m2-1-3-4m11 4 6 3m1-12h.1M4 28h23\"/>"],"squirrel":["Белка-посыльная","<path d=\"m13 26-1-6 3-6 3-4 5 2 2 4-4 3-1 7m-5-10-4 2m0 4q-9-1-8-9 0-5 5-6 5 0 6 6-6-2-6 3m9 10h7m-5-13h.1\"/>"],"frostGuest":["Зимний волшебник","<path d=\"m5 13 6-8 4 5h4l-2 4H5m3 0q0 8 5 9 5-1 5-9m-7 4h5m-8 4-3 5h15l-2-5m7-14v20m-3-16h6M23 7l4 4m-4 0 4-4\"/>"],"snowMaiden":["Зимняя волшебница","<path d=\"M7 12l6-8 5 8-5 3zm3 3q0 6 3 6t3-6m-4 6-6 7h15l-6-7m10-15v12m-5-9 10 6m-10 0 10-6\"/>"],"snowPostman":["Снеговик-почтальон","<circle cx=\"13\" cy=\"17\" r=\"5\"/><circle cx=\"13\" cy=\"25\" r=\"4\"/><path d=\"m7 11 3-5h6l2 5H7m5 4h.1m3 0 4 1-4 1m-4 3 8 1m0-2 9 1v6h-9zm1 0 4 3 3-3\"/>"],"gingerbread":["Пряничный гость","<path d=\"M13 13q-4-1-4-5 0-4 7-4t7 4q0 4-4 5l8 3-2 5-6-2v8h-5l-1-5-2 5H6l2-8-5 2-2-5zm1-5h.1m4 0h.1m-4 3q2 2 4 0m-2 5h.1m-1 3h.1\"/>"],"woodCart":["Повозка","<circle cx=\"9\" cy=\"23\" r=\"4\"/><circle cx=\"22\" cy=\"23\" r=\"4\"/><path d=\"m4 12 22 1-4 7H8zm22 2 4-3M8 12l1-5m14 6-3-5\"/>"],"flint":["Кремень","<path d=\"m7 25 6-14 8-7 5 4-4 12-10 7zm6-14 9 9m-10 6 4-9 10-9M5 10l3 2m-4 3h3\"/>"],"amulet":["Амулет","<path d=\"M8 5q0 6 8 9 8-3 8-9m-8 7 6 8-6 8-6-8zm-3 8h6m-3-3v6\"/>"],"clayVessel":["Сосуд","<path d=\"M11 5h10m-8 1v4q-5 3-5 9 0 7 8 7t8-7q0-6-5-9V6m-6 12 3-3 3 3 3-2m-9 6h6\"/>"],"seal":["Печать","<path d=\"M12 7q0-3 4-3t4 3q0 3-2 6l4 4v5H10v-5l4-4q-2-3-2-6zm-5 19h18m-15 2h12\"/>"],"coin":["Монета","<circle cx=\"16\" cy=\"16\" r=\"10\"/><circle cx=\"16\" cy=\"16\" r=\"7\"/><path d=\"m13 17 3-5 3 5-3 3z\"/>"],"compass":["Компас","<circle cx=\"16\" cy=\"17\" r=\"10\"/><circle cx=\"16\" cy=\"5\" r=\"2\"/><path d=\"m20 11-2 8-7 4 4-7zm-4-4v3m0 14v3m-10-10h3m14 0h3\"/>"],"hourglass":["Песочные часы","<path d=\"M8 5h16M8 27h16M11 5q0 7 5 11 5 4 5 11M21 5q0 7-5 11-5 4-5 11m0-4h10m-5-7h.1\"/>"],"mapRelic":["Карта","<path d=\"m4 9 8-3 8 3 8-3v17l-8 3-8-3-8 3zm8-3v17m8-14v17M7 20l5-5 5 1 6-5m-3 0 4-1-1 4\"/>"],"lens":["Линза","<circle cx=\"13\" cy=\"13\" r=\"7\"/><path d=\"m18 18 9 9M9 11l3-3m-2 8 7-7\"/>"],"crystal":["Кристалл","<path d=\"m8 9 8-5 8 5 3 12-11 7-11-7zm0 0 8 4 8-4m-8 4v15M5 21l11-8 11 8\"/>"],"chest":["Мешок с находкой","<path d=\"m11 6 5 3 5-3-2 7q8 6 8 10-1 4-11 5-10-1-11-5 0-4 8-10zm2 7h6m-3 3-3 5 3 2 3-2z\"/>"],"stoneCircle":["Каменный круг","<path d=\"M5 24v-9l4-2 3 2v9m2-3V9l4-1 4 1v12m2 3v-9l3-1 2 2v8M4 26h25M12 10l1-4h10l1 4z\"/>"],"nightWatch":["Ночной дозор","<path d=\"M7 15q8 0 8-9 5 9-3 13-6 2-8-2zM16 26h13m-10-1q-2-3 2-7 0 3 3 2l2-3q3 5-1 8m-7-10 1-1m6 0 1-2\"/>"],"bronzeWheel":["Колесо","<circle cx=\"16\" cy=\"16\" r=\"10\"/><circle cx=\"16\" cy=\"16\" r=\"2.5\"/><path d=\"M16 6v7m0 6v7M6 16h7m6 0h7M9 9l5 5m4 4 5 5M9 23l5-5m4-4 5-5\"/>"],"bellows":["Кузнечные мехи","<path d=\"m5 19 11-8 10 3v4l-9 5H5zm2 0 11-2 8-3M5 22l12-1 9-3m1-3h3m-6-7 2-3m-5 2v-3\"/>"],"pump":["Насос","<path d=\"M9 25h10v-8H9zm5-8V8m-6 2L22 5m-5 14h8l2 4m-2 4 2-3 2 3M5 27h17\"/>"],"spark":["Редкая искра","<path d=\"m16 4 3 9 9 3-9 3-3 9-3-9-9-3 9-3zm9 1 1-2m2 6 2-1M4 23l3-2\"/>"],"birdFlock":["Стая птиц","<path d=\"M4 13q3-4 6 0 3-4 6 0m-4 8q3-4 6 0 3-4 6 0m-5-11q2-3 4 0 2-3 4 0M6 24l3-1\"/>"],"pine":["Сосна","<path d=\"M16 4 8 15h5L6 21h7l-4 3h6v4h2v-4h6l-4-3h7l-7-6h5z\"/>"],"broadleaf":["Дерево с кроной","<path d=\"M16 27v-8l-4-4m4 8 5-7m-6 3H8q-5-4-2-8l5-2q2-6 7-4l5 4 5 4-2 5h-7M11 27h10\"/>"],"boulder":["Валун","<path d=\"M3 25 6 16l5-4 6-7 8 4 5 10-3 6H3zm8-13 6 6 8-9m-8 9 2 7M7 25l2-4\"/>"],"smokeSign":["Дымовой знак","<path d=\"m3 25 7-7 4 4 4-3 8 6m-13-7q-2-3 2-5 5-2 3-5-2-3-7-2m7 11q5-2 6-6 1-3-2-5M9 29h15\"/>"],"meteorSwarm":["Метеорный рой","<path d=\"m4 13 10-8m-6 13 10-8m0 15 10-8m-7 4 7-6m-8-4 5-4\"/><circle cx=\"6\" cy=\"21\" r=\"1.6\"/><circle cx=\"14\" cy=\"27\" r=\"1.4\"/>"],"holidayFir":["Праздничная ёлка","<path d=\"m16 7-6 8h4l-7 7h8v4h3v-4h7l-7-7h4zM16 4v3m-2-2h4M12 19h.1m9 .5h.1m-6-4h.1\"/>"],"giftBox":["Праздничный подарок","<path d=\"M6 13h20v14H6zm-2 0V9h24v4M16 9v18m0-18C5 9 7 2 12 5l4 4c11 0 9-7 4-4z\"/>"],"winterSled":["Сани","<path d=\"M7 17h17l3 4H4m4-4v7m11-7v7m-16 0q1 3 6 3h16q4 0 5-4M7 11l2-3 4 1 4 4h7m-9-1 1-6m-3 0h6\"/>"],"seedBasket":["Семена и урожай","<path d=\"M7 16h18l-3 10H10zm2 0q1-9 7-9t7 9M12 20l2 3m2-4 1 4m4-3-1 3m-4-16V4m3 5 3-3\"/>"],"ropeCoil":["Верёвка","<path d=\"M25 25q-2 3-10 2-9-1-11-8-1-8 7-11 9-2 14 4 4 5-2 10-7 5-13-2-3-4 1-7 5-3 8 1 2 3-1 5-4 2-5-1m11-4 4-7\"/>"],"oldKey":["Старинный ключ","<circle cx=\"10\" cy=\"10\" r=\"5\"/><path d=\"m14 14 13 13m-8-8 4-1m-1 4 4-1m-1 4-1 4\"/>"],"stoneTablet":["Каменная табличка","<path d=\"m6 22 2-14 8-3 9 4 2 14-7 4-10-1zm5-10 3-1 2 2m4-3 3 2m-13 5 6-1m-5 5 10-1\"/>"],"hearthAsh":["Рассыпанные угли","<path d=\"M5 24h22m-19-3 6-2 5 4 4-6m-12-2q-4-4 0-7m5 7q-1-3 1-5t0-5m5 7 3-3\"/>"],"handPrint":["Наскальный отпечаток","<path d=\"M10 19 6 13q-2-3 0-4l5 5V6q0-2 2-2t2 2v7l1-9q0-2 2-2t2 2v9l2-7q0-2 2-2t2 2l-1 10 2-4q2-3 4-1l-4 11-7 6-7-2z\"/>"],"timeMark":["Знак времени","<circle cx=\"16\" cy=\"16\" r=\"10\"/><path d=\"M16 9v7l4 4m-10-4h1m13 0h1m-9 9v-1M8 5l-3 2m18-2 3 2\"/>"],"coreRelic":["Сердцевина находки","<path d=\"m6 9 10-5 10 5v13l-10 6-10-6zm0 0 10 6 10-6m-10 6v13m-4-16 4-3 4 3m-4 7 4-3m-4 7 4-3\"/>"],"matrixRelic":["Матрица","<path d=\"M6 6h20v20H6zm7 0v20m6-20v20M6 13h20M6 19h20m-15-8h.1m11 10h.1\"/>"]}
 const caveEraLegacyLabels={"shaman":"Шаман","ufo":"НЛО","beast":"Чудовище","tracks":"Странные следы","boar":"Кабан","hunters":"Охотники","mammoth":"Мамонт","hearthMammoth":"Урожай охоты у костра","dancers":"Танцующие охотники","flee":"Охотники убегают","threeMammoths":"Три мамонта в погоне"}
 const caveEraGroups=[["Постройки","campfire mill watermill forge sawmill farm well potteryKiln greenhouse aqueduct"],["Люди, охота и жизнь на поляне","shaman woodGatherer elder merchant neanderthal potter nightWatch boar hunters mammoth hearthMammoth dancers flee threeMammoths woodCart seedBasket"],["Погода и природные явления","clear overcast fog drizzle downpour thunder wind drought snow blizzard hail rainbow northeast flurries heavy-snow flood eruption earthquake ice-age meteor-shower aurora"],["Долина, небо и календарь","clearing trail woodland pine broadleaf boulder riverBend stoneRidge caveMouth birdFlock smokeSign meteor meteorSwarm dawn day dusk night spring summer autumn winter new-moon waxing-crescent first-quarter waxing-gibbous full-moon waning-gibbous last-quarter waning-crescent"],["Гости, предания и странные знаки","ufo beast tracks leshii domovoi rusalka kikimora nightHorse firebird greyWolf kolobok morozko selkie squirrel frostGuest snowMaiden snowPostman gingerbread holidayFir giftBox winterSled"],["Находки, ремёсла и открытия","flint amulet clayVessel stoneTablet seal coin compass hourglass mapRelic lens timeMark crystal coreRelic matrixRelic oldKey chest stoneCircle bronzeWheel bellows pump spark ropeCoil hearthAsh handPrint"]]
 const caveSourceStamps={0:'campfire',1:'mill',2:'watermill',3:'forge',4:'sawmill',15:'farm',16:'well',17:'potteryKiln',20:'greenhouse',21:'aqueduct'}
@@ -40875,7 +40905,7 @@ function weatherJoyNegative(now,code,temp){
  if(activeFirstIce())return ['Ледниковый период',-20]
  if(active&&s.weather===FOREST_FIRE_EVENT&&window.iskraDroughtActive?.(now))return ['Лесной пожар',-18]
  if(active&&s.weather===DROUGHT_EVENT&&window.iskraDroughtActive?.(now))return ['Продолжительная засуха',-12]
- if(active&&s.weather===NORDOST)return ['Ураганный норд-ост',-15]
+ if(active&&s.weather===NORDOST)return ['Ураганная бора',-15]
  if(active&&s.weather===0)return ['Наводнение',-10]
  if(code===9)return ['Метель',-10]
  if(code===freezingRainCode)return ['Ледяной дождь и гололёд',-9]
@@ -41860,7 +41890,7 @@ function resolveColdPrecipitation(code,at,slot=null,festive){
  if(deg<=-1||roll>.62)return snowShowerCode
  return wetSnowCode
 }
-const seasonWords=['Весна','Лето','Осень','Зима'],clouds=['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Норд-ост','Небольшой снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь','Крупа']
+const seasonWords=['Весна','Лето','Осень','Зима'],clouds=['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Бора','Небольшой снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь','Крупа']
 const skyCycle=(at=clockNow())=>Math.max(0,Math.floor((at-seasonClockAnchor())/weatherSlotMS))
 const RAINBOW_WEATHER=11,AFTER_RAIN_CLOUDS=0
 function rainbowDaylight(at=clockNow()){
@@ -44461,7 +44491,7 @@ function revealSecret(){
 const localEvents=['Цветение долины','Золотая жила','Ярмарка ремесленников','Чума','Забастовка','Авария сети','Зомби-эпидемия','Восстание машин','Сбой орбитальной связи','Разлом пространства','Пробуждение древних']
 localEvents.forEach((v,i)=>events.push([v,[3,4,5,6,7,8].includes(i)?iskraInputText('Выработка ×0,65 · клики ×4'):'Выработка ×1,6', [3,4,5,6,7,8].includes(i)?.65:1.6,[3,4,5,6,7,8].includes(i)?4:1]))
 events.push(
- ['Норд-ост',iskraInputText('Северо-восточный ветер со снегом · выработка ×0,8 · клики ×2'),.8,2],
+ ['Бора',iskraInputText('Северо-восточный ветер со снегом · выработка ×0,8 · клики ×2'),.8,2],
  ['Шагающий хребет',iskraInputText('Каменный исполин у дальнего города · выработка ×0,6 · клики ×2'),.6,2],
   ['Засуха','Длительная жара выше +40 °C без осадков. Река мелеет: водяная мельница −92%, ферма −45%, колодец −50%. Общая выработка −10%.',.9,1],
   ['Лесной пожар','Огонь в глубине леса. Древесина: выработка 0%. Река остаётся мелкой; общая выработка ×0,8, штрафы засухи сохраняются.',.8,1]
@@ -44667,11 +44697,11 @@ for(const [g,n,team] of newsCast)for(const [body,end] of newsSketches){
  journalJokes.push([g,n+' '+verb+' '+team+'. '+end])
 }
 // Weather text is derived from the same visible mix and calendar forecast as the sky.
-const weatherCompactNames=Object.freeze(['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Норд-ост','Мелк. снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь','Крупа'])
+const weatherCompactNames=Object.freeze(['Ясно','Облачно','Туман','Морось','Ливень','Гроза','Ветер','Жара','Снег','Метель','Град','Радуга','Бора','Мелк. снег','Снегопад','Мокрый снег','Ливневый снег','Ледяной дождь','Крупа'])
 const weatherText=Object.freeze([
  'Ясно, без осадков','Переменная облачность','Туман, видимость снижена','Облачно, моросит','Сплошная облачность, ливень','Грозовые тучи, ливень',
  'Ветрено, облака быстро движутся','Сухо и жарко, без осадков','Облачно, идёт снег','Метель, сильный ветер и снег','Град из плотных облаков',
- 'Прояснение после дождя, видна радуга','Норд-ост, порывистый северо-восточный ветер','Облачно, лёгкий снег','Плотная облачность, сильный снегопад',
+ 'Прояснение после дождя, видна радуга','Бора, порывистый северо-восточный ветер','Облачно, лёгкий снег','Плотная облачность, сильный снегопад',
  'Мокрый снег','Ливневый снег, видимость снижена','Ледяной дождь: капли замерзают на деревьях, крышах и земле; образуется гололёд','Снежная крупа: непрозрачные белые зёрна 2–5 мм, короткий интенсивный снеговой заряд'
 ])
 function weatherNextSlot(at=clockNow()){
@@ -46299,7 +46329,7 @@ function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
  iceSummary.dataset.ice=iceSummaryShown.kind
  iceSummaryText('iceSummaryKind',ice?'Ледниковый период · предупреждение':'Ледниковый период · принудительный сброс')
  iceSummaryText('iceSummaryTitle',ice?'Холодный фронт над долиной':'Долина замёрзла')
- iceSummaryText('iceSummaryCopy',ice?'С гор идёт холодный фронт. Река и тропы постепенно замерзают. '+(firstIceTimed(ice)?'Обледенение длится ровно пять минут активной игры. Для спасения нужен запас за 15 минут дохода перед похолоданием (после престижа — с делением на его коэффициент). Исход решится на 100%.':'Шкала обледенения растёт по мере выработки энергии, а не по таймеру.')+' По мере замерзания выработка снижается до −80% дополнительно к погодным штрафам.':'Обледенение достигло 100%. Энергии на обогрев не хватило, и поселение пришлось начать заново.')
+ iceSummaryText('iceSummaryCopy',ice?'С гор идёт холодный фронт. Река и тропы постепенно замерзают. '+(firstIceTimed(ice)?'Обледенение длится ровно пять минут активной игры. '+firstIceEntryFormula(ice)+' Исход решится на 100%.':'Шкала обледенения растёт по мере выработки энергии, а не по таймеру.')+' По мере замерзания выработка снижается до −80% дополнительно к погодным штрафам.':'Обледенение достигло 100%. Энергии на обогрев не хватило, и поселение пришлось начать заново.')
  if(ice){
   paintIceSummaryReserve(ice)
   iceSummaryText('iceSummaryNext',ice.attempt===1?(firstIceTimed(ice)?'Держите нужный запас к концу пяти минут. Обогрев включится автоматически на 100%. После спасения можно перейти в следующую эпоху без сброса, когда выполнены условия эпохи.':'Соберите нужный запас до полного замерзания. Обогрев включится автоматически. После спасения можно перейти в следующую эпоху без сброса, когда выполнены условия эпохи.'):'Держите нужный запас к концу обледенения. '+(ice.attempt===3?'Эта энергия запустит установку, которая позволит использовать холод.':'Эта энергия сохранит тепло и откроет путь к следующей эпохе.'))
@@ -46312,7 +46342,7 @@ function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
  return true
 }
 function paintIceSummaryReserve(ice){
- iceSummaryText('iceSummaryStats','Обледенение: '+firstIcePercent(ice)+'%.'+(firstIceTimed(ice)?' Осталось: '+firstIceTimeLabel(ice)+'.':'')+' '+firstIceYieldLabel(ice)+' Запас: '+exactIceEnergy(Math.min(s.e,ice.goal))+' из '+exactIceEnergy(ice.goal)+'.')
+ iceSummaryText('iceSummaryStats','Обледенение: '+firstIcePercent(ice)+'%.'+(firstIceTimed(ice)?' Осталось: '+firstIceTimeLabel(ice)+'.':'')+' '+firstIceYieldLabel(ice)+' Запас: '+exactIceEnergy(Math.min(s.e,ice.goal))+' из '+exactIceEnergy(ice.goal)+'. '+firstIceMissingLabel(ice)+'.')
 }
 function acknowledgeIceSummary(){
  const shown=iceSummaryShown
@@ -46410,8 +46440,8 @@ function updateEraChoice(){
  if(eraStageButton.getAttribute('aria-haspopup')!=='dialog')eraStageButton.setAttribute('aria-haspopup','dialog')
  set(eraAdvanceLabel,ice?.attempt===1?'Обледенение':ice?'Ледниковый период':(transitionReady?'Готово · ':'Эпоха ')+(epoch+1)+'/'+eraOutputTargets.length)
  const shortRate='Уст. '+fmt(g.rate,true)+' / '+fmt(g.target,true)+' ϟ/с'
- set(eraSteadyHud,ice?.attempt===1?'Запас: '+fmt(Math.min(s.e,ice.goal),true)+'/'+fmt(ice.goal,true):nextIce?firstIceLevelCount()+'/'+firstIceSources().length+' ур. 30':!open?'Последняя эпоха':shortRate.length<=17?shortRate:'Выработка: '+Math.floor(clamp01(g.rate/g.target)*100)+'%')
- const steadyTitle=ice?.attempt===1?firstIceProgressCopy(ice):open?'Устойчивая выработка: '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target):''
+ set(eraSteadyHud,ice?'Запас: '+fmt(Math.min(s.e,ice.goal),true)+'/'+fmt(ice.goal,true):nextIce?firstIceLevelCount()+'/'+firstIceSources().length+' ур. 30':!open?'Последняя эпоха':shortRate.length<=17?shortRate:'Выработка: '+Math.floor(clamp01(g.rate/g.target)*100)+'%')
+ const steadyTitle=ice?firstIceProgressCopy(ice):open?'Устойчивая выработка: '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target):''
  if(eraSteadyHud.title!==steadyTitle)eraSteadyHud.title=steadyTitle
  const label=active+(open?(transitionReady?(safe?'. Перейти без сброса':'. Перейти в следующую эпоху'):'. Условия следующей эпохи')+(eraReached(g.next)?': '+epochs[g.next]:''):'. Посмотреть прогресс')
  if(eraStageButton.getAttribute('aria-label')!==label){eraStageButton.setAttribute('aria-label',label);eraStageButton.title=label}
@@ -46430,7 +46460,7 @@ function updateEraChoice(){
  if(ice)set(eraReqPrestige,firstIceTimed(ice)||ice.attempt===1?firstIceProgressCopy(ice):'Выработано за событие: '+iceBudgetLabel(ice.produced)+' / '+iceBudgetLabel(firstIceGoal(ice))+'. К концу события сохраните запас: '+iceBudgetLabel(Math.min(ice.goal,s.e))+' / '+iceBudgetLabel(ice.goal)+'.')
  else if(nextIce||cold){
   const stage=nextIce||3
-  set(eraReqPrestige,'Ледниковый период: '+firstIceGateText()+' Обледенение длится пять минут активной игры. Требуемый запас — доход за 15 минут до похолодания, после престижа делённый на его множитель. Сейчас ориентир: '+iceBudgetLabel(iceBudget(stage))+'.')
+  set(eraReqPrestige,'Ледниковый период: '+firstIceGateText()+' Обледенение длится пять минут активной игры. Требуемый запас — весь текущий баланс при начале события плюс выработка за 15 минут до похолодания; после престижа делится только выработка. Общая цель фиксируется при начале. Сейчас ориентир: '+iceBudgetLabel(iceBudget(stage))+'.')
  }
  else if(safe)set(eraReqPrestige,'Долина спасена. Постройки, остаток энергии и открытия сохранятся. Множитель престижа станет ×'+ru.format(prestigeMultiplier(s.m+firstIcePrestigeBonus(),g.next))+'.')
  else if(open&&g.ready)set(eraReqPrestige,'Переход сохранит постройки, энергию и открытия. Перерождение можно запустить отдельно: оно вернёт долину в первую эпоху.')
