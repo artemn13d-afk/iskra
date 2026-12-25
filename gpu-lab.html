@@ -4728,7 +4728,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v39.js?v=1"></script>
+<script src="./event-lab-addon-v40.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -21882,7 +21882,7 @@ window.iskraTreeGrowth=Object.freeze({
  clear(){growthOverrides.clear();growthTiles.clear();growthMasks.clear()},
  age(id,years,species){
   if(!Number.isFinite(years)||years<0)return false
-  return this.setStage(id,years<3?'seedling':years<12?'young':years<35?'middle':years<100?'mature':'ancient',species)
+  return this.setStage(id,treeLifeStageName(years),species)
  },
  current:id=>growthOverrides.get(id)?.stage||treeLifeVisuals.get(id)?.stage||'mature',
  inspection:()=>({overrides:growthOverrides.size,loaded:[...growthArt].filter(([,im])=>im.complete&&im.naturalWidth).map(([k])=>k),cached:growthTiles.size})
@@ -21898,7 +21898,14 @@ const treeLifeTrunkScale={seedling:.16,young:.37,middle:.65,mature:.86,ancient:1
 const treeLifeStumpYears=.16, treeLifeMaxWindLogs=3
 let treeLifeVisuals=new Map(),treeLifeOwner=null,treeLifeEra=-1,treeLifeLastStep=0,treeLifeCurrent=null,treeLifeFallenCache=[]
 function treeLifeEnabled(){return s.c?.world===0&&epoch<2}
-function treeLifeYear(at=clockNow()){return calendarSeasonTime(at)/4}
+function treeLifeYear(at=clockNow()){
+ // A test lab's forced season is only a weather / art inspection. Its
+ // per-era offset is saved in the isolated lab save, so jumping a test
+ // calendar backwards does not freeze or age any tree. Ordinary saves
+ // have no such offset and still follow precisely the natural calendar.
+ const v=s.treeLifeV1,z=v?.run===s.c.runs?v.eras?.[epoch]:null;
+ return Math.max(0,calendarSeasonTime(at)/4+(Number.isFinite(z?.labCalendarOffset)?z.labCalendarOffset:0))
+}
 function treeLifeHash(id,seed=0){
  let h=2166136261^Math.floor(seed)
  for(let i=0;i<id.length;i++)h=Math.imul(h^id.charCodeAt(i),16777619)
@@ -22175,8 +22182,12 @@ function treeLifeRefreshFallen(z){
 }
 function treeLifeMarkCleared(rec,year,at){
  rec.clearedAt=at;rec.hauling=null
- const clearYear=Math.max(0,Math.min(year,treeLifeYear(at)))
- if(rec.stumpUntil<=clearYear){rec.stumpUntil=clearYear+treeLifeStumpYears;rec.birth=rec.stumpUntil}
+ // The sampled completion timestamp may precede the current year after an
+ // offline catch-up; retain that historical age, but never put completion
+ // before the actual cut (older test saves could rewind the calendar).
+ const cutYear=Number.isFinite(rec.stumpUntil)?rec.stumpUntil-treeLifeStumpYears:0;
+ const clearYear=Math.max(0,Math.min(year,Math.max(cutYear,treeLifeYear(at))));
+ if(!Number.isFinite(rec.stumpUntil)||rec.stumpUntil<=clearYear){rec.stumpUntil=clearYear+treeLifeStumpYears;rec.birth=rec.stumpUntil}
  treeLifeRevision++
 }
 function treeLifeAdvanceHaul(z,year,now){
@@ -22222,7 +22233,14 @@ function treeLifeStep(now=clockNow(),force=false){
  if(!force&&treeLifeOwner===s&&treeLifeEra===epoch&&now>=treeLifeLastStep&&now-treeLifeLastStep<1000)return
  if(treeLifeOwner!==s||treeLifeEra!==epoch){treeLifeVisuals.clear();treeLifeLastStep=0;treeLifeOwner=s;treeLifeEra=epoch;growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap()}
  treeLifeLastStep=now
- const calendarYear=treeLifeYear(now),z=treeLifeState(calendarYear),registry=treeLifeRegistry()
+ let calendarYear=treeLifeYear(now);const z=treeLifeState(calendarYear),registry=treeLifeRegistry();
+ // Older test saves may already have a rewound season anchor. Resume
+ // from their true saved vegetation age, rather than waiting an entire
+ // calendar cycle for the old cursor. This migration is lab-only.
+ if(window.iskraLabControls&&calendarYear+1e-8<z.cursor){
+  z.labCalendarOffset=(Number.isFinite(z.labCalendarOffset)?z.labCalendarOffset:0)+z.cursor-calendarYear;
+  calendarYear=z.cursor;
+ }
  treeLifeCurrent=z
  const backward=calendarYear+1e-8<z.cursor,year=Math.max(calendarYear,z.cursor);
  const candidates=treeLifeCandidates(registry)
@@ -33051,7 +33069,7 @@ function hanHutAtlasReady(){
  }
  return !!hanHutArt.im.naturalWidth
 }
-function hanCottageSource(id){return id===8||id===9?0:id===10?1:id===11?4:id}
+function hanCottageSource(id){return id===8||id===9?0:id===10||id===15?1:id===11?4:id}
 function hanHutFrame(id,season,phase,night=false){
  if(phase<4){const s=hanHutConstructionSeason(earthVisual()),photo=hutConstructionPhoto(id,s.t>.5?s.b:s.a,phase);if(photo)return photo}
  if(!hanHutAtlasReady())return null
@@ -33300,6 +33318,14 @@ function dawnHutDecorPlan(){
    const depthScale=id===10?1.12:id===11?Math.max(.70,Math.min(1,roadDepth(y)/roadDepth(original.y))):1
    chosen.push({id,x,y,w:original.w*depthScale,h:original.h*depthScale})
   }
+  // ISKRA_HAN_MINE_COTTAGE_COPY_V1 — exact arrow lot measured on the
+  // 852×580 meadow screenshot. Keep the specific mine-side house (id 1),
+  // its facing and all authored plate variants; scale for nearer depth.
+  const cottage=chosen.find(h=>h.id===1);
+  if(cottage){
+   const x=356*W/852,y=414*H/580,scale=Math.max(1,Math.min(1.23,Math.sqrt(roadDepth(y)/roadDepth(cottage.y))));
+   chosen.push({id:15,x,y,w:cottage.w*scale,h:cottage.h*scale});
+  }
  }
  dawnDecorPlanKey=key;return dawnDecorPlan=chosen
 }
@@ -33327,7 +33353,7 @@ function prewarmHutConstructionPhotos(){
 }
 function hutConstructionPhoto(id,key,phase){
  if(phase<1||phase>3||!prewarmHutConstructionPhotos())return null;
- const bank=hutConstructionArt,row=hutConstructionPhotoIds[epoch].indexOf(id),si=hutConstructionSeasons.indexOf(key);
+ const bank=hutConstructionArt,row=hutConstructionPhotoIds[epoch].indexOf(epoch===1&&id===15?1:id),si=hutConstructionSeasons.indexOf(key);
  if(row<0||si<0)return null;
  const index=(si*hutConstructionPhotoIds[epoch].length+row)*3+phase-1;
  if(bank.frames.has(index))return bank.frames.get(index);
@@ -33595,6 +33621,9 @@ function dawnHutTrail(hut,all){
   const [x,y]=path[i-1],[u,v]=path[i],a=u-x,b=v-y
   const p=clamp01(((approach[0]-x)*a+(approach[1]-y)*b)/(a*a+b*b||1))
   const n=[x+a*p,y+b*p],d=Math.hypot(n[0]-approach[0],n[1]-approach[1])
+  // The new mine cottage faces the lower road. Do not send its front
+  // approach back under the building to the upper market junction.
+  if(epoch===1&&hut.id===15&&n[1]<approach[1]+3)continue
   if(d<near){near=d;join=n}
  }
  if(!join)return []
@@ -49731,7 +49760,13 @@ function apply(){
 function season(n){
  safe();n=Number(n);if(n<0||n>3||!Number.isInteger(n))throw Error('Неверный сезон')
  const at=clockNow(),a=archive(),start=Math.floor(at/celestialDayMS)*celestialDayMS
+ // Preserve all existing era-specific tree clocks across an explicit test
+ // season switch. Their births/stumps/haul times and actual growth rate
+ // never jump or stall because the viewer changes the visual calendar.
+ const oldBase=calendarSeasonTime(at)/4,v=s.treeLifeV1;
+ const clocks=v?.run===s.c.runs&&v.eras?Object.values(v.eras).filter(z=>z&&Number.isFinite(z.cursor)).map(z=>[z,Math.max(z.cursor,oldBase+(Number.isFinite(z.labCalendarOffset)?z.labCalendarOffset:0))]):[];
  a.seasonClockVersion=2;a.seasonCalendar=start-n*seasonSpan-2*celestialDayMS
+ const newBase=calendarSeasonTime(at)/4;for(const [z,y] of clocks)z.labCalendarOffset=y-newBase;
  holidayWinterEnabled=false;holidaySeasonEnabled=false
  return apply()
 }
@@ -49891,8 +49926,8 @@ const body=panel.querySelector('.lab-body'),statusEl=panel.querySelector('#lab-s
 ;(()=>{
 const panel=document.createElement('details')
 panel.id='iskraTreeGrowthLab'
-panel.innerHTML='<summary>Деревья: возраст и пни</summary><p>Меняются только указанные деревья в тестовом стенде.</p>'
-const tree=document.createElement('select'),stage=document.createElement('select'),type=document.createElement('select')
+panel.innerHTML='<summary>Деревья: возраст и пни</summary><p>Пни растут по игровому календарю. Другие стадии можно просмотреть вручную.</p>'
+const tree=document.createElement('select'),stage=document.createElement('select'),type=document.createElement('select'),fixed=document.createElement('input'),note=document.createElement('p');fixed.type='checkbox';note.setAttribute('role','status')
 const stages={seedling:'Сеянец',young:'Молодое',middle:'Среднее',mature:'Взрослое (исходное)',ancient:'Очень старое',broken:'Сломанный пень',sawn:'Спиленный пень'}
 const species={oak:'Дуб',birch:'Берёза',willow:'Ива',spruce:'Ель',larch:'Лиственница',pine:'Сосна',maple:'Клён',apple:'Плодовое'}
 const option=(select,value,label)=>{const a=document.createElement('option');a.value=value;a.textContent=label;select.append(a)}
@@ -49905,14 +49940,43 @@ function refresh(){
  const visible=[...Object.values(leafCycleLookup),...earlyGroveSites(false)].filter(treeLifeVisible)
  for(const a of visible){const [x,y]=a.foot;option(tree,a.id,(species[growthSpec(a)]||'Дерево')+' · '+Math.round(x)+', '+Math.round(y)+' · '+a.id)}
  if([...tree.options].some(o=>o.value===was))tree.value=was
- stage.value=iskraTreeGrowth.current(tree.value);type.value=''
+ stage.value=iskraTreeGrowth.current(tree.value);type.value='';syncTreeOptions();treeNote()
 }
 function field(name,input){const label=document.createElement('label');label.textContent=name;label.append(input);panel.append(label)}
-field('Дерево',tree);field('Стадия',stage);field('Вид',type)
-tree.onfocus=refresh;tree.onchange=()=>{stage.value=iskraTreeGrowth.current(tree.value);type.value=''}
-const apply=document.createElement('button');apply.type='button';apply.textContent='Применить';apply.onclick=()=>iskraTreeGrowth.setStage(tree.value,stage.value,type.value||undefined)
-const reset=document.createElement('button');reset.type='button';reset.textContent='Восстановить деревья';reset.onclick=()=>{iskraTreeGrowth.clear();refresh()}
-panel.append(apply,reset);body.append(panel);reset.textContent='Сбросить тестовые стадии'
+field('Дерево',tree);field('Стадия',stage);field('Вид',type);field('Закрепить пень для осмотра',fixed)
+const stumpSelected=()=>stage.value==='broken'||stage.value==='sawn';
+function syncTreeOptions(){fixed.disabled=!stumpSelected();type.disabled=stumpSelected()&&!fixed.checked;if(type.disabled)type.value=''}
+function treeNote(){
+ const id=tree.value,z=treeLifeEnabled()?treeLifeCurrent:null,r=z?.trees[id],y=z?Math.max(treeLifeYear(),z.cursor):0;
+ if(growthOverrides.has(id))note.textContent='Закреплённый вид: для естественного роста снимите просмотр.';
+ else if(r?.fellAt&&r.clearedAt==null&&r.reason!=='sawn')note.textContent='Сначала нужно убрать упавший ствол; затем появится росток.';
+ else if(Number.isFinite(r?.stumpUntil)&&y<r.stumpUntil)note.textContent='Новый росток через '+waitTime(Math.max(0,(r.stumpUntil-y)*4*seasonSpan))+' игрового времени. От ростка до старого дерева — 2 игровых года.';
+ else note.textContent='Естественный рост по календарю.';
+}
+// A real test stump at precisely the native site, not a forever pinned
+// picture. It represents the cleared workshop yard, so no fictitious
+// log/haul/harvest reward or new tree ID is inserted into the simulation.
+function realTestStump(id,stage){
+ if(!treeLifeEnabled()||!['broken','sawn'].includes(stage))return false;
+ const a=treeLifeTree(id),at=clockNow();if(!a||!treeLifeVisible(a))return false;
+ const z=treeLifeState(treeLifeYear(at)),y=Math.max(treeLifeYear(at),z.cursor),r=z.trees[id];
+ const current=treeLifeStageAt(a,z,y);
+ growthOverrides.delete(id);
+ // Do not skip an actual pending fallen crown or reset an existing stump's
+ // clock merely to inspect it again. The native haul will finish first.
+ if(r?.fellAt&&r.clearedAt==null&&r.reason!=='sawn'||(current==='broken'||current==='sawn')&&Number.isFinite(r?.stumpUntil)&&y<r.stumpUntil){
+  treeLifeRefresh(z,y,treeLifeRegistry(),true);save();render();return true;
+ }
+ const age=treeLifeAgeAt(a,z,y),scale=treeLifeTrunkScale[current]||treeLifeTrunkScale.mature;
+ z.trees[id]={birth:y+treeLifeStumpYears,stumpUntil:y+treeLifeStumpYears,preStage:current,preAge:age,species:growthSpec(a),trunkScale:scale,reason:stage==='sawn'?'sawn':'wind',sign:1,fellAt:stage==='sawn'?0:at,clearedAt:at,hauling:null};
+ treeLifeRevision++;treeLifeRefreshFallen(z);treeLifeRefresh(z,y,treeLifeRegistry(),true);save();render();return true;
+}
+window.iskraEventLab.treeStump=realTestStump;
+tree.onfocus=refresh;tree.onchange=()=>{stage.value=iskraTreeGrowth.current(tree.value);type.value='';fixed.checked=false;syncTreeOptions();treeNote()};stage.onchange=syncTreeOptions;fixed.onchange=syncTreeOptions;
+const apply=document.createElement('button');apply.type='button';apply.textContent='Применить';apply.onclick=()=>{if(stumpSelected()&&!fixed.checked)realTestStump(tree.value,stage.value);else iskraTreeGrowth.setStage(tree.value,stage.value,type.value||undefined);treeNote()};
+const natural=document.createElement('button');natural.type='button';natural.textContent='Естественный рост';natural.onclick=()=>{growthOverrides.delete(tree.value);stage.value=iskraTreeGrowth.current(tree.value);fixed.checked=false;syncTreeOptions();treeNote()};
+const reset=document.createElement('button');reset.type='button';reset.textContent='Снять закреплённые спрайты';reset.onclick=()=>{iskraTreeGrowth.clear();refresh()}
+panel.append(apply,natural,reset,note);body.append(panel);
 panel.addEventListener('toggle',()=>{if(panel.open)refresh()})
 })();
 
