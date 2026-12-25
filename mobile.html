@@ -115,9 +115,9 @@ model.value=(byId(params.get('model'))||params.get('model')==='custom')?params.g
 phone.checked=params.has('phone')?params.get('phone')!=='0':!byId(model.value)?.desktop;
 let source=null,view=null,activeLoad=0,expectedLabUrl='',loaded=false;
 const bench=$('bench'),leftDock=$('dockLeft'),rightDock=$('dockRight');
-let dockObserver=null;
+let dockObserver=null,dockedDocument=null;
 function clearDocks(){
- dockObserver?.disconnect();dockObserver=null;leftDock.replaceChildren();rightDock.replaceChildren();
+ dockObserver?.disconnect();dockObserver=null;dockedDocument=null;leftDock.replaceChildren();rightDock.replaceChildren();
  bench.dataset.lab=labMode.value;fit();
 }
 function externalCopy(button,content){
@@ -129,6 +129,9 @@ function externalCopy(button,content){
 }
 function dockPanels(doc){
  if(labMode.value==='game'||!doc?.body)return;
+ // An in-game reset/retry may reload the iframe without calling loadGame().
+ // The old adopted nodes then belong to the previous game instance.
+ if(dockedDocument!==doc){clearDocks();dockedDocument=doc;}
  dockObserver?.disconnect();
  const mode=labMode.value,ids=mode==='gpu'?['gpuLab','iskraEventLab']:['iskraLocalPerfPanel','iskraEventLab'];
  const byId=doc.getElementById.bind(doc),find=doc.querySelector.bind(doc);
@@ -143,16 +146,17 @@ function dockPanels(doc){
  }
  const move=()=>{
   if(doc!==frame.contentDocument||mode!==labMode.value){dockObserver?.disconnect();return}
+  let changed=false;
   for(const id of ids){
    const target=id==='iskraEventLab'?rightDock:leftDock;
-   if(target.querySelector('#'+id))continue;
    const node=byId(id);if(!node)continue;
-   target.append(document.adoptNode(node));
+   // If the game recreates its panel, keep only the current live controls.
+   target.querySelector('#'+id)?.remove();
+   target.append(document.adoptNode(node));changed=true;
    if(id==='iskraLocalPerfPanel')externalCopy(node.querySelector('#perfCopy'),()=>[node.querySelector('#perfReadout')?.textContent,node.querySelector('#perfWarABResult')?.textContent].filter(Boolean).join('\n'));
    if(id==='gpuLab')externalCopy(node.querySelector('#gpuCopy'),()=>[node.querySelector('#gpuStatus')?.textContent,node.querySelector('#gpuABResult')?.textContent].filter(Boolean).join('\n'));
   }
-  if(ids.every(id=>document.getElementById(id)))dockObserver?.disconnect();
-  fit();
+  if(changed)fit();
  };
  dockObserver=new MutationObserver(move);dockObserver.observe(doc.body,{childList:true});move();
 }
