@@ -31818,7 +31818,18 @@ function pushMeadowDepth(y,id,draw,rank=6){
 // Reuse existing animated people and their lighting/shadow paths. Twenty pooled
 // records are active only during short encounters; no idle actor work.
 const tribeWarActors=Array.from({length:20},(_,j)=>({j:j+2,x:0,y:0,xDir:0,yDir:0,walk:0,alpha:1,moving:true,attack:false,team:false,gait:0}))
-const tribeWarRender={queued:0,drawn:0,frame:0}
+// ISKRA_WAR_POSE_CLOCK_V1: the saved battle is updated at 300ms. Sampling
+// poses only at those ticks skipped ~5-8 authored frames at once, causing
+// apparent freezing. Interpolate only visual pose progress between ticks.
+const tribeWarPoseClock={fight:null,age:0,stamp:0,speed:1};
+function tribeWarPoseAge(f,age){
+ if(!f)return age;
+ const c=tribeWarPoseClock,now=performance.now();
+ if(c.fight!==f||c.age!==age){c.fight=f;c.age=age;c.stamp=now;c.speed=1}
+ if(document.hidden||modal.open||atlas.open||board.open||overlayPause){c.stamp=now;return age}
+ return age+Math.min(.32,Math.max(0,(now-c.stamp)/1000))*c.speed;
+}
+const tribeWarRender={queued:0,drawn:0,frame:0,poseAge:0}
 window.iskraTribeWarRender=tribeWarRender
 // ISKRA_TRIBE_COLUMN_ROUTES_V2: road geometry and the actor's centreline
 // are shared, so the two columns leave the forest/settlement on visible trails.
@@ -32136,7 +32147,7 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
  if(!booted||epoch>=2||!tribeKnown()||s.c.world||flood||streetSheltering()||calamityReduced())return
  const w=life().tribe?.war;if(!w||(!w.fight&&!w.caravan)||!tribeHanReady())return
  const routes=tribeWarRoutesForScene(),f=w.fight,age=f?f.elapsed:35-w.caravan,formation=f?tribeWarFormation(routes):null;
- const count=f?20:4;render.phase=f?tribeBattlePhase(age):'peace';
+ const count=f?20:4,poseAge=tribeWarPoseAge(f,age);render.poseAge=poseAge;render.phase=f?tribeBattlePhase(age):'peace';
  for(let n=0;n<count;n++){
   const a=tribeWarActors[n],enemy=f?n<10:n<3,j=f?n%10:n%3;
   let marching=true,alpha=1,clash=false,formed=false,shooting=false,fallen=false,rank=false;
@@ -32182,14 +32193,14 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
   a.formed=formed;a.shooting=shooting;a.attack=(clash||shooting)&&!fallen;
   a.weapon=f?(epoch===0?(rank?'sling':'club'):(rank?'bow':'spear')):null;
   a.team=enemy;a.peace=!f;a.greet=!f&&age>=18&&age<24;a.fall=fallen;
-  a.fallProgress=fallen?clamp01((age-20)/1.4):0;a.hanExtraAppearance=enemy?1:0;
+  a.fallProgress=fallen?clamp01((poseAge-20)/1.4):0;a.hanExtraAppearance=enemy?1:0;
   a.bow=a.greet?Math.sin((age-18)/6*Math.PI)**2:0;a.moving=!fallen&&!a.greet&&marching;a.alpha=alpha;
-  a.side=formed?(enemy?1:-1):a.xDir<0?-1:1;a.walk=age*5.2+n*.37;
+  a.side=formed?(enemy?1:-1):a.xDir<0?-1:1;a.walk=poseAge*5.2+n*.37;
   // The eight authored Han action poses run at 10 fps; each ranged shot
   // has an eight-pose windup cycle, then a short pause. I uses the same
   // timing with the existing weapon animation and independent sprite art.
-  const shotAge=age-tribeEngageAt-(j%5)*.11-(enemy?0:.16),shotPhase=shotAge<0?0:shotAge%1.35;
-  a.gait=shooting?Math.min(15,Math.floor(shotPhase*20)):Math.floor(age*20)+n*7;
+  const shotAge=poseAge-tribeEngageAt-(j%5)*.11-(enemy?0:.16),shotPhase=shotAge<0?0:shotAge%1.35;
+  a.gait=shooting?Math.min(15,Math.floor(shotPhase*20)):Math.floor(poseAge*20)+n*7;
   a.yaw64=unisAngle(a.xDir,a.yDir);a.height=f?tribeActorHeight(a.y):tribePlacementHeight(a.y);
   a.farmCargo=!f&&enemy&&!a.greet?(n%2?'grain':'wood'):null;
   if(a.alpha>.02){if(enqueue)enqueue(a.y,tribeWarActorIds[n],a);else pushMeadowTypedDepth(a.y,tribeWarActorIds[n],10,a,2);render.queued++}
@@ -32205,7 +32216,7 @@ function paintTribeRangedFire(flood){
  ctx.save();ctx.lineCap='round';const opacity=ctx.globalAlpha;
  for(let n=0;n<20;n++){
   const a=tribeWarActors[n];if(!a.shooting||a.fall||a.alpha<.18)continue;
-  const j=n%10-5,elapsed=f.elapsed-tribeEngageAt-j*.11-(a.team?0:.16);
+  const j=n%10-5,elapsed=tribeWarRender.poseAge-tribeEngageAt-j*.11-(a.team?0:.16);
   if(elapsed<0)continue;const phase=elapsed%1.35,release=.38,duration=.58;
   if(phase<=release||phase>=release+duration)continue;
   const base=a.team?10:0;let target=tribeWarActors[base+j];
@@ -38272,7 +38283,7 @@ function tribeWarTick(d,dt){
   }
   const elapsed=dt*weather.speed
   f.wOwn=(f.wOwn||0)+weather.own*elapsed;f.wFoe=(f.wFoe||0)+weather.foe*elapsed;f.wTime=(f.wTime||0)+elapsed
-  f.elapsed+=elapsed;if(!f.locked){f.win=f.roll<tribeBattleChance(f,f.wOwn/Math.max(.001,f.wTime),f.wFoe/Math.max(.001,f.wTime));if(f.elapsed>=20)f.locked=true}
+  f.elapsed+=elapsed;tribeWarPoseClock.fight=f;tribeWarPoseClock.age=f.elapsed;tribeWarPoseClock.stamp=performance.now();tribeWarPoseClock.speed=weather.speed;if(!f.locked){f.win=f.roll<tribeBattleChance(f,f.wOwn/Math.max(.001,f.wTime),f.wFoe/Math.max(.001,f.wTime));if(f.elapsed>=20)f.locked=true}
   return f.elapsed>=34?tribeBattleFinish(d):false
  }
  if(tribeWarActive(d)&&!w.truce){
