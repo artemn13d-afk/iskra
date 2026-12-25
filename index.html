@@ -4641,7 +4641,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa39.js?v=1"></script>
+<script src="./wa40.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -18615,7 +18615,7 @@ function paintUrbanVehicleArt(p,t){
  // The retired atlas car is never a fallback for Tourer poses.
  const service=p.spriteType!=='vintage'&&p.cityRoad&&Number.isInteger(p.serviceRow)&&p.serviceRow>=0&&p.serviceRow<cityServiceLengths.length&&cityServiceImage.naturalWidth
  const {spriteType:type,x,y}=p,base=(service?cityServiceSizes[p.serviceRow]:urbanVehicleWorld[type])||21,size=base*(p.cityRoad?cityRoadVisualScale:1)*(p.scale??UrbanMotion.depthScale(y,{farY:118,nearY:345,far:.50,near:1.2}))
- if(type==='hanRickshaw')return hanRickshaw.draw(p)
+ if(type==='hanRickshaw'){hanRickshaw.draw(p);stampRickshawSnow(p);return}
  if(type==='handcart')return paintWagon(p,size)
  if(type==='vintage')return paintTourer(p,size)
  if(paintPhotorealBranchTrain(p,size,t))return
@@ -38074,6 +38074,57 @@ function stampTroddenSnow(walker,x,y,h){
  const pad=Math.max(2.85,h*.43)*.5+2
  const area={l:Math.min(old.x,x)-pad,t:Math.min(old.y,y)-pad,r:Math.max(old.x,x)+pad,b:Math.max(old.y,y)+pad}
  b.pathDirty=snowPathUnion(b.pathDirty,area);b.pathTrailBounds=snowPathUnion(b.pathTrailBounds,area)
+}
+// ISKRA_RICKSHAW_TRODDEN_SNOW_V1. Measured tyre contacts in the eight
+// existing authored views (336px reference cell); interpolate the actual
+// continuous route heading, rather than snapping tracks to sprite angles.
+// Contact coordinates are ordered right wheel, left wheel, driver centre.
+const rickshawSnowContacts=Object.freeze([
+ [80,284,122,266,244,284], [70,270,166,251,232,284],
+ [86,255,249,255,168,297], [178,245,278,267,109,285],
+ [205,266,260,283,88,280], [260,276,150,291,65,245],
+ [250,304,88,304,168,294], [184,303,65,288,265,239]
+]);
+const rickshawSnowStats={stamps:0,footsteps:0,reset:0};
+window.iskraRickshawSnowStats=()=>({...rickshawSnowStats,stamp:blizzardStreet.stamp});
+function stampRickshawSnow(p){
+ const b=blizzardStreet;
+ if(b.cover<.02||b.storm||epoch!==1||s.c.world!==0||!p.moving||!p.trailMotion||ctx.globalAlpha<.35||activeFlood()){
+  b.walk.delete(p);return
+ }
+ const {x,y,angle,roll}=p;
+ if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(angle)||!Number.isFinite(roll)||x<0||x>W||y<112||y>H+4){b.walk.delete(p);return}
+ const driver=window.iskraRickshawMeasuredHeight?.(y)??humanH(y)*1.10*240/105*144/336;
+ const h=driver*336/240,w=h*aspect;
+ const u=(angle/(Math.PI/4)%8+8)%8,i=Math.floor(u),f=u-i,a=rickshawSnowContacts[i],c=rickshawSnowContacts[(i+1)%8];
+ const r=b.walk.get(p),step=(r&&r.rickshaw)?roll-r.roll:0;
+ // A wheel update cannot become visible sooner than the shared 110ms mask.
+ // Sample once per publication bucket, preserving the complete travelled segment.
+ if(r&&r.rickshaw&&step>=0&&(step<.45||Math.floor(b.last/110)===Math.floor(r.t/110))&&b.last-r.t<=380&&r.aspect===aspect&&r.lane===p.trailMotion.lane)return;
+ const rx=x+w*((a[0]+(c[0]-a[0])*f)/336-.5),ry=y+h*((a[1]+(c[1]-a[1])*f)/336-.88),
+       lx=x+w*((a[2]+(c[2]-a[2])*f)/336-.5),ly=y+h*((a[3]+(c[3]-a[3])*f)/336-.88),
+       fx=x+w*((a[4]+(c[4]-a[4])*f)/336-.5),fy=y+h*((a[5]+(c[5]-a[5])*f)/336-.88);
+ if(!r||!r.rickshaw||step<0||b.last-r.t>380||step>Math.max(4,h*.58)||r.aspect!==aspect||r.lane!==p.trailMotion.lane){
+  b.walk.set(p,{rickshaw:true,rx,ry,lx,ly,fx,fy,roll,t:b.last,aspect,lane:p.trailMotion.lane,foot:0,side:1});rickshawSnowStats.reset++;return
+ }
+ // Same raster, decay, publication cadence and dirty-rect path as citizens.
+ // No images, readbacks, filter, second full-size layer or canvas per frame.
+ if(!b.trail){b.trail=document.createElement('canvas');b.trail.width=640;b.trail.height=Math.round(640*H/W)}
+ const q=b.trail.getContext('2d');q.save();q.scale(b.trail.width/W,b.trail.height/H);q.globalCompositeOperation='lighter';q.lineCap='round';
+ const tread=Math.max(.56,driver*.12);
+ q.beginPath();q.moveTo(r.rx,r.ry);q.lineTo(rx,ry);q.moveTo(r.lx,r.ly);q.lineTo(lx,ly);
+ q.lineWidth=tread*1.65;q.strokeStyle='rgba(255,255,255,.19)';q.stroke();
+ q.lineWidth=tread*.76;q.strokeStyle='rgba(255,255,255,.34)';q.stroke();
+ r.foot+=step;
+ if(r.foot>=Math.max(.9,driver*.43)){
+  const side=r.side;r.side=-side;r.foot%=Math.max(.9,driver*.43);
+  const nx=-Math.sin(angle)*aspect,ny=Math.cos(angle)*ROAD_SLOPE,offset=driver*.095;
+  q.fillStyle='rgba(255,255,255,.42)';q.beginPath();q.ellipse(fx+nx*offset*side,fy+ny*offset*side,Math.max(.35,driver*.078),Math.max(.20,driver*.049),angle,0,Math.PI*2);q.fill();rickshawSnowStats.footsteps++;
+ }
+ q.restore();b.stamp++;rickshawSnowStats.stamps++;
+ const pad=tread+2,area={l:Math.min(r.rx,rx,r.lx,lx,r.fx,fx)-pad,t:Math.min(r.ry,ry,r.ly,ly,r.fy,fy)-pad,r:Math.max(r.rx,rx,r.lx,lx,r.fx,fx)+pad,b:Math.max(r.ry,ry,r.ly,ly,r.fy,fy)+pad};
+ Object.assign(r,{rx,ry,lx,ly,fx,fy,roll,t:b.last});
+ b.pathDirty=snowPathUnion(b.pathDirty,area);b.pathTrailBounds=snowPathUnion(b.pathTrailBounds,area);
 }
 function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.min(a.l,b.l),t:Math.min(a.t,b.t),r:Math.max(a.r,b.r),b:Math.max(a.b,b.b)}}
 // Snow is an opacity mask over the authored, season-lit road texture.
