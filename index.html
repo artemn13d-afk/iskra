@@ -4704,7 +4704,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa44.js?v=1"></script>
+<script src="./wa45.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -13323,7 +13323,7 @@ const farmPlantSprites=new Map(),farmSoilSprites=new Map(),farmBaleSprites=new M
 const farmBakedAssets=["farm-baked-light-0-v1.png","farm-baked-light-1-v1.png","farm-baked-light-2-v1.png","farm-baked-light-3-v1.png","farm-baked-light-4-v1.png"]
 const farmBakedRecords=new Map()
 let farmBakedLight=-1,farmBakedNext=-1,farmBakedLevel=0,farmBakedDirection=1
-const farmBakedProfile={hits:0,fallback:0,copies:0,decoded:0,dropped:0}
+const farmBakedProfile={hits:0,fallback:0,copies:0,decoded:0,dropped:0,warmCopies:0,warmForced:0,warmDeferred:0}
 function farmBakedDrop(night,rec){
  farmBakedRecords.delete(night);rec.cells=[];rec.image?.removeAttribute('src');rec.image=null
  farmBakedProfile.dropped++
@@ -13363,12 +13363,20 @@ function scheduleFarmBakedSlices(rec){
  const step=deadline=>{
   rec.scheduled=false
   if(farmBakedRecords.get(rec.night)!==rec||!rec.image)return
-  let copied=0
-  while(rec.cursor<54&&copied<6&&(copied===0||!deadline||deadline.didTimeout||deadline.timeRemaining()>1)){
-   const index=rec.cursor++
-   if(!rec.cells[index]){copyFarmBakedCell(rec,index);copied++}
+  // ISKRA_FARM_WARM_REAL_IDLE_V1: never force six speculative copies
+  // on a saturated main thread. Exact visible cells are still fetched
+  // immediately by firstFarmBakedCell, regardless of the warm schedule.
+  const forced=!deadline||deadline.didTimeout||deadline.timeRemaining()<=1;
+  if(document.hidden||mobileControlsBusy(performance.now())||mobileInputPending()){
+   farmBakedProfile.warmDeferred++;setTimeout(()=>scheduleFarmBakedSlices(rec),180);return
   }
-  if(rec.image)scheduleFarmBakedSlices(rec)
+  let copied=0;
+  while(rec.cursor<54&&copied<(forced?1:6)&&(forced||deadline.timeRemaining()>1)){
+   const index=rec.cursor++
+   if(!rec.cells[index]){copyFarmBakedCell(rec,index);copied++;farmBakedProfile.warmCopies++;if(forced)farmBakedProfile.warmForced++}
+  }
+  if(!copied&&rec.image)farmBakedProfile.warmDeferred++;
+  if(rec.image&&rec.cursor<54)scheduleFarmBakedSlices(rec)
  }
  if(typeof requestIdleCallback==='function')requestIdleCallback(step,{timeout:180})
  else setTimeout(()=>step(null),45)
@@ -30741,7 +30749,7 @@ function hanStaticRoom(bank,area){
 // device-size bitmaps. Render a cold plate immediately with its original
 // draw call when the frame already has enough baking work; the next warm
 // frame can cache it. This bounds upload spikes without hiding any object.
-const hanStaticStats={hits:0,misses:0,mixHits:0,mixMisses:0,rimHits:0,rimMisses:0,rimTransient:0,fallback:0,deferred:0,peakFrameBakes:0,peakFramePixels:0}
+const hanStaticStats={hits:0,misses:0,mixHits:0,mixMisses:0,mixDeferred:0,mixPhysicalRetired:0,rimHits:0,rimMisses:0,rimTransient:0,rimDeferred:0,fallback:0,deferred:0,peakFrameBakes:0,peakFramePixels:0}
 let hanStaticBakeStamp=null,hanStaticBakeCount=0,hanStaticBakePixels=0
 function hanStaticBakeAllowed(area){
  if(hanStaticBakeStamp!==last){hanStaticBakeStamp=last;hanStaticBakeCount=0;hanStaticBakePixels=0}
@@ -30843,6 +30851,15 @@ function hanStaticPhysical(im,dst,src=null,owner=im,kind='static',semantic=null)
  if(hanStaticRunsRecord(row.image,left,top))return
  hanPhysicalBlit(row.image,left,top,m)
 }
+// ISKRA_HAN_SHARED_COMPOSITE_BUDGET_V1: all secondary bitmap builds
+// share the existing physical frame allowance. Retire unreachable derived
+// copies before closing their owner, without invalidating a pending draw.
+function hanStaticMixDiscard(key,row){
+ hanStaticRunsBarrier();hanStaticMix.delete(key);hanStaticMixPixels-=row.w*row.h;
+ const id=dawnLightImageIds.get(row),prefix=id===undefined?null:id+'|';
+ if(prefix)for(const [k,p] of hanStaticRaster){if(!k.startsWith(prefix)||p.kind!=='seasonMix')continue;hanStaticRaster.delete(k);hanStaticRasterPixels-=p.width*p.height;p.bitmap?.close();hanStaticCaller(p.kind).evictions++;hanStaticStats.mixPhysicalRetired++}
+ row.bitmap?.close()
+}
 function hanStaticPair(a,b,mix,dst){
  if(!a)return
  if(!b||a===b||mix<.005)return hanStaticPhysical(a,dst,null,a,'season')
@@ -30853,12 +30870,16 @@ function hanStaticPair(a,b,mix,dst){
  let row=hanStaticMix.get(key)
  if(row){hanStaticStats.mixHits++;hanStaticMix.delete(key);hanStaticMix.set(key,row)}
  else{
-  if(typeof OffscreenCanvas!=='function')return seasonalSprite(ctx,wholeSeasonSprite(a),wholeSeasonSprite(b),mix,dst)
-  const w=Math.max(a.width,b.width),h=Math.max(a.height,b.height),{c,q}=hanStaticSurface(w,h)
+  if(typeof OffscreenCanvas!=='function'){hanStaticRunsBarrier();return seasonalSprite(ctx,wholeSeasonSprite(a),wholeSeasonSprite(b),mix,dst)}
+  const w=Math.max(a.width,b.width),h=Math.max(a.height,b.height)
+  if(w*h>1200000||!hanStaticBakeAllowed(w*h)){
+   hanStaticStats.mixDeferred++;hanStaticRunsBarrier();return seasonalSprite(ctx,wholeSeasonSprite(a),wholeSeasonSprite(b),p/255,dst)
+  }
+  const {c,q}=hanStaticSurface(w,h)
   q.globalAlpha=1-p/255;q.drawImage(a,0,0,w,h);q.globalCompositeOperation='lighter';q.globalAlpha=p/255;q.drawImage(b,0,0,w,h)
   const bitmap=c.transferToImageBitmap?.();row={image:bitmap||c,bitmap,w,h};hanStaticMix.set(key,row);hanStaticMixPixels+=w*h;hanStaticStats.mixMisses++
   // A bounded LRU: never retain the entire 256×multi-season universe.
-  while(hanStaticMix.size>48||hanStaticMixPixels>1200000){const first=hanStaticMix.keys().next().value,drop=hanStaticMix.get(first);hanStaticMixPixels-=drop.w*drop.h;drop.bitmap?.close();hanStaticMix.delete(first)}
+  while(hanStaticMix.size>48||hanStaticMixPixels>1200000){const first=hanStaticMix.keys().next().value;hanStaticMixDiscard(first,hanStaticMix.get(first))}
  }
  // owner is the immutable row, not a pooled canvas that could be recycled.
  hanStaticPhysical(row.image,dst,null,row,'seasonMix')
@@ -30885,6 +30906,9 @@ function hanStaticRim(im,dst,parts){
   if(!hanStaticRimSeen.has(k)){
    hanStaticRimSeen.set(k,true);while(hanStaticRimSeen.size>256)hanStaticRimSeen.delete(hanStaticRimSeen.keys().next().value)
    hanStaticStats.rimTransient++;for(const p of parts){ctx.globalAlpha=p.a;hanStaticPhysical(im,dst,p.src,im,'rimPlate')}return
+  }
+  if(!hanStaticBakeAllowed(width*height)){
+   hanStaticStats.rimDeferred++;for(const p of parts){ctx.globalAlpha=p.a;hanStaticPhysical(im,dst,p.src,im,'rimPlate')}return
   }
   hanStaticRimSeen.delete(k)
   while(hanStaticRims.size>=80){const k0=hanStaticRims.keys().next().value;hanStaticRims.get(k0).bitmap?.close();hanStaticRims.delete(k0)}
@@ -44762,9 +44786,12 @@ function cloudDensityStart(sky,sync){
    }
   }
   palette(x.lit,x.tone);
-  for(let k=0;k<w*P.limit;k++){const v=a[k*4+3];if(v)words[k]=colors[v]}
+  // ISKRA_CLOUD_ALPHA_TRANSFER_V1: the bitmap already carries RGBA.
+  // Only the final alpha values are sampled by the sun/moon ray tests.
+  const alpha=new Uint8Array(w*P.limit);
+  for(let k=0;k<w*P.limit;k++){const j=k*4+3,v=a[j];if(v)words[k]=colors[v];alpha[k]=a[j]}
   ctx.putImageData(frame,0,0);
-  const bitmap=cv.transferToImageBitmap(),buffer=a.slice().buffer;
+  const bitmap=cv.transferToImageBitmap(),buffer=alpha.buffer;
   self.postMessage({kind:'frame',serial:x.serial,bitmap,buffer,ms:performance.now()-begin},[bitmap,buffer]);
  }catch(err){self.postMessage({kind:'error',message:String(err)})}};
  `
@@ -44779,7 +44806,7 @@ function cloudDensityStart(sky,sync){
    if(r.kind!=='frame')return;
    z.busy=false;cloudDensityStats.ready++;cloudDensityStats.workerMS+=r.ms;cloudDensityStats.maxWorkerMS=Math.max(cloudDensityStats.maxWorkerMS,r.ms)
    if(!z.visible||r.serial<z.minimum){r.bitmap.close();cloudDensityStats.dropped++}
-   else{z.last?.bitmap?.close();z.last={bitmap:r.bitmap,data:new Uint8ClampedArray(r.buffer),serial:r.serial,received:performance.now()}}
+   else{z.last?.bitmap?.close();z.last={bitmap:r.bitmap,alpha:new Uint8Array(r.buffer),serial:r.serial,received:performance.now()}}
    cloudDensitySend(z)
   };
   cloudDensityWorker=z;
@@ -44819,7 +44846,7 @@ function paintSkyDensity(q,sky,blend,flow,lit,tone){
  if(z.last&&now-z.last.received<240){
   // Ray intensity and thunder cloud masks consume the same completed alpha
   // as the visible cloud; no independently lagging light silhouette.
-  skyRaster={sky,cv:z.last.bitmap,frame:{data:z.last.data},at:now,cloudWorker:true};
+  skyRaster={sky,cv:z.last.bitmap,alpha:z.last.alpha,at:now,cloudWorker:true};
   q.drawImage(z.last.bitmap,0,0,W,96);cloudDensityStats.draws++;return
  }
  // Device without enough worker throughput: keep the original synchronous
@@ -44983,10 +45010,12 @@ function paintAmbientSunshaft(body,night,q,phase=null,fade=1){
  return painted
 }
 function skyAlphaForRay(x,y,raster=skyRaster){
- const a=raster?.frame.data,w=2*W,h=192
- if(!a||x<0||x>=W-1||y<0||y>=earthCloudFloor.left-1)return 0
- const X=x*2,Y=y*2,i=Math.floor(X),j=Math.floor(Y),u=X-i,v=Y-j,k=(j*w+i)*4+3
- return ((a[k]*(1-u)+a[k+4]*u)*(1-v)+(a[k+w*4]*(1-u)+a[k+w*4+4]*u)*v)/255
+ const alpha=raster?.alpha,a=raster?.frame?.data,w=2*W
+ if((!alpha&&!a)||x<0||x>=W-1||y<0||y>=earthCloudFloor.left-1)return 0
+ const X=x*2,Y=y*2,i=Math.floor(X),j=Math.floor(Y),u=X-i,v=Y-j,k=j*w+i
+ if(alpha)return ((alpha[k]*(1-u)+alpha[k+1]*u)*(1-v)+(alpha[k+w]*(1-u)+alpha[k+w+1]*u)*v)/255
+ const b=k*4+3
+ return ((a[b]*(1-u)+a[b+4]*u)*(1-v)+(a[b+w*4]*(1-u)+a[b+w*4+4]*u)*v)/255
 }
 function valleyCloudFraming(sun){
  let near=0
