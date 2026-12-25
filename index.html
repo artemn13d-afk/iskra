@@ -4704,7 +4704,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa41.js?v=1"></script>
+<script src="./wa42.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -15455,7 +15455,7 @@ function meadowActorShadowMask(im,sx,sy,sw,sh,soft){
  const geo=!window.iskraDawnWarCellsOptOut&&firstTribeShadowGeometry.get(im),owner=geo?.owner??im
  let bank=meadowActorMasks.get(owner)
  if(!bank){bank=new Map();meadowActorMasks.set(owner,bank)}
- const softness=Math.round(soft*4),baked=window.iskraHanActionShadow?.(im,sx,sy,sw,sh,softness)||hanRickshawBakedMask(im,sx,sy,sw,sh,softness)
+ const softness=Math.round(soft*4),baked=window.iskraHanIdleMask?.(im,sx,sy,sw,sh,softness)||window.iskraHanActionShadow?.(im,sx,sy,sw,sh,softness)||hanRickshawBakedMask(im,sx,sy,sw,sh,softness)
  if(baked)return baked
  const key=geo?'tribe:'+geo.key+':'+softness:[sx,sy,sw,sh,softness].join(':')
  if(bank.has(key)){
@@ -28267,7 +28267,45 @@ function firstKilnApron(){
  return {left:x+(l-158)*sx-2,right:x+(r-158)*sx+2,top:y+(t-249)*sy-1,bottom:y+(b-249)*sy+2.35,
   frontX:x+(176-158)*sx}
 }
+// ISKRA_HAN_RIVER_PEDESTRIAN_APRON_V1. The actual river mill is far
+// larger than the generic source-lot ellipse; its registered original
+// 320x352 foot is (171.5,340), with seasonal Work art x=22..302,
+// y=31..281. Reserve the union with its old opaque bounds (10..302,
+// 31..342), plus a walker safety shoulder. A fixed surveyed envelope is
+// deliberately independent of asynchronously decoded posters and rotation.
+let hanRiverApronCache=null
+function hanRiverWalkApron(){
+ if(hanRiverApronCache?.aspect===aspect)return hanRiverApronCache
+ const [x,y]=earthSourceFoot(2),sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
+ // The renderer's stage-0 native target is 159 px; measured Work fill
+ // is >=.79 and original fill .884. .78 is a conservative common bound.
+ const z=159*Math.min(W/1536/sx,H/1024/sy)/(.78*352)
+ const padX=Math.max(2.4,walkerSceneH(y)*.28*aspect),padY=2.2
+ const wet=[]
+ for(let j=1;j<riverCourse.length;j++){
+  const a=riverCourse[j-1],b=riverCourse[j];wet.push([[uxy(a),uxy(b)],(Math.max(a[2],b[2])+9)*W/1536+1])
+ }
+ return hanRiverApronCache={aspect,wet,left:x+(8-171.5)*z*sx-padX,right:x+(304-171.5)*z*sx+padX,
+  top:y+(27-340)*z*sy-padY,bottom:y+(344-340)*z*sy+padY,x,y}
+}
+function hanRiverApronContains(p,a){
+ return p[0]>=a.left&&p[0]<=a.right&&p[1]>=a.top&&p[1]<=a.bottom
+}
+function hanRiverYieldShoulderClear(from,to){
+ if(epoch!==1||s.c.world!==0||!sourceOnField(2))return true
+ const a=hanRiverWalkApron()
+ // Only the portion of the valley near the mill needs this check. Reject
+ // a dodge that crosses the mill exclusion region or steps into the brook.
+ if(Math.min(from[0],to[0])>a.right+16||Math.max(from[1],to[1])<a.top-9||Math.min(from[1],to[1])>a.bottom+12)return true
+ for(let k=1;k<=4;k++){
+  const u=k/4,p=[from[0]+(to[0]-from[0])*u,from[1]+(to[1]-from[1])*u]
+  if(hanRiverApronContains(p,a))return false
+  if(trodCrosses(p,a.wet))return false
+ }
+ return true
+}
 function trodObstacles(ids,city){
+ const riverApron=!city&&epoch===1&&s.c.world===0&&ids.includes(2)?hanRiverWalkApron():null
  const kiln=!city&&epoch===0&&ids.includes(17)?firstKilnApron():null
  const lots=ids.map(i=>{const [x,y]=earthSourceFoot(i),size=reservedPlots[i][2]
   return {i,x,y:y-1.6,rx:Math.max(4,size*.40*W/1536),ry:Math.max(2.5,size*.205*H/1024)}
@@ -28285,6 +28323,8 @@ function trodObstacles(ids,city){
  return (p,owner,allowNear=null)=>{
   if(p[0]<7||p[0]>W-7||p[1]<(city?103:121)||p[1]>H-3)return true
   if(kiln&&p[0]>=kiln.left&&p[0]<=kiln.right&&p[1]>=kiln.top&&p[1]<=kiln.bottom)return true
+  // The working apron is outside the actual mill, even for its own path.
+  if(riverApron&&hanRiverApronContains(p,riverApron))return true
   if(lots.some(b=>b.i!==owner&&trodEllipse(p,b.x,b.y,b.rx,b.ry))||fixed.some(a=>trodEllipse(p,...a)))return true
   if(trodCrosses(p,wet)||trodCrosses(p,noRail))return true
   return noStreet.length>0&&(!allowNear||trodDist(p,allowNear)>3.15)&&trodCrosses(p,noStreet)
@@ -28292,6 +28332,11 @@ function trodObstacles(ids,city){
 }
 function trodDoorCandidates(i){
  const p=earthSourceFoot(i)
+ if(i===2&&!urbanEnabled()&&epoch===1&&s.c.world===0){
+  const a=hanRiverWalkApron()
+  // The real door/road access is on the dry east side, not at the waterwheel.
+  return [[a.right+2.6,a.y-4.5],[a.right+3.4,a.y-1],[a.right+4.4,a.y+2.4]]
+ }
  if(i===17&&!urbanEnabled()&&epoch===0){
   const k=firstKilnApron()
   return [[k.frontX,k.bottom+1.9],[k.frontX+1.7,k.bottom+2.5],[k.frontX-1.6,k.bottom+2.4]]
@@ -35406,6 +35451,7 @@ function migrate(c,b,raw,local){
  if(a.expeditionLessonSeen===true)h.expeditionLessonSeen=true
  if(Number.isInteger(a.expeditionRouteGuideStep))h.expeditionRouteGuideStep=Math.max(0,Math.min(3,a.expeditionRouteGuideStep))
  h.tripNewsDone=table(a.tripNewsDone,6,1152).filter(v=>Number.isInteger(v[0])&&v[0]>=0&&Number.isInteger(v[1])&&v[1]>=0&&v[1]<9)
+ h.regionalExpeditionDoneV1=normalizeRegionalExpeditionDone(a.regionalExpeditionDoneV1,c.runs)
  if(Array.isArray(a.tripReports))h.tripReports=a.tripReports.filter(v=>v&&Array.isArray(v.row)&&v.row.length===4&&v.row.every(Number.isFinite)&&Number.isInteger(v.run)&&v.run>=0&&Number.isInteger(v.world)&&v.world>=0&&v.world<9&&Number.isInteger(v.route)&&v.route>=0&&v.route<7&&Number.isFinite(v.reward)&&v.reward>=0).slice(-60)
  if(Array.isArray(a.chronicleSeenGroups))h.chronicleSeenGroups=[...new Set(a.chronicleSeenGroups.filter(i=>Number.isInteger(i)&&i>=0&&i<7))]
  if(a.bonusLessonSeen===true)h.bonusLessonSeen=true
@@ -35717,6 +35763,7 @@ function report(type,id,extra=0){
  let a=story();a.news.unshift([type,id,Math.floor(life().year),extra]);if(soundAutomating||offlineTick||offlineAbilityCast)silentSoundNews.add(a.news[0]);a.news.length=Math.min(80,a.news.length)
 }
 function headline([type,id,year,extra]){
+ if(type===EXPEDITION_OPPORTUNITY_NEWS){const d=regionalExpeditionData([type,id,year,extra]);if(d)return d.headline;}
  if(type===EXPEDITION_OPPORTUNITY_NEWS)return id===1?'Путники сообщили о входе в горную пещеру. Можно отправить разведчиков.':id===2&&year===0&&extra===1?'Ближняя разведка нашла безопасный подход к горной пещере. Теперь можно отправить дальнюю экспедицию.':'Соседи указали безопасные тропы. Можно отправить экспедицию для разведки окрестностей.'
  if(type===CAVE_HUNT_NEWS)return caveHuntStories[id]?.[0]||"Вести с охоты"
  if(type===CAVE_BUILD_NEWS)return 'На поляне появился новый источник: '+(names[id]?.[0]||'постройка')+'.'
@@ -35794,7 +35841,7 @@ function iskraNewsMediaKey(row=null){
 }
 function iskraNewsTopicKey(row){
  const [type,id]=row
- if(type===EXPEDITION_OPPORTUNITY_NEWS)return 'mountain'
+ if(type===EXPEDITION_OPPORTUNITY_NEWS)return regionalExpeditionData(row)?.topic||'mountain'
  if(type===FIRST_ICE_NEWS)return 'frost'
  if(type===METEOR_NEWS)return meteorPaperNews(id)?'science':'alert'
  if(type===2)return id===NORDOST?'wind':id===0?'flood':'alert'
@@ -35852,7 +35899,7 @@ function caveStampArt(key){return caveEraIcons[key]?.[1]||caveScratch[key]||cave
 function caveStamp(key){return caveTile(key,caveStampArt(key))}
 function caveStorySubject(row){
  const [type,id,year,extra]=row
- if(type===EXPEDITION_OPPORTUNITY_NEWS)return id===1||isCaveFollowupNews(row)?'caveMouth':'trail'
+ if(type===EXPEDITION_OPPORTUNITY_NEWS)return regionalExpeditionData(row)?.stamp||(id===1||isCaveFollowupNews(row)?'caveMouth':'trail')
  if(type===CAVE_BUILD_NEWS)return caveSourceStamps[id]||'woodGatherer'
  if(type===CAVE_EXPEDITION_NEWS)return id===0?'woodland':'caveMouth'
  if(type===CAVE_HUNT_NEWS)return caveHuntStories[id]?.[1][0]||'hunters'
@@ -36025,9 +36072,77 @@ const calamityTripDetails=[
  'Найдены свежие фрагменты на каменистой земле. Их расположение помогает понять, откуда пришли небесные тела.',
  'Разведчики записали область неба и время наблюдения необычного сияния. На земле опасных следов не найдено.'
 ]
+// ISKRA_REGIONAL_EXPEDITION_NEWS_V1 — genuine, bounded local leads, keyed by
+// fixed era/id. Existing opening lesson, route costs, timers and report ledger remain.
+const regionalExpeditionCatalog=[
+ [3,0,2,0,'Выход кремня','После обвала у ручья показался слой хорошего кремня.','Отряд собрал куски плотного кремня, пригодные для инструментов, и отметил безопасный подход.','tracks','relic',1,2,0,0],
+ [4,0,2,0,'Охотничья тропа','У опушки заметили свежие следы стада. Разведчики могут проверить тропы.','Отряд нашёл естественное укрытие и проследил путь стада. Племя получило добычу.','hunters','valley',1.25,0,0,0],
+ [5,0,4,0,'Глина у речного берега','У речного обрыва заметили пласт мягкой глины.','Разведчики принесли образцы плотной глины и зарисовали удобный спуск к берегу.','riverBend','relic',1.05,1,1,0],
+ [6,0,6,0,'Плодовая роща','Собиратели заметили в лесу рощу диких плодовых деревьев.','Отряд нанёс рощу на карту, принёс плоды и семена.','woodland','valley',1.20,1,0,0],
+ [7,0,8,1,'Забытая стоянка','Под скалой обнаружили необычные насечки и остатки старого очага.','Разведчики изучили очаг, собрали сохранившиеся предметы и перенесли рисунки на каменные таблички.','caveMouth','relic',1,0,0,1],
+ [8,0,12,0,'Ключ у подножия гор','В овраге слышен шум нового источника воды.','Отряд нашёл чистый родник, обозначил тропу и записал способы сбора воды.','riverBend','mountain',1.10,0,1,0],
+ [9,1,2,0,'Соляной ключ','Земледельцы сообщили о соляных отложениях у дальнего ручья.','Разведчики привезли соль и отметили доступное место для дальнейшего сбора.','riverBend','relic',1,2,0,0],
+ [10,1,4,0,'Старая гончарная печь','За соседними холмами нашли остатки мастерской гончаров.','Отряд изучил устройство заброшенной печи и привёз образцы обожжённой глины.','potteryKiln','build',1.05,1,1,0],
+ [11,1,6,0,'Русло для полива','Ниже рисовых участков открылся старый водоотвод.','Разведчики проверили русло, зарисовали перепады и нашли подходящие материалы для его ремонта.','riverBend','valley',1.08,1,1,0],
+ [12,1,8,0,'Караванный перевал','Купеческая тропа через перевал снова стала проходимой.','Отряд проверил путь и вернулся с припасами, полученными при обмене.','trail','mountain',1.25,0,0,0],
+ [13,1,10,1,'Забытая бронзолитейная мастерская','На склоне нашли каменные формы и обломки бронзовых изделий.','В развалинах мастерской разведчики обнаружили сохранившийся предмет и зарисовали старые литейные формы.','bronzeWheel','relic',1,0,0,1],
+ [14,1,16,1,'Наскальная летопись','У дальнего перевала обнаружили высеченные надписи.','Отряд сделал копии надписей, изучил старые отметки на камне и принёс найденный предмет.','stoneTablet','science',1.05,0,0,1]
+].map(([id,era,level,far,title,headline,detail,stamp,topic,energy,ore,xp,rank])=>({id,era,level,far,title,headline,detail,stamp,topic,energy,ore,xp,rank}))
+const regionalExpeditionById=new Map(regionalExpeditionCatalog.map(v=>[v.id,v]))
+const regionalExpeditionRow=d=>[EXPEDITION_OPPORTUNITY_NEWS,d.id,0,d.era]
+function regionalExpeditionData(row){
+ if(row?.[0]!==EXPEDITION_OPPORTUNITY_NEWS)return null;
+ const d=regionalExpeditionById.get(row[1]);return d&&row[2]===0&&row[3]===d.era?d:null
+}
+function regionalExpeditionReady(d){
+ return d.era===epoch&&score>=d.level&&expeditionSignalKnown()&&tripOK(d.far?1:0)&&score>=expeditionLevelGate(d.far?1:0)
+}
+function regionalExpeditionNews(limit){
+ if(epoch>1||s.c.world!==0||s.c.trip||!expeditionSignalKnown())return null;
+ const news=story().news;
+ const pending=news.filter(row=>{const d=regionalExpeditionData(row);return d&&regionalExpeditionReady(d)&&!expeditionNewsCompleted(row)});
+ if(pending.length>=limit)return null;
+ const possible=regionalExpeditionCatalog.filter(d=>{
+  if(!regionalExpeditionReady(d))return false;
+  const row=regionalExpeditionRow(d);
+  return !expeditionNewsCompleted(row)&&!news.some(v=>sameExpeditionNews(v,row));
+ });
+ if(!possible.length)return null;
+ const d=possible[Math.floor(Math.random()*possible.length)],row=regionalExpeditionRow(d);
+ news.unshift(row);news.length=Math.min(80,news.length);return row;
+}
+function normalizeRegionalExpeditionDone(raw,run){
+ return {run,ids:raw?.run===run&&Array.isArray(raw.ids)?[...new Set(raw.ids.filter(id=>regionalExpeditionById.has(id)))]:[]};
+}
+function regionalExpeditionDone(row){
+ const d=regionalExpeditionData(row),v=archive().regionalExpeditionDoneV1;
+ return !!(d&&s.c.world===0&&v?.run===s.c.runs&&v.ids.includes(d.id));
+}
+function rememberRegionalExpeditionDone(row,run,world){
+ const d=regionalExpeditionData(row);
+ if(!d||run!==s.c.runs||world!==0)return;
+ const a=archive();let v=a.regionalExpeditionDoneV1;
+ if(v?.run!==run)v=a.regionalExpeditionDoneV1={run,ids:[]};
+ if(!v.ids.includes(d.id))v.ids.push(d.id);
+}
+function expeditionRewardPlan(row,i){
+ const d=regionalExpeditionData(row);
+ return {energy:d?.energy??(row&&row[0]!==EXPEDITION_OPPORTUNITY_NEWS?1.2:1),ore:i+1+(d?.ore||0),xp:d?.xp||0,rank:artExpFloor[i]==null?null:Math.min(4,artExpFloor[i]+(d?.rank||0))};
+}
+function expeditionRewardSummary(row,i,withArt=false){
+ const p=expeditionRewardPlan(row,i);
+ return p.ore+' ресурс.'+(p.xp?' · +'+p.xp+' ◎':'')+(withArt?(p.rank==null?' · без арт.':' · '+(1+Math.floor(i/2))+' арт. · '+artRanks[p.rank].toLowerCase()+'+'):'');
+}
+function expeditionRegionalPreview(row){
+ const d=regionalExpeditionData(row);
+ if(!d)return '';
+ const parts=[d.far?'Дальний маршрут':'',d.energy>1?'Энергия +'+Math.round((d.energy-1)*100)+'%':'',d.ore?'Доп. ресурс: +'+d.ore:'',d.xp?'Эссенция: +'+d.xp:'',d.rank?'Артефакт: минимум на ступень выше':''].filter(Boolean);
+ return parts.join(' · ');
+}
 function newsExpeditionData(row){
  if(!Array.isArray(row)||row.length!==4||!row.every(Number.isFinite))return null
  const [type,id,year,extra]=row
+ if(type===EXPEDITION_OPPORTUNITY_NEWS){const d=regionalExpeditionData(row);if(d)return d;}
  if(type===EXPEDITION_OPPORTUNITY_NEWS)return isCaveFollowupNews(row)?{title:'Продолжение разведки горной пещеры',detail:'Отряд добрался до горной пещеры и обследовал её.'}:id===1?{title:'Пещера за горным склоном',detail:'Отряд изучил проход и отметил безопасный путь к пещере.'}:{title:'Разведка окрестностей',detail:'Отряд проверил тропы, указанные соседями, и зарисовал безопасный путь.'}
  if(type===0&&peaks[id])return {title:peaks[id],detail:mountainTripDetails[id]||'Отряд отметил место события, состояние склонов и подходы к перевалу.'}
  if(type===2&&events[id])return {title:events[id][0],detail:id===0&&extra===1?'На рисовых участках вода оставила влажную почву и дала растениям благоприятные условия. Разведчики отметили пригодные для посева участки.':(calamityTripDetails[id]||(id===NORDOST?'Сильный ветер принёс снег. Отряд осмотрел заметённые тропы и укрытия.':id===RIDGE_WALKER?'Разведчики нашли необычные следы на хребте, оценили размеры и отметили безопасный подход.':'Отряд осмотрел место события, зафиксировал последствия и безопасный путь обратно.'))}
@@ -36043,9 +36158,10 @@ function tripReportFor(row){
  return (archive().tripReports||[]).find(v=>v.run===s.c.runs&&v.world===s.c.world&&sameExpeditionNews(v.row,row))
 }
 function expeditionNewsCompleted(row){
- return !!tripReportFor(row)||(archive().tripNewsDone||[]).some(v=>v[0]===s.c.runs&&v[1]===s.c.world&&v[2]===row[0]&&v[3]===row[1]&&v[4]===row[2]&&v[5]===row[3])
+ return regionalExpeditionDone(row)||!!tripReportFor(row)||(archive().tripNewsDone||[]).some(v=>v[0]===s.c.runs&&v[1]===s.c.world&&v[2]===row[0]&&v[3]===row[1]&&v[4]===row[2]&&v[5]===row[3])
 }
 function rememberExpeditionNews(row,run,world){
+ rememberRegionalExpeditionDone(row,run,world);
  const a=archive(),done=(a.tripNewsDone??=[]).filter(v=>v[0]===s.c.runs||v[0]===run)
  const entry=[run,world,...row];if(!done.some(v=>v.every((x,j)=>x===entry[j])))done.push(entry)
  // Reports are intentionally a smaller display history. Keep completed IDs
@@ -36056,9 +36172,9 @@ function rememberExpeditionNews(row,run,world){
 function sameActiveExpeditionNews(row){const trip=s.c.trip;return !!trip&&trip.newsRun===s.c.runs&&trip.world===s.c.world&&sameExpeditionNews(trip.newsRow,row)}
 function isCaveFollowupNews(row){return !!row&&row[0]===EXPEDITION_OPPORTUNITY_NEWS&&row[1]===2&&row[2]===0&&row[3]===1}
 function caveLeadCompleted(){return expeditionNewsCompleted([EXPEDITION_OPPORTUNITY_NEWS,1,0,1])}
-function expeditionNewsUsable(row){return !isCaveFollowupNews(row)||epoch===1&&!s.c.techs.includes(1)&&caveLeadCompleted()}
-function expeditionNewsRouteAllowed(row,i){return !!row&&(!isCaveFollowupNews(row)||i===1&&expeditionNewsUsable(row))}
-function expeditionNewsRouteIds(row){return isCaveFollowupNews(row)?[1].filter(tripOK):expeditionRouteIds()}
+function expeditionNewsUsable(row){const d=regionalExpeditionData(row);return d?regionalExpeditionReady(d)&&s.c.world===0:!isCaveFollowupNews(row)||epoch===1&&!s.c.techs.includes(1)&&caveLeadCompleted()}
+function expeditionNewsRouteAllowed(row,i){return !!row&&expeditionNewsUsable(row)&&(!(isCaveFollowupNews(row)||regionalExpeditionData(row)?.far)||i===1)}
+function expeditionNewsRouteIds(row){return isCaveFollowupNews(row)||regionalExpeditionData(row)?.far?[1].filter(tripOK):expeditionRouteIds()}
 function newsExpeditionCanSend(row,rate){
  if(!row||!expeditionSignalKnown()||s.c.trip||!newsExpeditionData(row)||!expeditionNewsUsable(row)||
     expeditionNewsCompleted(row)||!expeditionNewsInArchive(row))return false
@@ -36074,7 +36190,23 @@ function syncExpeditionNewsGold(item){
  if(bulletin.dataset.expeditionReady!==String(mark))bulletin.dataset.expeditionReady=String(mark)
  for(const article of articles)article.classList.toggle('news-expedition-ready',ready(newsTripRows[Number(article.dataset.tripNews)]))
 }
+let regionalExpeditionSeedMemo=null;
 function ensureExpeditionOpportunityNews(){
+ const original=ensureInitialExpeditionOpportunityNews();
+ // Immediately keep one regional lead accessible once the signal is known;
+ // older unexplored leads accumulate through the normal periodic news tick.
+ // News UI is also refreshed during animation. Avoid scanning the ledgers
+ // each frame; re-evaluate immediately on an actual progression change.
+ if(epoch<2&&s.c.world===0&&expeditionSignalKnown()&&!s.c.trip&&(s.c.trips>0||score>=4)){
+  const c=s.c,m=regionalExpeditionSeedMemo,stamp=Math.floor(clockNow()/2000);
+  if(!m||m.owner!==c||m.era!==epoch||m.run!==c.runs||m.trips!==c.trips||m.score!==score||m.stamp!==stamp){
+   regionalExpeditionSeedMemo={owner:c,era:epoch,run:c.runs,trips:c.trips,score,stamp};
+   regionalExpeditionNews(1);
+  }
+ }
+ return original;
+}
+function ensureInitialExpeditionOpportunityNews(){
  if(!expeditionSignalKnown()||s.c.trip)return null
  // One persistent, genuine opening bulletin per early world/cycle, not a
  // regenerating free-route button. The first cave lesson gets its own lead.
@@ -36109,7 +36241,7 @@ function historyPanel(){
  return '<section class="news-page'+(epoch===0?' cave-news-page':'')+'">'+edition()+(epoch===0?'<h3 class="news-card-mast">'+iskraNewsSprite('cavePainting','news-story-art')+'<span>Наскальная живопись</span></h3><p>Шаман говорит о погоде и предсказаниях. Охоту и остальные события племя рисует на скале.</p>':'<h3>Вести · '+lineage(story())+'</h3>')+'<p>'+forecast()+'</p>'+status+newsTripRows.map((row,j)=>{
  const data=newsExpeditionData(row),r=data&&tripReportFor(row),done=data&&expeditionNewsCompleted(row),active=data&&sameActiveExpeditionNews(row),ready=data&&expeditionSignalKnown()&&!done&&!s.c.trip&&expeditionNewsUsable(row)
  const action=done?'✓ Исследовано':active?(s.c.trip.end>clockNow()?'Отряд в пути':'Отряд вернулся'):ready?button('Исследовать','news-trip',j):isCaveFollowupNews(row)&&!expeditionNewsUsable(row)?(s.c.techs.includes(1)?'✓ Пещера уже разведана':'Разведка завершена'):data&&s.c.trip?'Сначала завершите текущую экспедицию':row[0]===1?button('Эффект','reveal',row[1]):''
- const body='<span class="news-expedition-headline">'+headline(row)+'</span>'+(r?'<p><b>Отчёт экспедиции:</b> '+data.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ.</p>':'')
+ const body='<span class="news-expedition-headline">'+headline(row)+'</span>'+(r?'<p><b>Отчёт экспедиции:</b> '+data.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ'+(regionalExpeditionData(row)?' · '+expeditionRewardSummary(row,r.route):'')+'.</p>':ready&&regionalExpeditionData(row)?'<p>Награда: '+expeditionRegionalPreview(row)+'</p>':'')
  let markup=card('<span class="news-card-mast">'+(epoch===0?caveNewsFrames(row):iskraNewsSprite(iskraNewsTopicKey(row),'news-story-art'))+'<span>'+newsKind(row)[0]+'</span></span>',body,action)
  if(ready){
   const golden=newsExpeditionCanSend(row,currentGoldRate)
@@ -37167,6 +37299,33 @@ const hanRickshaw=(()=>{
  const fleet=Array.from({length:3},()=>({state:null,phaseTick:null,facingAngle:0,pose:{},output:null}));let fleetTime=null,fleetResult=[],fleetLayout=null,order=0;
  const enabled=()=>epoch===1&&s.c.world===0
  const radians=Math.PI*2, lerp=(a,b,t)=>a+(b-a)*t
+ // Continuous steering in the road plane. Anticipate a corner across a
+ // few ground units; preserve the exact reserved centreline and distance.
+ const steerRate=2.1, angleDiff=(to,from)=>((to-from+Math.PI)%radians+radians)%radians-Math.PI;
+ const boardBearing=a=>Math.round(a/(Math.PI/4))*Math.PI/4;
+ const turnEase=u=>{u=clamp01(u);return u*u*(3-2*u)};
+ const turnDuration=delta=>Math.abs(delta)<.012?0:Math.max(.16,1.5*Math.abs(delta)/steerRate);
+ const bearA={},bearB={};
+ function cartBearing(lane,d,speed=0){
+  const r=3.9+Math.min(16,Math.max(0,speed))*.23;
+  const a=onRoute(lane,Math.max(0,d-r*.68),0,bearA),b=onRoute(lane,Math.min(lane.len,d+r),0,bearB);
+  return Math.atan2((b.y-a.y)/ROAD_SLOPE,(b.x-a.x)/aspect)
+ }
+ // Use the existing civilian comfort classification. Its only >=.8 codes
+ // are clear/cloudy/rainbow; all later precipitation/background codes are
+ // explicitly not good weather. The shared disaster density also shelters.
+ function cartShelter(){
+  const comfort=streetWeatherComfort[visualWeatherTarget()]??0,target=streetDensityTarget();
+  const emergency=streetSheltering()||!!activeFlood()||target<=.055||comfort<=.14;
+  return {bad:emergency||nightRestFactor()!==1||comfort<.8,emergency}
+ }
+ function hideCart(s,t){
+  // The target was already reserved for this cab. Discard trips only while
+  // no cab is visible; no new visible position jumps, overlaps or roads.
+  if(s.mode==='move'&&s.lane){s.offset+=s.lane.len;s.last=s.stop.id;s.stop=s.target}
+  s.target=s.stop;s.mode='hidden';s.lane=null;s.carry=false;s.badAt=null;
+  facingAngle=boardBearing(facingAngle);s.turn=facingAngle;phaseTick=t;
+ }
  // The original Work atlas contains four painted keyframes at each of
  // eight angles, with matched empty and passenger rows.
  const S=144,frames=4,directions=8
@@ -37295,12 +37454,17 @@ const hanRickshaw=(()=>{
   for(const target of list){
    const lane=routeFor(l,s.stop,target)
    if(!lane||!safeLane(lane,target))continue
-   s.target=target;s.lane=lane;s.started=t;s.carry=carry;s.mode='move';s.speed=carry?11.2:15.8
+   s.target=target;s.lane=lane;s.carry=carry;s.mode='move';s.speed=carry?11.2:15.8
+   const start=cartBearing(lane,0),first=s.turn===null;
+   if(first)facingAngle=start;
+   s.turn=start;s.turnAt=t;s.turnFrom=facingAngle;s.turnDelta=angleDiff(start,facingAngle);
+   s.turnSpan=turnDuration(s.turnDelta);s.started=t+s.turnSpan;
+   s.arrivalBearing=boardBearing(cartBearing(lane,lane.len));s.badAt=null;
    s.duration=lane.len/s.speed+Math.min(1.0,lane.len/s.speed*.18);return true
   }
   return false
  }
- function tick(t){
+ function tick(t,shelter){
   if(!enabled()){state=null;return null}
   const l=getLayout()
   if(l.stops.length<2){state=null;return null}
@@ -37310,6 +37474,7 @@ const hanRickshaw=(()=>{
   if(!modern&&!art.getAttribute('src')&&performance.now()>=legacyArtRetry){legacyStats.requests++;art.onerror=()=>{legacyArtRetry=performance.now()+8000;art.removeAttribute('src')};art.src='han-legacy-rickshaw-body-v1.webp'}
   if(!modern&&!(art.complete&&art.naturalWidth===S*frames))return null
   if(modern)legacyStats.modernGate++;else legacyStats.legacyGate++
+  if(shelter.bad&&!state)return null;
   if(state?.layout!==l||t<(phaseTick??0)){
    const old=state?.stop?.id
    const seeds=l.stops.slice()
@@ -37320,19 +37485,40 @@ const hanRickshaw=(()=>{
    // inside another cart, and retries rather than teleporting to a new stop.
    let hold=null;for(const stop of seeds){if(!seedClear(stop))continue;
     const s={layout:l,stop,target:stop,last:null,carry:false,offset:0,turn:null,lane:null,mode:'hold',retry:t+.35+slotId*.12};
-    hold??=s;if(next(l,s,false,t)){state=s;facingAngle=0;break}
-   }if(!state&&hold){state=hold;facingAngle=0}
+    hold??=s;if(next(l,s,false,t)){state=s;break}
+   }if(!state&&hold){state=hold;state.turn=facingAngle=0}
   }
   if(!state)return null
   const s=state
+  if(s.mode==='hidden'){
+   if(shelter.bad){phaseTick=t;return null}
+   s.mode='hold';s.retry=t+.25+slotId*.18;s.badAt=null;
+  }
+  if(shelter.bad){
+   // At a doorway (including turning but not yet moving), there is no
+   // reason to leave. In hazardous events take shelter immediately. For
+   // mild changes finish a nearby safe trip; otherwise disperse within
+   // the same short timescale used by the civilian street density.
+   if(s.mode!=='move'||t<=s.started||shelter.emergency){hideCart(s,t);return null}
+   s.badAt??=t;
+   if(t>=s.started+s.duration||t-s.badAt>=3){hideCart(s,t);return null}
+  }else s.badAt=null;
   if(s.mode==='move'&&t>=s.started+s.duration){
-   s.offset+=s.lane.len
-   s.last=s.stop.id;s.stop=s.target;s.mode=s.carry?'alight':'board';s.parkAt=s.started+s.duration
-   s.lane=null
+   s.offset+=s.lane.len;
+   s.last=s.stop.id;s.stop=s.target;s.arrivalMode=s.carry?'alight':'board';s.lane=null;
+   // Boarding sprites are genuine eight authored views. Finish any
+   // residual steering at the stop *before* changing passenger state.
+   s.alignFrom=facingAngle;s.alignDelta=angleDiff(s.arrivalBearing,facingAngle);s.alignAt=t;
+   s.alignSpan=turnDuration(s.alignDelta);s.mode='align';
+  }
+  if(s.mode==='align'){
+   const u=s.alignSpan?clamp01((t-s.alignAt)/s.alignSpan):1;
+   facingAngle=s.alignFrom+s.alignDelta*turnEase(u);
+   if(u>=1){s.mode=s.arrivalMode;s.parkAt=t}
   }
   if(s.mode==='hold'){
    if(t>=s.retry&&!next(l,s,s.carry,t))s.retry=t+.48+slotId*.13;
-  }else if(s.mode!=='move'&&t>=s.parkAt+(s.mode==='board'?1.25:.95)){
+  }else if((s.mode==='board'||s.mode==='alight')&&t>=s.parkAt+(s.mode==='board'?1.25:.95)){
    const load=s.mode==='board'
    if(!next(l,s,load,t)){s.carry=load;s.mode='hold';s.target=s.stop;s.lane=null;s.retry=t+.48+slotId*.13}
   }
@@ -37344,20 +37530,26 @@ const hanRickshaw=(()=>{
    d=clamp01((elapsed<a?v*accel(elapsed):left<a?s.lane.len-v*accel(Math.max(0,left)):v*(elapsed-a*.5))/s.lane.len)*s.lane.len
    speed=v*Math.min(1,clamp01(elapsed/a)*1.6,clamp01(left/a)*1.6)
    onRoute(s.lane,d,1,pose)
-   const f=Math.min(s.lane.len,d+1.6),b=Math.max(0,d-1.6),a0=onRoute(s.lane,b,0,{}),a1=onRoute(s.lane,f,0,{})
-   const turn=Math.atan2((a1.y-a0.y)/ROAD_SLOPE,(a1.x-a0.x)/aspect)
-   let delta=(turn-facingAngle+Math.PI*3)%radians-Math.PI
-   const dt=Math.max(0,Math.min(.11,t-(phaseTick??t)))
-   if(s.turn===null){facingAngle=turn;s.turn=turn}
-   else facingAngle+=delta*(1-Math.exp(-dt*11))
+   if(s.turnSpan&&t<s.started){
+    facingAngle=s.turnFrom+s.turnDelta*turnEase((t-s.turnAt)/s.turnSpan);
+   }else{
+    const tangent=cartBearing(s.lane,d,speed),alignDistance=Math.min(10,s.lane.len*.4);
+    const settle=turnEase(1-(s.lane.len-d)/Math.max(.1,alignDistance));
+    const turn=tangent+angleDiff(s.arrivalBearing,tangent)*settle;
+    const delta=angleDiff(turn,facingAngle),dt=Math.max(0,Math.min(.10,t-(phaseTick??t)));
+    // Limit angular movement per frame as well as rate; long rendering
+    // hiccups must never produce a single 45-degree facing jump.
+    const limit=steerRate*dt;
+    facingAngle+=Math.sign(delta)*Math.min(limit,Math.abs(delta)*(1-Math.exp(-dt*5.4)));
+   }
    travel+=d
   }else{
    ;[pose.x,pose.y]=s.stop.p
-   if(s.mode!=='hold'){const f=clamp01((t-s.parkAt-.25)/.45),ease=f*f*(3-2*f);loaded=s.mode==='board'?ease:1-ease}
+   if(s.mode==='board'||s.mode==='alight'){const f=clamp01((t-s.parkAt-.25)/.45),ease=f*f*(3-2*f);loaded=s.mode==='board'?ease:1-ease}
   }
   phaseTick=t
   return Object.assign(pose,{spriteType:'hanRickshaw',loaded,moving:speed>.18,trailMotion:s.lane?{lane:s.lane,d,sign:1,speed}:null,
-   scale:roadDepth(pose.y)*.71,roll:travel,pace:clamp01(speed/12),angle:facingAngle,horizonAlpha:1,from:s.last,stop:s.stop.id,target:s.target.id,mode:s.mode,rickshawId:slotId})
+   scale:roadDepth(pose.y)*.71,roll:travel,pace:clamp01(speed/12),angle:facingAngle,horizonAlpha:s.badAt===null||s.badAt===undefined?1:1-turnEase((t-s.badAt-.8)/2.2),from:s.last,stop:s.stop.id,target:s.target.id,mode:s.mode,rickshawId:slotId})
  }
  function draw(p){
   if(!art.complete||art.naturalWidth!==S*frames)return
@@ -37380,9 +37572,9 @@ const hanRickshaw=(()=>{
   if(l!==fleetLayout||t<(fleetTime??0)){fleetLayout=l;for(const r of fleet){r.state=null;r.phaseTick=null;r.output=null;r.facingAngle=0}}
   // Stable independent state; alternate update order for fair access to
   // junctions. No third-party cart motion, route or rendering is modified.
-  fleetTime=t;fleetResult=[];
+  fleetTime=t;fleetResult=[];const shelter=cartShelter();
   for(let n=0;n<fleet.length;n++){const i=(order+n)%fleet.length,r=fleet[i];slotId=i;pose=r.pose;state=r.state;phaseTick=r.phaseTick;facingAngle=r.facingAngle;
-   const out=tick(t);r.state=state;r.phaseTick=phaseTick;r.facingAngle=facingAngle;r.output=out;if(out)fleetResult.push(out)
+   const out=tick(t,shelter);r.state=state;r.phaseTick=phaseTick;r.facingAngle=facingAngle;r.output=out;if(out)fleetResult.push(out)
   }
   order=(order+1)%fleet.length;fleetResult.sort((a,b)=>a.rickshawId-b.rickshawId);return fleetResult
  }
@@ -37451,6 +37643,7 @@ function valleyWalkerFrame(p,v,frame,t,dt){
    const sx=(q.nx*cos-q.ny*sin)*side*length*aspect,sy=(q.nx*sin+q.ny*cos)*side*length*ROAD_SLOPE
    const x=v.x+sx,y=v.y+sy
    if(x<3||x>W-3||y<3||y>H-3)continue
+   if(!hanRiverYieldShoulderClear([v.x,v.y],[x,y]))continue
    const space=valleyYieldThreat(x,y,frame,valleyThreatInner)?.dist??clearance
    const rank=Math.min(clearance*.91,space)-Math.abs(angle)*.62-(length-distance)*.095-(side===preferred?0:.45)
    if(rank>score){score=rank;dx=sx;dy=sy}
@@ -41588,11 +41781,11 @@ function expeditionSendCost(i,rate){
 }
 function expeditionQuote(i){
  const rate=Math.max(1,steady(clockNow(),false)),cost=expeditionSendCost(i,rate)
- const row=newsTripCurrent(),payout=Math.ceil(Math.max(rate*minutes[i]*15,cost*1.6)*(row&&row[0]!==EXPEDITION_OPPORTUNITY_NEWS?1.2:1)*(1+highSourceBoost().bounty/100))
+ const row=newsTripCurrent(),payout=Math.ceil(Math.max(rate*minutes[i]*15,cost*1.6)*expeditionRewardPlan(row,i).energy*(1+highSourceBoost().bounty/100))
  return {cost,payout}
 }
 function expeditionRouteTitle(i,row=null){
- return row?(isCaveFollowupNews(row)?'Дальняя разведка · Горная пещера':i===expeditionRouteIds()[0]?'Ближняя разведка':'Дальняя разведка') : voyages[i]
+ return row?(isCaveFollowupNews(row)?'Дальняя разведка · Горная пещера':regionalExpeditionData(row)?.far?'Дальняя разведка':i===expeditionRouteIds()[0]?'Ближняя разведка':'Дальняя разведка') : voyages[i]
 }
 function expeditionRouteGuideStep(){return Math.max(0,Math.min(3,archive().expeditionRouteGuideStep||0))}
 function expeditionRouteGuide(){
@@ -41606,8 +41799,8 @@ function expeditionRouteGuide(){
 }
 function expeditionRouteMarkup(i){
  const c=s.c,row=newsTripCurrent(),quote=expeditionQuote(i),first=!c.trips&&!c.trip&&!archive().expeditionLessonSeen,enabled=expeditionNewsRouteAllowed(row,i)&&!c.trip&&score>=expeditionLevelGate(i)&&s.e>=quote.cost
- const data=row&&newsExpeditionData(row),art=artExpFloor[i]==null?'без арт.':(1+Math.floor(i/2))+' арт. · '+artRanks[artExpFloor[i]].toLowerCase()+'+'
- const info='<div class="trip-quote" data-route="'+i+'"><b>Снаряжение: <span data-trip-cost>'+fmt(quote.cost)+'</span> ϟ</b> · '+expeditionDurationLabel(i)+'<br>Награда: <span data-trip-reward>'+fmt(quote.payout)+'</span> ϟ<br><span class="trip-reward-info">'+(i+1)+' ресурс. · '+art+(data?' · отчёт':'')+'</span><br><span data-trip-need>'+(score<expeditionLevelGate(i)?'Требуется '+expeditionLevelGate(i)+' суммарных ур.':s.e<quote.cost?'Не хватает '+fmt(quote.cost-s.e)+' ϟ':'')+'</span></div>'
+ const data=row&&newsExpeditionData(row)
+ const info='<div class="trip-quote" data-route="'+i+'"><b>Снаряжение: <span data-trip-cost>'+fmt(quote.cost)+'</span> ϟ</b> · '+expeditionDurationLabel(i)+'<br>Награда: <span data-trip-reward>'+fmt(quote.payout)+'</span> ϟ<br><span class="trip-reward-info">' +expeditionRewardSummary(row,i,true)+(data?' · отчёт':'')+'</span><br><span data-trip-need>'+(score<expeditionLevelGate(i)?'Требуется '+expeditionLevelGate(i)+' суммарных ур.':s.e<quote.cost?'Не хватает '+fmt(quote.cost-s.e)+' ϟ':'')+'</span></div>'
  let html=card(expeditionRouteTitle(i,row),info,button('Отправить','send',i,!enabled))
  if(first&&progressionHintEnabled&&((expeditionRouteGuideStep()===1&&i===expeditionRouteIds()[0])||(expeditionRouteGuideStep()===2&&i===expeditionRouteIds()[1])))html=html.replace('<article>','<article class="trip-training-route">')
  return html
@@ -42701,17 +42894,18 @@ function command(act,i){
   let firstIndex=c.relic.length,a=c.trip,id=a.id;logYear(13,id)
   let home=c.park[a.world]||s
   let reward=Number.isFinite(a.payout)&&a.payout>0?a.payout:Math.ceil(Math.max(1,home===s?steady():home.flow)*minutes[id]*15*(1+highSourceBoost().bounty/100))
-  home.sum+=reward;home.e+=reward;c.ore[a.world]+=id+1;c.trips++;if(id===4)findTimeline(4)
+  const plan=expeditionRewardPlan(a.newsRow,id)
+  home.sum+=reward;home.e+=reward;c.ore[a.world]+=plan.ore;c.xp+=plan.xp;c.trips++;if(id===4)findTimeline(4)
   const foundArt=[]
-  if(artExpFloor[id]!=null){
+  if(plan.rank!=null){
    for(let n=0;n<=Math.floor(id/2);n++){
-    findRelic(false);const def=artRoll(a.artEra??epoch,artExpFloor[id],artGlobal('rarity'))
+    findRelic(false);const def=artRoll(a.artEra??epoch,plan.rank,artGlobal('rarity'))
     if(artGrant(def,{quiet:true,origin:'expedition'}))foundArt.push(artShownName(def))
    }
   }
   if(epoch===0&&c.world===0&&a.world===0)report(CAVE_EXPEDITION_NEWS,id,c.relic[firstIndex]??-1)
   addUnique(c.techs,id);delete c.trip;soundFX(c.relic.length>firstIndex?'trip_find':'trip_home',7)
-  notice=worlds[a.world]+' · +'+fmt(reward)+' ϟ · '+minerals[a.world]+' +'+(id+1)+' · '+(foundArt.length?'Находки: '+foundArt.join(' / '):id===0?'Без артефактов':'Экипируемый артефакт не добавлен')
+  notice=worlds[a.world]+' · +'+fmt(reward)+' ϟ · '+minerals[a.world]+' +'+plan.ore+(plan.xp?' · +'+plan.xp+' ◎':'')+' · '+(foundArt.length?'Находки: '+foundArt.join(' / '):id===0?'Без артефактов':'Экипируемый артефакт не добавлен')
   const news=a.newsRow&&newsExpeditionData(a.newsRow)
   if(news){rememberExpeditionNews(a.newsRow,a.newsRun??c.runs,a.world);const reports=archive().tripReports??=[];reports.push({row:a.newsRow.slice(),run:a.newsRun??c.runs,world:a.world,route:id,reward});if(reports.length>60)reports.shift();notice='Отчёт · '+news.title+': '+news.detail+' '+notice}
   if(!archive().expeditionLessonSeen){archive().expeditionLessonSeen=true;if(allTutorialsEnabled())notice+=' · Новые экспедиции отправляются только из новостей: выберите событие для разведки.'}
@@ -42788,9 +42982,9 @@ function panel(){
    if(first&&allTutorialsEnabled())html+='<div class="trip-lesson"><b>Первая экспедиция · '+(c.trip.end>now?'2/3':'3/3')+'</b><p>Отряд '+(c.trip.end>now?'в пути. Можно продолжать строительство. Когда таймер закончится, нажмите «Забрать».':'вернулся! Нажмите «Забрать», чтобы получить энергию, ресурсы и отчёт.')+'</p></div>'
    html+=card((data?data.title:voyages[c.trip.id])+' · '+worlds[c.trip.world],timer(c.trip)+(c.trip.paid?'<br>Потрачено: '+fmt(c.trip.paid)+' ϟ · Награда: '+fmt(c.trip.payout)+' ϟ':''),button('Забрать','claim',0,c.trip.end>now))
   }
-  if(data&&!c.trip){if(isCaveFollowupNews(row))html+='<p>Ближний путь уже изучен. По этой новости доступна только дальняя разведка.</p>';html+='<div class="trip-routes">'+expeditionNewsRouteIds(row).map(expeditionRouteMarkup).join('')+'</div>';if(first&&!isCaveFollowupNews(row))html+=expeditionRouteGuide()}
+  if(data&&!c.trip){if(isCaveFollowupNews(row))html+='<p>Ближний путь уже изучен. По этой новости доступна только дальняя разведка.</p>';else if(regionalExpeditionData(row))html+='<p>'+expeditionRegionalPreview(row)+'</p>';html+='<div class="trip-routes">'+expeditionNewsRouteIds(row).map(expeditionRouteMarkup).join('')+'</div>';if(first&&!isCaveFollowupNews(row))html+=expeditionRouteGuide()}
   else if(!c.trip)html+=card('Вести о разведке','Найдите новость о месте или событии. Нажмите «Исследовать», чтобы выбрать ближний или дальний маршрут.',button('Открыть новости','tab',13))
-  if(!first){const reports=(archive().tripReports||[]).filter(r=>r.world===c.world&&r.run===c.runs).slice(-5).reverse();if(reports.length)html+='<h3>Отчёты разведчиков</h3>'+reports.map(r=>card(newsExpeditionData(r.row)?.title||'Отчёт',newsExpeditionData(r.row)?.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ')).join('')}
+  if(!first){const reports=(archive().tripReports||[]).filter(r=>r.world===c.world&&r.run===c.runs).slice(-5).reverse();if(reports.length)html+='<h3>Отчёты разведчиков</h3>'+reports.map(r=>card(newsExpeditionData(r.row)?.title||'Отчёт',newsExpeditionData(r.row)?.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ'+(regionalExpeditionData(r.row)?' · '+expeditionRewardSummary(r.row,r.route):''))).join('')}
  }
  if(pane===3){
   const w=eraWonderGate(),draft=wonderDraft?.era===epoch&&wonderDraft.state===s?wonderDraft.id:null
@@ -46232,6 +46426,7 @@ function decorateNews(item=festiveNewsRows()[0]){
 }
 function ambientNews(){
  let a=story(),now=clockNow()
+ if(regionalExpeditionNews(3))return
  if(epoch===0){
   const hasBoarNote=a.news.some(row=>row[0]===CAVE_HUNT_NEWS&&row[1]===0)
 
@@ -46988,6 +47183,7 @@ async function verifyActiveScene(){
     require(pending,han.ready&&[0,1,2,3,4,5,15,16].filter(i=>sourceOnField(i)).every(i=>!!hanEra2.poster(i)),'источники Древнего Китая');
     if(sourceOnField(1))require(pending,han.mill,'новая ветряная мельница');if(sourceOnField(2))require(pending,han.river,'новая водяная мельница');if(sourceOnField(3))require(pending,han.forge,'анимация кузницы');if(sourceOnField(15))require(pending,han.farm,'китайская ферма');
     require(pending,hanHutAtlasReady(),'базовый атлас жилых домов');
+    require(pending,window.iskraHanIdleReady?.()===true,'позы отдыха жителей и тени');
     const homes=window.iskraHanPhotorealHomes?.();if(huts.some(h=>h.phase===4))require(pending,homes?.decoded&&huts.filter(h=>h.phase===4).every(h=>homes.ids.includes(String(h.id))),'жилые дома и маски окон');
     const extra=window.iskraHanExtraHomes?.();if(extra?.visible?.length)require(pending,extra.ready&&extra.draws>0,'дополнительные дома и тени');
     const market=window.iskraHanMarketPhotoV2?.();require(pending,market?.ready&&market.frameDraws>0,'рынок');require(pending,hanTemple.image?.naturalWidth&&hanTemple.draws>0,'храм');
