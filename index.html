@@ -13323,7 +13323,7 @@ const farmPlantSprites=new Map(),farmSoilSprites=new Map(),farmBaleSprites=new M
 const farmBakedAssets=["farm-baked-light-0-v1.png","farm-baked-light-1-v1.png","farm-baked-light-2-v1.png","farm-baked-light-3-v1.png","farm-baked-light-4-v1.png"]
 const farmBakedRecords=new Map()
 let farmBakedLight=-1,farmBakedNext=-1,farmBakedLevel=0,farmBakedDirection=1
-const farmBakedProfile={hits:0,fallback:0,copies:0,decoded:0,dropped:0,warmCopies:0,warmForced:0,warmDeferred:0}
+const farmBakedProfile={hits:0,fallback:0,copies:0,decoded:0,dropped:0}
 function farmBakedDrop(night,rec){
  farmBakedRecords.delete(night);rec.cells=[];rec.image?.removeAttribute('src');rec.image=null
  farmBakedProfile.dropped++
@@ -13363,20 +13363,12 @@ function scheduleFarmBakedSlices(rec){
  const step=deadline=>{
   rec.scheduled=false
   if(farmBakedRecords.get(rec.night)!==rec||!rec.image)return
-  // ISKRA_FARM_WARM_REAL_IDLE_V1: never force six speculative copies
-  // on a saturated main thread. Exact visible cells are still fetched
-  // immediately by firstFarmBakedCell, regardless of the warm schedule.
-  const forced=!deadline||deadline.didTimeout||deadline.timeRemaining()<=1;
-  if(document.hidden||mobileControlsBusy(performance.now())||mobileInputPending()){
-   farmBakedProfile.warmDeferred++;setTimeout(()=>scheduleFarmBakedSlices(rec),180);return
-  }
-  let copied=0;
-  while(rec.cursor<54&&copied<(forced?1:6)&&(forced||deadline.timeRemaining()>1)){
+  let copied=0
+  while(rec.cursor<54&&copied<6&&(copied===0||!deadline||deadline.didTimeout||deadline.timeRemaining()>1)){
    const index=rec.cursor++
-   if(!rec.cells[index]){copyFarmBakedCell(rec,index);copied++;farmBakedProfile.warmCopies++;if(forced)farmBakedProfile.warmForced++}
+   if(!rec.cells[index]){copyFarmBakedCell(rec,index);copied++}
   }
-  if(!copied&&rec.image)farmBakedProfile.warmDeferred++;
-  if(rec.image&&rec.cursor<54)scheduleFarmBakedSlices(rec)
+  if(rec.image)scheduleFarmBakedSlices(rec)
  }
  if(typeof requestIdleCallback==='function')requestIdleCallback(step,{timeout:180})
  else setTimeout(()=>step(null),45)
@@ -44788,11 +44780,18 @@ function cloudDensityStart(sky,sync){
   palette(x.lit,x.tone);
   // ISKRA_CLOUD_ALPHA_TRANSFER_V1: the bitmap already carries RGBA.
   // Only the final alpha values are sampled by the sun/moon ray tests.
-  const alpha=new Uint8Array(w*P.limit);
-  for(let k=0;k<w*P.limit;k++){const j=k*4+3,v=a[j];if(v)words[k]=colors[v];alpha[k]=a[j]}
+  let buffer;
+  if(x.compact){
+   const alpha=new Uint8Array(w*P.limit);
+   for(let k=0;k<w*P.limit;k++){const j=k*4+3,v=a[j];if(v)words[k]=colors[v];alpha[k]=a[j]}
+   buffer=alpha.buffer;
+  }else{
+   for(let k=0;k<w*P.limit;k++){const v=a[k*4+3];if(v)words[k]=colors[v]}
+   buffer=a.slice().buffer;
+  }
   ctx.putImageData(frame,0,0);
-  const bitmap=cv.transferToImageBitmap(),buffer=alpha.buffer;
-  self.postMessage({kind:'frame',serial:x.serial,bitmap,buffer,ms:performance.now()-begin},[bitmap,buffer]);
+  const bitmap=cv.transferToImageBitmap();
+  self.postMessage({kind:'frame',serial:x.serial,bitmap,buffer,compact:x.compact,ms:performance.now()-begin},[bitmap,buffer]);
  }catch(err){self.postMessage({kind:'error',message:String(err)})}};
  `
  try{
@@ -44806,7 +44805,7 @@ function cloudDensityStart(sky,sync){
    if(r.kind!=='frame')return;
    z.busy=false;cloudDensityStats.ready++;cloudDensityStats.workerMS+=r.ms;cloudDensityStats.maxWorkerMS=Math.max(cloudDensityStats.maxWorkerMS,r.ms)
    if(!z.visible||r.serial<z.minimum){r.bitmap.close();cloudDensityStats.dropped++}
-   else{z.last?.bitmap?.close();z.last={bitmap:r.bitmap,alpha:new Uint8Array(r.buffer),serial:r.serial,received:performance.now()}}
+   else{z.last?.bitmap?.close();z.last={bitmap:r.bitmap,alpha:r.compact?new Uint8Array(r.buffer):null,data:r.compact?null:new Uint8ClampedArray(r.buffer),serial:r.serial,received:performance.now()}}
    cloudDensitySend(z)
   };
   cloudDensityWorker=z;
@@ -44839,14 +44838,14 @@ function paintSkyDensity(q,sky,blend,flow,lit,tone){
  z.visible=true;
  if(now-z.requested>=31){
   z.requested=now;if(z.pending)cloudDensityStats.dropped++;
-  z.pending={kind:'draw',serial:++z.serial,far:Array.from(blend.far),near:Array.from(blend.near),scroll:flow.scroll,nearScroll:flow.nearScroll,lit,tone};
+  z.pending={kind:'draw',serial:++z.serial,far:Array.from(blend.far),near:Array.from(blend.near),scroll:flow.scroll,nearScroll:flow.nearScroll,lit,tone,compact:epoch===1};
   cloudDensitySend(z)
  }
  if(painted)return;
  if(z.last&&now-z.last.received<240){
   // Ray intensity and thunder cloud masks consume the same completed alpha
   // as the visible cloud; no independently lagging light silhouette.
-  skyRaster={sky,cv:z.last.bitmap,alpha:z.last.alpha,at:now,cloudWorker:true};
+  skyRaster={sky,cv:z.last.bitmap,alpha:z.last.alpha,frame:z.last.data?{data:z.last.data}:null,at:now,cloudWorker:true};
   q.drawImage(z.last.bitmap,0,0,W,96);cloudDensityStats.draws++;return
  }
  // Device without enough worker throughput: keep the original synchronous
