@@ -9695,7 +9695,7 @@ function tick(){
    t.age+=dtStudy
    if(location.protocol==='file:')t.age+=Math.max(0,Math.min(now,playBoot+900000)-Math.max(playBoot,s.time))
   }
-  updateScale(Math.max(0,now-start)/1000)}s.time=now
+  updateScale(Math.max(0,now-start)/1000)}treeLifeStep(now);s.time=now
 }
 function save(){if(!booted)return;tick();s.generation=generation;saveClock();try{localStorage.iskra3=JSON.stringify(s)}catch{saveOK=false}}
 onpagehide=save;setInterval(save,3000)
@@ -13458,7 +13458,265 @@ function joinWoodDelivery(origin,branch){
  }
  return pick?.r??null
 }
+// ISKRA_FALLEN_TREE_HAUL_V1. The lifecycle engine owns all state/timestamps.
+// This presentation consumes those saved records; it never creates jobs/rewards.
+const treeHaulRouteCache=new WeakMap(), treeHaulActorPose={}, treeHaulPathPose={}, treeHaulStrokePose={}
+const treeHaulFrameStats={wind:0,flood:0,worker:0,carried:0,queued:0,plan:null}
+function treeHaulDist(a,b){return Math.hypot((a[0]-b[0])/aspect,a[1]-b[1])}
+function treeHaulLerp(a,b,k){return [a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k]}
+function treeHaulPoints(path){
+ const p=[]
+ for(const v of path)if(Number.isFinite(v?.[0])&&Number.isFinite(v?.[1])&&(!p.length||treeHaulDist(v,p.at(-1))>.035))p.push(v)
+ return p.length>=2?p:null
+}
+// The pickup uses existing lanes up to their nearest usable footpoint. Only the
+// final short approach to the tree is off-road. The woodcutter's own plot is
+// approached from the front door and circumvented on the nearest shoulder.
+function treeHaulClosest(path,point){
+ let best=null
+ for(let i=1;i<path.length;i++){
+  const a=path[i-1],b=path[i],dx=(b[0]-a[0])/aspect,dy=b[1]-a[1]
+  const f=clamp01((((point[0]-a[0])/aspect)*dx+(point[1]-a[1])*dy)/(dx*dx+dy*dy||1))
+  const p=treeHaulLerp(a,b,f),d=treeHaulDist(p,point)
+  if(!best||d<best.d)best={i,p,d}
+ }
+ return best
+}
+function treeHaulNativeRoute(a){
+ const source=worldSourceFoot(4),tree=uxy(a.foot)
+ const origin=routes.find(r=>r.i===4)?.route
+ const door=origin?.at(-1)??source
+ const w=groundSourceSide(4,stage(4),true)
+ const rx=w*Math.min(1,aspect)*.64,ry=w*Math.min(1,1/aspect)*.43
+ const side=tree[0]<source[0]?-1:1
+ // First move laterally in front of the building; then travel around it.
+ const near=treeHaulDist(source,tree)<Math.max(46,w*2.7)
+ const remainsBehind=tree[1]<source[1]+ry*.3
+ const rearOutside=[source[0]+rx*side,source[1]-ry*.76]
+ const rear=[source[0]+rx*side*.17,source[1]-ry*.76]
+ const shoulder=[source[0]+rx*side,source[1]+ry*.44]
+ let outward
+ if(near&&remainsBehind)outward=[door,shoulder,rearOutside,tree]
+ else{
+  // Compare usable road branches. Their shared prefix is the existing village
+  // junction. Using it instead of straight lines avoids walking through huts.
+  let best=null
+  if(origin?.length>=2)for(const route of routes){
+   const b=route.route
+   if(!b?.length||b.length<2)continue
+   const c=treeHaulClosest(b,tree);if(!c)continue
+   let common=0
+   while(common+1<Math.min(origin.length,b.length)&&treeHaulDist(origin[common+1],b[common+1])<.09)common++
+   if(treeHaulDist(origin[common],b[common])>.12)continue
+   const prefix=c.i>common?[...origin.slice(common).reverse(),...b.slice(common+1,c.i),c.p]:
+    [...origin.slice(c.i).reverse(),c.p]
+   const pts=treeHaulPoints([...prefix,tree]);if(!pts)continue
+   const r=pathTable(pts),score=c.d*3.2+r.len*.14
+   if(!best||score<best.score)best={score,pts}
+  }
+  outward=best?.pts??[door,shoulder,tree]
+ }
+ const out=pathTable(treeHaulPoints(outward)??[door,tree])
+ // Return along the reverse trail. The last bend goes round the same outside
+ // shoulder to the yard behind the building; never drag across its foundation.
+ let inbound
+ if(near&&remainsBehind)inbound=[tree,rearOutside,rear]
+ else inbound=[...out.path.slice().reverse(),shoulder,rearOutside,rear]
+ const back=pathTable(treeHaulPoints(inbound)??[tree,rear])
+ return {out,back,door,tree,rear}
+}
+function treeHaulDecodePath(points){
+ if(!Array.isArray(points)||points.length<2||points.length>2048)return null
+ if(!points.every(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])))return null
+ const path=treeHaulPoints(points.map(p=>uxy(p)))
+ return path?pathTable(path):null
+}
+function treeHaulEncodePath(route){
+ // Store surveyed native plate coordinates rather than viewport-space pixels.
+ // A resize, reload or purchase of a new lane cannot move an in-progress job.
+ return route.path.map(([x,y])=>[Math.round(x*1536/W*100)/100,Math.round(y*1024/H*100)/100])
+}
+function treeHaulRoute(a,plan){
+ const key=[plotKey,epoch,W,H,aspect].join(':')
+ if(plan&&typeof plan==='object'){
+  const cached=treeHaulRouteCache.get(plan);if(cached?.key===key)return cached.route
+  const out=treeHaulDecodePath(plan.outPath),back=treeHaulDecodePath(plan.backPath)
+  const route=out&&back?{out,back,door:out.path[0],tree:out.path.at(-1),rear:back.path.at(-1)}:treeHaulNativeRoute(a)
+  treeHaulRouteCache.set(plan,{key,route});return route
+ }
+ return treeHaulNativeRoute(a)
+}
+// Only the persisted lifecycle calls this to start a job. Real times are in ms
+// from clockNow(), speeds match ordinary historical villager motion. The worker
+// separately walks out, pauses to grasp/tie the trunk, then drags it slower.
+function treeLifeHaulPlan(a,rec,now){
+ if(!a?.foot||!rec||rec.reason!=='wind'||!sourceOnField(4)||!Number.isFinite(now))return null
+ // A wood delivery already in progress finishes before the sole worker leaves.
+ if(epoch===0&&villageWoodRun?.job)return null
+ const {out,back}=treeHaulRoute(a,null)
+ const start=Math.floor(now),arrive=start+Math.round(Math.max(1.0,out.len/11.4)*1000)
+ const pickup=arrive+780,end=pickup+Math.round(Math.max(1.6,back.len/7.15)*1000)+650
+ return {start,arrive,pickup,end,walkLength:out.len,haulLength:back.len,outPath:treeHaulEncodePath(out),backPath:treeHaulEncodePath(back)}
+}
+function treeLifeHaulBusy(now=clockNow()){
+ if(typeof treeLifeFallenEntries!=='function')return false
+ return treeLifeFallenEntries().some(({rec})=>rec.reason==='wind'&&rec.hauling&&(Number.isFinite(rec.hauling.pausedAt)||now>=rec.hauling.start&&now<rec.hauling.end))
+}
+function treeHaulSettle(p){p=clamp01(p);return p*p*(3-2*p)}
+function treeFallCrop(a,r){
+ const old=r.preStage==='ancient',factor=old?1:1/growthScales.middle
+ const v=growthFrame(a,{stage:old?'ancient':'middle',species:r.species,trunkScale:factor})
+ if(!v?.tile||!v.rect)return null
+ const [x,y,w,h]=v.rect
+ // Break at the upper face of the stump; only the upper tree is carried.
+ // Atlas alpha and pre-baked matching mask are cropped by drawImage, never
+ // raster-read/rebuilt. The broken base and its roots remain on the stump.
+ const visible=typeof treeLifeStumpVisible==='object'?(treeLifeStumpVisible[v.species]?.[v.factor===.5?1:0]??1):1
+ const stumpH=growthScales.broken*(r.trunkScale||1)*visible/(old?growthScales.ancient:1)
+ const cut=Math.min(.91,Math.max(.66,v.rootRatio[1]-Math.min(.25,Math.max(.08,stumpH))))
+ const height=Math.max(1,Math.round(v.tile.height*cut)),rx=v.rootRatio[0]
+ return {v,sw:v.tile.width,sh:height,dx:-rx*w*W/1536,dy:-height/v.tile.height*h*H/1024,
+  dw:w*W/1536,dh:height/v.tile.height*h*H/1024,cutHeight:(v.rootRatio[1]-height/v.tile.height)*h*H/1024}
+}
+function treeFallProjection(a,c,p,alpha=1){
+ if(!(alpha>.002))return
+ const {v,sw,sh,dx,dy,dw,dh}=c
+ const x=p.x,y=p.y,rot=p.theta,ground=clamp01(p.ground),z=p.scale??1
+ const flatY=.68
+ // Ground-space rig. During the initial fall the crown rotates naturally about
+ // the exposed broken trunk, then the whole projected shape lies on the earth.
+ const sy=1-(1-flatY)*ground
+ // Use the same alpha silhouette as the tree for a grounded, separately cast
+ // shadow. It is compressed along the ground, anchored to the broken trunk.
+ if(!p.floating&&v.mask){
+  ctx.save();ctx.globalAlpha*=alpha*(.22+.13*(1-darkness))
+  const rise=(1-ground)*dh
+  ctx.translate(x+.06*dw+(p.sign??1)*rise*.14,y+Math.max(.15,dh*.028))
+  ctx.scale(z,z*(.26+.26*ground));ctx.rotate(rot)
+  if(a.flip)ctx.scale(-1,1)
+  ctx.drawImage(v.mask,0,0,sw,sh,dx,dy,dw,dh)
+  ctx.restore()
+ }
+ ctx.save();ctx.globalAlpha*=alpha;ctx.translate(x,y)
+ ctx.scale(z,z*sy);ctx.rotate(rot)
+ if(a.flip)ctx.scale(-1,1)
+ ctx.drawImage(v.tile,0,0,sw,sh,dx,dy,dw,dh);ctx.restore()
+}
+function treeFallAngle(dx,dy,ground=.68){return Math.atan2(dx, -dy/ground)}
+function treeFallStatic(a,r,now,c){
+ const foot=uxy(a.foot),sign=r.sign===-1?-1:1
+ const u=clamp01((now-r.fellAt)/1800)
+ // Accelerating rotation around the snapped base, then a short damped settle.
+ const f=u<1?u*u:1
+ const angle=sign*(Math.PI*.465*f+Math.max(0,1-(now-r.fellAt-1800)/450)*Math.sin(Math.max(0,now-r.fellAt-1800)/90)*.024)
+ return {x:foot[0],y:foot[1]-c.cutHeight*(1-f),theta:angle,ground:treeHaulSettle(f),sign,scale:1}
+}
+function treeFallFlood(a,r,now,c){
+ const p=treeFallStatic(a,r,now,c),time=Math.max(0,now-r.fellAt-1300)
+ if(time<=0)return p
+ // Floodwaters sweep the floating crown toward the brook and then follow its
+ // downstream course. In native plate coordinates the river exits lower-left.
+ const u=clamp01(time/11500),foot=uxy(a.foot)
+ const x=u<.56?treeHaulLerp(foot,[W*.115,Math.max(foot[1]+H*.115,H*.78)],treeHaulSettle(u/.56)):
+  treeHaulLerp([W*.115,Math.max(foot[1]+H*.115,H*.78)],[-W*.10,H*1.14],treeHaulSettle((u-.56)/.44))
+ return {...p,x:x[0],y:x[1],theta:p.theta+Math.sin(u*7.5)*.10,ground:1,floating:true,scale:1-.08*u,alpha:1-clamp01((u-.96)/.04)}
+}
+function treeHaulProgress(a,r,now,c){
+ const h=r.hauling
+ if(!h||now<h.start||now>=h.end)return null
+ const route=treeHaulRoute(a,h)
+ let actor=treeHaulActorPose,log=null,rope=false
+ if(now<h.arrive){
+  const u=clamp01((now-h.start)/Math.max(1,h.arrive-h.start))
+  const d=route.out.len*u
+  onRoute(route.out,d,1,actor);actor.walk=d/Math.max(1,walkerSceneH(actor.y)*.19)
+  actor.moving=u<.999;actor.farmBend=0
+ }else if(now<h.pickup){
+  onRoute(route.out,route.out.len,1,actor)
+  actor.moving=false;actor.farmBend=.17*Math.sin(Math.PI*clamp01((now-h.arrive)/Math.max(1,h.pickup-h.arrive)))
+ }else{
+  const k=clamp01((now-h.pickup)/Math.max(1,h.end-h.pickup-650))
+  const d=route.back.len*k
+  onRoute(route.back,d,1,actor);actor.walk=(route.out.len+d)/Math.max(1,walkerSceneH(actor.y)*.24)
+  actor.moving=k<.999;actor.farmBend=.075
+  const f=treeHaulSettle(clamp01((now-h.pickup)/550))
+  const len=walkerSceneH(actor.y)*.42,dBehind=Math.max(0,d-len*f)
+  const trail=onRoute(route.back,dBehind,1,treeHaulPathPose)
+  const xx=trail.x,yy=trail.y
+  // Follow the actual reverse arc, not a straight offset in world space.
+  // A short chord across the next bend stabilizes the timber heading.
+  const behind=onRoute(route.back,Math.max(0,dBehind-len*.85),1,treeHaulStrokePose)
+  const vx=behind.x-xx,vy=behind.y-yy
+  const dx=Math.abs(vx)+Math.abs(vy)>.02?vx/aspect:-actor.xDir/aspect
+  const dy=Math.abs(vx)+Math.abs(vy)>.02?vy:-actor.yDir
+  const stand=treeFallStatic(a,r,now,c),direction=treeFallAngle(dx,dy)
+  // Rotate across the shortest arc from its ground orientation to trailing
+  // the carrier. The log remains attached to the worker's hands as he walks.
+  const delta=((direction-stand.theta+Math.PI*5)%(Math.PI*2))-Math.PI
+  const scale=walkerSceneH(actor.y)/Math.max(.01,walkerSceneH(uxy(a.foot)[1]))
+  log={x:xx,y:yy,theta:stand.theta+delta*f,ground:1,sign:r.sign,scale}
+  rope=true
+ }
+ actor.j=8;actor.farmCargo=null;actor.cargo=false;actor.alpha=Math.min(1,(now-h.start)/220)
+ const fade=clamp01((h.end-now)/550);actor.alpha*=fade
+ return {actor,log,rope,fade}
+}
+function treeHaulRope(actor,log,opacity){
+ if(!log||opacity<=0)return
+ const h=walkerSceneH(actor.y),x=actor.x,y=actor.y-h*.42
+ ctx.save();ctx.globalAlpha*=opacity*.86;ctx.strokeStyle='#6b5034';ctx.lineWidth=Math.max(.15,h*.024)
+ ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x,y)
+ ctx.quadraticCurveTo((x+log.x)/2,(y+log.y)/2+Math.min(.5,h*.07),log.x,log.y);ctx.stroke();ctx.restore()
+}
+function treeLifeHaulFrame(ms,flood,add){
+ treeHaulFrameStats.wind=treeHaulFrameStats.flood=treeHaulFrameStats.worker=treeHaulFrameStats.carried=treeHaulFrameStats.queued=0
+ if(s.c.world!==0||epoch>1||typeof treeLifeFallenEntries!=='function')return
+ const now=clockNow(),entries=treeLifeFallenEntries()
+ treeHaulFrameStats.queued=entries.length
+ // The persisted engine grants only one active Haul job. Even if a malformed
+ // old save contains more than one, draw only the earliest active worker.
+ let workerTaken=false
+ for(const {tree:a,rec:r} of entries){
+  if(!a||!r||!r.fellAt||r.clearedAt!=null)continue
+  if(r.reason==='flood'&&now>=r.fellAt+12900)continue
+  const c=treeFallCrop(a,r);if(!c)continue
+  let p=r.reason==='flood'?treeFallFlood(a,r,now,c):treeFallStatic(a,r,now,c)
+  let alpha=p.alpha??1
+  let job=null
+  const paused=Number.isFinite(r.hauling?.pausedAt)
+  const jobNow=paused?r.hauling.pausedAt:now
+  if(!workerTaken&&r.reason==='wind'&&r.hauling&&jobNow>=r.hauling.start&&jobNow<r.hauling.end){
+   job=treeHaulProgress(a,r,jobNow,c)
+   if(job){workerTaken=true;treeHaulFrameStats.plan=r.hauling
+    if(job.log){p=job.log;alpha=paused?1:job.fade;treeHaulFrameStats.carried++}
+   }
+  }
+  if(r.reason==='flood')treeHaulFrameStats.flood++
+  else treeHaulFrameStats.wind++
+  // A fallen crown is independently depth sorted. Its grounded midpoint is
+  // used as the sort key; drifting timber is sorted by its current waterline.
+  const depth=p.y+Math.cos(p.theta)*(-c.dh*.18)*(p.ground??0)
+  const item=p,opacity=alpha
+  add(depth,'fallen-tree-'+a.id,()=>{
+   ctx.save()
+   if(!item.floating&&flood)clipFloodBuilding(flood,item.y,item.x)
+   treeFallProjection(a,c,item,opacity)
+   ctx.restore()
+  },3)
+  if(job&&!paused){
+   const {actor,log,rope,fade}=job,{x,y}=actor
+   add(y,'tree-woodcutter-haul',()=>{
+    if(rope)treeHaulRope(actor,log,fade)
+    drawWalker(actor,x,y,ms/1000)
+   },2)
+   treeHaulFrameStats.worker++
+  }
+ }
+}
+window.iskraTreeHaulVisualStats=()=>({...treeHaulFrameStats})
+
 function villageWoodFrame(ms,flood,add){
+ if(treeLifeHaulBusy()){if(villageWoodRun)villageWoodRun.stamp=ms;return}
  if(!firstSparkEconomy()||!s.l[4]||!s.l[0]){villageWoodRun=null;return}
  const flow=sparkFlow()
  if(villageWoodRun?.flow!==flow)villageWoodRun={flow,t:0,stamp:null,next:1.6,job:null,count:0,served:new Map()}
@@ -20861,7 +21119,356 @@ function leafCycleTileNative(a,p){
  stripTreeGroundScraps(q,a)
  cleanTreeMatte(q,false,'color');leafCycleTileCache.set(a.id,{key,im});return im
 }
+const treeGrowthManifest={"rowStride":1056,"oak":{"seedling":{"spring":[0,0,94,160],"summer":[176,0,94,160],"root":[0.5,0.975],"autumn":[352,0,94,160],"bare":[528,0,94,160],"winter":[704,0,94,160]},"young":{"spring":[0,176,142,160],"summer":[176,176,142,160],"root":[0.5,0.975],"autumn":[352,176,142,160],"bare":[528,176,142,160],"winter":[704,176,142,160]},"middle":{"spring":[0,352,168,144],"summer":[176,352,168,144],"root":[0.5,0.97222],"autumn":[352,352,168,144],"bare":[528,352,168,144],"winter":[704,352,168,144]},"ancient":{"spring":[0,528,168,122],"summer":[176,528,168,122],"root":[0.5,0.96721],"autumn":[352,528,168,122],"bare":[528,528,168,122],"winter":[704,528,168,122]},"broken":{"spring":[0,704,110,108],"summer":[176,704,110,108],"root":[0.5,0.96296],"autumn":[352,704,110,108],"bare":[528,704,110,108],"winter":[704,704,110,108]},"sawn":{"spring":[0,880,164,108],"summer":[176,880,164,108],"root":[0.5,0.96296],"autumn":[352,880,164,108],"bare":[528,880,164,108],"winter":[704,880,164,108]}},"birch":{"seedling":{"spring":[0,0,80,160],"summer":[176,0,80,160],"root":[0.5,0.975],"autumn":[352,0,80,160],"bare":[528,0,80,160],"winter":[704,0,80,160]},"young":{"spring":[0,176,130,160],"summer":[176,176,130,160],"root":[0.5,0.975],"autumn":[352,176,130,160],"bare":[528,176,130,160],"winter":[704,176,130,160]},"middle":{"spring":[0,352,166,160],"summer":[176,352,166,160],"root":[0.5,0.975],"autumn":[352,352,166,160],"bare":[528,352,166,160],"winter":[704,352,166,160]},"ancient":{"spring":[0,528,168,146],"summer":[176,528,168,146],"root":[0.5,0.9726],"autumn":[352,528,168,146],"bare":[528,528,168,146],"winter":[704,528,168,146]},"broken":{"spring":[0,704,90,108],"summer":[176,704,90,108],"root":[0.5,0.96296],"autumn":[352,704,90,108],"bare":[528,704,90,108],"winter":[704,704,90,108]},"sawn":{"spring":[0,880,130,108],"summer":[176,880,130,108],"root":[0.5,0.96296],"autumn":[352,880,130,108],"bare":[528,880,130,108],"winter":[704,880,130,108]}},"willow":{"seedling":{"spring":[0,0,96,160],"summer":[176,0,96,160],"root":[0.5,0.975],"autumn":[352,0,96,160],"bare":[528,0,96,160],"winter":[704,0,96,160]},"young":{"spring":[0,176,142,160],"summer":[176,176,142,160],"root":[0.5,0.975],"autumn":[352,176,142,160],"bare":[528,176,142,160],"winter":[704,176,142,160]},"middle":{"spring":[0,352,168,146],"summer":[176,352,168,146],"root":[0.5,0.9726],"autumn":[352,352,168,146],"bare":[528,352,168,146],"winter":[704,352,168,146]},"ancient":{"spring":[0,528,168,124],"summer":[176,528,168,124],"root":[0.5,0.96774],"autumn":[352,528,168,124],"bare":[528,528,168,124],"winter":[704,528,168,124]},"broken":{"spring":[0,704,106,108],"summer":[176,704,106,108],"root":[0.5,0.96296],"autumn":[352,704,106,108],"bare":[528,704,106,108],"winter":[704,704,106,108]},"sawn":{"spring":[0,880,162,108],"summer":[176,880,162,108],"root":[0.5,0.96296],"autumn":[352,880,162,108],"bare":[528,880,162,108],"winter":[704,880,162,108]}},"spruce":{"seedling":{"spring":[0,0,104,160],"summer":[176,0,104,160],"root":[0.5,0.975],"autumn":[352,0,104,160],"bare":[528,0,104,160],"winter":[704,0,104,160]},"young":{"spring":[0,176,108,160],"summer":[176,176,108,160],"root":[0.5,0.975],"autumn":[352,176,108,160],"bare":[528,176,108,160],"winter":[704,176,108,160]},"middle":{"spring":[0,352,136,160],"summer":[176,352,136,160],"root":[0.5,0.975],"autumn":[352,352,136,160],"bare":[528,352,136,160],"winter":[704,352,136,160]},"ancient":{"spring":[0,528,106,160],"summer":[176,528,106,160],"root":[0.5,0.975],"autumn":[352,528,106,160],"bare":[528,528,106,160],"winter":[704,528,106,160]},"broken":{"spring":[0,704,88,108],"summer":[176,704,88,108],"root":[0.5,0.96296],"autumn":[352,704,88,108],"bare":[528,704,88,108],"winter":[704,704,88,108]},"sawn":{"spring":[0,880,152,108],"summer":[176,880,152,108],"root":[0.5,0.96296],"autumn":[352,880,152,108],"bare":[528,880,152,108],"winter":[704,880,152,108]}},"larch":{"seedling":{"spring":[0,0,120,160],"summer":[176,0,120,160],"root":[0.5,0.975],"autumn":[352,0,120,160],"bare":[528,0,120,160],"winter":[704,0,120,160]},"young":{"spring":[0,176,92,160],"summer":[176,176,92,160],"root":[0.5,0.975],"autumn":[352,176,92,160],"bare":[528,176,92,160],"winter":[704,176,92,160]},"middle":{"spring":[0,352,142,160],"summer":[176,352,142,160],"root":[0.5,0.975],"autumn":[352,352,142,160],"bare":[528,352,142,160],"winter":[704,352,142,160]},"ancient":{"spring":[0,528,168,154],"summer":[176,528,168,154],"root":[0.5,0.97403],"autumn":[352,528,168,154],"bare":[528,528,168,154],"winter":[704,528,168,154]},"broken":{"spring":[0,704,90,108],"summer":[176,704,90,108],"root":[0.5,0.96296],"autumn":[352,704,90,108],"bare":[528,704,90,108],"winter":[704,704,90,108]},"sawn":{"spring":[0,880,150,108],"summer":[176,880,150,108],"root":[0.5,0.96296],"autumn":[352,880,150,108],"bare":[528,880,150,108],"winter":[704,880,150,108]}},"pine":{"seedling":{"spring":[0,0,108,160],"summer":[176,0,108,160],"root":[0.5,0.975],"autumn":[352,0,108,160],"bare":[528,0,108,160],"winter":[704,0,108,160]},"young":{"spring":[0,176,122,160],"summer":[176,176,122,160],"root":[0.5,0.975],"autumn":[352,176,122,160],"bare":[528,176,122,160],"winter":[704,176,122,160]},"middle":{"spring":[0,352,138,160],"summer":[176,352,138,160],"root":[0.5,0.975],"autumn":[352,352,138,160],"bare":[528,352,138,160],"winter":[704,352,138,160]},"ancient":{"spring":[0,528,168,132],"summer":[176,528,168,132],"root":[0.5,0.9697],"autumn":[352,528,168,132],"bare":[528,528,168,132],"winter":[704,528,168,132]},"broken":{"spring":[0,704,92,108],"summer":[176,704,92,108],"root":[0.5,0.96296],"autumn":[352,704,92,108],"bare":[528,704,92,108],"winter":[704,704,92,108]},"sawn":{"spring":[0,880,168,108],"summer":[176,880,168,108],"root":[0.5,0.96296],"autumn":[352,880,168,108],"bare":[528,880,168,108],"winter":[704,880,168,108]}},"maple":{"seedling":{"spring":[0,0,98,160],"summer":[176,0,98,160],"root":[0.5,0.975],"autumn":[352,0,98,160],"bare":[528,0,98,160],"winter":[704,0,98,160]},"young":{"spring":[0,176,116,160],"summer":[176,176,116,160],"root":[0.5,0.975],"autumn":[352,176,116,160],"bare":[528,176,116,160],"winter":[704,176,116,160]},"middle":{"spring":[0,352,156,160],"summer":[176,352,156,160],"root":[0.5,0.975],"autumn":[352,352,156,160],"bare":[528,352,156,160],"winter":[704,352,156,160]},"ancient":{"spring":[0,528,168,128],"summer":[176,528,168,128],"root":[0.5,0.96875],"autumn":[352,528,168,128],"bare":[528,528,168,128],"winter":[704,528,168,128]},"broken":{"spring":[0,704,94,108],"summer":[176,704,94,108],"root":[0.5,0.96296],"autumn":[352,704,94,108],"bare":[528,704,94,108],"winter":[704,704,94,108]},"sawn":{"spring":[0,880,168,108],"summer":[176,880,168,108],"root":[0.5,0.96296],"autumn":[352,880,168,108],"bare":[528,880,168,108],"winter":[704,880,168,108]}},"apple":{"seedling":{"spring":[0,0,86,160],"summer":[176,0,86,160],"root":[0.5,0.975],"autumn":[352,0,86,160],"bare":[528,0,86,160],"winter":[704,0,86,160]},"young":{"spring":[0,176,156,160],"summer":[176,176,156,160],"root":[0.5,0.975],"autumn":[352,176,156,160],"bare":[528,176,156,160],"winter":[704,176,156,160]},"middle":{"spring":[0,352,168,150],"summer":[176,352,168,150],"root":[0.5,0.97333],"autumn":[352,352,168,150],"bare":[528,352,168,150],"winter":[704,352,168,150]},"ancient":{"spring":[0,528,168,116],"summer":[176,528,168,116],"root":[0.5,0.96552],"autumn":[352,528,168,116],"bare":[528,528,168,116],"winter":[704,528,168,116]},"broken":{"spring":[0,704,90,108],"summer":[176,704,90,108],"root":[0.5,0.96296],"autumn":[352,704,90,108],"bare":[528,704,90,108],"winter":[704,704,90,108]},"sawn":{"spring":[0,880,160,108],"summer":[176,880,160,108],"root":[0.5,0.96296],"autumn":[352,880,160,108],"bare":[528,880,160,108],"winter":[704,880,160,108]}}};
+/* ISKRA_TREE_PHYSICAL_AGE_V1: authored sprite variants, no mature scene changes.
+   Set age explicitly on a surveyed tree; never create/clear a plot implicitly.
+   Assets are decoded on demand, use a 4x color/phenology atlas. */
+const growthStages=['seedling','young','middle','mature','ancient','broken','sawn']
+const growthScales={seedling:.29,young:.58,middle:.82,ancient:1.04,broken:.19,sawn:.105}
+const growthSpecies=['oak','birch','willow','spruce','larch','pine','maple','apple']
+const growthOverrides=new Map(),growthArt=new Map(),growthTiles=new Map(),growthMasks=new Map();let growthAssetProfile=null,growthFrameCache=new WeakMap()
+const growthSpec=a=>{
+ const id=(a.art?.id||a.id||'').toLowerCase()
+ if(a.pine!=null)return a.pine===2?'pine':'spruce'
+ const n=workAlpineSpecies(a.art?.index??a.index)
+ if(Number.isInteger(n)){return ['spruce','spruce','pine','oak','birch','maple','apple','oak','willow'][n]||'oak'}
+ if(id.includes('birch'))return 'birch'
+ if(id.includes('larch'))return 'larch'
+ if(id.includes('willow'))return 'willow'
+ return 'oak'
+}
+function growthArtImage(species,shadow=false){
+ const mobile=Math.max(window.innerWidth,window.innerHeight)<=1100, key=species+(shadow?'-shadow':'')+(mobile?'-mobile':'')
+ if(growthAssetProfile!==mobile){growthAssetProfile=mobile;growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap()}
+ if(growthArt.has(key))return growthArt.get(key)
+ const im=new Image()
+ im.decoding='async';im.fetchPriority='low';im.iskraGrowthDecoded=false;im.src='leaf-art/growth-'+key+'.webp'
+ growthArt.set(key,im);im.decode().then(()=>{im.iskraGrowthDecoded=true}).catch(()=>{})
+ return im
+}
+function growthActiveOverride(a){return growthOverrides.get(a.id)||treeLifeVisualOverride(a)}
+function growthHasStage(a){const v=growthActiveOverride(a);return !!v&&v.stage!=='mature'}
+function growthFrame(a,explicit=null){
+ const override=explicit||growthActiveOverride(a)
+ if(!override||override.stage==='mature')return null
+ const species=override.species||growthSpec(a),stage=override.stage
+ const frameKey=species+'/'+stage+'/'+(override.trunkScale||1),prev=growthFrameCache.get(a)
+ if(prev?.stamp===last&&prev.key===frameKey)return prev.frame
+ const metadata=treeGrowthManifest[species]?.[stage]
+ if(!metadata)return null
+ const im=growthArtImage(species);if(!im.complete||!im.naturalWidth||!im.iskraGrowthDecoded)return null
+ const t=seasonTime(),q=leafCycleProfile(t,a.art?.index??a.index??0)
+ const evergreen=species==='spruce'||species==='pine'
+ const season=evergreen?(q.snow>.4?'winter':q.s===2?'autumn':q.s===0?'spring':'summer'):(q.snow>.44?'winter':q.green<.10?'bare':q.gold>.42?'autumn':q.s===0?'spring':'summer')
+ const night=Math.round(clamp01(darkness*.53)*4)
+ const factor=im.naturalWidth<880?.5:1
+ const k=species+'/'+stage+'/'+season+'/'+night+'/'+factor
+ let tile=growthTiles.get(k)
+ if(!tile){
+  const cell=metadata[season]||metadata.summer
+  if(!cell)return null
+  const [x,y,w,h]=cell.map(n=>n*factor)
+  tile=document.createElement('canvas');tile.width=w;tile.height=h
+  const q=tile.getContext('2d')
+  if(night===0)q.drawImage(im,x,y,w,h,0,0,w,h)
+  else{
+   q.globalAlpha=1-night/4;q.drawImage(im,x,y,w,h,0,0,w,h)
+   q.globalCompositeOperation='lighter';q.globalAlpha=night/4;q.drawImage(im,x,y+treeGrowthManifest.rowStride*factor,w,h,0,0,w,h)
+  }
+  if(growthTiles.size>=72)growthTiles.delete(growthTiles.keys().next().value)
+  growthTiles.set(k,tile)
+ }
+ const [,,ow,oh]=a.displaySource??a.source
+ const [fx,fy]=a.foot,scale=growthScales[stage]*(override.trunkScale||1)
+ const rootRatio=metadata.root||[.5,.97]
+ const h=oh*scale,w=h*tile.width/tile.height
+ const rect=[fx-rootRatio[0]*w,fy-rootRatio[1]*h,w,h]
+ const maskKey=species+'/'+stage+'/'+season+'/'+factor
+ let mask=growthMasks.get(maskKey)
+ if(!mask){const source=growthArtImage(species,true);if(source.complete&&source.naturalWidth&&source.iskraGrowthDecoded){
+  const [x,y,w,h]=metadata[season].map(n=>n*factor)
+  mask=document.createElement('canvas');mask.width=w;mask.height=h;mask.getContext('2d').drawImage(source,x,y,w,h,0,0,w,h)
+  if(growthMasks.size>=72)growthMasks.delete(growthMasks.keys().next().value);growthMasks.set(maskKey,mask)
+ }}
+ const frame={tile,mask:mask||tile,rect,species,stage,rootRatio,factor}
+ growthFrameCache.set(a,{stamp:last,key:frameKey,frame});return frame
+}
+function growthWind(a,v,fx){return v.stage==='broken'||v.stage==='sawn'?0:((v.species==='spruce'||v.species==='pine')?coniferLean(fx):treeWindLean(fx))*.58*.40*(a.flip?-1:1)}
+function paintTreeGrowthStage(a,flood,city=false){
+ const v=growthFrame(a);if(!v)return false
+ const [x,y,w,h]=v.rect,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
+ const [fx,fy]=uxy(a.foot),cut=floodCutY(flood,fy)
+ if(cut!==null&&cut<=to[1])return true
+ if(flood)floodDecorRipples(flood,fx,fy,to,v.tile,null,31,fx,a.flip)
+ ctx.save();if(flood)clipFloodBuilding(flood,fy,fx)
+ if(a.flip){ctx.translate(2*fx,0);ctx.scale(-1,1)}
+ if(v.stage!=='broken'&&v.stage!=='sawn'){
+  const lean=growthWind(a,v,fx)
+  ctx.transform(1,0,lean,1,-lean*fy,0)
+ }
+ ctx.drawImage(v.tile,...to);ctx.restore()
+ if(v.stage!=='broken'&&v.stage!=='sawn')paintRootSnowBank(fx,fy,to[2]*.42,to[3]*.26,flood)
+ return true
+}
+window.iskraTreeGrowth=Object.freeze({
+ stages:growthStages.slice(),
+ species:growthSpecies.slice(),
+ ids:()=>[...new Set([...Object.keys(leafCycleLookup),...earlyGroveStands.map(a=>a.id)])],
+ setStage(id,stage,species){
+  if(typeof id!=='string'||!growthStages.includes(stage)||species&&!growthSpecies.includes(species))return false
+  if(!Object.hasOwn(leafCycleLookup,id)&&!earlyGroveStands.some(a=>a.id===id))return false
+  if(stage==='mature'){growthOverrides.set(id,{stage:'mature',trunkScale:1});return true}
+  const tree=leafCycleLookup[id]||earlyGroveStands.find(a=>a.id===id)
+  const prev=growthOverrides.get(id)||treeLifeVisualOverride(tree)
+  species=species||prev?.species||growthSpec(tree)
+  growthArtImage(species);growthArtImage(species,true)
+  const trunkScale=(stage==='broken'||stage==='sawn')?(((prev?.stage==='broken'||prev?.stage==='sawn')?prev.trunkScale:treeLifeTrunkScale[prev?.stage])||treeLifeTrunkScale.mature):1
+  growthOverrides.set(id,{stage,species,trunkScale});return true
+ },
+ clear(){growthOverrides.clear();growthTiles.clear();growthMasks.clear()},
+ age(id,years,species){
+  if(!Number.isFinite(years)||years<0)return false
+  return this.setStage(id,years<3?'seedling':years<12?'young':years<35?'middle':years<100?'mature':'ancient',species)
+ },
+ current:id=>growthOverrides.get(id)?.stage||treeLifeVisuals.get(id)?.stage||'mature',
+ inspection:()=>({overrides:growthOverrides.size,loaded:[...growthArt].filter(([,im])=>im.complete&&im.naturalWidth).map(([k])=>k),cached:growthTiles.size})
+})
+
+
+const treeLifeStumpVisible={"oak":[0.925923,0.9074044],"birch":[0.9166637,0.925923],"willow":[0.9166637,0.9074044],"spruce":[0.925923,0.9074044],"larch":[0.9351822,0.925923],"pine":[0.8055526,0.7962933],"maple":[0.9351822,0.925923],"apple":[0.6666637,0.6666637]};
+/* ISKRA_TREE_LIFECYCLE_V1. Separate calendar-driven vegetation simulation:
+   growth uses actual calendar, never forced visual winter. Save contains only
+   surveyed IDs and state transitions. No economic mutation. */
+const treeLifeStageYears=[.25,.78,1.30,2]
+const treeLifeTrunkScale={seedling:.16,young:.37,middle:.65,mature:.86,ancient:1.16}
+const treeLifeStumpYears=.16, treeLifeMaxWindLogs=3
+let treeLifeVisuals=new Map(),treeLifeOwner=null,treeLifeEra=-1,treeLifeLastStep=0,treeLifeCurrent=null,treeLifeFallenCache=[]
+function treeLifeEnabled(){return s.c?.world===0&&epoch<2}
+function treeLifeYear(at=clockNow()){return calendarSeasonTime(at)/4}
+function treeLifeHash(id,seed=0){
+ let h=2166136261^Math.floor(seed)
+ for(let i=0;i<id.length;i++)h=Math.imul(h^id.charCodeAt(i),16777619)
+ h^=h>>>16;h=Math.imul(h,0x7feb352d);h^=h>>>15;h=Math.imul(h,0x846ca68b);h^=h>>>16
+ return (h>>>0)/4294967296
+}
+const treeLifeStageName=age=>age+1e-9<treeLifeStageYears[0]?'seedling':age+1e-9<treeLifeStageYears[1]?'young':age+1e-9<treeLifeStageYears[2]?'middle':age+1e-9<2?'mature':'ancient'
+function treeLifeRegistry(){
+ return [...Object.values(leafCycleLookup),...earlyGroveStands]
+}
+function treeLifeTree(id){
+ if(epoch===1&&id===hanFarmRoadTree.id)return hanFarmRoadTree
+ if(epoch===1&&id===hanHutBirch.id)return hanHutBirch
+ return leafCycleLookup[id]||earlyGroveStands.find(a=>a.id===id)
+}
+function treeLifeState(year=treeLifeYear()){
+ if(!treeLifeEnabled())return null
+ const v=s.treeLifeV1
+ if(!v||v.version!==1||v.run!==s.c.runs||!v.eras||typeof v.eras!=='object')s.treeLifeV1={version:1,run:s.c.runs,eras:{}}
+ let z=s.treeLifeV1.eras[epoch]
+ if(!z||!Number.isFinite(z.origin)||!z.trees||!Number.isFinite(z.cursor)){
+  z={origin:year,cursor:year,trees:{},harvestCount:0,harvestNext:null,harvestLast:null,weatherSlot:-1,stormKey:'',breakCount:0,breakYear:-1,breaksThisYear:0,queueCount:0,carriedCount:0}
+  s.treeLifeV1.eras[epoch]=z
+ }
+ return z
+}
+function treeLifeInitialAge(tree,z){
+ const rnd=treeLifeHash(tree.id,Math.floor(z.origin*100000)+epoch*199)
+ // Existing mature meadow silhouettes don't suddenly shrink on enabling the
+ // feature. Additional woodland is a naturally staggered regenerating stand.
+ return tree.woodlot?.62+rnd*1.04:1.40+rnd*.48
+}
+function treeLifeAgeAt(tree,z,year){
+ const a=z.trees[tree.id]
+ if(a&&Number.isFinite(a.birth))return Math.max(0,year-a.birth)
+ return Math.max(0,year-z.origin+treeLifeInitialAge(tree,z))
+}
+function treeLifeStageAt(tree,z,year){
+ const r=z.trees[tree.id]
+ if(r&&Number.isFinite(r.stumpUntil)&&year<r.stumpUntil)return r.reason==='sawn'?'sawn':'broken'
+ return treeLifeStageName(treeLifeAgeAt(tree,z,year))
+}
+function treeLifeRecordCut(tree,z,year,reason,at=clockNow(),sign=1){
+ const stage=treeLifeStageAt(tree,z,year)
+ if(stage!=='mature'&&stage!=='ancient')return false
+ const old=z.trees[tree.id]
+ if(old?.fellAt&&old.clearedAt==null&&old.reason==='wind')return false
+ const age=treeLifeAgeAt(tree,z,year)
+ const rec={birth:year+treeLifeStumpYears,stumpUntil:year+treeLifeStumpYears,preStage:stage,preAge:age,species:growthSpec(tree),trunkScale:treeLifeTrunkScale[stage],reason,sign:sign<0?-1:1,
+  fellAt:reason==='sawn'?0:at,clearedAt:reason==='sawn'?at:null,hauling:null}
+ z.trees[tree.id]=rec
+ if(reason==='sawn'){z.harvestCount++;z.harvestLast=Math.floor(year)}
+ else {z.breakCount++;if(reason==='wind')z.queueCount++}
+ return true
+}
+function treeLifeVisualOverride(a){
+ return treeLifeEnabled()?treeLifeVisuals.get(a.id):undefined
+}
+function treeLifeRefresh(z,year,registry){
+ const alive=new Set()
+ for(const a of registry){
+  const stage=treeLifeStageAt(a,z,year)
+  if(stage==='mature')continue
+  alive.add(a.id)
+  const r=z.trees[a.id],scale=stage==='broken'||stage==='sawn'?(r?.trunkScale||1):1
+  const old=treeLifeVisuals.get(a.id)
+  if(!old||old.stage!==stage||old.trunkScale!==scale)treeLifeVisuals.set(a.id,{stage,trunkScale:scale,species:growthSpec(a)})
+ }
+ for(const id of treeLifeVisuals.keys())if(!alive.has(id))treeLifeVisuals.delete(id)
+}
+function treeLifeVisible(a){
+ if(!keepMeadowTree(a)||!a.source||!a.foot)return false
+ if(hanTreeLayoutActive()&&hanRemovedMeadowTrees.has(a.id))return false
+ return true
+}
+function treeLifeCandidates(registry){
+ // Existing native road/lot rejection is the primary filter for added grove.
+ const plotted=new Set(earlyGroveSites(false).map(a=>a.id))
+ const current=valleyLeafLayout.owner===s.c&&valleyLeafLayout.epoch===epoch,leaves=current?new Set(valleyLeafLayout.wanted.map(a=>a.id)):null
+ return registry.filter(a=>treeLifeVisible(a)&&(a.grove?(!a.firstOnly&&plotted.has(a.id)):(a.kind!=='rail'&&(!leaves||leaves.has(a.id))))).map(a=>treeLifeTree(a.id)||a)
+}
+function treeLifeHarvestPool(candidates){
+ const [sx,sy]=earthSourceAnchors[4]
+ return candidates.filter(a=>a.grove&&!a.firstOnly&&a.foot[1]<sy-25&&Math.hypot((a.foot[0]-sx)*.85,a.foot[1]-sy)<200)
+ .sort((a,b)=>Number(!!b.woodlot)-Number(!!a.woodlot)||Math.hypot(a.foot[0]-sx,a.foot[1]-sy)-Math.hypot(b.foot[0]-sx,b.foot[1]-sy)||a.id.localeCompare(b.id))
+}
+function treeLifeHarvest(z,year,now,candidates){
+ if(!sourceOnField(4)){z.harvestNext=null;return}
+ if(!Number.isFinite(z.harvestNext)){z.harvestNext=Math.max(year+1,Number.isFinite(z.harvestLast)?z.harvestLast+1:year+1);return}
+ // One scheduled opportunity per year. The stand has enough staggered
+ // locations for regeneration; no arbitrary economic penalty on shortage.
+ const pool=treeLifeHarvestPool(candidates)
+ for(let limit=0;z.harvestNext<=year+1e-8&&limit<1024;limit++){
+  const due=z.harvestNext
+  z.harvestNext=due+1
+  const eligible=pool.filter(tree=>['mature','ancient'].includes(treeLifeStageAt(tree,z,due))&&!(z.trees[tree.id]?.reason==='wind'&&z.trees[tree.id]?.clearedAt==null))
+  if(eligible.length){
+   // Deterministic rotation through mature eligible stems; never two
+   // cuts in one year even if UI or weather calls update repeatedly.
+   const i=Math.floor(treeLifeHash('harvest:'+Math.floor(due),Math.floor(z.origin*100000))*eligible.length)
+   treeLifeRecordCut(eligible[i],z,due,'sawn',now)
+  }
+ }
+}
+function treeLifeFellCount(z){return Object.values(z.trees).filter(r=>r.reason==='wind'&&r.fellAt&&r.clearedAt==null).length}
+function treeLifeBreakOne(z,year,now,reason,key,candidates,force=false,sign=1){
+ const cy=Math.floor(year)
+ if(z.breakYear!==cy){z.breakYear=cy;z.breaksThisYear=0}
+ if(!force&&(z.breaksThisYear>=2||reason==='wind'&&treeLifeFellCount(z)>=treeLifeMaxWindLogs))return false
+ // Bound to visible rooted artwork, and keep the far background forest
+ // untouched. Flood selects roots in the inundated lower valley only.
+ const pool=candidates.filter(a=>!a.firstOnly&&a.foot[1]>350&&
+  (reason!=='flood'||a.foot[1]>510)&&
+  ['mature','ancient'].includes(treeLifeStageAt(a,z,year))&&
+  (!Object.hasOwn(z.trees,a.id)||z.trees[a.id]?.clearedAt!=null))
+
+ if(!pool.length)return false
+ pool.sort((a,b)=>a.id.localeCompare(b.id))
+ const random=treeLifeHash(key,Math.floor(z.origin*100000)+cy*71)
+ // Flood near the west bank drifts along the actual flow. Other storms
+ // affect a deterministic tree, never the whole forest.
+ if(reason==='flood')pool.sort((a,b)=>a.foot[0]-b.foot[0])
+ const n=reason==='flood'?Math.min(pool.length,6):pool.length
+ const a=pool[Math.floor(random*n)]
+ if(!treeLifeRecordCut(a,z,year,reason,now,sign))return false
+ z.breaksThisYear++;return a.id
+}
+function treeLifeStrongWind(code,strength){return code===6||code===9||code===12||weatherWindMeters(strength)>=10}
+function treeLifeWeather(z,year,now,candidates){
+ const slot=skyCycle(now),event=s.weatherEnd>now?s.weather:-1
+ const flood=event===0&&lastEvent===0&&activeFlood()?.level>.52
+ const nord=event===NORDOST||window.iskraExtremeNordost?.(now)
+ if(flood||nord){
+  const kind=flood?'flood':'nordost',key=kind+':'+Math.floor(s.weatherEnd||now/weatherSlotMS)
+  if(z.stormKind!==kind){
+   z.stormKind=kind;z.stormKey=key
+   const chance=flood?.64:.73
+   if(treeLifeHash(key,Math.floor(z.origin*100000))<chance)
+    treeLifeBreakOne(z,year,now,flood?'flood':'wind',key,candidates,false,nord?-1:1)
+  }
+ }else z.stormKind=''
+ // The ordinary weather sequence is deterministic. A continuous gust is
+ // checked once per slot, not once per frame, even on loading a save.
+ if(slot>z.weatherSlot){
+  const first=slot
+  z.weatherSlot=slot
+  if(!flood&&!nord)for(let k=first;k<=slot;k++){
+   const at=now
+   const code=air(k,at,false),strength=weatherWindStrength(code,-1,at)
+   if(!treeLifeStrongWind(code,strength)||treeLifeHash('gust:'+k,Math.floor(z.origin*100000))>.17)continue
+   const y=treeLifeYear(at)
+   // Weather only claims the currently observed slot; historical actual falls remain saved.
+   treeLifeBreakOne(z,y,at,'wind','gust:'+k,candidates,false,Math.sign(strength))
+  }
+ }
+}
+function treeLifeHaulSafe(at=clockNow()){
+ const day=mapDayCycle(at),code=air(skyCycle(at),at)
+ return sourceOnField(4)&&day.part!=='night'&&day.light>.20&&
+  !(s.weatherEnd>at)&&!activeFirstIce()&&
+  !treeLifeStrongWind(code,weatherWindStrength(code,-1,at))
+}
+function treeLifeFallenEntries(){return treeLifeEnabled()?treeLifeFallenCache:[]}
+function treeLifeRefreshFallen(z){
+ const out=[]
+ for(const [id,rec] of Object.entries(z.trees)){
+  if(!rec?.fellAt||rec.clearedAt!=null||rec.reason==='sawn')continue
+  const tree=treeLifeTree(id);if(tree&&treeLifeVisible(tree))out.push({tree:hanMeadowTree(tree)??tree,rec})
+ }
+ treeLifeFallenCache=out
+}
+function treeLifeAdvanceHaul(z,year,now){
+ const safe=treeLifeHaulSafe(now)
+ // Flood logs are swept out in a single motion, then never reappear.
+ for(const rec of Object.values(z.trees)){
+  if(rec.reason==='flood'&&rec.clearedAt==null&&rec.fellAt&&now-rec.fellAt>=14000)rec.clearedAt=rec.fellAt+14000
+  if(rec.reason==='wind'&&rec.clearedAt==null&&rec.hauling){
+   const h=rec.hauling
+   if(Number.isFinite(h.pausedAt)){
+    if(safe){
+     const dt=Math.max(0,now-h.pausedAt)
+     for(const k of ['start','arrive','pickup','end'])h[k]+=dt
+     delete h.pausedAt
+    }
+   }else if(now>=h.end){rec.clearedAt=h.end;rec.hauling=null;z.carriedCount++}
+   else if(!safe)h.pausedAt=now
+  }
+ }
+ treeLifeRefreshFallen(z)
+ if(!safe||typeof treeLifeHaulPlan!=='function')return
+ // Only one worker/log active, strictly FIFO. Leaving the game does not
+ // cause the same log to be assigned again; a completed timestamp is final.
+ if(treeLifeFallenCache.some(({rec})=>rec.reason==='wind'&&rec.hauling))return
+ const queued=treeLifeFallenCache.filter(({rec})=>rec.reason==='wind'&&now-rec.fellAt>=2300&&!rec.hauling)
+ queued.sort((a,b)=>a.rec.fellAt-b.rec.fellAt||a.tree.id.localeCompare(b.tree.id))
+ const target=queued[0]
+ if(target){
+  const h=treeLifeHaulPlan(target.tree,target.rec,now)
+  if(h&&Number.isFinite(h.end)&&h.end>now&&treeLifeHaulSafe(h.end))target.rec.hauling=h
+ }
+}
+function treeLifeStep(now=clockNow(),force=false){
+ if(!treeLifeEnabled()){treeLifeCurrent=null;treeLifeVisuals.clear();treeLifeFallenCache=[];return}
+ if(!force&&treeLifeOwner===s&&treeLifeEra===epoch&&now>=treeLifeLastStep&&now-treeLifeLastStep<1000)return
+ if(treeLifeOwner!==s||treeLifeEra!==epoch){treeLifeVisuals.clear();treeLifeLastStep=0;treeLifeOwner=s;treeLifeEra=epoch;growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap()}
+ treeLifeLastStep=now
+ const year=treeLifeYear(now),z=treeLifeState(year),registry=treeLifeRegistry()
+ treeLifeCurrent=z
+ if(year+1e-8<z.cursor){treeLifeAdvanceHaul(z,z.cursor,now);treeLifeRefresh(z,z.cursor,registry);return}
+ const candidates=treeLifeCandidates(registry)
+ treeLifeHarvest(z,year,now,candidates)
+ treeLifeWeather(z,year,now,candidates)
+ treeLifeAdvanceHaul(z,year,now)
+ z.cursor=year
+ treeLifeRefresh(z,year,registry)
+}
+window.iskraTreeLifecycle=Object.freeze({
+ info:()=>{const z=treeLifeCurrent;return z?{era:epoch,year:treeLifeYear(),origin:z.origin,harvestCount:z.harvestCount,harvestNext:z.harvestNext,breakCount:z.breakCount,queued:treeLifeFellCount(z),carried:z.carriedCount,states:Object.entries(z.trees).map(([id,a])=>({id,...a}))}:null},
+ age:id=>{const a=treeLifeTree(id);return a&&treeLifeCurrent?treeLifeAgeAt(a,treeLifeCurrent,Math.max(treeLifeYear(),treeLifeCurrent.cursor)):null},
+ stage:id=>{const a=treeLifeTree(id);return a&&treeLifeCurrent?treeLifeStageAt(a,treeLifeCurrent,Math.max(treeLifeYear(),treeLifeCurrent.cursor)):null}
+})
+
 function paintPhenologyTree(a,flood,city=false){
+ if(a&&growthHasStage(a)&&paintTreeGrowthStage(a,flood,city))return true
  if(!a||!leafCycleVisible())return false
  if(a.grove){paintEarlyGrove(a,flood,city);return true}
  const p=leafCycleProfile(seasonTime(),a.index),tile=leafCycleTile(a,p)
@@ -21047,6 +21654,19 @@ const earlyGroveStands=[
  const fx=pine?.5:(art.foot[0]-art.source[0])/art.source[2],fy=pine?[.96,.97,.96][model]:(art.foot[1]-art.source[1])/art.source[3]
  return {id:'early-grove-'+i,owner,art,pine:pine?model:null,foot:[x,y],source:[x-fx*w,y-fy*h,w,h],flip:i%3===1,grove:true,firstOnly}
 })
+/* ISKRA_WOODLOT_SURVEY_V1. Six modestly denser points behind source 4,
+   not in its work area; pass the existing road and occupied lot filters. */
+for(const [i,x,y,h,spec] of [
+ [0,979,442,60,'east-low-birch'],[1,1014,425,58,'hillside-copper'],
+ [2,1052,418,63,'near-copper-tree'],[3,1090,448,64,'east-lower-copper'],
+ [4,1121,483,60,'east-low-birch'],[5,1064,460,57,'hillside-gold']
+]){
+ const art=leafCycleLookup[spec]
+ const width=Math.round(h*art.source[2]/art.source[3]),
+  rx=(art.foot[0]-art.source[0])/art.source[2],ry=(art.foot[1]-art.source[1])/art.source[3]
+ earlyGroveStands.push({id:'woodlot-'+i,owner:-1,art,pine:null,foot:[x,y],source:[x-rx*width,y-ry*h,width,h],flip:i%2===1,grove:true,firstOnly:false,woodlot:true})
+}
+
 function groveRoadNear(x,y,path,wide){
  // Compare native-plate coordinates. Extra padding accounts for root spread
  // and the road shoulders, without removing trees whose crowns overhang a verge.
@@ -21166,6 +21786,7 @@ function earlyGroveTile(a,city){
  return tile
 }
 function paintEarlyGrove(a,flood,city){
+ if(growthHasStage(a)&&paintTreeGrowthStage(a,flood,city))return
  if(a.firstForestBatch){paintFirstForestBatch(a);return}
  const rect=a.displaySource??a.source
  const [x,y,w,h]=rect,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
@@ -21216,16 +21837,24 @@ function firstForestDrawOrder(sites){
  firstForestClusters.set(sites,out);return out
 }
 function paintFirstForestBatch(a){
+ 
  const m=ctx.getTransform()
  if(m.b||m.c||m.a<=0||m.d<=0||m.e||m.f){
   for(const tree of a.firstForestBatch)paintEarlyGrove(tree,null,false)
   return
  }
  const xs=m.a*W/1536,ys=m.d*H/1024
- const [x0,y0,x1,y1]=a.bounds
+ const variants=a.firstForestBatch.map(tree=>growthHasStage(tree)?growthFrame(tree):null)
+ const rects=a.firstForestBatch.map((tree,i)=>variants[i]?.rect??tree.source)
+ let [x0,y0,x1,y1]=a.bounds
+ if(variants.some(Boolean)){
+  x0=y0=Infinity;x1=y1=-Infinity
+  a.firstForestBatch.forEach((tree,i)=>{const [u,v,w,h]=rects[i],x=tree.flip?2*tree.foot[0]-u-w:u
+   x0=Math.min(x0,x);y0=Math.min(y0,v);x1=Math.max(x1,x+w);y1=Math.max(y1,v+h)})
+ }
  const x=Math.floor(x0*xs)-2,y=Math.floor(y0*ys)-2
  const w=Math.ceil(x1*xs)+2-x,h=Math.ceil(y1*ys)+2-y
- const ids=a.firstForestBatch.map(tree=>earlyGroveTile(tree,false))
+ const ids=a.firstForestBatch.map((tree,i)=>variants[i]?.tile??earlyGroveTile(tree,false))
  if(ids.some(i=>!i))return
  const previous=firstForestCache.get(a.id)
  let layer
@@ -21235,7 +21864,7 @@ function paintFirstForestBatch(a){
   const q=layer.getContext('2d');q.imageSmoothingQuality='high'
   q.setTransform(xs,0,0,ys,-x,-y)
   a.firstForestBatch.forEach((tree,i)=>{
-   const [u,v,width,height]=tree.source
+   const [u,v,width,height]=rects[i]
    if(tree.flip){q.save();q.translate(2*tree.foot[0],0);q.scale(-1,1)}
    q.drawImage(ids[i],u,v,width,height)
    if(tree.flip)q.restore()
@@ -29647,7 +30276,7 @@ function paintValleyDecorShadows(){
   const site=firstWorkTorchSite(i);if(site)paintHistoricTorchShadow(...site,lights,seasonEase(clamp01((darkness-.47)/.48)))
  }
  const opacity=ctx.globalAlpha
- const tree=(im,dst,root,flip=false,weight=1)=>{
+ const tree=(im,dst,root,flip=false,weight=1,growthLean=0)=>{
   if(!im||weight<=.01)return
   const [u,j,w,h]=dst,[x,y]=root
   if(x < -w || x > W+w || y<0 || y>H+h)return
@@ -29667,7 +30296,7 @@ function paintValleyDecorShadows(){
    const wx=pose?0:w/m.w,hy=pose?0:h/m.h
    const ray=dawnShadowDirection(light,x,y,1,1)
    ctx.save();ctx.globalAlpha=opacity*a
-   ctx.transform(flip?-1:1,0,-ray.x*.82,-ray.y*.78,0,.13)
+   ctx.transform(flip?-1:1,0,-ray.x*.82+growthLean*(flip?-1:1),-ray.y*.78,0,.13)
    if(pose){
     const c=pose.clip,k=pose.frame,pw=c.pad*w/c.w,ph=c.padY*h/c.h
     const scaleX=(w+2*pw)/c.mw,scaleY=(h+2*ph)/c.mh
@@ -29688,6 +30317,7 @@ function paintValleyDecorShadows(){
  const nativeRect=a=>[a[0]*W/1536,a[1]*H/1024,a[2]*W/1536,a[3]*H/1024]
  const grove=a=>{
   if(a.firstForestBatch){for(const p of a.firstForestBatch)grove(p);return}
+  if(growthHasStage(a)){const v=growthFrame(a);if(v){tree(v.mask,nativeRect(v.rect),uxy(a.foot),a.flip,1,growthWind(a,v,uxy(a.foot)[0]));return}}
   const tile=a.grove?earlyGroveTile(a,false):leafCycleTile(a,leafCycleProfile(seasonTime(),a.index))
   const im=a.grove?(earlyGroveRigAlbedo.get(tile)??tile):tile
   if(im&&a.source)tree(im,nativeRect(a.displaySource??a.source),uxy(a.foot),a.flip)
@@ -32921,6 +33551,7 @@ function paintGroundDepth(t,ms,flood,historic){
  farmSupplyFrame(ms,flood,add)
  firstTradeFrame(ms,flood,add)
  villageWoodFrame(ms,flood,add)
+ if(historic)treeLifeHaulFrame(ms,flood,add)
  campKeepers(t,flood,add)
  questWorldFoot(questWorldCatalogue(),t,add)
  if(iskraFestiveArtActive()&&!flood)pushMeadowTypedDepth(festiveSpot()[1],'holiday-tree',9,null)
@@ -46601,6 +47232,34 @@ function status(){return {ready:ready(),epoch:epoch+1,season:calendarClimate(),p
 window.iskraEventLab={setEra,setSeason:season,setTime:daytime,setWeather:weather,natural,stopEvents,disaster,bonus,guest,mystery,folklore,sky,expedition,claim,diplomacy,reset,status,ball,circles,artifact,mammoths}
 const panel=document.createElement('section');panel.id='iskraEventLab';panel.innerHTML='<header><b>Тестовый стенд · отдельное сохранение</b><button type="button" data-toggle>▾</button></header><div class="lab-body"><p>Все изменения только в тестовом сохранении.</p><div id="lab-status" role="status">Загрузка игры…</div></div>';document.body.append(panel)
 const body=panel.querySelector('.lab-body'),statusEl=panel.querySelector('#lab-status')
+;(()=>{
+const panel=document.createElement('details')
+panel.id='iskraTreeGrowthLab'
+panel.innerHTML='<summary>Деревья: возраст и пни</summary><p>Меняются только указанные деревья в тестовом стенде.</p>'
+const tree=document.createElement('select'),stage=document.createElement('select'),type=document.createElement('select')
+const stages={seedling:'Сеянец',young:'Молодое',middle:'Среднее',mature:'Взрослое (исходное)',ancient:'Очень старое',broken:'Сломанный пень',sawn:'Спиленный пень'}
+const species={oak:'Дуб',birch:'Берёза',willow:'Ива',spruce:'Ель',larch:'Лиственница',pine:'Сосна',maple:'Клён',apple:'Плодовое'}
+const option=(select,value,label)=>{const a=document.createElement('option');a.value=value;a.textContent=label;select.append(a)}
+for(const [id,title] of Object.entries(stages))option(stage,id,title)
+option(type,'','Родной вид дерева')
+for(const [id,title] of Object.entries(species))option(type,id,title)
+stage.value='mature'
+function refresh(){
+ const was=tree.value;tree.replaceChildren()
+ const visible=[...Object.values(leafCycleLookup),...earlyGroveSites(false)].filter(treeLifeVisible)
+ for(const a of visible){const [x,y]=a.foot;option(tree,a.id,(species[growthSpec(a)]||'Дерево')+' · '+Math.round(x)+', '+Math.round(y)+' · '+a.id)}
+ if([...tree.options].some(o=>o.value===was))tree.value=was
+ stage.value=iskraTreeGrowth.current(tree.value);type.value=''
+}
+function field(name,input){const label=document.createElement('label');label.textContent=name;label.append(input);panel.append(label)}
+field('Дерево',tree);field('Стадия',stage);field('Вид',type)
+tree.onfocus=refresh;tree.onchange=()=>{stage.value=iskraTreeGrowth.current(tree.value);type.value=''}
+const apply=document.createElement('button');apply.type='button';apply.textContent='Применить';apply.onclick=()=>iskraTreeGrowth.setStage(tree.value,stage.value,type.value||undefined)
+const reset=document.createElement('button');reset.type='button';reset.textContent='Восстановить деревья';reset.onclick=()=>{iskraTreeGrowth.clear();refresh()}
+panel.append(apply,reset);body.append(panel);reset.textContent='Сбросить тестовые стадии'
+panel.addEventListener('toggle',()=>{if(panel.open)refresh()})
+})();
+
 panel.querySelector('[data-toggle]').onclick=()=>{body.hidden=!body.hidden;panel.querySelector('[data-toggle]').textContent=body.hidden?'▸':'▾'}
 function menu(label,items,fn){
  const row=document.createElement('label'),select=document.createElement('select'),icon=document.createElement('span'),btn=document.createElement('button');icon.textContent=label;btn.textContent='▶';btn.type='button'
