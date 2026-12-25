@@ -10308,7 +10308,7 @@ function firstJourneyDock(step){
  if(step==='journey-cave')return [
   'Маршрут 3/4 · Разведайте пещеру',
   score<gates[1]?'Для пещеры нужно '+gates[1]+' уровней суммарно: '+score+'/'+gates[1]+'.':
-   s.c.trip?'Сначала завершите текущую экспедицию.':'Откройте новость о Горной пещере и выберите дальний маршрут; возвращения ждать не нужно.',
+   s.c.trip?'Сначала завершите текущую экспедицию.':caveLeadCompleted()?'Ближний путь исследован. Откройте новую весть о горной пещере и выберите дальнюю разведку.':'Откройте новость о Горной пещере и выберите дальний маршрут; возвращения ждать не нужно.',
   score<gates[1]?'К источникам':s.c.trip?'К экспедициям':'Открыть новости',
   'После открытия Древнего Китая и 10 общих уровней появится новость о Горной пещере. Откройте её и выберите дальнюю разведку. Это экспедиция, не покупка. Она принесёт артефакты и откроет технологию. Следующая цель доступна сразу после отправления.']
  if(step==='journey-village')return introEraDock(Math.min(2,epoch+1),'Маршрут 4/4 · Откройте следующую эпоху')
@@ -33808,7 +33808,7 @@ function report(type,id,extra=0){
  let a=story();a.news.unshift([type,id,Math.floor(life().year),extra]);if(soundAutomating||offlineTick||offlineAbilityCast)silentSoundNews.add(a.news[0]);a.news.length=Math.min(80,a.news.length)
 }
 function headline([type,id,year,extra]){
- if(type===EXPEDITION_OPPORTUNITY_NEWS)return id===1?'Путники сообщили о входе в горную пещеру. Можно отправить разведчиков.':'Соседи указали безопасные тропы. Можно отправить экспедицию для разведки окрестностей.'
+ if(type===EXPEDITION_OPPORTUNITY_NEWS)return id===1?'Путники сообщили о входе в горную пещеру. Можно отправить разведчиков.':id===2&&year===0&&extra===1?'Ближняя разведка нашла безопасный подход к горной пещере. Теперь можно отправить дальнюю экспедицию.':'Соседи указали безопасные тропы. Можно отправить экспедицию для разведки окрестностей.'
  if(type===CAVE_HUNT_NEWS)return caveHuntStories[id]?.[0]||"Вести с охоты"
  if(type===CAVE_BUILD_NEWS)return 'На поляне появился новый источник: '+(names[id]?.[0]||'постройка')+'.'
  if(type===CAVE_EXPEDITION_NEWS)return 'Отряд вернулся '+(id===0?'из леса':'с вылазки')+(extra>=0&&relics[extra]?' и принёс находку: '+relics[extra]+'.':'.')
@@ -33943,7 +33943,7 @@ function caveStampArt(key){return caveEraIcons[key]?.[1]||caveScratch[key]||cave
 function caveStamp(key){return caveTile(key,caveStampArt(key))}
 function caveStorySubject(row){
  const [type,id,year,extra]=row
- if(type===EXPEDITION_OPPORTUNITY_NEWS)return id===1?'caveMouth':'trail'
+ if(type===EXPEDITION_OPPORTUNITY_NEWS)return id===1||isCaveFollowupNews(row)?'caveMouth':'trail'
  if(type===CAVE_BUILD_NEWS)return caveSourceStamps[id]||'woodGatherer'
  if(type===CAVE_EXPEDITION_NEWS)return id===0?'woodland':'caveMouth'
  if(type===CAVE_HUNT_NEWS)return caveHuntStories[id]?.[1][0]||'hunters'
@@ -34118,7 +34118,7 @@ const calamityTripDetails=[
 function newsExpeditionData(row){
  if(!Array.isArray(row)||row.length!==4||!row.every(Number.isFinite))return null
  const [type,id,year,extra]=row
- if(type===EXPEDITION_OPPORTUNITY_NEWS)return id===1?{title:'Пещера за горным склоном',detail:'Отряд изучил проход и отметил безопасный путь к пещере.'}:{title:'Разведка окрестностей',detail:'Отряд проверил тропы, указанные соседями, и зарисовал безопасный путь.'}
+ if(type===EXPEDITION_OPPORTUNITY_NEWS)return isCaveFollowupNews(row)?{title:'Продолжение разведки горной пещеры',detail:'Отряд добрался до горной пещеры и обследовал её.'}:id===1?{title:'Пещера за горным склоном',detail:'Отряд изучил проход и отметил безопасный путь к пещере.'}:{title:'Разведка окрестностей',detail:'Отряд проверил тропы, указанные соседями, и зарисовал безопасный путь.'}
  if(type===0&&peaks[id])return {title:peaks[id],detail:mountainTripDetails[id]||'Отряд отметил место события, состояние склонов и подходы к перевалу.'}
  if(type===2&&events[id])return {title:events[id][0],detail:id===0&&extra===1?'На рисовых участках вода оставила влажную почву и дала растениям благоприятные условия. Разведчики отметили пригодные для посева участки.':(calamityTripDetails[id]||(id===NORDOST?'Сильный ветер принёс снег. Отряд осмотрел заметённые тропы и укрытия.':id===RIDGE_WALKER?'Разведчики нашли необычные следы на хребте, оценили размеры и отметили безопасный подход.':'Отряд осмотрел место события, зафиксировал последствия и безопасный путь обратно.'))}
  if(type===18&&folkloreRows[id])return {title:'Необычный след',detail:'Разведчики посетили место знака. '+folkloreRows[id][10]+' Отряд записал свидетельства и расположение находки.'}
@@ -34144,14 +34144,23 @@ function rememberExpeditionNews(row,run,world){
  a.tripNewsDone=done.slice(-1152)
 }
 function sameActiveExpeditionNews(row){const trip=s.c.trip;return !!trip&&trip.newsRun===s.c.runs&&trip.world===s.c.world&&sameExpeditionNews(trip.newsRow,row)}
+function isCaveFollowupNews(row){return !!row&&row[0]===EXPEDITION_OPPORTUNITY_NEWS&&row[1]===2&&row[2]===0&&row[3]===1}
+function caveLeadCompleted(){return expeditionNewsCompleted([EXPEDITION_OPPORTUNITY_NEWS,1,0,1])}
+function expeditionNewsUsable(row){return !isCaveFollowupNews(row)||epoch===1&&!s.c.techs.includes(1)&&caveLeadCompleted()}
+function expeditionNewsRouteAllowed(row,i){return !!row&&(!isCaveFollowupNews(row)||i===1&&expeditionNewsUsable(row))}
+function expeditionNewsRouteIds(row){return isCaveFollowupNews(row)?[1].filter(tripOK):expeditionRouteIds()}
 function ensureExpeditionOpportunityNews(){
  if(!expeditionSignalKnown()||s.c.trip)return null
  // One persistent, genuine opening bulletin per early world/cycle, not a
  // regenerating free-route button. The first cave lesson gets its own lead.
  const cave=epoch===1&&!s.c.techs.includes(1)&&score>=expeditionLevelGate(1)
  if(!cave&&s.c.trips)return null
- const id=cave?1:0
- if(!tripOK(id)||score<expeditionLevelGate(id))return null
+ const route=cave?1:0
+ if(!tripOK(route)||score<expeditionLevelGate(route))return null
+ // A near route can consume the first cave invitation without completing
+ // the cave lesson. Issue one distinct, permanent follow-up (far only).
+ // The existing completed-news ledger also repairs older affected saves.
+ const id=cave&&caveLeadCompleted()?2:route
  const row=[EXPEDITION_OPPORTUNITY_NEWS,id,0,epoch]
  if(expeditionNewsCompleted(row))return null
  const news=story().news,old=news.find(v=>sameExpeditionNews(v,row))
@@ -34161,18 +34170,18 @@ function ensureExpeditionOpportunityNews(){
 function expeditionNewsInArchive(row){return !!row&&story().news.some(v=>sameExpeditionNews(v,row))}
 function newsTripCurrent(){
  const v=newsTripSelected
- return pane===2&&!s.c.trip&&v&&v.run===s.c.runs&&v.world===s.c.world&&v.era===epoch&&newsExpeditionData(v.row)&&!expeditionNewsCompleted(v.row)&&expeditionNewsInArchive(v.row)?v.row:null
+ return pane===2&&!s.c.trip&&v&&v.run===s.c.runs&&v.world===s.c.world&&v.era===epoch&&newsExpeditionData(v.row)&&expeditionNewsUsable(v.row)&&!expeditionNewsCompleted(v.row)&&expeditionNewsInArchive(v.row)?v.row:null
 }
 function openNewsExpedition(row){
- if(!expeditionSignalKnown()||!newsExpeditionData(row)||!expeditionNewsInArchive(row)||expeditionNewsCompleted(row)){book(13);return}
+ if(!expeditionSignalKnown()||!newsExpeditionData(row)||!expeditionNewsUsable(row)||!expeditionNewsInArchive(row)||expeditionNewsCompleted(row)){book(13);return}
  if(s.c.trip){book(2);return}
  book(2,row)
 }
 function historyPanel(){
  newsTripRows=festiveNewsRows(false)
  return '<section class="news-page'+(epoch===0?' cave-news-page':'')+'">'+edition()+(epoch===0?'<h3 class="news-card-mast">'+iskraNewsSprite('cavePainting','news-story-art')+'<span>Наскальная живопись</span></h3><p>Шаман говорит о погоде и предсказаниях. Охоту и остальные события племя рисует на скале.</p>':'<h3>Вести · '+lineage(story())+'</h3>')+'<p>'+forecast()+'</p>'+newsTripRows.map((row,j)=>{
- const data=newsExpeditionData(row),r=data&&tripReportFor(row),done=data&&expeditionNewsCompleted(row),active=data&&sameActiveExpeditionNews(row),ready=data&&expeditionSignalKnown()&&!done&&!s.c.trip
- const action=done?'✓ Исследовано':active?(s.c.trip.end>clockNow()?'Отряд в пути':'Отряд вернулся'):ready?button('Исследовать','news-trip',j):data&&s.c.trip?'Сначала завершите текущую экспедицию':row[0]===1?button('Эффект','reveal',row[1]):''
+ const data=newsExpeditionData(row),r=data&&tripReportFor(row),done=data&&expeditionNewsCompleted(row),active=data&&sameActiveExpeditionNews(row),ready=data&&expeditionSignalKnown()&&!done&&!s.c.trip&&expeditionNewsUsable(row)
+ const action=done?'✓ Исследовано':active?(s.c.trip.end>clockNow()?'Отряд в пути':'Отряд вернулся'):ready?button('Исследовать','news-trip',j):isCaveFollowupNews(row)&&!expeditionNewsUsable(row)?(s.c.techs.includes(1)?'✓ Пещера уже разведана':'Разведка завершена'):data&&s.c.trip?'Сначала завершите текущую экспедицию':row[0]===1?button('Эффект','reveal',row[1]):''
  const body=headline(row)+(r?'<p><b>Отчёт экспедиции:</b> '+data.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ.</p>':'')
  let markup=card('<span class="news-card-mast">'+(epoch===0?caveNewsFrames(row):iskraNewsSprite(iskraNewsTopicKey(row),'news-story-art'))+'<span>'+newsKind(row)[0]+'</span></span>',body,action)
  if(ready)markup=markup.replace('<article>','<article class="news-expedition-click" data-trip-news="'+j+'">')
@@ -34511,7 +34520,7 @@ function newCommand(act,i){
 function book(tab,expeditionNewsRow=null){
  if(residentQuestsPaused&&tab===12||tab===11&&!encyclopediaAvailable()||tab===2&&!expeditionSignalKnown())return
  // Only an explicit news selection can leave the launch form authorized.
- newsTripSelected=tab===2&&expeditionNewsRow&&!s.c.trip&&newsExpeditionData(expeditionNewsRow)&&expeditionNewsInArchive(expeditionNewsRow)&&!expeditionNewsCompleted(expeditionNewsRow)?{run:s.c.runs,world:s.c.world,era:epoch,row:expeditionNewsRow.slice()}:null
+ newsTripSelected=tab===2&&expeditionNewsRow&&!s.c.trip&&newsExpeditionData(expeditionNewsRow)&&expeditionNewsUsable(expeditionNewsRow)&&expeditionNewsInArchive(expeditionNewsRow)&&!expeditionNewsCompleted(expeditionNewsRow)?{run:s.c.runs,world:s.c.world,era:epoch,row:expeditionNewsRow.slice()}:null
  if(atlas.open&&pane!==tab)soundFX('ui_tab',2)
  const group=sets.findIndex(a=>a.includes(tab));if([0,1,4].includes(group)&&!chronicleGroupKnown(group)){tab=encyclopediaAvailable()?11:13}if(group>=0&&![0,1,3,4].includes(group)){addUnique(archive().chronicleSeenGroups??=[],group);save()}
  pane=tab;notice='';panel();if(!atlas.open)atlas.showModal();atlasBody.scrollTop=0
@@ -39167,7 +39176,7 @@ function expeditionQuote(i){
  return {cost,payout}
 }
 function expeditionRouteTitle(i,row=null){
- return row?(i===expeditionRouteIds()[0]?'Ближняя разведка':'Дальняя разведка') : voyages[i]
+ return row?(isCaveFollowupNews(row)?'Дальняя разведка · Горная пещера':i===expeditionRouteIds()[0]?'Ближняя разведка':'Дальняя разведка') : voyages[i]
 }
 function expeditionRouteGuideStep(){return Math.max(0,Math.min(3,archive().expeditionRouteGuideStep||0))}
 function expeditionRouteGuide(){
@@ -39180,7 +39189,7 @@ function expeditionRouteGuide(){
  return '<div class="trip-guide-grid"><div class="trip-guide-slot" data-side="'+side+'">'+arrow+'<section class="trip-guide" data-side="'+side+'"><b>'+title+' · '+(step+1)+'/3</b><p>'+desc+'</p><div class="trip-guide-actions">'+button('×','trip-guide-close')+button(step<2?'Продолжить':'Выбрать маршрут','trip-guide-next')+'</div></section></div></div>'
 }
 function expeditionRouteMarkup(i){
- const c=s.c,row=newsTripCurrent(),quote=expeditionQuote(i),first=!c.trips&&!c.trip&&!archive().expeditionLessonSeen,enabled=!!row&&!c.trip&&score>=expeditionLevelGate(i)&&s.e>=quote.cost
+ const c=s.c,row=newsTripCurrent(),quote=expeditionQuote(i),first=!c.trips&&!c.trip&&!archive().expeditionLessonSeen,enabled=expeditionNewsRouteAllowed(row,i)&&!c.trip&&score>=expeditionLevelGate(i)&&s.e>=quote.cost
  const data=row&&newsExpeditionData(row),art=artExpFloor[i]==null?'без арт.':(1+Math.floor(i/2))+' арт. · '+artRanks[artExpFloor[i]].toLowerCase()+'+'
  const info='<div class="trip-quote" data-route="'+i+'"><b>Снаряжение: <span data-trip-cost>'+fmt(quote.cost)+'</span> ϟ</b> · '+expeditionDurationLabel(i)+'<br>Награда: <span data-trip-reward>'+fmt(quote.payout)+'</span> ϟ<br><span class="trip-reward-info">'+(i+1)+' ресурс. · '+art+(data?' · отчёт':'')+'</span><br><span data-trip-need>'+(score<expeditionLevelGate(i)?'Требуется '+expeditionLevelGate(i)+' суммарных ур.':s.e<quote.cost?'Не хватает '+fmt(quote.cost-s.e)+' ϟ':'')+'</span></div>'
  let html=card(expeditionRouteTitle(i,row),info,button('Отправить','send',i,!enabled))
@@ -39194,7 +39203,7 @@ function updateExpeditionQuotes(){
   if(!b)continue
   const cost=fmt(q.cost),reward=fmt(q.payout),need=score<expeditionLevelGate(i)?'Требуется '+expeditionLevelGate(i)+' суммарных ур.':s.e<q.cost?'Не хватает '+fmt(q.cost-s.e)+' ϟ':''
   for(const [sel,t] of [['[data-trip-cost]',cost],['[data-trip-reward]',reward],['[data-trip-need]',need]]){const n=el.querySelector(sel);if(n.textContent!==t)n.textContent=t}
-  b.disabled=!newsTripCurrent()||!!s.c.trip||!tripOK(i)||score<expeditionLevelGate(i)||s.e<q.cost
+  b.disabled=!expeditionNewsRouteAllowed(newsTripCurrent(),i)||!!s.c.trip||!tripOK(i)||score<expeditionLevelGate(i)||s.e<q.cost
  }
 }
 function expeditionDurationLabel(i){
@@ -39863,7 +39872,7 @@ function command(act,i){
  if(act==='trip-default'){book(13);return}
  if(act==='tab')newsTripSelected=null
  // Guard the real command itself, not just its visible buttons.
- if(act==='send'&&(!atlas.open||!newsTripCurrent()))return
+ if(act==='send'&&(!atlas.open||!expeditionNewsRouteAllowed(newsTripCurrent(),i)))return
  if(act==='tab'&&(i===2&&!expeditionSignalKnown()||i===11&&!encyclopediaAvailable()||!chronicleGroupKnown(sets.findIndex(a=>a.includes(i)))))return
  if(act==='tab'&&(i===0&&progressionCurrent==='chronicle'||i===2&&progressionCurrent==='expedition'))dismissProgressionHint()
  if(act==='trip-guide-next'||act==='trip-guide-close'){archive().expeditionRouteGuideStep=act==='trip-guide-close'?3:Math.min(3,expeditionRouteGuideStep()+1);save();panel();return}
@@ -39904,7 +39913,7 @@ function command(act,i){
   if(advisor(i))c.crew=c.crew.filter(x=>x!==i)
   else if(c.crew.length<3)c.crew.push(i)
  }
- if(act==='send'&&atlas.open&&newsTripCurrent()&&tripOK(i)&&!c.trip&&score>=expeditionLevelGate(i)){
+ if(act==='send'&&atlas.open&&expeditionNewsRouteAllowed(newsTripCurrent(),i)&&tripOK(i)&&!c.trip&&score>=expeditionLevelGate(i)){
   const express=c.rareExpress===true,quote=expeditionQuote(i),row=newsTripCurrent()
   if(s.e<quote.cost){notice='Не хватает '+fmt(quote.cost-s.e)+' ϟ на снаряжение.';panel();return}
   s.e-=quote.cost
@@ -40004,7 +40013,7 @@ function panel(){
    if(first&&allTutorialsEnabled())html+='<div class="trip-lesson"><b>Первая экспедиция · '+(c.trip.end>now?'2/3':'3/3')+'</b><p>Отряд '+(c.trip.end>now?'в пути. Можно продолжать строительство. Когда таймер закончится, нажмите «Забрать».':'вернулся! Нажмите «Забрать», чтобы получить энергию, ресурсы и отчёт.')+'</p></div>'
    html+=card((data?data.title:voyages[c.trip.id])+' · '+worlds[c.trip.world],timer(c.trip)+(c.trip.paid?'<br>Потрачено: '+fmt(c.trip.paid)+' ϟ · Награда: '+fmt(c.trip.payout)+' ϟ':''),button('Забрать','claim',0,c.trip.end>now))
   }
-  if(data&&!c.trip){html+='<div class="trip-routes">'+expeditionRouteIds().map(expeditionRouteMarkup).join('')+'</div>';if(first)html+=expeditionRouteGuide()}
+  if(data&&!c.trip){if(isCaveFollowupNews(row))html+='<p>Ближний путь уже изучен. По этой новости доступна только дальняя разведка.</p>';html+='<div class="trip-routes">'+expeditionNewsRouteIds(row).map(expeditionRouteMarkup).join('')+'</div>';if(first&&!isCaveFollowupNews(row))html+=expeditionRouteGuide()}
   else if(!c.trip)html+=card('Вести о разведке','Найдите новость о месте или событии. Нажмите «Исследовать», чтобы выбрать ближний или дальний маршрут.',button('Открыть новости','tab',13))
   if(!first){const reports=(archive().tripReports||[]).filter(r=>r.world===c.world&&r.run===c.runs).slice(-5).reverse();if(reports.length)html+='<h3>Отчёты разведчиков</h3>'+reports.map(r=>card(newsExpeditionData(r.row)?.title||'Отчёт',newsExpeditionData(r.row)?.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ')).join('')}
  }
