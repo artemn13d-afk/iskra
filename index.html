@@ -7917,11 +7917,19 @@ function stepFirstIce(ms=performance.now()){
  }
  return false
 }
-const firstIceSnowStart=.15,firstIceMillStop=.30
+const firstIceSnowStart=.15,firstIceSnowFull=.20,firstIceMillStop=.30
 function firstIceSnowMix(p){
  const progress=firstIceShare(p)
- // The first visible dusting starts exactly at 15%, even on a summer plate.
- // Keep the previous fully frozen endpoint and smoothly increase coverage.
+ // First dusting at 15%; fully registered winter meadow at 20%.
+ // The full winter plate replaces the summer plate, not a white screen veil.
+ if(progress<firstIceSnowStart)return 0
+ if(progress>=firstIceSnowFull)return 1
+ return .10+.90*seasonEase(clamp01((progress-firstIceSnowStart)/(firstIceSnowFull-firstIceSnowStart)))
+}
+// Snow cover and open-water freeze are separate. Preserve the existing
+// current fade, mill-stop and disaster progression independently of snow.
+function firstIceRiverFreezeMix(p){
+ const progress=firstIceShare(p)
  if(progress<firstIceSnowStart)return 0
  return .10+.90*seasonEase(clamp01((progress-firstIceSnowStart)/(33/42-firstIceSnowStart)))
 }
@@ -24948,7 +24956,7 @@ function drawRiverSample(q,sample,weight,rows){
  q.globalAlpha=weight;q.drawImage(sample,0,0,w,rows,0,0,w,rows)
 }
 function paintRiverCurrent(t,art,v=null,city=false){
- const ice=activeFirstIce(),freeze=ice?firstIceSnowMix(ice):0
+ const ice=activeFirstIce(),freeze=ice?firstIceRiverFreezeMix(ice):0
  if(freeze>.98)return
  const {x,y,w,h}=riverTile
  if(riverSheet.naturalWidth!==w*4||riverSheet.naturalHeight!==h||cityGeneratorMotionPreference.matches||!art.terrain.naturalWidth)return
