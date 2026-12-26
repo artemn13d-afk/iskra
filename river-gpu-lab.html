@@ -4765,7 +4765,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v53.js?v=3"></script>
+<script src="./event-lab-addon-v53.js?v=4"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -8088,7 +8088,10 @@ function stepGreatDrought(ms=performance.now()){
  const dt=ms-c.last;if(dt<0)return false;c.last=ms;
  if(dt<=5000)p.elapsed=Math.min(GREAT_DROUGHT_MS,p.elapsed+dt);
  const f=greatDroughtShare(p),phase=f>=.70?2:f>=.30?1:0;
- if(phase>p.phase){p.phase=phase;greatDroughtNews(phase+1);if(phase===2&&p.firePossible)p.fire=true;save()}
+ if(phase>p.phase){p.phase=phase;greatDroughtNews(phase+1);save()}
+ if(phase===2&&p.firePossible&&!p.fire){
+  if(window.iskraDryThunder?.(clockNow())) requestForestLightning(p,()=>activeGreatDrought()===p&&!p.fire&&!!window.iskraDryThunder?.(clockNow()),()=>{p.fire=true;save()});
+  else if(!forestLightning||forestLightning.owner!==p||!forestLightning.valid()){p.fire=true;save()}}
  if(f<1)return false;
  tick();
  if(s.e>=p.goal){
@@ -43670,7 +43673,7 @@ function happinessWonderBuildNeed(era=epoch,levels=s.l){
 function happinessMilestoneHtml(q=happinessMilestoneRequest(),w=happinessWonderBuildNeed()){
  let out=''
  if(q)out='<p><b>Просьба жителей: развить все источники до '+q.target+' уровня.</b> '+q.done+'/'+q.total+'. '+(q.fulfilled?'Выполнено.':'Повышайте уровни постепенно: потребности растут с доходом.')+'</p>'
- if(w)out+='<p><b>Просьба жителей: '+(w.active?'достроить «'+esc(w.label)+'»':'построить чудо света')+'.</b> '+(w.fulfilled?'Выполнено, +5% восстановлено.':'Не выполнено: −5% счастья.')+'</p>'+(!w.fulfilled?'<button type="button" onclick="happinessOpenWonders()">К чудесам света</button>':'')
+ if(w)out+='<p><b>Просьба жителей: '+(w.active?'достроить «'+esc(w.label)+'»':'построить чудо света')+'.</b> '+(w.fulfilled?'Выполнено, <span class="joy-positive">+5%</span> восстановлено.':'Не выполнено: <span class="joy-negative">−5%</span> счастья.')+'</p>'+(!w.fulfilled?'<button type="button" onclick="happinessOpenWonders()">К чудесам света</button>':'')
  return out
 }
 function happinessResearchTier(earned=happinessCycleEarned()){
@@ -43843,14 +43846,14 @@ function happinessWarNeed(era=epoch,refresh=true){
  return {fulfilled,penalty:fulfilled?0:3,losses:Math.max(0,defeats-r.lossBaseline)}
 }
 function happinessWarHtml(q=happinessWarNeed()){
- return !q?'':'<p><b>Военная просьба жителей: победить в сражении.</b> '+(q.fulfilled?'Выполнено, +3% восстановлено.':'Не выполнено: −3% счастья. Победа засчитывается после завершения боя.'+(q.losses?' Поражения после просьбы: '+q.losses+'.':''))+'</p>'+(!q.fulfilled?'<button type="button" onclick="happinessOpenNeighbors()">К соседям и обороне</button>':'')
+ return !q?'':'<p><b>Военная просьба жителей: победить в сражении.</b> '+(q.fulfilled?'Выполнено, <span class="joy-positive">+3%</span> восстановлено.':'Не выполнено: <span class="joy-negative">−3%</span> счастья. Победа засчитывается после завершения боя.'+(q.losses?' Поражения после просьбы: '+q.losses+'.':''))+'</p>'+(!q.fulfilled?'<button type="button" onclick="happinessOpenNeighbors()">К соседям и обороне</button>':'')
 }
 function happinessResearchRevealed(d){
  const r=s.b?.happinessResearch;return !!r&&r.kind==='discovery'&&r.run===s.c?.runs&&r.era===epoch&&r.id===d.id
 }
 function happinessResearchHtml(q=happinessResearchNeed()){
  if(!q)return ''
- const status=q.fulfilled?'Выполнено, +5% восстановлено.':'Не выполнено: −5% счастья.'
+ const status=q.fulfilled?'Выполнено, <span class="joy-positive">+5%</span> восстановлено.':'Не выполнено: <span class="joy-negative">−5%</span> счастья.'
  if(q.kind==='artifact')return '<p><b>Просьба жителей: получить новый артефакт.</b> '+status+' Прогресс: '+Number(q.fulfilled)+'/1.</p>'+
  '<p>Засчитывается новая находка: отправьте дальнюю экспедицию из новостей или обнаружьте пасхалку. Уже имеющиеся предметы не считаются.</p>'+
  (!q.fulfilled?'<button type="button" onclick="happinessOpenAdventure()">К новостям</button>':'')
@@ -44265,6 +44268,7 @@ function weatherJoyNegative(now,code,temp){
  // again as heat, or fire again as drought. Independent war losses remain.
  const active=s.weatherEnd>now;
  if(activeFirstIce())return ['Ледниковый период',-20]
+ const great=activeGreatDrought();if(great)return great.fire?['Лесной пожар',-18]:['Продолжительная засуха',-12]
  if(active&&s.weather===FOREST_FIRE_EVENT&&window.iskraDroughtActive?.(now))return ['Лесной пожар',-18]
  if(active&&s.weather===DROUGHT_EVENT&&window.iskraDroughtActive?.(now))return ['Продолжительная засуха',-12]
  if(active&&s.weather===NORDOST)return ['Ураганная бора',-15]
@@ -47103,9 +47107,15 @@ function paintGroundHail(t,night){
 
 // Build deterministic bifurcating electrical channels once per strike.
 // Predominantly cloud-to-cloud; one in nine is a distant ground discharge.
-let thunderArtCache
-function thunderStrikeArt(cycle){
- if(thunderArtCache?.cycle===cycle)return thunderArtCache
+let thunderArtCache,forestLightning=null
+// One exceptional strike, linked to the actual fire ignition. Ordinary
+// strikes keep their original art, locations, timing and weather.
+function requestForestLightning(owner,valid,onHit){
+ if(forestLightning?.owner===owner&&!forestLightning.hit)return;
+ forestLightning={owner,valid,onHit,cycle:null,shownAt:null,hit:false}
+}
+function thunderStrikeArt(cycle,forest=false){
+ if(thunderArtCache?.cycle===cycle&&thunderArtCache.forest===forest)return thunderArtCache
  let rng=(Math.imul(cycle+5,0x9e3779b9)>>>0)||17
  const r=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296}
  const paths=[],hot=[]
@@ -47122,7 +47132,7 @@ function thunderStrikeArt(cycle){
   for(let i=1;i<anchors.length;i++)pts=pts.concat(jag(anchors[i-1],anchors[i],depth,amp).slice(i>1?1:0))
   return pts
  }
- const ground=((cycle%9)+9)%9===6
+ const ground=forest||((cycle%9)+9)%9===6
  const y0=17+r()*10,center=135+r()*125,left=7+r()*40,right=350+r()*50
  const anchors=[[left,8+r()*17],[left+28,12+r()*20],[93,8+r()*24],[center-36,16+r()*20],[center,y0],[center+45,6+r()*25],[right-31,10+r()*24],[right,5+r()*25]]
  for(let k=1;k<anchors.length;k++){
@@ -47141,17 +47151,29 @@ function thunderStrikeArt(cycle){
   if(i===2||i===4||i===6)hot.push([origin[0],origin[1],.77+r()*.23])
  }
  if(ground){
-  const a=anchors[4],end=[a[0]+(r()-.5)*85,120+r()*22]
+  const a=anchors[4],ordinaryEnd=[a[0]+(r()-.5)*85,120+r()*22],end=forest?[W*.64,H*.326-3]:ordinaryEnd
   const g=poly([a,[a[0]+(r()-.5)*30,40],[end[0]+(r()-.5)*26,83],end],5,19)
   paths.push({path:makePath(g),width:.91,alpha:1,ground:true})
   for(const k of [.27,.48,.65]){const pt=g[Math.floor((g.length-1)*k)],end2=[pt[0]+(r()>.5?1:-1)*(20+r()*48),pt[1]+13+r()*32]
    paths.push({path:makePath(jag(pt,end2,4,12)),width:.31,alpha:.58,ground:true})}
-  hot.push([a[0],a[1],1]);thunderArtCache={cycle,paths,hot,ground,x:end[0],y:end[1]}
- }else thunderArtCache={cycle,paths,hot,ground,x:center,y:y0}
+  hot.push([a[0],a[1],1]);thunderArtCache={cycle,forest,paths,hot,ground,x:end[0],y:end[1]}
+ }else thunderArtCache={cycle,forest,paths,hot,ground,x:center,y:y0}
  return thunderArtCache
 }
 function thunderStrikePose(t){
  const cycle=Math.floor(t/11),age=t-11*cycle
+ let f=forestLightning;
+ if(f){
+  if(!f.hit&&!f.valid()){forestLightning=null;f=null}
+  else if(f.hit&&t-f.shownAt>=.65){forestLightning=null;f=null}
+ }
+ if(f){
+  if(f.cycle===null)f.cycle=cycle+(age<.04?0:1);
+  if(cycle>=f.cycle){
+   const a=f.shownAt===null?0:Math.min(.219,(t-f.shownAt)*.22/.65);
+   const art=thunderStrikeArt(f.cycle,true);return {cycle:f.cycle,age:a,art,x:art.x,y:art.y,forest:f}
+  }
+ }
  if(age>=.22)return null
  const art=thunderStrikeArt(cycle);return {cycle,age,art,x:art.x,y:art.y}
 }
@@ -47171,6 +47193,9 @@ function paintThunderStrike(t,night){
   ctx.restore()
  }
  ctx.restore()
+ if(p.forest&&!p.forest.hit&&p.forest.valid()){
+  p.forest.hit=true;p.forest.shownAt=t;p.forest.onHit()
+ }
 }
 function paintWeatherParticles(t,w,night,amount,dryAir){
  const snow=snowProfiles[w]

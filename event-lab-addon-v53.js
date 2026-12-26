@@ -1371,7 +1371,11 @@ document.addEventListener('DOMContentLoaded',()=>{
  #info .iskra-happiness-summary h3{margin:8px 0 4px;font-size:1.05em;color:#ffe1a0;}
  #info .iskra-happiness-needs{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;align-items:start;margin:5px 0;}
  #info .iskra-happiness-needs .happy-add{color:#c6e594;font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;text-align:right;}
- #info .iskra-happiness-needs .happy-short{color:#efa98c;font-size:.95em;display:block;}
+ #info .iskra-happiness-needs .happy-short{color:#ff7777!important;font-size:.95em;display:block;}
+ #info .iskra-happiness-summary .joy-negative,#info .iskra-happiness-summary .joy-negative b,#iskraHappinessDetails .joy-negative,#iskraHappinessDetails .joy-negative b{color:#ff7777!important;font-weight:700;}
+ #info .iskra-happiness-summary .joy-positive,#iskraHappinessDetails .joy-positive{color:#8fdb78!important;font-weight:700;}
+ #info .iskra-happiness-summary .happy-add{color:#8fdb78!important;}
+ 
  #info .iskra-happiness-details{margin-top:5px;color:#d9c8a9;font-size:.93em;}
  @media(max-width:900px) and (orientation:landscape){
  #info .iskra-happiness-summary{font-size:clamp(10px,1.35vw,12px);line-height:1.23;}
@@ -1434,13 +1438,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   const {current,needs,extras,raw,short,well,war,loss,request,warRequest,milestone,wonderNeed,weatherBad,wellAvailable}=data;
   const needRows=needs.map(x=>'<div><b>'+esc(x.name)+'</b> '+x.lv+'/'+x.req+' ур.'+(x.short>.001?'<span class="happy-short">Не хватает '+num(x.short)+'%</span>':'')+'</div><div class="happy-add">+'+num(x.points)+' / '+num(x.max)+'</div>').join('');
   return '<p><b>'+current+'% счастья</b> · +'+num(current/2)+'% к выработке · население ×'+num(.5+current/100)+'</p>'+
-   '<h3>Источники счастья</h3><div>Базовое счастье: <b>+20%</b></div><div class="iskra-happiness-needs">'+needRows+'</div>'+happinessMilestoneHtml(milestone,wonderNeed)+happinessResearchHtml(request)+happinessWarHtml(warRequest)+
-   (extras.length?'<div>'+extras.map(([name,value])=>esc(name)+' <b>+'+num(value)+'%</b>').join('<br>')+'</div>':'')+
-   '<h3>Что снижает счастье</h3><p>'+(short>.001?'Неудовлетворённые потребности: недополучено <b>'+num(short)+'%</b> Поднимайте уровни перечисленных источников.':((request?.penalty||warRequest?.penalty||wonderNeed?.penalty)?'Основные потребности удовлетворены. Есть невыполненная просьба жителей.':'Все текущие потребности удовлетворены.'))+'</p>'+
-   (war?'<p>Война: <b>−'+num(war)+'%</b></p>':'')+
-   (loss?'<p>Последствия поражения: <b>−'+num(loss)+'%</b></p>':'')+
-   weatherBad.map(([name,value])=>'<p>'+esc(name)+': <b>−'+num(Math.abs(value))+'%</b> (пока длится событие)</p>').join('')+
-   (wellAvailable&&!well?'<p>Способность колодца не активна: при активации даёт +25% счастья.</p>':'')+
+   '<h3>Источники счастья</h3><div>Базовое счастье: <b class="joy-positive">+20%</b></div><div class="iskra-happiness-needs">'+needRows+'</div>'+happinessMilestoneHtml(milestone,wonderNeed)+happinessResearchHtml(request)+happinessWarHtml(warRequest)+
+   (extras.length?'<div>'+extras.map(([name,value])=>esc(name)+' <b class="joy-positive">+'+num(value)+'%</b>').join('<br>')+'</div>':'')+
+   '<h3>Что снижает счастье</h3><p>'+(short>.001?'Неудовлетворённые потребности: недополучено <b class="joy-negative">−'+num(short)+'%</b> Поднимайте уровни перечисленных источников.':((request?.penalty||warRequest?.penalty||wonderNeed?.penalty)?'Основные потребности удовлетворены. Есть невыполненная просьба жителей.':'Все текущие потребности удовлетворены.'))+'</p>'+
+   (war?'<p>Война: <b class="joy-negative">−'+num(war)+'%</b></p>':'')+
+   (loss?'<p>Последствия поражения: <b class="joy-negative">−'+num(loss)+'%</b></p>':'')+
+   weatherBad.map(([name,value])=>'<p>'+esc(name)+': <b class="joy-negative">−'+num(Math.abs(value))+'%</b> (пока длится событие)</p>').join('')+
+   (wellAvailable&&!well?'<p><span class="joy-negative">Способность колодца не активна.</span> При активации даёт <b class="joy-positive">+25%</b> счастья.</p>':'')+
    (raw>100?'<p>Избыток '+num(raw-100)+'% не учитывается: максимум — 100%.</p>':'');
  }
  function refreshDetails(force=false){
@@ -6202,11 +6206,16 @@ document.addEventListener('DOMContentLoaded',()=>{
    if(r.remaining<=0){tick();r.active=false;s.weather=-1;s.weatherEnd=0;lastEvent=-1;s.nextWeather=Math.max(s.nextWeather||0,now+60000);save();return}
    // An ignition requires prolonged summer heat plus sustained wind, or
    // dry lightning over dry forest. Never ignite during a wet front.
-   if(!r.fire&&r.spent>=35000&&c.until-now>25000&&
-     ((Math.abs(smokeWindState.strength)>.75&&seasonalPrecipitationRoll(c.slot,57)<.50)||
-      (dryStorm(now)&&seasonalPrecipitationRoll(c.slot,61)<.48))){
-    r.fire=true;r.remaining=Math.min(c.until-now,Math.max(55000,r.remaining));r.segmentEnd=now+r.remaining;
-    report(2,FIRE);addUnique(archive().events,FIRE);save()
+   if(!r.fire&&r.spent>=35000&&c.until-now>25000){
+    const windIgnites=Math.abs(smokeWindState.strength)>.75&&seasonalPrecipitationRoll(c.slot,57)<.50,
+      lightningIgnites=dryStorm(now)&&seasonalPrecipitationRoll(c.slot,61)<.48;
+    const ignite=()=>{if(r.fire||!r.active)return;const at=clockNow(),current=condition(at);
+      if(!current||!current.late||current.until-at<=0)return;
+      r.fire=true;r.remaining=Math.min(current.until-at,Math.max(55000,r.remaining));r.segmentEnd=at+r.remaining;
+      s.weather=FIRE;s.weatherEnd=r.segmentEnd;report(2,FIRE);addUnique(archive().events,FIRE);save()};
+    if(lightningIgnites){
+     requestForestLightning(r,()=>session.owner===r&&session.engaged&&r.active&&!r.fire&&allowed()&&dryStorm(clockNow()),ignite)
+    }else if(windIgnites)ignite()
    }
    s.weather=r.fire?FIRE:DR;s.weatherEnd=r.segmentEnd;s.nextWeather=Math.max(s.nextWeather||0,s.weatherEnd+60000);
    return;
