@@ -7723,7 +7723,7 @@ const firstIcePlayClock={owner:null,last:null}
 // Paused tabs, portrait, SDK overlays, initial briefing and sleep are excluded.
 function tickFirstIceClock(ms=performance.now()){
  const p=activeFirstIce(),c=firstIcePlayClock
- const playing=firstIceTimed(p)&&p.briefSeen&&booted&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!portalDialog.open&&!rotatePhone.matches
+ const playing=firstIceTimed(p)&&p.briefSeen&&booted&&firstIceWinterReady()&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!portalDialog.open&&!rotatePhone.matches
  if(!playing){c.owner=null;c.last=null;return}
  if(c.owner!==p||c.last===null){c.owner=p;c.last=ms;return}
  const dt=ms-c.last
@@ -7842,6 +7842,19 @@ function firstIceGreenSummer(now=clockNow()){
  const v=earthVisual()
  return v?.a?.key==='summer'&&earthSceneAvailable(v.a)&&(!isEarthBlend(v)||v.b?.key==='summer')&&winterBlend(v)<.025
 }
+// ISKRA_ICE_WINTER_READY_V2: the cold-front clock may not outrun its snow assets.
+// Request actual winter resources well before the threshold. On a settled
+// failed request, retry at most once in eight seconds rather than per frame.
+const firstIceWinterRetry=new WeakMap()
+function firstIceWinterReady(){
+ const art=preloadEarthSet('winter'),at=performance.now();
+ for(const role of ['terrain','rawSupport','riverSupport','village']){
+  const im=art[role];if(!im||im.naturalWidth||!im.complete||!im.getAttribute('src'))continue;
+  const prev=firstIceWinterRetry.get(im);if(prev!=null&&at-prev<8000)continue;
+  firstIceWinterRetry.set(im,at);im.fetchPriority='high';const url=new URL(im.src,location.href);url.searchParams.set('ice-retry',String(Math.floor(at)));im.src=url.href;
+ }
+ return earthSceneAvailable(art)&&art.village?.naturalWidth>0;
+}
 function iceStoryTick(now){
  const attempt=pendingIceAttempt(),a=firstIceArrival
  if(!attempt||!firstIceLevelsReady()||!booted||offlineTick){a.owner=null;a.last=null;a.seen=0;return}
@@ -7851,7 +7864,8 @@ function iceStoryTick(now){
   report(FIRST_ICE_NEWS,8,attempt);rememberHudEvent(firstIceHeadlines[8]);save()
  }
  if(calendarClimate()===1&&s.weather===0&&s.weatherEnd>now){tick();s.weather=-1;s.weatherEnd=0;lastEvent=-1;save()}
- const visible=meteorCanPlay()&&!navigatorOverlayOpen()&&!introCalamityProtected()&&!eventAt(now)&&firstIceGreenSummer(now)
+ const winterReady=firstIceWinterReady();
+ const visible=winterReady&&meteorCanPlay()&&!navigatorOverlayOpen()&&!introCalamityProtected()&&!eventAt(now)&&firstIceGreenSummer(now)
  const ms=performance.now(),year=Math.floor(calendarSeasonTime(now)/4)
  if(!visible){a.owner=null;a.last=null;a.seen=0;return}
  if(a.owner!==p||a.year!==year||a.last===null){a.owner=p;a.year=year;a.last=ms;a.seen=0;return}
@@ -7875,7 +7889,7 @@ function firstIceNews(id){
 function startFirstIce(attempt,testFixture=false){
  if(epoch!==0||s.c.world!==0||introCalamityProtected()||offlineTick||!attempt||attempt!==pendingIceAttempt()||!firstIceLevelsReady())return false
  const forced=testFixture&&!!window.iskraLabControls
- if(!forced&&(!meteorCanPlay()||navigatorOverlayOpen()||eventAt(clockNow())||!firstIceGreenSummer()||firstIceArrival.owner!==archive().firstIce||firstIceArrival.seen<firstIceSummerSeenMS))return false
+ if(!forced&&(!firstIceWinterReady()||!meteorCanPlay()||navigatorOverlayOpen()||eventAt(clockNow())||!firstIceGreenSummer()||firstIceArrival.owner!==archive().firstIce||firstIceArrival.seen<firstIceSummerSeenMS))return false
  tick();advance();economy()
  const entryBalance=Math.max(0,s.e),entryIncome=iceCurrentIncome(),entryPrestige=firstIcePrestigeDivisor(),season=1
  archive().firstIce={...normalizeFirstIce(archive().firstIce),started:true,active:true,attempt,era:epoch,
@@ -26184,7 +26198,15 @@ function groundSeasonComposite(v,grade,snow,bare,season){
  return {im,kind:season+'-ground',bounds:q.bounds,weight:1,bare:b/32,snow:n/32}
 }
 function groundWeatherOverlay(v){
- if(s.c.world!==0||epoch>1||activeFirstIce())return null;
+ if(s.c.world!==0||epoch>1)return null;
+ const ice=activeFirstIce();
+ if(ice){
+  const native=seasonWinterBlend(v),target=firstIceSnowMix(ice);
+  if(target<=native+.0001)return null;
+  const grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none',im=groundArtTile('snow',grade,v);
+  if(!im)return null;
+  return {im,kind:'snow',bounds:physicalGroundArt.bounds,weight:clamp01((target-native)/Math.max(.0001,1-native)),bare:0,snow:target};
+ }
  const physical=winterBlend(v),native=seasonWinterBlend(v),cal=calendarClimate(),autumn=cal===2,spring=cal===0,bare=autumn?autumnBareWeight():spring?springBareWeight():0;
  const grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none',q=physicalGroundArt;
  // Winter open ground is always bare soil beneath the *physical* snow.
@@ -48662,6 +48684,11 @@ function firstScene(){
   const style=historicBackdropStyle(epoch,leader),back=epoch===4?historicBackdropFrames.keep:historicBackdropFrames[style];if(back&&style!=='china')add('исторический фон эпохи',ensureViewPage(back[0]))
   add('кроны, ветки и снег текущего сезона',preloadLeafCycle(),epoch>1)
   for(const role of earthSceneRoles(city,epoch,!!s.l[10]))add(loadRoleNames[role],art[role])
+  if(activeFirstIce()){
+   const winter=preloadEarthSet('winter');key+='|ice-winter';
+   for(const role of earthSceneRoles(false,0,false))add('Ледниковый период · '+loadRoleNames[role],winter[role]);
+   add('Ледниковый период · жилые хижины',winter.village);
+  }
   if(!city)add('три дерева перед тропой',historicForegroundTrees,epoch>1)
   add('Ели на склоне',forgeConifers,epoch>1)
   if(epoch===0&&dawnHutDecorPlan().some(h=>dawnDecorHutPhase(h.id)>0))add('жилые хижины',art.village)
