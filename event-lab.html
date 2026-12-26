@@ -46832,12 +46832,15 @@ skyPhoto.onload=()=>{
   p.fillStyle='black';p.fillRect(0,0,1536,112);p.globalCompositeOperation='screen'
   for(const [k,x,y,w,h] of parts)for(const d of [-768,0,768,1536])
    p.drawImage(photos[k],x+d,y,w,h)
-  const frame=p.getImageData(0,0,1536,112),a=frame.data
-  for(let j=0;j<a.length;j+=4){
-   const v=Math.max(0,(a[j]-5)/250),y=Math.floor(j/6144)
-   const soft=seasonEase(clamp01(Math.min(y,111-y)/13))
-   a[j+3]=255*soft*Math.min(1,v*(id===0?1.47:1.18))
-   a[j]=a[j+1]=a[j+2]=255
+  const frame=p.getImageData(0,0,1536,112),a=frame.data,gain=id===0?1.47:1.18
+  // The photographic edge feather is a function of its row, not of its texel.
+  for(let y=0;y<112;y++){
+   const soft=seasonEase(clamp01(Math.min(y,111-y)/13)),opacity=255*soft;
+   for(let j=y*6144,end=j+6144;j<end;j+=4){
+    const v=Math.max(0,(a[j]-5)/250);
+    a[j+3]=opacity*Math.min(1,v*gain);
+    a[j]=a[j+1]=a[j+2]=255;
+   }
   }
   p.putImageData(frame,0,0);skyBands.push(strip)
   for(const near of [0,1]){
@@ -47071,21 +47074,28 @@ function cloudShadowMask(id){
  const q=small.getContext('2d',{willReadFrequently:true}),r=out.getContext('2d')
  q.drawImage(from,0,0,from.width/2,from.height,0,0,W0,H0)
  const samples=q.getImageData(0,0,W0,H0).data,frame=r.createImageData(W0*2,H0),dest=frame.data
- const bands=[1,2,3,4,3,2,1],blur=[1,3,5,3,1]
+ // The original 7×5 weights are an exact separable integer kernel.
+ // Calculate the cyclic horizontal pass once, then the warped row sum.
+ // Its maximum is 255*13, so Uint16 retains every value without rounding.
+ const bands=[1,2,3,4,3,2,1],blur=[1,3,5,3,1],horizontal=new Uint16Array(W0*H0)
  for(let y=0;y<H0;y++)for(let x=0;x<W0;x++){
-  const u=y/(H0-1),warp=Math.sin(u*6.28+.32)*11+u*13
-  const X=Math.round(x+warp),Y=H0*(.39+u*.20)
-  let a=0
-  for(let j=0;j<7;j++){
-   const sy=Math.max(0,Math.min(H0-1,Math.round(Y+(j-3)*4)))
-   for(let k=0;k<5;k++)a+=samples[(sy*W0+cloudWrap(X+(k-2)*3,W0))*4+3]*bands[j]*blur[k]
-  }
-  const cover=a/(16*13*255),penumbra=seasonEase(clamp01((cover-.37)/.54))
-  const fade=seasonEase(clamp01((u-.015)/.25))*(.82+.18*Math.sin(Math.PI*u))
-  for(let copy=0;copy<2;copy++){
-   const n=(y*(W0*2)+x+copy*W0)*4
-   dest[n]=44;dest[n+1]=57;dest[n+2]=73
-   dest[n+3]=255*penumbra*fade
+  let a=0;for(let k=0;k<5;k++)a+=samples[(y*W0+cloudWrap(x+(k-2)*3,W0))*4+3]*blur[k]
+  horizontal[y*W0+x]=a
+ }
+ const rows=new Uint16Array(7);
+ for(let y=0;y<H0;y++){
+  const u=y/(H0-1),warp=Math.sin(u*6.28+.32)*11+u*13,Y=H0*(.39+u*.20);
+  const fade=seasonEase(clamp01((u-.015)/.25))*(.82+.18*Math.sin(Math.PI*u));
+  for(let j=0;j<7;j++)rows[j]=W0*Math.max(0,Math.min(H0-1,Math.round(Y+(j-3)*4)));
+  for(let x=0;x<W0;x++){
+   const X=cloudWrap(Math.round(x+warp),W0);
+   let a=0;for(let j=0;j<7;j++)a+=horizontal[rows[j]+X]*bands[j];
+   const cover=a/(16*13*255),penumbra=seasonEase(clamp01((cover-.37)/.54))
+   for(let copy=0;copy<2;copy++){
+    const n=(y*(W0*2)+x+copy*W0)*4;
+    dest[n]=44;dest[n+1]=57;dest[n+2]=73;
+    dest[n+3]=255*penumbra*fade;
+   }
   }
  }
  r.putImageData(frame,0,0)
