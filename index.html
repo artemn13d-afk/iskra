@@ -10069,8 +10069,32 @@ function mysticProductionFactor(i,at=clockNow()){
  if(i&&sector[i]===3&&mysticFound(11))f*=1.08
  return f
 }
+// ISKRA_FALLEN_TIMBER_YIELD_V1: +10% for one game day per broken trunk.
+// Independent additive intervals expire precisely and survive reload; never
+// apply to permanent/prestige income, other sources, or other eras.
+const treeLifeSawmillBonusRate=.10,treeLifeSawmillBonusMS=240000;
+function treeLifeSawmillState(era=epoch){
+ const v=s.treeLifeV1;
+ return s.c?.world===0&&era>=0&&era<2&&v?.run===s.c.runs?v?.eras?.[era]:null;
+}
+function treeLifeSawmillCount(at=clockNow(),era=epoch){
+ const z=treeLifeSawmillState(era),list=z?.sawBonus;
+ if(!Array.isArray(list))return 0;
+ let n=0;for(const b of list)if(b&&b.from<=at&&at<b.until)n++;
+ return n;
+}
+function treeLifeSawmillFactor(i,at,permanent,era){
+ return i===4&&!permanent?1+treeLifeSawmillBonusRate*treeLifeSawmillCount(at,era):1;
+}
+function treeLifeSawmillEdges(start,end){
+ const list=treeLifeSawmillState()?.sawBonus;if(!Array.isArray(list))return [];
+ const out=[];for(const b of list)if(b){if(b.from>start&&b.from<end)out.push(b.from);if(b.until>start&&b.until<end)out.push(b.until)}return out;
+}
+function treeLifeSawmillLabel(i,at=clockNow()){
+ if(i!==4||!s.l[4])return '';const n=treeLifeSawmillCount(at);return n?'Древесина: +'+Math.round(n*treeLifeSawmillBonusRate*100)+'% ('+n+' слом. дерев.)':'';
+}
 function power(i,at=clockNow(),permanent=false,f=factors,era=epoch,weatherAt=at,rest=true){
- return (permanent?1:mysticProductionFactor(i,weatherAt))*sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*(window.iskraDroughtFactor?.(i,weatherAt,permanent)??1)*(window.iskraRiverHydroFactor?.(i,weatherAt,permanent)??1)*localGlazeFactor(i,weatherAt,permanent,era)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)*firstIcePowerFactor(era,permanent)*tribeWarFactor(i,permanent)
+ return (permanent?1:mysticProductionFactor(i,weatherAt))*sourcePowerBase(i,at,permanent,f,era,weatherAt)*(era===0&&s.c.world===0&&firstEraWeatherSources.includes(i)&&i!==3?1:(!permanent?1+artWeatherEffect(i,weatherAt,'yield')/100:1))*(i&&!(era===0&&s.c.world===0)?firstSparkBasePeriod(i)/artInterval(i):1)*(i?hanLongjiFactor(era):1)*(window.iskraDroughtFactor?.(i,weatherAt,permanent)??1)*(window.iskraRiverHydroFactor?.(i,weatherAt,permanent)??1)*localGlazeFactor(i,weatherAt,permanent,era)*hanFloodFarmFactor(i,at,era,permanent)*(i&&!permanent&&rest?nightRestFactor(weatherAt):1)*firstIcePowerFactor(era,permanent)*tribeWarFactor(i,permanent)*treeLifeSawmillFactor(i,at,permanent,era)
 }
 function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  if(!sourceEraOpen(i,era))return 0
@@ -10312,7 +10336,8 @@ function firstWeatherSummary(i){
  const d=firstWeatherDescription(i)
  if(!d)return ''
  const why=d.notes[0]?' · '+firstWeatherEscape(d.notes[0]):''
- return '<span class="first-weather-summary" data-trend="'+d.trend+'">Погода и сезон: '+d.text+why+'</span>'
+ const timber=treeLifeSawmillLabel(i);
+ return '<span class="first-weather-summary" data-trend="'+d.trend+'">Погода и сезон: '+d.text+why+'</span>'+(timber?'<span class="first-weather-summary" data-trend="up">'+timber+'</span>':'')
 }
 function firstWeatherInfoContents(i,read=null){
  const d=firstWeatherDescription(i)
@@ -10324,7 +10349,8 @@ function firstWeatherInfoContents(i,read=null){
  const reference=firstWeatherReference[i]?'<p>'+firstWeatherReference[i]+'</p>':''
  const protection=d.study?'<p>'+ (d.covered?'Защита установлена: '+d.study[2]+' (−60% от погодных и сезонных потерь).':
   'Защита: «'+d.study[2]+'» в разделе «Открытия».')+'</p>':''
- return factor+current+notes+reference+protection
+ const timber=treeLifeSawmillLabel(i,read?.at??clockNow());
+ return factor+current+(timber?'<p><b data-trend="up">'+timber+'</b>. +10% на один игровой день за каждое сломанное дерево.</p>':'')+notes+reference+protection
 }
 function syncFirstWeatherInfo(read=null){
  if(!modal.open)return
@@ -10450,7 +10476,7 @@ function tick(){
   for(let boundary=anchor+(Math.floor((start-anchor)/stride)+1)*stride;boundary<now;boundary+=stride)edges.push(boundary)
   edges=Array.from(new Set(edges)).sort((a,b)=>a-b)
  }
- edges=Array.from(new Set(edges.concat(productionNightEdges(start,now)))).sort((a,b)=>a-b)
+ edges=Array.from(new Set(edges.concat(productionNightEdges(start,now),treeLifeSawmillEdges(start,now)))).sort((a,b)=>a-b)
  const earn=(at,end)=>{
   let dt=(end-at)/1000
   if(dt>0){
@@ -14436,7 +14462,7 @@ function treeHaulRoute(a,plan){
 // from clockNow(), speeds match ordinary historical villager motion. The worker
 // separately walks out, pauses to grasp/tie the trunk, then drags it slower.
 function treeLifeHaulPlan(a,rec,now){
- if(!a?.foot||!rec||rec.reason!=='wind'||!sourceOnField(4)||!Number.isFinite(now))return null
+ if(!a?.foot||!rec||!treeLifeGroundLog(rec)||!sourceOnField(4)||!Number.isFinite(now))return null
  // A wood delivery already in progress finishes before the sole worker leaves.
  if(epoch===0&&villageWoodRun?.job)return null
  // If a saved tree's atlas is still cold, keep it in the queue until its
@@ -14451,10 +14477,10 @@ function treeLifeHaulPlan(a,rec,now){
 }
 function treeLifeHaulBusy(now=clockNow()){
  if(typeof treeLifeFallenEntries!=='function')return false
- return treeLifeFallenEntries().some(({rec})=>rec.reason==='wind'&&rec.hauling&&(Number.isFinite(rec.hauling.pausedAt)||now>=rec.hauling.start&&now<rec.hauling.end))
+ return treeLifeFallenEntries().some(({rec})=>treeLifeGroundLog(rec)&&rec.hauling&&(Number.isFinite(rec.hauling.pausedAt)||now>=rec.hauling.start&&now<rec.hauling.end))
 }
 function treeLifeHaulPending(now=clockNow()){
- return treeLifeHaulSafe(now)&&treeLifeFallenEntries().some(({rec})=>rec.reason==='wind'&&rec.clearedAt==null&&now-rec.fellAt>=2300&&!rec.hauling)
+ return treeLifeHaulSafe(now)&&treeLifeFallenEntries().some(({rec})=>treeLifeGroundLog(rec)&&rec.clearedAt==null&&now-rec.fellAt>=2300&&!rec.hauling)
 }
 function treeHaulSettle(p){p=clamp01(p);return p*p*(3-2*p)}
 let treeNordostNativeFrames=new WeakMap();
@@ -14522,7 +14548,7 @@ function treeFallCrop(a,r){
  const frozenLook=treeFallAppearance(a,r)
  let v=(r.nordostArtMode==='native'?treeNordostNativePack(a,r)?.crown:null)||growthFrame(a,{stage:old?'ancient':'middle',species:r.species,trunkScale:factor,frozenLook});
  // Resizing/reloading can evict the previously decoded growth atlas.
- if(!v&&r.nordostEnd){const pack=treeNordostNativePack(a,r);if(pack){r.nordostArtMode='native';v=pack.crown}}
+ if(!v){const pack=treeNordostNativePack(a,r);if(pack){r.nordostArtMode='native';v=pack.crown}}
  const prev=fallenCropMemo.get(r);
  if(prev&&prev.v===v&&prev.scale===r.trunkScale)return prev.crop;
  const crop=treeFallCropFromFrame(a,r,v);if(crop)fallenCropMemo.set(r,{v,scale:r.trunkScale,crop});
@@ -14698,8 +14724,8 @@ function treeLifeHaulFrame(ms,flood,add){
   // visual delivery deadline the tree is already stored. Never revert
   // to the original static crown in the intervening frame(s), including
   // a delayed browser tick or a saved job loaded at its end.
-  if(r.reason==='wind'&&r.hauling&&jobNow>=r.hauling.end)continue;
-  if(!workerTaken&&r.reason==='wind'&&r.hauling&&jobNow>=r.hauling.start&&jobNow<r.hauling.end){
+  if(treeLifeGroundLog(r)&&r.hauling&&jobNow>=r.hauling.end)continue;
+  if(!workerTaken&&treeLifeGroundLog(r)&&r.hauling&&jobNow>=r.hauling.start&&jobNow<r.hauling.end){
    job=treeHaulProgress(a,r,jobNow,c)
    if(job){workerTaken=true;treeHaulFrameStats.plan=r.hauling
     if(job.log){p=job.log;alpha=job.fade;treeHaulFrameStats.carried++}
@@ -14721,7 +14747,7 @@ function treeLifeHaulFrame(ms,flood,add){
    if(clipped){ctx.save();clipFloodBuilding(flood,item.y,item.x)}
    if(!dead||dead.decay<.998)treeFallProjection(a,c,item,opacity*(1-(dead?.decay||0)));
    if(dead)treeFallProjection(a,dead.crop,item,opacity*dead.decay);
-   if(r.reason==='wind'&&opacity>.002){treeHaulFrameStats.windDrawn++;if(c.v.mask&&!item.floating)treeHaulFrameStats.windShadowDraws++}
+   if(treeLifeGroundLog(r)&&opacity>.002){treeHaulFrameStats.windDrawn++;if(c.v.mask&&!item.floating)treeHaulFrameStats.windShadowDraws++}
    if(clipped)ctx.restore()
   },3)
   if(job&&!paused){
@@ -22400,7 +22426,11 @@ function growthFrame(a,explicit=null){
  if(hot&&hot.serial===context.serial&&hot.override===override&&hot.species===species&&hot.stage===stage&&hot.index===index&&hot.trunkScale===override.trunkScale&&hot.frozenLook===override.frozenLook&&growthFrameGeometry(hot.frame,src,foot)){growthFrameHotStats.hits++;return hot.frame}
  if(useHot)growthFrameHotStats.misses++;
  const im=growthArtImage(species);
- if(!im.complete||!im.naturalWidth||!im.iskraGrowthDecoded)return null
+ if(!im.complete||!im.naturalWidth||!im.iskraGrowthDecoded){
+  const r=stage==='broken'?treeLifeCurrent?.trees[a.id]:null;
+  if(r?.fellAt){const pack=treeNordostNativePack(a,r);if(pack){r.nordostArtMode='native';return pack.stump}}
+  return null;
+ }
  let q=context.profiles.get(index)
  if(!q){q=leafCycleProfile(context.time,index);context.profiles.set(index,q)}
  const season=['spring','summer','autumn','winter','bare'].includes(override.frozenLook)?override.frozenLook:growthLeafSeason(species,q)
@@ -22529,7 +22559,8 @@ const treeLifeStumpVisible={"oak":[0.925923,0.9074044],"birch":[0.9166637,0.9259
    surveyed IDs and state transitions. No economic mutation. */
 const treeLifeStageYears=[.25,.78,1.30,2]
 const treeLifeTrunkScale={seedling:.16,young:.37,middle:.65,mature:.86,ancient:1.16}
-const treeLifeStumpYears=.16, treeLifeMaxWindLogs=3
+const treeLifeStumpYears=.16, treeLifeMaxWindLogs=3,treeLifeAncientEnd=2.5,treeLifeAgeBreakSpacing=5000,treeLifeUnclaimedDecayMS=240000;
+function treeLifeGroundLog(r){return r?.reason==='wind'||r?.reason==='age'}
 let treeLifeVisuals=new Map(),treeLifeOwner=null,treeLifeEra=-1,treeLifeLastStep=0,treeLifeCurrent=null,treeLifeFallenCache=[]
 function treeLifeEnabled(){return s.c?.world===0&&epoch<2}
 function treeLifeYear(at=clockNow()){
@@ -22594,7 +22625,7 @@ function treeLifeRecordCut(tree,z,year,reason,at=clockNow(),sign=1){
  const stage=treeLifeStageAt(tree,z,year)
  if(stage!=='mature'&&stage!=='ancient')return false
  const old=z.trees[tree.id]
- if(old?.fellAt&&old.clearedAt==null&&old.reason==='wind')return false
+ if(old?.fellAt&&old.clearedAt==null&&old.reason!=='sawn')return false
  const age=treeLifeAgeAt(tree,z,year)
  const rec={birth:year+treeLifeStumpYears,stumpUntil:year+treeLifeStumpYears,preStage:stage,preAge:age,species:growthSpec(tree),trunkScale:treeLifeTrunkScale[stage],reason,sign:sign<0?-1:1,
   fellAt:reason==='sawn'?0:at,clearedAt:reason==='sawn'?at:null,hauling:null}
@@ -22602,9 +22633,9 @@ function treeLifeRecordCut(tree,z,year,reason,at=clockNow(),sign=1){
   rec.fellSeasonTime=seasonTime(at);rec.fellPineSnow=Math.round(clamp01(seasonWinterBlend())*16)
   treeFallAppearance(tree,rec)
  }
- z.trees[tree.id]=rec;treeLifeRevision++
+ z.trees[tree.id]=rec;growthOverrides.delete(tree.id);treeLifeRevision++
  if(reason==='sawn'){z.harvestCount++;z.harvestLast=Math.floor(year)}
- else {z.breakCount++;if(reason==='wind')z.queueCount++}
+ else {z.breakCount++;if(treeLifeGroundLog(rec))z.queueCount++;const list=Array.isArray(z.sawBonus)?z.sawBonus:(z.sawBonus=[]);list.push({from:at,until:at+treeLifeSawmillBonusMS});}
  return true
 }
 function treeLifeVisualOverride(a){
@@ -22666,6 +22697,22 @@ function treeLifeHarvest(z,year,now,candidates){
    treeLifeRecordCut(eligible[i],z,due,'sawn',now)
   }
  }
+}
+// Each living tree is ancient for two game seasons, then breaks at its
+// own root. Stagger overdue trees in old saves so they do not all fall in
+// one frame. This is separate from the storm event break quotas.
+function treeLifeAgeBreak(z,year,now,candidates){
+ if(Number.isFinite(z.ageBreakAt)&&now>=z.ageBreakAt&&now-z.ageBreakAt<treeLifeAgeBreakSpacing)return false;
+ let target=null,oldest=-Infinity;
+ for(const a of candidates){
+  if(a.firstOnly||!a.foot||treeLifeStageAt(a,z,year)!=='ancient')continue;
+  const age=treeLifeAgeAt(a,z,year);if(age+1e-9<treeLifeAncientEnd)continue;
+  if(age>oldest||age===oldest&&a.id<target.id){oldest=age;target=a}
+ }
+ if(!target)return false;
+ const sign=treeLifeHash('age-fall:'+target.id,Math.floor(year*1000))<.5?-1:1;
+ if(!treeLifeRecordCut(target,z,year,'age',now,sign))return false;
+ z.ageBreakAt=now;return target.id;
 }
 function treeLifeFellCount(z){return Object.values(z.trees).filter(r=>r.reason==='wind'&&r.fellAt&&r.clearedAt==null).length}
 function treeLifeBreakOne(z,year,now,reason,key,candidates,force=false,sign=1){
@@ -22835,7 +22882,11 @@ function treeLifeAdvanceHaul(z,year,now){
    // replaced event cannot leave floating timber on a now dry meadow.
    if(now>=finish||s.weather!==0||s.weatherEnd<=now)treeLifeMarkCleared(rec,year,Math.min(now,finish));
   }
-  if(rec.reason==='wind'&&rec.clearedAt==null&&rec.hauling){
+  if(treeLifeGroundLog(rec)&&rec.clearedAt==null&&rec.fellAt&&!rec.hauling&&
+     (rec.reason==='age'||!sourceOnField(4))&&now-rec.fellAt>=treeLifeUnclaimedDecayMS){
+   treeLifeMarkCleared(rec,year,Math.min(now,rec.fellAt+treeLifeUnclaimedDecayMS));
+  }
+  if(treeLifeGroundLog(rec)&&rec.clearedAt==null&&rec.hauling){
    const h=rec.hauling
    if(Number.isFinite(h.pausedAt)){
     if(safe){
@@ -22851,8 +22902,8 @@ function treeLifeAdvanceHaul(z,year,now){
  if(!safe||typeof treeLifeHaulPlan!=='function')return
  // Only one worker/log active, strictly FIFO. Leaving the game does not
  // cause the same log to be assigned again; a completed timestamp is final.
- if(treeLifeFallenCache.some(({rec})=>rec.reason==='wind'&&rec.hauling))return
- const queued=treeLifeFallenCache.filter(({rec})=>rec.reason==='wind'&&now-rec.fellAt>=2300&&!rec.hauling)
+ if(treeLifeFallenCache.some(({rec})=>treeLifeGroundLog(rec)&&rec.hauling))return
+ const queued=treeLifeFallenCache.filter(({rec})=>treeLifeGroundLog(rec)&&now-rec.fellAt>=2300&&!rec.hauling)
  queued.sort((a,b)=>a.rec.fellAt-b.rec.fellAt||a.tree.id.localeCompare(b.tree.id))
  const target=queued[0]
  if(target){
@@ -22897,18 +22948,20 @@ function treeLifeStep(now=clockNow(),force=false){
  // exactly the currently visible monotonic adult/stump age.
  if(!backward)treeLifeHarvest(z,year,now,candidates)
  treeLifeWeather(z,year,now,candidates)
+ if(!backward)treeLifeAgeBreak(z,year,now,candidates)
  treeLifeAdvanceHaul(z,year,now)
+ if(Array.isArray(z.sawBonus)&&z.sawBonus.some(b=>!b||b.until<=now))z.sawBonus=z.sawBonus.filter(b=>b&&b.until>now)
  z.cursor=year
  treeLifeRefresh(z,year,registry,force)
 }
 window.iskraTreeLifecycle=Object.freeze({
- info:()=>{const z=treeLifeCurrent;return z?{era:epoch,year:treeLifeYear(),origin:z.origin,harvestCount:z.harvestCount,harvestNext:z.harvestNext,breakCount:z.breakCount,queued:treeLifeFellCount(z),carried:z.carriedCount,states:Object.entries(z.trees).map(([id,a])=>({id,...a}))}:null},
+ info:()=>{const z=treeLifeCurrent;return z?{era:epoch,year:treeLifeYear(),origin:z.origin,harvestCount:z.harvestCount,harvestNext:z.harvestNext,breakCount:z.breakCount,queued:Object.values(z.trees).filter(r=>treeLifeGroundLog(r)&&r.fellAt&&r.clearedAt==null).length,carried:z.carriedCount,sawmillBonus:treeLifeSawmillCount(),sawmillBonusUntil:(z.sawBonus??[]).map(b=>b.until),states:Object.entries(z.trees).map(([id,a])=>({id,...a}))}:null},
  age:id=>{const a=treeLifeTree(id);return a&&treeLifeCurrent?treeLifeAgeAt(a,treeLifeCurrent,Math.max(treeLifeYear(),treeLifeCurrent.cursor)):null},
  stage:id=>{const a=treeLifeTree(id);return a&&treeLifeCurrent?treeLifeStageAt(a,treeLifeCurrent,Math.max(treeLifeYear(),treeLifeCurrent.cursor)):null}
 })
 
 function paintPhenologyTree(a,flood,city=false,reflection=false){
- if(a&&growthHasStage(a)&&paintTreeGrowthStage(a,flood,city,reflection))return true
+ if(a&&growthHasStage(a)){paintTreeGrowthStage(a,flood,city,reflection);return true}
  if(!a||!leafCycleVisible())return false
  if(a.grove){paintEarlyGrove(a,flood,city);return true}
  const p=leafCycleProfile(seasonTime(),a.index),tile=leafCycleTile(a,p)
@@ -23227,7 +23280,7 @@ function earlyGroveTile(a,city){
  return tile
 }
 function paintEarlyGrove(a,flood,city){
- if(growthHasStage(a)&&paintTreeGrowthStage(a,flood,city))return
+ if(growthHasStage(a)){paintTreeGrowthStage(a,flood,city);return}
  if(a.firstForestBatch){paintFirstForestBatch(a);return}
  const rect=a.displaySource??a.source
  const [x,y,w,h]=rect,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
@@ -32653,7 +32706,7 @@ function paintValleyDecorShadows(){
  const nativeRect=a=>[a[0]*W/1536,a[1]*H/1024,a[2]*W/1536,a[3]*H/1024]
  const grove=a=>{
   if(a.firstForestBatch){for(const p of a.firstForestBatch)grove(p);return}
-  if(growthHasStage(a)){const v=growthFrame(a);if(v){if(v.stage==='broken'||v.stage==='sawn'){paintStumpGroundCast(v,nativeRect(v.rect),uxy(a.foot),a.flip,treeLights,diffuse,diffuseMix,treeNightSoft,snow,opacity);return}tree(v.mask,nativeRect(v.rect),uxy(a.foot),a.flip,1,growthWind(a,v,uxy(a.foot)[0]),true,v.stage!=='broken'&&v.stage!=='sawn');return}}
+  if(growthHasStage(a)){const v=growthFrame(a);if(v){if(v.stage==='broken'||v.stage==='sawn'){paintStumpGroundCast(v,nativeRect(v.rect),uxy(a.foot),a.flip,treeLights,diffuse,diffuseMix,treeNightSoft,snow,opacity);return}tree(v.mask,nativeRect(v.rect),uxy(a.foot),a.flip,1,growthWind(a,v,uxy(a.foot)[0]),true,v.stage!=='broken'&&v.stage!=='sawn');return}return}
   const tile=a.grove?earlyGroveTile(a,false):leafCycleTile(a,leafCycleProfile(seasonTime(),a.index))
   const im=a.grove?(earlyGroveRigAlbedo.get(tile)??tile):tile
   if(im&&a.source)tree(im,nativeRect(a.displaySource??a.source),uxy(a.foot),a.flip)
@@ -46470,12 +46523,15 @@ skyPhoto.onload=()=>{
   p.fillStyle='black';p.fillRect(0,0,1536,112);p.globalCompositeOperation='screen'
   for(const [k,x,y,w,h] of parts)for(const d of [-768,0,768,1536])
    p.drawImage(photos[k],x+d,y,w,h)
-  const frame=p.getImageData(0,0,1536,112),a=frame.data
-  for(let j=0;j<a.length;j+=4){
-   const v=Math.max(0,(a[j]-5)/250),y=Math.floor(j/6144)
-   const soft=seasonEase(clamp01(Math.min(y,111-y)/13))
-   a[j+3]=255*soft*Math.min(1,v*(id===0?1.47:1.18))
-   a[j]=a[j+1]=a[j+2]=255
+  const frame=p.getImageData(0,0,1536,112),a=frame.data,gain=id===0?1.47:1.18
+  // The photographic edge feather is a function of its row, not of its texel.
+  for(let y=0;y<112;y++){
+   const soft=seasonEase(clamp01(Math.min(y,111-y)/13)),opacity=255*soft;
+   for(let j=y*6144,end=j+6144;j<end;j+=4){
+    const v=Math.max(0,(a[j]-5)/250);
+    a[j+3]=opacity*Math.min(1,v*gain);
+    a[j]=a[j+1]=a[j+2]=255;
+   }
   }
   p.putImageData(frame,0,0);skyBands.push(strip)
   for(const near of [0,1]){
@@ -46709,21 +46765,28 @@ function cloudShadowMask(id){
  const q=small.getContext('2d',{willReadFrequently:true}),r=out.getContext('2d')
  q.drawImage(from,0,0,from.width/2,from.height,0,0,W0,H0)
  const samples=q.getImageData(0,0,W0,H0).data,frame=r.createImageData(W0*2,H0),dest=frame.data
- const bands=[1,2,3,4,3,2,1],blur=[1,3,5,3,1]
+ // The original 7×5 weights are an exact separable integer kernel.
+ // Calculate the cyclic horizontal pass once, then the warped row sum.
+ // Its maximum is 255*13, so Uint16 retains every value without rounding.
+ const bands=[1,2,3,4,3,2,1],blur=[1,3,5,3,1],horizontal=new Uint16Array(W0*H0)
  for(let y=0;y<H0;y++)for(let x=0;x<W0;x++){
-  const u=y/(H0-1),warp=Math.sin(u*6.28+.32)*11+u*13
-  const X=Math.round(x+warp),Y=H0*(.39+u*.20)
-  let a=0
-  for(let j=0;j<7;j++){
-   const sy=Math.max(0,Math.min(H0-1,Math.round(Y+(j-3)*4)))
-   for(let k=0;k<5;k++)a+=samples[(sy*W0+cloudWrap(X+(k-2)*3,W0))*4+3]*bands[j]*blur[k]
-  }
-  const cover=a/(16*13*255),penumbra=seasonEase(clamp01((cover-.37)/.54))
-  const fade=seasonEase(clamp01((u-.015)/.25))*(.82+.18*Math.sin(Math.PI*u))
-  for(let copy=0;copy<2;copy++){
-   const n=(y*(W0*2)+x+copy*W0)*4
-   dest[n]=44;dest[n+1]=57;dest[n+2]=73
-   dest[n+3]=255*penumbra*fade
+  let a=0;for(let k=0;k<5;k++)a+=samples[(y*W0+cloudWrap(x+(k-2)*3,W0))*4+3]*blur[k]
+  horizontal[y*W0+x]=a
+ }
+ const rows=new Uint16Array(7);
+ for(let y=0;y<H0;y++){
+  const u=y/(H0-1),warp=Math.sin(u*6.28+.32)*11+u*13,Y=H0*(.39+u*.20);
+  const fade=seasonEase(clamp01((u-.015)/.25))*(.82+.18*Math.sin(Math.PI*u));
+  for(let j=0;j<7;j++)rows[j]=W0*Math.max(0,Math.min(H0-1,Math.round(Y+(j-3)*4)));
+  for(let x=0;x<W0;x++){
+   const X=cloudWrap(Math.round(x+warp),W0);
+   let a=0;for(let j=0;j<7;j++)a+=horizontal[rows[j]+X]*bands[j];
+   const cover=a/(16*13*255),penumbra=seasonEase(clamp01((cover-.37)/.54))
+   for(let copy=0;copy<2;copy++){
+    const n=(y*(W0*2)+x+copy*W0)*4;
+    dest[n]=44;dest[n+1]=57;dest[n+2]=73;
+    dest[n+3]=255*penumbra*fade;
+   }
   }
  }
  r.putImageData(frame,0,0)
