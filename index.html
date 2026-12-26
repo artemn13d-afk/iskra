@@ -24927,6 +24927,25 @@ for(let i=1;i<riverRuns.length;i++){
  const a=riverRuns[i-1],b=riverRuns[i]
  b.d=a.d+Math.hypot(b.x-a.x,b.y-a.y)
 }
+// ISKRA_RIVER_COURSE_ROW_ORDER_V1. The nearest point on a segment cannot
+// be closer than its vertical extent. Survey each row's segments in this
+// order; retain original segment precedence for exactly equal distances.
+// A compact 9.1 KiB table is shared by all four seasonal source builders.
+const riverSegments=riverRuns.slice(1).map((b,j)=>{
+ const a=riverRuns[j],u=b.x-a.x,v=b.y-a.y;
+ return {a,b,u,v,uv:u*u+v*v,minY:Math.min(a.y,b.y),maxY:Math.max(a.y,b.y),j};
+});
+let riverRowOrder=null;
+function riverCourseRowOrder(){
+ if(riverRowOrder)return riverRowOrder;
+ const count=riverSegments.length,ordered=new Uint8Array(riverTile.h*count);
+ for(let row=0;row<riverTile.h;row++){
+  const Y=row+riverTile.y,dy=i=>Math.max(0,riverSegments[i].minY-Y,Y-riverSegments[i].maxY);
+  const order=riverSegments.map(z=>z.j).sort((a,b)=>dy(a)-dy(b)||a-b);
+  ordered.set(order,row*count);
+ }
+ return riverRowOrder=ordered;
+}
 // The two travelling samples fade out before either one resets. The period is
 // independent of the wall clock, season and weather. Only open water is sampled.
 const riverPeriod=8,riverSources=new WeakMap()
@@ -24956,18 +24975,21 @@ function* riverSourceWork(art,preparedGround=null){
    (mask[b+stride+3]>=104?4:0)|(mask[b+stride+7]>=104?8:0)
  }
  // ISKRA_RIVER_WINTER_FLOW_V2: the photographed snow banks remain fixed; open winter water has the full current alpha.
- const rowStarts=new Uint32Array(h+1),surfaceAlpha=.87
+ const rowStarts=new Uint32Array(h+1),surfaceAlpha=.87,ordered=riverCourseRowOrder(),runCount=riverSegments.length;
  let minX=w,maxX=-1,minY=h,maxY=-1
  for(let k=0;k<w*h;k++){
   if(k&&k%(w*18)===0)yield
   if(mask[k*4+3]<12)continue
   const X=k%w+x,Y=Math.floor(k/w)+y
-  let best=Infinity,dx=0,dy=0
-  for(let i=1;i<riverRuns.length;i++){
-   const a=riverRuns[i-1],b=riverRuns[i],u=b.x-a.x,v=b.y-a.y
-   const f=clamp01(((X-a.x)*u+(Y-a.y)*v)/(u*u+v*v))
-   const dist=(X-a.x-u*f)**2+(Y-a.y-v*f)**2
-   if(dist<best){best=dist;dx=a.dx+(b.dx-a.dx)*f;dy=a.dy+(b.dy-a.dy)*f}
+  let best=Infinity,dx=0,dy=0,bestIndex=Infinity;
+  for(let i=(Y-y)*runCount,end=i+runCount;i<end;i++){
+   const z=riverSegments[ordered[i]],dy0=Math.max(0,z.minY-Y,Y-z.maxY);
+   // Strict bound with a tiny numerical margin preserves exact ties.
+   if(dy0*dy0>best+1e-8)break;
+   const {a,b,u,v,uv,j}=z;
+   const f=clamp01(((X-a.x)*u+(Y-a.y)*v)/uv);
+   const dist=(X-a.x-u*f)**2+(Y-a.y-v*f)**2;
+   if(dist<best||dist===best&&j<bestIndex){best=dist;bestIndex=j;dx=a.dx+(b.dx-a.dx)*f;dy=a.dy+(b.dy-a.dy)*f;}
   }
   const eddy=Math.sin(X*.113+Y*.078)*.17,depth=(Y-y)/h
   const speed=(.55+.67*depth)*(1+.18*Math.sin(X*.16-Y*.07))
