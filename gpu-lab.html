@@ -8057,7 +8057,7 @@ function greatDroughtEraUI(g,set,full=false){
  set(eraReqState,p?'Накопите запас для спасения водохранилища.':'Прежде чем перейти в новую эпоху, переживите Великую засуху.');
 }
 window.iskraGreatDroughtRain=()=>{const p=greatDroughtRecord();return s.c.world===0&&epoch===1&&p?.outcome==='won'&&p.rainUntil>clockNow()};
-window.iskraHanReservoirStage=()=>epoch===1&&s.c.world===0?(activeGreatDrought()?1:2):0;
+window.iskraHanReservoirStage=()=>hanReservoirProgress().stage;
 window.iskraGreatDrought=Object.freeze({
  info:()=>({ready:greatDroughtLevelsReady(),pending:greatDroughtPending(),count:greatDroughtLevelCount(),ids:greatDroughtSourceIds(),state:archive().greatDroughtV1?{...archive().greatDroughtV1}:null,share:greatDroughtShare(),remain:greatDroughtRemain()}),
  // Explicit event laboratory only, no production cheats.
@@ -21297,6 +21297,14 @@ function sealLeafCycle(allow=true){
 function disableLeafCycle(){return sealLeafCycle(false)}
 function leafCycleVisible(){return s.c.world===0&&sealLeafCycle()}
 const leafCycleLookup=Object.fromEntries(leafCycleManifest.trees.map((a,i)=>[a.id,{...a,index:i}]))
+// One additional II-era tree, cloned from the registered oak art. Preserve the
+// original atlas dimensions and exact alpha; only its world/root registration changes.
+const hanReservoirTree=(()=>{
+ const o=leafCycleLookup['east-street-red-canopy'],foot=[1432,660],dx=foot[0]-o.foot[0],dy=foot[1]-o.foot[1];
+ const source=[o.source[0]+dx,o.source[1]+dy,...o.source.slice(2)],k=.77;
+ const a={...o,id:'han-reservoir-oak',foot,source,displaySource:[foot[0]+(source[0]-foot[0])*k,foot[1]+(source[1]-foot[1])*k,source[2]*k,source[3]*k],tiles:Object.fromEntries(Object.entries(o.tiles).filter(([k])=>!k.startsWith('ground-')))};
+ leafCycleLookup[a.id]=a;return a;
+})();
 const hanFarmRoadTree=(()=>{
  const tree=leafCycleLookup['near-golden-larch']
  const dx=-185,dy=11
@@ -22111,7 +22119,7 @@ function growthFrame(a,explicit=null){
 }
 
 function growthWind(a,v,fx){return v.stage==='broken'||v.stage==='sawn'?0:((v.species==='spruce'||v.species==='pine')?coniferLean(fx):treeWindLean(fx))*.58*.40*(a.flip?-1:1)}
-function paintTreeGrowthStage(a,flood,city=false){
+function paintTreeGrowthStage(a,flood,city=false,reflection=false){
  const v=growthFrame(a);if(!v)return false
  const [x,y,w,h]=v.rect,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
  const [fx,fy]=uxy(a.foot),cut=floodCutY(flood,fy)
@@ -22128,7 +22136,7 @@ function paintTreeGrowthStage(a,flood,city=false){
   if(v.legacy)ctx.drawImage(v.tile,...to);else ctx.drawImage(v.image,...v.cell,...to)
  }
  if(state)ctx.restore()
- if(v.stage!=='broken'&&v.stage!=='sawn')paintRootSnowBank(fx,fy,to[2]*.42,to[3]*.26,flood)
+ if(!reflection&&v.stage!=='broken'&&v.stage!=='sawn')paintRootSnowBank(fx,fy,to[2]*.42,to[3]*.26,flood)
  return true
 }
 window.iskraTreeGrowth=Object.freeze({
@@ -22247,7 +22255,7 @@ function treeLifeRefresh(z,year,registry,force=false){
  if(!force&&treeLifeVisualState===z&&treeLifeVisualRevision===treeLifeRevision&&year>=treeLifeLastVisualYear&&year+1e-9<treeLifeNextVisualYear)return
  const alive=new Set();let next=Infinity
  for(const a of registry){
-  if(isHanReservoirTree(a))continue;
+  if(isHanReservoirTree(a)||a===hanReservoirTree&&epoch!==1)continue;
   const stage=treeLifeStageAt(a,z,year),r=z.trees[a.id]
   if(stage==='broken'&&r?.fellAt&&r.clearedAt==null){/* clearance, not age, releases the live trunk */}
   else if((stage==='sawn'||stage==='broken')&&Number.isFinite(r?.stumpUntil)){next=Math.min(next,r.stumpUntil)}
@@ -22528,8 +22536,8 @@ window.iskraTreeLifecycle=Object.freeze({
  stage:id=>{const a=treeLifeTree(id);return a&&treeLifeCurrent?treeLifeStageAt(a,treeLifeCurrent,Math.max(treeLifeYear(),treeLifeCurrent.cursor)):null}
 })
 
-function paintPhenologyTree(a,flood,city=false){
- if(a&&growthHasStage(a)&&paintTreeGrowthStage(a,flood,city))return true
+function paintPhenologyTree(a,flood,city=false,reflection=false){
+ if(a&&growthHasStage(a)&&paintTreeGrowthStage(a,flood,city,reflection))return true
  if(!a||!leafCycleVisible())return false
  if(a.grove){paintEarlyGrove(a,flood,city);return true}
  const p=leafCycleProfile(seasonTime(),a.index),tile=leafCycleTile(a,p)
@@ -22558,7 +22566,7 @@ function paintPhenologyTree(a,flood,city=false){
   else{ctx.transform(1,0,lean*.40,1,-lean*.40*anchor,0);festiveStaticMasked(ctx,wholeSeasonSprite(tile),null,0,dest,'grove',festiveStaticSeed(a.id),darkness>.32)}
  }
  if(state)ctx.restore()
- if(a.kind!=='rail')paintRootSnowBank(f[0],f[1],dest[2]*.43,dest[3]*.28,flood)
+ if(!reflection&&a.kind!=='rail')paintRootSnowBank(f[0],f[1],dest[2]*.43,dest[3]*.28,flood)
  return true
 }
 // Grow the empty parcel normally; clear only trees crowding the occupied greenhouse.
@@ -22634,7 +22642,7 @@ function queueValleyLeaves(flood){
   prev.length=foot.length;for(let k=0;k<foot.length;k++)prev[k]=foot[k]
   const wanted=cache.wanted;wanted.length=0
   nextTree:for(const original of Object.values(leafCycleLookup)){
-   if(original.kind==='rail'||greenhouseClearsTree(original)||isHanReservoirTree(original))continue
+   if(original.kind==='rail'||greenhouseClearsTree(original)||isHanReservoirTree(original)||original===hanReservoirTree&&epoch!==1)continue
    const a=epoch===1?(original.id===hanFarmRoadTree.id?hanFarmRoadTree:original.id===hanHutBirch.id?hanHutBirch:original):original
    const tx=a.foot[0]*W/1536,ty=a.foot[1]*H/1024
    for(let j=0;j<sagaHomesteadPlots.length;j++)if((saga&(1<<j))&&Math.abs(tx-sagaHomesteadPlots[j][2])<18&&Math.abs(ty-155)<26)continue nextTree
@@ -22653,7 +22661,7 @@ const meadowTreeMinHeight=55
 // ISKRA_BATTLE_GLADE_BIRCH_V1 — one fixed tree, not the shared species.
 function isWarGladeTree(a){return epoch>=1&&a?.id==='west-meadow-birch'}
 function keepMeadowTree(a){
- return !isHanReservoirTree(a)&&!isWarGladeTree(a)&&a?.pine==null&&(a?.source?.[3]??0)>=meadowTreeMinHeight
+ return (a?.id!=='han-reservoir-oak'||epoch===1&&s.c.world===0)&&!isHanReservoirTree(a)&&!isWarGladeTree(a)&&a?.pine==null&&(a?.source?.[3]??0)>=meadowTreeMinHeight
 }
 const earlyGroveSpecies=[0,2,'east-low-birch','west-meadow-birch','hillside-copper',1]
 const earlyGroveStands=[
@@ -30033,7 +30041,7 @@ const hanRemovedMeadowTrees=new Set(["early-grove-5", "early-grove-9", "early-gr
 const hanGrownMeadowTrees=new WeakMap()
 function hanTreeLayoutActive(){return s.c.world===0&&epoch===1}
 function hanMeadowTree(leaf){
- if(!hanTreeLayoutActive()||!leaf.source||!leaf.foot)return leaf
+ if(leaf===hanReservoirTree||!hanTreeLayoutActive()||!leaf.source||!leaf.foot)return leaf
  if(hanRemovedMeadowTrees.has(leaf.id))return null
  const old=hanGrownMeadowTrees.get(leaf)
  if(old)return old
@@ -31447,34 +31455,170 @@ function hanReservoirContact(base,dst){
  paintDawnShadowJoin(ctx,m.contactEdge,{x:x-cx,y:y-cy,w,h},null,valleyBuildingContactFill(0,a));
  ctx.restore();hanReservoir.contacts++;
 }
+// ISKRA_HAN_RESERVOIR_LIFE_V2 — construction and fill are persisted per cycle.
+// Save progress in the existing archive; do not count offline/hidden time.
+const hanReservoirMotion={owner:null,last:null,reflections:0,skaters:0,skaterFrames:new Set(),ice:false,visibleBuild:0,visibleFill:0};
+function hanReservoirProgress(){
+ if(!hanReservoirActive()||!(s.l[16]>=75)){hanReservoirMotion.owner=null;hanReservoirMotion.last=null;hanReservoirMotion.ice=false;return {stage:0,build:0,fill:0}}
+ const root=archive(),m=hanReservoirMotion,now=performance.now();
+ const active=booted&&!window.iskraBootPreview&&earlyWonderUiReady&&!offlineTick&&!document.hidden&&!overlayPause;
+ let r=root.hanReservoirV2;
+ if(!r||r.run!==s.c.runs){if(!active)return {stage:1,build:0,fill:0};r=root.hanReservoirV2={run:s.c.runs,build:0,fill:0};}
+ if(m.owner!==r){m.owner=r;m.last=null;}
+ const dt=active&&m.last!==null?Math.max(0,Math.min(2000,now-m.last)):0;m.last=active?now:null;
+ if(active){
+  const oldPhase=Math.floor(r.build/40000),oldFull=r.fill>=30000;
+  if(r.build<120000){r.build=Math.min(120000,r.build+dt)}
+  else if(activeGreatDrought())r.fill=0;
+  else r.fill=Math.min(30000,r.fill+dt);
+  if(oldPhase!==Math.floor(r.build/40000)||oldFull!==(r.fill>=30000))save();
+ }
+ const build=clamp01(r.build/120000),fill=activeGreatDrought()?0:clamp01(r.fill/30000);
+ return {stage:build<1||fill<1?1:2,build,fill};
+}
+// Exact inner contour of the supplied 512×220 basin art. Clip reflections,
+// ice, water fill and skaters to water, not stone masonry or surrounding land.
+const hanReservoirWaterPath=new Path2D('M47 48 Q74 31 130 29 L379 29 Q439 32 466 52 Q486 76 471 112 Q451 136 407 146 L125 146 Q68 138 43 118 Q25 100 30 78 Q34 60 47 48 Z');
+const hanReservoirPaintCache=new Map(),hanReservoirAppearanceCache=new Map();
+function hanReservoirBasinClip(dst,fill=1){
+ const [x,y,w,h]=dst;ctx.translate(x,y);ctx.scale(w/512,h/220);ctx.clip(hanReservoirWaterPath);
+ if(fill<1){const z=Math.max(.001,Math.sqrt(fill));ctx.translate(256,96);ctx.scale(z,z);ctx.translate(-256,-96);ctx.clip(hanReservoirWaterPath);ctx.translate(256,96);ctx.scale(1/z,1/z);ctx.translate(-256,-96)}
+ ctx.scale(512/w,220/h);ctx.translate(-x,-y);
+}
+function hanReservoirConstructTile(dry,progress,snow){
+ const band=Math.min(32,Math.ceil(progress*32)),key='build/'+band+'/'+Number(snow);
+ if(hanReservoirPaintCache.has(key))return hanReservoirPaintCache.get(key);
+ const c=document.createElement('canvas');c.width=512;c.height=220;const q=c.getContext('2d'),p=band/32;
+ // A growing excavated, earthen floor; stones assemble by contiguous arcs
+ // after the pit is dug. No fading whole rectangle or future walls.
+ q.save();q.translate(256,87);const size=Math.min(1,p/.40);q.scale(size,size);q.translate(-256,-87);q.clip(hanReservoirWaterPath);q.drawImage(dry,0,0);q.restore();
+ if(p>.36){const b=clamp01((p-.36)/.64);q.save();q.beginPath();q.moveTo(256,87);q.arc(256,87,600,-Math.PI/2,-Math.PI/2+Math.PI*2*b);q.closePath();q.clip();q.drawImage(dry,0,0);q.restore()}
+ if(snow){q.globalCompositeOperation='source-atop';q.fillStyle='rgba(197,218,228,.075)';q.fillRect(0,0,512,220);q.globalCompositeOperation='source-over'}
+ if(hanReservoirPaintCache.size>=4)hanReservoirPaintCache.delete(hanReservoirPaintCache.keys().next().value);
+ hanReservoirPaintCache.set(key,c);return c;
+}
+function hanReservoirCleanWet(wet,snow){
+ // The supplied water photo has pre-existing vertical foliage reflections.
+ // Replace only the inner water surface with its own horizontal wave texture,
+ // leaving real stone, weeds and banks intact. The actual living tree is the
+ // sole added reflected silhouette, not the original baked standing trees.
+ const key='water/'+Number(snow);if(hanReservoirAppearanceCache.has(key))return hanReservoirAppearanceCache.get(key);
+ const c=document.createElement('canvas');c.width=512;c.height=220;const q=c.getContext('2d');q.drawImage(wet,0,0);
+ const overlay=document.createElement('canvas'),mask=document.createElement('canvas');overlay.width=mask.width=512;overlay.height=mask.height=220;
+ const o=overlay.getContext('2d'),g=mask.getContext('2d');o.drawImage(wet,156,76,200,48,30,29,456,117);
+ // Feather a narrow band of genuine shoreline and reeds into the new surface.
+ g.filter='blur(3px)';g.translate(256,96);g.scale(.985,.965);g.translate(-256,-96);g.fill(hanReservoirWaterPath);
+ o.globalCompositeOperation='destination-in';o.drawImage(mask,0,0);o.globalCompositeOperation='source-over';q.globalAlpha=.92;q.drawImage(overlay,0,0);q.globalAlpha=1;
+ hanReservoirAppearanceCache.set(key,c);return c;
+}
+function hanReservoirFrozen(){return climate()===3&&weatherHudTemperature(clockNow(),air())<=-2}
+function hanReservoirIceTile(wet){
+ const key='ice';if(hanReservoirAppearanceCache.has(key))return hanReservoirAppearanceCache.get(key);
+ const c=document.createElement('canvas');c.width=512;c.height=220;const q=c.getContext('2d');q.save();q.clip(hanReservoirWaterPath);
+ // Retain genuine water texture underneath transparent, matte lake ice.
+ q.filter='saturate(.22) brightness(1.75)';q.drawImage(wet,0,0);q.filter='none';
+ const g=q.createLinearGradient(0,30,0,146);g.addColorStop(0,'rgba(173,203,219,.52)');g.addColorStop(.52,'rgba(180,202,214,.70)');g.addColorStop(1,'rgba(220,230,233,.57)');q.fillStyle=g;q.fillRect(0,0,512,220);
+ const cracks=[[[60,122],[115,110],[158,112],[207,101]],[[302,30],[285,59],[302,79],[270,103]],[[446,55],[414,75],[377,73],[341,92]],[[194,139],[229,126],[272,130],[310,118]],[[80,50],[136,65],[159,58]],[[389,130],[406,110],[433,106]]];
+ for(const a of cracks){q.strokeStyle='rgba(46,91,117,.29)';q.lineWidth=.85;q.beginPath();a.forEach(([x,y],j)=>j?q.lineTo(x,y):q.moveTo(x,y));q.stroke();q.translate(0,.7);q.strokeStyle='rgba(239,249,250,.48)';q.stroke();q.translate(0,-.7)}
+ q.restore();hanReservoirAppearanceCache.set(key,c);return c;
+}
+function hanReservoirReflection(dst,fill,frozen){
+ if(fill<.025||!keepMeadowTree(hanReservoirTree))return;
+ const [,fy]=uxy(hanReservoirTree.foot),anchor=dst[1]+dst[3]*(96-67*Math.sqrt(fill))/220;
+ ctx.save();hanReservoirBasinClip(dst,fill);ctx.globalAlpha*=frozen?.09:.52;
+ // Flip the exact ongoing tree renderer, including its current age, seasonal
+ // tile, night palette and wind. Mirror root at the rear waterline.
+ ctx.transform(1,0,0,-.42,0,anchor+fy*.42);
+ if(paintPhenologyTree(hanReservoirTree,null,false,true))hanReservoirMotion.reflections++;
+ ctx.restore();
+}
+// Reuse genuine authored residents and prepare 16 small gliding poses in
+// each facing. The push uses two actual wide gait poses, followed by a long
+// one-foot glide; paired runners are drawn under the boot anchor.
+let hanReservoirSkateArt=null,hanReservoirSkateBank=null;
+function hanReservoirSkateSprites(){
+ if(hanReservoirSkateBank)return hanReservoirSkateBank;
+ if(!hanReservoirSkateArt){hanReservoirSkateArt=new Image();hanReservoirSkateArt.decoding='async';hanReservoirSkateArt.src='han-extra-citizens-v1.webp?v=han30-original'}
+ if(hanReservoirSkateArt.naturalWidth!==3472)return null;
+ const c=document.createElement('canvas'),S=36;c.width=S*16;c.height=S*8;const q=c.getContext('2d');
+ for(let r=0;r<8;r++)for(let k=0;k<16;k++){
+  const phase=k/16,z=Math.sin(phase*Math.PI*2),kick=Math.max(0,Math.cos(phase*Math.PI*2))**3;
+  const gait=phase<.5?5+Math.round(kick*5):20+Math.round(kick*5),side=r%4===0?-1:r%4===2?1:0;
+  q.save();q.translate(S*k+S/2,S*r+S*.89);q.rotate((side*.12+z*.10));q.scale(1,.94-kick*.08);
+  q.drawImage(hanReservoirSkateArt,gait*112,r*112,112,112,-S*.50,-S*.88,S,S);
+  q.lineCap='round';q.lineWidth=.65;q.strokeStyle='#c7d7e1';for(const leg of [-1,1]){q.beginPath();q.moveTo(leg*2.15-1.6,1.1);q.lineTo(leg*2.15+1.6,1.1);q.stroke()}q.restore();
+ }
+ hanReservoirSkateBank=c;return c;
+}
+// Prebake the ripple cycle once as small transparent atlas cells. Runtime is one
+// clipped direct sprite draw, not 16 new paths per frame.
+let hanReservoirRippleBank=null;
+function hanReservoirRippleAtlas(){
+ if(hanReservoirRippleBank)return hanReservoirRippleBank;
+ const c=document.createElement('canvas'),w=128,h=64;c.width=w*8;c.height=h*6;const q=c.getContext('2d');
+ for(let f=0;f<48;f++){
+  q.save();q.translate((f%8)*w,Math.floor(f/8)*h);q.beginPath();q.rect(0,0,w,h);q.clip();q.lineCap='round';
+  for(let k=0;k<8;k++){
+   const phase=(f/48+k*.127)%1,u=(k*.618+.26)%1,v=(k*.321+.14)%1;
+   const cx=w*(.16+.68*u),cy=h*(.18+.45*v),r=w*(.014+.033*phase);
+   q.strokeStyle='rgba(202,230,224,'+(.105*Math.sin(Math.PI*phase))+')';q.lineWidth=.48;
+   q.beginPath();q.ellipse(cx,cy,r,r*.18,0,.15*Math.PI,.85*Math.PI);q.stroke();
+   q.strokeStyle='rgba(29,66,79,'+(.10*Math.sin(Math.PI*phase))+')';q.beginPath();q.ellipse(cx,cy+.65,r*.9,r*.17,0,.15*Math.PI,.85*Math.PI);q.stroke();
+  }q.restore();
+ }
+ return hanReservoirRippleBank=c;
+}
+function hanReservoirRipples(dst,fill,ms){
+ if(fill<.045)return;
+ const atlas=hanReservoirRippleAtlas(),f=Math.floor(ms*.012)%48;
+ ctx.save();hanReservoirBasinClip(dst,fill);ctx.globalAlpha*=1-darkness*.55;
+ ctx.drawImage(atlas,f%8*128,Math.floor(f/8)*64,128,64,...dst);ctx.restore();
+}
+function hanReservoirSkaters(dst,ms){
+ const weather=visualWeatherTarget(),comfort=streetWeatherComfort[weather]??0;
+ if(darkness>.30||nightRestFactor()!==1||streetSheltering()||comfort<.8||activeFlood()||activeGreatDrought()||weatherHudTemperature(clockNow(),air())>-4)return;
+ const bank=hanReservoirSkateSprites();if(!bank)return;
+ const [x,y,w,h]=dst,t=ms/1000;
+ ctx.save();hanReservoirBasinClip(dst,1);
+ for(let j=0;j<2;j++){
+  const a=t*.40+Math.PI*j+.35,px=x+w*(.50+Math.cos(a)*(.25-j*.045)),py=y+h*(.43+Math.sin(a)*(.10-j*.014));
+  const dx=-Math.sin(a),dy=Math.cos(a)*.5,bearing=((Math.atan2(dx,-dy)*32/Math.PI+64)%64),dir=[3,0,1,2][Math.round(bearing/16)%4];
+  const f=Math.floor(t*8+j*8)%16,hh=6.8*(.94+.10*(py-y)/h),ww=hh*aspect;
+  oval(px,py,hh*.24*aspect,.36,'rgba(36,57,69,.34)');ctx.drawImage(bank,f*36,(j*4+dir)*36,36,36,px-ww*.5,py-hh*.89,ww,hh);
+  hanReservoirMotion.skaters++;hanReservoirMotion.skaterFrames.add(f);
+ }
+ ctx.restore();
+}
 function queueHanReservoir(v,flood,add){
- const stage=hanReservoirStage();if(!stage)return;
- const {a,b,t}=physicalBuildingBlend(v),snow=stage===2;
- const tileA=hanReservoirTile(stage===1?2:a===3?1:0);
- if(!tileA)return;
- const tileB=snow&&a!==b&&t>.001?hanReservoirTile(b===3?1:0):null;
- if(snow&&a!==b&&t>.001&&!tileB)return;
- const mix=tileB&&tileB!==tileA?t:0,base=mix>.5?tileB:tileA,dst=hanReservoirRect();
+ const p=hanReservoirProgress();if(!p.stage)return;
+ const {a,b,t}=physicalBuildingBlend(v),snow=a===3||b===3&&t>.5,dst=hanReservoirRect();
+ const dry=hanReservoirTile(2),wetOriginal=hanReservoirTile(snow?1:0);if(!dry||!wetOriginal)return;
+ const wet=p.build>=1&&p.fill>.001?hanReservoirCleanWet(wetOriginal,snow):wetOriginal;
+ const full=p.build>=1,freeze=p.fill>=.995&&hanReservoirFrozen(),m=hanReservoirMotion;
+ m.ice=freeze;m.visibleBuild=p.build;m.visibleFill=p.fill;
  add(hanReservoir.y,'han-reservoir',()=>{
-   // Native terrain lighting handles time of day, cloud shadows and fog.
-   // In autumn warm the earthen bank slightly, in spring retain a fresher
-   // greens grade; real winter snow is the second registered atlas row.
-   const resolve=(im,season)=>{
-    const tint=season===2?'sepia(.075) saturate(.94)':season===0?'saturate(1.055)':'none';
-    return tint==='none'?im:sceneTone(im,tint)||im;
-   };
-   ctx.save();clipFloodBuilding(flood,hanReservoir.y,hanReservoir.x,21);
-   hanReservoirContact(base,dst);
-   const A=resolve(tileA,a),B=tileB?resolve(tileB,b):null;
-   hanStaticPair(A,B,mix,dst);
-   ctx.restore();hanReservoir.draws++;
+  const tint=a===2?'sepia(.075) saturate(.94)':a===0?'saturate(1.055)':'none';
+  const resolve=im=>tint==='none'?im:sceneTone(im,tint)||im;
+  ctx.save();clipFloodBuilding(flood,hanReservoir.y,hanReservoir.x,21);
+  if(!full){const c=hanReservoirConstructTile(dry,p.build,snow);ctx.drawImage(c,...dst)}
+  else{
+   const base=p.fill>=.995?wet:dry;hanReservoirContact(p.fill>=.995?wetOriginal:dry,dst);
+   ctx.drawImage(resolve(base),...dst);
+   if(p.fill>.001&&p.fill<.995){ctx.save();hanReservoirBasinClip(dst,p.fill);ctx.drawImage(resolve(wet),...dst);ctx.restore()}
+   if(freeze)ctx.drawImage(hanReservoirIceTile(wet),...dst);
+   hanReservoirReflection(dst,p.fill,freeze);
+   if(!freeze)hanReservoirRipples(dst,p.fill,performance.now());
+   if(freeze&&!flood)hanReservoirSkaters(dst,performance.now());
+  }
+  ctx.restore();hanReservoir.draws++;
  },3)
 }
 window.iskraHanReservoir=Object.freeze({
- info:()=>({ready:!!hanReservoir.image?.naturalWidth,stage:hanReservoirStage(),draws:hanReservoir.draws,contacts:hanReservoir.contacts,tiles:hanReservoir.tiles.size,rect:hanReservoirRect(),era:epoch}),
- setStage:stage=>{hanReservoir.preview=Math.max(0,Math.min(2,Math.floor(Number(stage)||0)));return hanReservoir.preview},
- rect:hanReservoirRect
+ info:()=>({ready:!!hanReservoir.image?.naturalWidth,stage:hanReservoirStage(),draws:hanReservoir.draws,contacts:hanReservoir.contacts,tiles:hanReservoir.tiles.size,rect:hanReservoirRect(),era:epoch,progress:hanReservoirProgress(),treeStage:window.iskraTreeGrowth?.current(hanReservoirTree.id),reflections:hanReservoirMotion.reflections,ice:hanReservoirMotion.ice,skaters:hanReservoirMotion.skaters,skaterFrames:hanReservoirMotion.skaterFrames.size}),
+ setStage:stage=>{if(!window.iskraLabControls)return false;const p=hanReservoirProgress(),r=archive().hanReservoirV2;if(!r)return false;r.build=stage?120000:0;r.fill=stage===2?30000:0;return true},
+ testProgress:(build,fill=0)=>{if(!window.iskraLabControls)return false;hanReservoirProgress();const r=archive().hanReservoirV2;if(!r)return false;r.build=clamp01(build)*120000;r.fill=clamp01(fill)*30000;return true},rect:hanReservoirRect
 });
+
 
 /* Искра, Хань. Координаты относительно центра нижней границы рынка. */
 function createHanShops(g,image,ground,people){
@@ -36501,6 +36645,7 @@ function migrate(c,b,raw,local){
  h.longjiDiscovered=a.longjiDiscovered===true
  h.firstIce=normalizeFirstIce(a.firstIce)
  h.greatDroughtV1=normalizeGreatDrought(a.greatDroughtV1)
+ const hr=a.hanReservoirV2;if(hr?.run===c.runs&&Number.isFinite(hr.build)&&Number.isFinite(hr.fill))h.hanReservoirV2={run:c.runs,build:Math.max(0,Math.min(120000,hr.build)),fill:hr.build>=120000?Math.max(0,Math.min(30000,hr.fill)):0};
  h.mammothRewardDay=mammothRewardStamp(a.mammothRewardDay)
  h.iceResetReceipt=normalizeIceResetRecord(a.iceResetReceipt)
  h.meteorImpact=normalizeMeteorImpact(a.meteorImpact)
