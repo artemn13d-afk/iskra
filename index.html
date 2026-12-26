@@ -151,9 +151,13 @@ html:not([data-iskra-ready]) body>main,html:not([data-iskra-ready]) body>aside{v
 #artFindReceipt [data-find-rank],#artFindReceipt [data-find-fit],#artFindReceipt [data-find-count]{color:#cebea3;font-size:.81em}
 #artFindReceipt p{margin:5px 0}
 #artFindReceipt ul{margin:5px 0;padding-left:1.05em;color:#ffe0a2}
-#artFindReceipt [data-find-next]{width:auto!important;min-height:32px;padding:5px 12px;color:#271a0e;background:linear-gradient(#f4daa1,#bb9355);border:1px solid #fff0bc;border-radius:4px;font-weight:700}
+/* ISKRA_ARTIFACT_RECEIPT_ACTIONS_V1 */
+#artFindReceipt .art-find-actions{display:flex;align-items:center;gap:6px;flex:none;margin-inline-start:auto}
+#artFindReceipt [data-find-open]{width:auto!important;min-height:32px;padding:5px 12px;color:#271a0e;background:linear-gradient(#f4daa1,#bb9355);border:1px solid #fff0bc;border-radius:4px;font-weight:700;white-space:nowrap}
+#artFindReceipt [data-find-next]{box-sizing:border-box;display:inline-grid;place-items:center;flex:none;width:32px!important;min-width:32px!important;max-width:32px!important;height:32px!important;min-height:32px!important;max-height:32px!important;padding:0!important;line-height:1;font-size:23px;border:1px solid #c8a875;border-radius:4px;color:#ffe1a3;background:linear-gradient(#604932,#302a24)}
+#artFindReceipt .art-find-actions button:focus-visible{outline:2px solid #ffd78f;outline-offset:-3px}
 body:has(#artFindReceipt:not([hidden])) #unlockCoach{visibility:hidden!important;pointer-events:none!important}
-@media(max-height:360px){#artFindReceipt{gap:4px;padding:6px 8px;font-size:12px}#artFindReceipt .art-find-content{grid-template-columns:66px minmax(0,1fr);gap:8px}#artFindReceipt .ark-icon{width:60px;height:60px}#artFindReceipt p{margin:2px 0}#artFindReceipt ul{margin:2px 0}#artFindReceipt [data-find-next]{min-height:28px;padding-block:2px}}
+@media(max-height:360px){#artFindReceipt{gap:4px;padding:6px 8px;font-size:12px}#artFindReceipt .art-find-content{grid-template-columns:66px minmax(0,1fr);gap:8px}#artFindReceipt .ark-icon{width:60px;height:60px}#artFindReceipt p{margin:2px 0}#artFindReceipt ul{margin:2px 0}#artFindReceipt [data-find-open]{min-height:28px;padding-block:2px}#artFindReceipt [data-find-next]{width:28px!important;min-width:28px!important;max-width:28px!important;height:28px!important;min-height:28px!important;max-height:28px!important;font-size:20px}}
 
 /* ISKRA_ARTIFACT_COLLECTION_SECTIONS_V1 */
 /* ISKRA_ARTIFACT_TYPES_V1: explicit equipment categories */
@@ -5290,12 +5294,27 @@ function artGrant(def,{quiet=false,origin='expedition'}={}){
 // ISKRA_CENTRAL_ARTIFACT_RECEIPT_V1. The item is already granted; the receipt
 // only acknowledges it. Nonmodal so it never blocks the battle simulation.
 const artFindOrigins={battle:'Награда за победу в битве',expedition:'Находка в экспедиции',traveller:'Артефакт путешественника во времени',folklore:'Редкая находка · тайна долины'}
-let artFindNode=null,artFindTimer=0,artFindOwner=null,artFindUid=0
+let artFindNode=null,artFindTimer=0,artFindOwner=null,artFindUid=0,artFindPreviousFocus=null
 function artFindSchedule(){
  if(artFindTimer||!booted||(!s.c?.equipArtifacts?.finds?.length&&!artFindUid))return
  artFindTimer=setTimeout(artFindTick,120)
 }
 function artFindHide(){if(artFindNode)artFindNode.hidden=true;artFindOwner=null;artFindUid=0}
+function artFindConfirm(openCollection=false){
+ const owner=artFindOwner,uid=artFindUid;
+ if(artFindNode?.hidden||owner!==s.c||!owner?.equipArtifacts?.finds?.length||owner.equipArtifacts.finds[0].uid!==uid)return false;
+ const focusInside=artFindNode.contains(document.activeElement);
+ owner.equipArtifacts.finds.shift();artFindHide();
+ if(focusInside){
+  const previous=artFindPreviousFocus,button=document.getElementById('arkOpen');
+  const target=previous?.isConnected&&!previous.closest('[hidden],[inert]')&&previous.getClientRects().length?previous:button;
+  if(target?.isConnected&&!target.closest('[hidden],[inert]')&&target.getClientRects().length)target.focus({preventScroll:true})
+ }
+ artFindPreviousFocus=null;
+ save();artFindSchedule();
+ if(openCollection)artMenu('collection',uid);
+ return true
+}
 function artFindBlocked(){
  if(document.hidden||vkHidden||overlayPause||document.querySelector('dialog[open]'))return true
  if(s.c.world===0&&epoch<2&&life().tribe?.war?.fight)return true
@@ -5314,12 +5333,13 @@ function artFindTick(){
  const receipt=a.finds[0],item=a.items.find(o=>o.uid===receipt.uid),d=artById.get(item.id)
  if(!artFindNode){
   const n=document.createElement('section');n.id='artFindReceipt';n.hidden=true;n.setAttribute('role','dialog');n.setAttribute('aria-modal','false');n.setAttribute('aria-label','Найден артефакт')
-  n.innerHTML='<header><b>Найден артефакт</b><span data-find-origin></span></header><div class="art-find-content"><div data-find-image></div><div class="art-find-copy"><b data-find-name></b><small data-find-rank></small><p data-find-description></p><ul data-find-effects></ul><small data-find-fit></small></div></div><footer><small data-find-count></small><button type="button" data-find-next>В коллекцию</button></footer>'
-  n.querySelector('[data-find-next]').onclick=()=>{
-   const owner=artFindOwner,uid=artFindUid;if(owner!==s.c||!owner?.equipArtifacts?.finds?.length||owner.equipArtifacts.finds[0].uid!==uid)return
-   owner.equipArtifacts.finds.shift();artFindHide();save();artFindSchedule()
-  }
-  n.addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.closest('button'))e.stopPropagation()})
+  n.innerHTML='<header><b>Найден артефакт</b><span data-find-origin></span></header><div class="art-find-content"><div data-find-image></div><div class="art-find-copy"><b data-find-name></b><small data-find-rank></small><p data-find-description></p><ul data-find-effects></ul><small data-find-fit></small></div></div><footer><small data-find-count aria-live="polite"></small><div class="art-find-actions"><button type="button" data-find-open>К артефактам</button><button type="button" class="menu-close" data-find-next aria-label="Закрыть уведомление" title="Закрыть">×</button></div></footer>'
+  n.querySelector('[data-find-next]').onclick=()=>artFindConfirm(false)
+  n.querySelector('[data-find-open]').onclick=()=>artFindConfirm(true)
+  n.addEventListener('keydown',e=>{
+   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();artFindConfirm(false)}
+   else if((e.code==='Space'||e.key==='Enter')&&e.target.closest('button'))e.stopPropagation()
+  })
   document.body.append(n);artFindNode=n
  }
  const n=artFindNode
@@ -5338,6 +5358,7 @@ function artFindTick(){
   artFindOwner=s.c;artFindUid=receipt.uid;n.querySelector('.art-find-content').scrollTop=0
  }
  const count=n.querySelector('[data-find-count]'),caption='В очереди: '+a.finds.length;if(count.textContent!==caption)count.textContent=caption
+ if(n.hidden&&!n.contains(document.activeElement))artFindPreviousFocus=document.activeElement;
  n.hidden=false
  artFindTimer=setTimeout(artFindTick,450)
 }
@@ -47001,15 +47022,48 @@ function summitV2State(){
   soot:summitV2Ease(age/4)*(1-summitV2Ease(cool/26)),
   smoke:summitV2Ease(age/3)*(1-summitV2Ease((age-duration+2)/11))}
 }
-function summitV2LavaCell(v){
- const t=summitV2Ease((v.age-1.0)/13)
- if(t<.999)return Math.min(7,Math.floor(t*8))
- return 8+(calamityReduced()?0:Math.floor(v.age*8)%8)
+// ISKRA_SUMMIT_LAVA_CONTINUOUS_V3. One shared presentation sample per
+// world frame; interpolate the actual registered author cells, not the
+// terrain or glow geometry. The first cycle joins growth cell 8 and
+// the loop 15->8 exactly, including its alpha and brightness.
+const summitLavaFrame={v:null,a:0,b:0,mix:0};
+const summitLavaBlendStats={frames:0,body:0,emission:0,blends:0,direct:0,canvasCreates:0,workMs:0,maxMs:0,last:{a:0,b:0,mix:0,age:0}};
+let summitLavaBlendCanvas=null,summitLavaBlendContext=null;
+function summitV2LavaSample(age,reduced=false,out=summitLavaFrame){
+ const grow=summitV2Ease((age-1)/13),phase=grow<1?grow*8:8+(reduced?0:((Math.max(0,age-14)*6)%8));
+ const a=Math.floor(phase),mix=phase-a;
+ out.a=a;out.b=a===15?8:a+1;out.mix=mix;
+ return out
 }
+function summitV2LavaFrame(key,sample,w,h,dx,dy){
+ const {a,b,mix}=sample,at=performance.now();
+ if(key==='lava-body')summitLavaBlendStats.body++;else summitLavaBlendStats.emission++;
+ if(mix<=.00001||mix>=.99999){
+  summitV2Frame(key,mix>=.99999?b:a,w,h,dx,dy);summitLavaBlendStats.direct++;
+ }else{
+  // Exactly one retained surface of 280x116 (32,480 pixels). The
+  // composition is linear in premultiplied RGBA so transparent channels
+  // do not blink, dim twice, or brighten the scene at phase boundaries.
+  // Never read pixels, filter, resize, allocate per frame or draw a full
+  // landscape canvas. The main screen/source-over modes remain untouched.
+  if(!summitLavaBlendCanvas){summitLavaBlendCanvas=typeof OffscreenCanvas==='function'?new OffscreenCanvas(w,h):Object.assign(document.createElement('canvas'),{width:w,height:h});summitLavaBlendContext=summitLavaBlendCanvas.getContext('2d');summitLavaBlendStats.canvasCreates++}
+  const q=summitLavaBlendContext,im=summitV2[key].image;
+  q.clearRect(0,0,w,h);q.globalCompositeOperation='source-over';q.globalAlpha=1-mix;
+  q.drawImage(im,(a%4)*w,Math.floor(a/4)*h,w,h,0,0,w,h);
+  q.globalCompositeOperation='lighter';q.globalAlpha=mix;
+  q.drawImage(im,(b%4)*w,Math.floor(b/4)*h,w,h,0,0,w,h);
+  q.globalAlpha=1;q.globalCompositeOperation='source-over';
+  ctx.drawImage(summitLavaBlendCanvas,dx,dy,w,h);summitLavaBlendStats.blends++;
+ }
+ const ms=performance.now()-at; summitLavaBlendStats.workMs+=ms;summitLavaBlendStats.maxMs=Math.max(summitLavaBlendStats.maxMs,ms)
+}
+window.iskraSummitLavaStats=()=>({...summitLavaBlendStats,canvas:summitLavaBlendCanvas?[summitLavaBlendCanvas.width,summitLavaBlendCanvas.height]:null});
+
 function paintSummit(){
  if(s.c.world!==0)return
- const v=summitV2State()
+ const v=summitV2State();summitLavaFrame.v=null
  if(v.age<0||!summitV2Art()){paintSummitLegacy();return}
+ summitLavaFrame.v=v;summitV2LavaSample(v.age,calamityReduced());summitLavaBlendStats.frames++;const last=summitLavaBlendStats.last;last.a=summitLavaFrame.a;last.b=summitLavaFrame.b;last.mix=summitLavaFrame.mix;last.age=v.age;
  const {age,night,heat,smoke,soot}=v,base=ctx.globalAlpha
  const sx=798,sy=dawnFX.active()?82:87
  ctx.save();ctx.scale(W/1536,H/1024);ctx.translate(sx,sy)
@@ -47023,7 +47077,7 @@ function paintSummit(){
   ctx.drawImage(summitRelief[k],-36,-10,72,36)
  }
  if(soot>0&&v.cool>0){ctx.globalAlpha=base*soot*(1-heat)*.75;summitV2Frame('lava-body',16,280,116,-165,-12)}
- if(heat>.003){ctx.globalAlpha=base*heat;summitV2Frame('lava-body',summitV2LavaCell(v),280,116,-165,-12)}
+ if(heat>.003){ctx.globalAlpha=base*heat;summitV2LavaFrame('lava-body',summitLavaFrame,280,116,-165,-12)}
  if(smoke>.003){
   const time=calamityReduced()?0:Math.max(0,age),f=(time/8*16)%16,idx=Math.floor(f),frac=f-idx
   const rise=.22+.78*summitV2Ease(age/4.2)
@@ -47043,7 +47097,8 @@ function paintSummit(){
 function paintVolcanoNight(){
  if(s.c.world!==0||!summitCoolingEnd)return
  if(!summitV2Art()){paintVolcanoNightLegacy();return}
- const v=summitV2State(),heat=v.heat
+ const v=summitLavaFrame.v||summitV2State(),heat=v.heat
+ if(!summitLavaFrame.v)summitV2LavaSample(v.age,calamityReduced());summitLavaFrame.v=null
  if(heat<.006)return
  const night=summitV2Ease((darkness-.29)/.58),strength=night*heat
  const sx=798,sy=dawnFX.active()?82:87,x=W*sx/1536,y=H*sy/1024
@@ -47053,7 +47108,7 @@ function paintVolcanoNight(){
  }
  ctx.save();ctx.globalCompositeOperation='screen';ctx.scale(W/1536,H/1024);ctx.translate(sx,sy)
  ctx.globalAlpha*=heat*(.36+.64*night)
- summitV2Frame('lava-emission',summitV2LavaCell(v),280,116,-165,-12)
+ summitV2LavaFrame('lava-emission',summitLavaFrame,280,116,-165,-12)
  ctx.restore()
 }
 
