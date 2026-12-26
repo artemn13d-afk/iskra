@@ -4711,7 +4711,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa47.js?v=1"></script>
+<script src="./wa48.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -22000,6 +22000,7 @@ function treeLifeRefresh(z,year,registry,force=false){
  if(!force&&treeLifeVisualState===z&&treeLifeVisualRevision===treeLifeRevision&&year>=treeLifeLastVisualYear&&year+1e-9<treeLifeNextVisualYear)return
  const alive=new Set();let next=Infinity
  for(const a of registry){
+  if(isHanReservoirTree(a))continue;
   const stage=treeLifeStageAt(a,z,year),r=z.trees[a.id]
   if(stage==='broken'&&r?.fellAt&&r.clearedAt==null){/* clearance, not age, releases the live trunk */}
   else if((stage==='sawn'||stage==='broken')&&Number.isFinite(r?.stumpUntil)){next=Math.min(next,r.stumpUntil)}
@@ -22262,6 +22263,7 @@ function treeLifeStep(now=clockNow(),force=false){
   calendarYear=z.cursor;
  }
  treeLifeCurrent=z
+ if(hanReservoirActive()&&Object.hasOwn(z.trees,'east-street-red-canopy')){delete z.trees['east-street-red-canopy'];growthOverrides.delete('east-street-red-canopy');treeLifeRevision++}
  const backward=calendarYear+1e-8<z.cursor,year=Math.max(calendarYear,z.cursor);
  const candidates=treeLifeCandidates(registry)
  // Only the scheduled annual harvest is blocked by a rewound calendar.
@@ -22385,7 +22387,7 @@ function queueValleyLeaves(flood){
   prev.length=foot.length;for(let k=0;k<foot.length;k++)prev[k]=foot[k]
   const wanted=cache.wanted;wanted.length=0
   nextTree:for(const original of Object.values(leafCycleLookup)){
-   if(original.kind==='rail'||greenhouseClearsTree(original))continue
+   if(original.kind==='rail'||greenhouseClearsTree(original)||isHanReservoirTree(original))continue
    const a=epoch===1?(original.id===hanFarmRoadTree.id?hanFarmRoadTree:original.id===hanHutBirch.id?hanHutBirch:original):original
    const tx=a.foot[0]*W/1536,ty=a.foot[1]*H/1024
    for(let j=0;j<sagaHomesteadPlots.length;j++)if((saga&(1<<j))&&Math.abs(tx-sagaHomesteadPlots[j][2])<18&&Math.abs(ty-155)<26)continue nextTree
@@ -22404,7 +22406,7 @@ const meadowTreeMinHeight=55
 // ISKRA_BATTLE_GLADE_BIRCH_V1 — one fixed tree, not the shared species.
 function isWarGladeTree(a){return epoch>=1&&a?.id==='west-meadow-birch'}
 function keepMeadowTree(a){
- return !isWarGladeTree(a)&&a?.pine==null&&(a?.source?.[3]??0)>=meadowTreeMinHeight
+ return !isHanReservoirTree(a)&&!isWarGladeTree(a)&&a?.pine==null&&(a?.source?.[3]??0)>=meadowTreeMinHeight
 }
 const earlyGroveSpecies=[0,2,'east-low-birch','west-meadow-birch','hillside-copper',1]
 const earlyGroveStands=[
@@ -28547,8 +28549,9 @@ function trodObstacles(ids,city){
   return {i,x,y:y-1.6,rx:Math.max(4,size*.40*W/1536),ry:Math.max(2.5,size*.205*H/1024)}
  })
  const rocks=[[748,880,43,22],[1206,626,57,23],[213,988,73,28],[1375,930,56,28]]
- const trunks=Object.values(leafCycleLookup).filter(t=>t.kind!=='rail'&&!isWarGladeTree(t)).map(t=>[...uxy(t.foot),2.25,1.8])
- const fixed=rocks.map(([x,y,a,b])=>[...uxy([x,y]),a*W/1536,b*H/1024]).concat(trunks)
+ const trunks=Object.values(leafCycleLookup).filter(t=>t.kind!=='rail'&&!isWarGladeTree(t)&&!isHanReservoirTree(t)).map(t=>[...uxy(t.foot),2.25,1.8])
+ const fixed=rocks.map(([x,y,a,b])=>[...uxy([x,y]),a*W/1536,b*H/1024]).concat(trunks);
+ if(hanReservoirActive())fixed.push([hanReservoir.x,hanReservoir.y-hanReservoir.h*.51,hanReservoir.w*.48,hanReservoir.h*.46])
  const wet=[]
  for(let j=1;j<riverCourse.length;j++){
   const a=riverCourse[j-1],b=riverCourse[j]
@@ -31145,6 +31148,74 @@ function paintHanTempleNightGlow(flood){
 }
 window.iskraHanTemple=()=>({ready:!!hanTemple.image?.naturalWidth,draws:hanTemple.draws,tiles:hanTemple.tiles.size,rect:hanTempleRect(),era:epoch});
 
+// ISKRA_HAN_RESERVOIR_V1: one registered, photoreal irrigation reservoir.
+// Independent decoration or drought reward; no economic rule is changed here.
+// The drought controller may provide window.iskraHanReservoirStage() returning
+// 0 (unbuilt), 1 (dry/under construction), 2 (completed, full basin).
+const hanReservoir={x:367,y:264,w:60,h:41,image:null,tiles:new Map(),draws:0,contacts:0,preview:2};
+// Reserve only the marked lot. Existing historical coordinates remain canonical.
+function hanReservoirActive(){return epoch===1&&s.c.world===0}
+function isHanReservoirTree(a){return hanReservoirActive()&&a?.id==='east-street-red-canopy'}
+function hanReservoirRect(){const {x,y,w,h}=hanReservoir;return [x-w/2,y-h,w,h]}
+function hanReservoirStage(){
+ if(!hanReservoirActive())return 0;
+ const stage=typeof window.iskraHanReservoirStage==='function'?window.iskraHanReservoirStage():hanReservoir.preview;
+ return Math.max(0,Math.min(2,Math.floor(Number(stage)||0)))
+}
+function preloadHanReservoir(){
+ if(!hanReservoirActive())return null;
+ const r=hanReservoir;
+ if(!r.image){r.image=new Image();r.image.decoding='async';r.image.src='han-reservoir-atlas-v1.webp'}
+ return r.image
+}
+function hanReservoirTile(row){
+ const r=hanReservoir,im=preloadHanReservoir();
+ if(im?.naturalWidth!==512||im.naturalHeight!==660)return null;
+ if(!r.tiles.has(row)){
+  const c=document.createElement('canvas');c.width=512;c.height=220;
+  c.getContext('2d').drawImage(im,0,220*row,512,220,0,0,512,220);
+  c.cityGeneratorFoot={x:256,y:201,half:225};r.tiles.set(row,c);
+ }
+ return r.tiles.get(row)
+}
+function hanReservoirContact(base,dst){
+ // This is a shallow earthwork, not a tall house. Only cast the registered
+ // narrow contact contour; the water is never a tall shadow caster itself.
+ const m=dawnSeatedShadowMask(base),foot=buildingContact(base),[x,y,w,h]=dst;
+ const a=.15+.045*shadowSnowStrength(),cx=x+w*foot.x/base.width,cy=y+h*foot.y/base.height;
+ ctx.save();ctx.translate(cx,cy);
+ paintDawnShadowJoin(ctx,m.contactEdge,{x:x-cx,y:y-cy,w,h},null,valleyBuildingContactFill(0,a));
+ ctx.restore();hanReservoir.contacts++;
+}
+function queueHanReservoir(v,flood,add){
+ const stage=hanReservoirStage();if(!stage)return;
+ const {a,b,t}=physicalBuildingBlend(v),snow=stage===2;
+ const tileA=hanReservoirTile(stage===1?2:a===3?1:0);
+ if(!tileA)return;
+ const tileB=snow&&a!==b&&t>.001?hanReservoirTile(b===3?1:0):null;
+ if(snow&&a!==b&&t>.001&&!tileB)return;
+ const mix=tileB&&tileB!==tileA?t:0,base=mix>.5?tileB:tileA,dst=hanReservoirRect();
+ add(hanReservoir.y,'han-reservoir',()=>{
+   // Native terrain lighting handles time of day, cloud shadows and fog.
+   // In autumn warm the earthen bank slightly, in spring retain a fresher
+   // greens grade; real winter snow is the second registered atlas row.
+   const resolve=(im,season)=>{
+    const tint=season===2?'sepia(.075) saturate(.94)':season===0?'saturate(1.055)':'none';
+    return tint==='none'?im:sceneTone(im,tint)||im;
+   };
+   ctx.save();clipFloodBuilding(flood,hanReservoir.y,hanReservoir.x,21);
+   hanReservoirContact(base,dst);
+   const A=resolve(tileA,a),B=tileB?resolve(tileB,b):null;
+   hanStaticPair(A,B,mix,dst);
+   ctx.restore();hanReservoir.draws++;
+ },3)
+}
+window.iskraHanReservoir=Object.freeze({
+ info:()=>({ready:!!hanReservoir.image?.naturalWidth,stage:hanReservoirStage(),draws:hanReservoir.draws,contacts:hanReservoir.contacts,tiles:hanReservoir.tiles.size,rect:hanReservoirRect(),era:epoch}),
+ setStage:stage=>{hanReservoir.preview=Math.max(0,Math.min(2,Math.floor(Number(stage)||0)));return hanReservoir.preview},
+ rect:hanReservoirRect
+});
+
 function queueHanMarket(v,flood,add){
  const base=hanMarketTile(v.a.key)
  if(!base)return
@@ -33348,6 +33419,7 @@ function dawnHutDecorPlan(){
  const available=(x,y,w,h,chosen)=>{
   // Keep the entire footprint off existing lanes and reserve future lots,
   // even when a generator is not constructed in this particular save.
+  if(hanReservoirActive()){const [rx,ry,rw,rh]=hanReservoirRect();if(x+w*.48>rx&&x-w*.48<rx+rw&&y>ry&&y-h<ry+rh)return false}
   for(const path of roads){
    const spec=roadSpec[path.kind]??roadSpec.path
    const gap=(spec.lane+spec.curb+spec.walk)*roadDepth(y)+w*.45+1
@@ -34890,6 +34962,7 @@ function paintGroundDepth(t,ms,flood,historic){
   queueTribeTowers(scene,flood,add)
   queueHanMarket(scene,flood,add)
   queueHanTemple(scene,flood,add)
+  queueHanReservoir(scene,flood,add)
   paintSagaHomesteads(flood,add)
   if(mammothFieldEnabled)queueMammothLife(add,flood,ms)
   if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++)
@@ -46274,7 +46347,7 @@ function historicTrailLamps(){
   blocked.push({x,y,rx:Math.max(4,rx),top:y-w*.62,bottom:y+3})
  }
  for(const tree of Object.values(leafCycleLookup)){
-  if(!Array.isArray(tree.foot)||isWarGladeTree(tree))continue
+  if(!Array.isArray(tree.foot)||isWarGladeTree(tree)||isHanReservoirTree(tree))continue
   const [x,y]=uxy(tree.foot)
   blocked.push({x,y,rx:3.3,top:y-9,bottom:y+2})
  }
@@ -47614,6 +47687,7 @@ async function verifyActiveScene(){
     const homes=window.iskraHanPhotorealHomes?.();if(huts.some(h=>h.phase===4))require(pending,homes?.decoded&&huts.filter(h=>h.phase===4).every(h=>homes.ids.includes(String(h.id))),'жилые дома и маски окон');
     const extra=window.iskraHanExtraHomes?.();if(extra?.visible?.length)require(pending,extra.ready&&extra.draws>0,'дополнительные дома и тени');
     const market=window.iskraHanMarketPhotoV2?.();require(pending,market?.ready&&market.frameDraws>0,'рынок');require(pending,hanTemple.image?.naturalWidth&&hanTemple.draws>0,'храм');
+    if(hanReservoirStage())require(pending,hanReservoir.image?.naturalWidth===512&&hanReservoir.image?.naturalHeight===660&&hanReservoir.draws>0,'водохранилище');
     require(pending,hanLongji.im.naturalWidth&&hanLongji.im.naturalHeight,'рисовые террасы');
     const city=window.iskraDistantHanCityStats?.();require(pending,city?.ready&&city.visible,'дальний город');require(pending,window.iskraHanPierStats?.()?.pierReady,'пирс');
     if(sourceOnField(4))require(pending,window.iskraHanSawmillBaked?.loaded&&window.iskraHanSawmillBaked?.frame>=0,'лесопилка');
