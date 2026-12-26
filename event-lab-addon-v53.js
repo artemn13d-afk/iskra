@@ -5601,8 +5601,8 @@ document.addEventListener('DOMContentLoaded',()=>{
  // frame at native mask pixels, at one fifth (or one tenth) of a page.
  const strips=new Map(),compressedPages=new Map();let stripBytes=0,compressedBytes=0,stripInFlight=0,cacheMobile=null;
  Object.assign(stats,{stripHit:0,stripBuilt:0,stripPending:0,stripEvict:0,rangeCacheHit:0,rangeCacheEvict:0,directStripHit:0,directStripReady:0,directStripRequested:0,directStripFailed:0,rangeBytes:0,directRangeBytes:0,directRangeRequests:0,pageDecodedBytes:0,directDecodedBytes:0});
- let generation=0,era=-1,world=-1,jobs=[],jobKeys=new Set(),pending=false,queuedMaskWarm=0;
- Object.assign(stats,{maskWarmDropped:0,maskWarmThrottled:0,maskWarmQueuePeak:0});
+ let generation=0,era=-1,world=-1,jobs=[],jobKeys=new Set(),pending=false,queuedMaskWarm=0,queuedProceduralWarm=0;
+ Object.assign(stats,{maskWarmDropped:0,maskWarmThrottled:0,maskWarmQueuePeak:0,proceduralWarmDropped:0,proceduralWarmThrottled:0,proceduralWarmQueuePeak:0,proceduralWarmSkippedCached:0});
  // ISKRA_HAN_SHADOW_WORKING_SET_V1: high-memory devices can retain
  // a larger decoded working set, without changing low-memory limits.
  const roomyHan=()=>epoch===1&&s.c.world===0&&firstViewCacheLimits().roomy&&!window.iskraAheadBakeOptOut;
@@ -5630,10 +5630,12 @@ document.addEventListener('DOMContentLoaded',()=>{
  // frame or retain thousands of retired atlas references.
  function enqueue(key,work){
   if(jobKeys.has(key))return;
-  const mask=key.startsWith('mask:');
+  const mask=key.startsWith('mask:'),procedural=key.startsWith('unis:');
   if(mask&&(queuedMaskWarm>=32||jobs.length>=64)){stats.maskWarmThrottled++;return}
-  jobKeys.add(key);jobs.push({key,work,mask});
+  if(procedural&&(queuedProceduralWarm>=24||jobs.length>=64)){stats.proceduralWarmThrottled++;return}
+  jobKeys.add(key);jobs.push({key,work,mask,procedural});
   if(mask){queuedMaskWarm++;stats.maskWarmQueuePeak=Math.max(stats.maskWarmQueuePeak,queuedMaskWarm)}
+  if(procedural){queuedProceduralWarm++;stats.proceduralWarmQueuePeak=Math.max(stats.proceduralWarmQueuePeak,queuedProceduralWarm)}
   if(!pending){pending=true;idle(pump)}
  }
  function pump(deadline){
@@ -5642,9 +5644,9 @@ document.addEventListener('DOMContentLoaded',()=>{
    const next=jobs[0],time=deadline.timeRemaining();
    // A timed-out idle callback is not real spare frame time. Never force
    // the speculative mask blur/copy in that case, even if it is first.
-   if(next.mask&&time<=2.2){jobs.shift();jobKeys.delete(next.key);queuedMaskWarm--;stats.maskWarmDropped++;if(++dropped>=32)break;continue}
+   if((next.mask||next.procedural)&&time<=2.2){jobs.shift();jobKeys.delete(next.key);if(next.mask){queuedMaskWarm--;stats.maskWarmDropped++}if(next.procedural){queuedProceduralWarm--;stats.proceduralWarmDropped++}if(++dropped>=32)break;continue}
    if(n>0&&time<=2.2)break;
-   const task=jobs.shift();jobKeys.delete(task.key);if(task.mask)queuedMaskWarm--;
+   const task=jobs.shift();jobKeys.delete(task.key);if(task.mask)queuedMaskWarm--;if(task.procedural)queuedProceduralWarm--;
    task.work();n++;
   }
   if(jobs.length){pending=true;idle(pump)}
@@ -5655,7 +5657,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  function trimStrips(protectedKey){while(stripBytes>stripBudget()&&strips.size>1){let found=false;for(const [k,r] of strips){if(k===protectedKey||!r.im)continue;strips.delete(k);stripBytes-=r.bytes;r.im.close?.();stats.stripEvict++;found=true;break}if(!found)break}}
  function compressedGet(key){const b=compressedPages.get(key);if(!b)return null;compressedPages.delete(key);compressedPages.set(key,b);stats.rangeCacheHit++;return b}
  function compressedPut(key,b){if(!useStrips()||b.size>compressedBudget())return;const old=compressedPages.get(key);if(old){compressedPages.delete(key);compressedBytes-=old.size}while(compressedPages.size&&compressedBytes+b.size>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}compressedPages.set(key,b);compressedBytes+=b.size}
- function clear(){generation++;jobs=[];queuedMaskWarm=0;jobKeys.clear();for(const r of pages.values())r.im?.close?.();for(const r of strips.values())r.im?.close?.();for(const r of spriteLRU.values()){r.im?.close?.();r.bank.delete(r.key)}pages.clear();strips.clear();directRetry.clear();compressedPages.clear();stripBytes=compressedBytes=stripInFlight=0;cacheMobile=null;for(const f of files.values())f.bulkController?.abort();files.clear();spriteLRU.clear();stats.packBytes=stats.frameBytes=0}
+ function clear(){generation++;jobs=[];queuedMaskWarm=0;queuedProceduralWarm=0;jobKeys.clear();for(const r of pages.values())r.im?.close?.();for(const r of strips.values())r.im?.close?.();for(const r of spriteLRU.values()){r.im?.close?.();r.bank.delete(r.key)}pages.clear();strips.clear();directRetry.clear();compressedPages.clear();stripBytes=compressedBytes=stripInFlight=0;cacheMobile=null;for(const f of files.values())f.bulkController?.abort();files.clear();spriteLRU.clear();stats.packBytes=stats.frameBytes=0}
  window.syncActorMaskEra=function(){if(era!==epoch||world!==s.c.world){era=epoch;world=s.c.world;clear()}const mobile=mobileMeadow.matches;if(cacheMobile!==mobile){cacheMobile=mobile;trimPages(null);trimStrips(null);while(compressedPages.size&&compressedBytes>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}}return nativeSync.apply(this,arguments)}
  const manifest={"han-extra-citizens-v1.webp":{"file":"han-extra-citizens-v1-exact-shadows-v2.bin","sw":112,"sh":112,"frames":31,"rows":8,"group":1,"w":38,"h":38,"unit":[56,56],"pages":[[0,50530],[50530,98666],[98666,149788],[149788,199828],[199828,249848],[249848,299070],[299070,349444],[349444,399700]],"mime":"image/webp"},"han-legacy64-man-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-woman-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-elder-mobile-v1.webp":{"file":"han-legacy64-elder-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74048],[74048,149766],[149766,228662],[228662,308116],[308116,387034],[387034,462730],[462730,537308],[537308,607374],[607374,670040],[670040,742004],[742004,816718],[816718,894308],[894308,972490],[972490,1051714],[1051714,1129448],[1129448,1205142],[1205142,1280086],[1280086,1355406],[1355406,1434156],[1434156,1513196],[1513196,1592394],[1592394,1667130],[1667130,1739606],[1739606,1808970],[1808970,1871764],[1871764,1942830],[1942830,2016794],[2016794,2093170],[2093170,2170242],[2170242,2248506],[2248506,2325404],[2325404,2401390]],"mime":"image/webp"},"han-legacy64-man-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-woman-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-elder-desktop-v1.webp":{"file":"han-legacy64-elder-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,68936],[68936,138948],[138948,212386],[212386,286394],[286394,360036],[360036,431046],[431046,500400],[500400,565120],[565120,624188],[624188,692050],[692050,762438],[762438,834978],[834978,908290],[908290,982754],[982754,1056236],[1056236,1127504],[1127504,1197804],[1197804,1268518],[1268518,1342936],[1342936,1417472],[1417472,1491908],[1491908,1562126],[1562126,1630096],[1630096,1695046],[1695046,1754506],[1754506,1820942],[1820942,1890038],[1890038,1961168],[1961168,2032954],[2032954,2106468],[2106468,2178610],[2178610,2249306]],"mime":"image/webp"}};
  // ISKRA_ACTOR_OFFLINE_SHADOW_STRIPS_V25. Losslessly repartitioned from the
@@ -5811,8 +5813,18 @@ document.addEventListener('DOMContentLoaded',()=>{
  const nativeUnis=window.unisTile;
  window.unisTile=function(id,era,season,yaw,frame,history=-1,holiday=festiveMovingActive()){
   const a=nativeUnis.apply(this,arguments);
-  if(epoch<2&&s.c.world===0&&id>=0&&frame<16&&jobs.length<100){
-   for(let j=1;j<=4;j++){const f=(frame+j)%16,k='unis:'+id+':'+era+':'+season+':'+yaw+':'+f+':'+history+':'+holiday;enqueue(k,()=>{if(epoch===era&&s.c.world===0){nativeUnis(id,era,season,yaw,f,history,holiday);stats.proceduralWarm++}})}
+  if(epoch<2&&s.c.world===0&&id>=0&&frame<16&&jobs.length<64&&typeof unisPhotoSpec==='function'){
+   for(let j=1;j<=4;j++){
+    const f=(frame+j)%16,spec=unisPhotoSpec(id,era,season,yaw,f,history,holiday);
+    if(!spec)break; // loading fallback is always drawn on demand, never pre-baked
+    const key=spec.key;
+    if(unisTiles.has(key)){stats.proceduralWarmSkippedCached++;continue}
+    enqueue('unis:'+key,()=>{if(epoch===era&&s.c.world===0){
+     const current=unisPhotoSpec(id,era,season,yaw,f,history,holiday);
+     if(!current||current.key!==key||unisTiles.has(key)){stats.proceduralWarmSkippedCached++;return}
+     nativeUnis(id,era,season,yaw,f,history,holiday);stats.proceduralWarm++
+    }})
+   }
   }
   return a
  };
@@ -5827,6 +5839,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   return {alphaDifferences:ad,rgbDifferences:rd,max,visibleMax,dimensions:[c.width,c.height],strip:!!hit.strip}
  };
  window.iskraActorCacheReset=()=>clear();
+ window.iskraProceduralWarmStats=()=>({queued:queuedProceduralWarm,queuedMasks:queuedMaskWarm,peak:stats.proceduralWarmQueuePeak,dropped:stats.proceduralWarmDropped,throttled:stats.proceduralWarmThrottled,skippedCached:stats.proceduralWarmSkippedCached,built:stats.proceduralWarm});
  window.iskraActorCacheProfile=()=>({...stats,stripBudget:stripBudget(),pageBudget:pageBudget(),descriptorHits,descriptorBuilds,spaciousHanDesktop:spaciousHanDesktop(),packPages:pages.size,stripBytes,stripEntries:strips.size,stripInFlight,compressedBytes,compressedEntries:compressedPages.size,spriteTiles:spriteLRU.size,queued:jobs.length,queuedMaskWarm,nativeMasks:{...meadowActorMaskProfile,bytes:meadowActorMaskBytes,entries:meadowActorMaskLRU.size}});
 },{once:true});
 

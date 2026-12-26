@@ -4748,7 +4748,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v53.js?v=1"></script>
+<script src="./event-lab-addon-v53.js?v=2"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -12722,6 +12722,17 @@ function atelierArt(i,a){
  return slot==null?null:atelierTile(2,slot)
 }
 const lightingCache=new WeakMap()
+// A source has one cache from the first request, including in-progress warm
+// jobs. Concurrent day/night builds must never publish independent Maps and
+// discard a previously committed material frame.
+function houseLightBank(im){
+ let cache=lightingCache.get(im);
+ if(!cache){cache=new Map();lightingCache.set(im,cache)}
+ return cache;
+}
+const houseLightBankStats={duplicatesAvoided:0,orphanEvictionsAvoided:0};
+window.iskraHouseLightBankStats=()=>({...houseLightBankStats,entries:mobileLightTiles.size,pixels:mobileLightTilePixels});
+
 // Keep adjacent dusk variants across frames, bounded by total raster area.
 const mobileLightTiles=new Map(),mobileLightTileLimit=6500000
 let mobileLightTilePixels=0
@@ -12745,14 +12756,17 @@ function houseSourceFrame(q,im,w,h){
  return data
 }
 function keepMobileLightTile(key,tile,cache){
+ const existing=cache.get(key);
+ if(existing){houseLightBankStats.duplicatesAvoided++;houseLightGet(cache,key);return existing}
  const area=tile.width*tile.height
- if(area>mobileLightTileLimit)return
+ if(area>mobileLightTileLimit)return tile
  while(mobileLightTilePixels+area>mobileLightTileLimit){
   const first=mobileLightTiles.keys().next().value,entry=mobileLightTiles.get(first)
-  entry.cache.delete(entry.key);mobileLightTiles.delete(first)
+  if(entry.cache.get(entry.key)===first)entry.cache.delete(entry.key);else houseLightBankStats.orphanEvictionsAvoided++;mobileLightTiles.delete(first)
   mobileLightTilePixels-=first.width*first.height
  }
  cache.set(key,tile);mobileLightTiles.set(tile,{key,cache});mobileLightTilePixels+=area
+ return tile
 }
 // Match the generators to the ground plane without changing the icon or the hit box.
 const vergeAtlas=new Image()
@@ -13000,7 +13014,7 @@ function houseLightGet(cache,key){
  return hit
 }
 function litHouse(im,i,nightOverride=null){
- const spec=houseLightSpec(im,i,nightOverride),cache=lightingCache.get(im)||new Map()
+ const spec=houseLightSpec(im,i,nightOverride),cache=houseLightBank(im)
  const hit=houseLightGet(cache,spec.key);if(hit)return hit
  const pending=houseLightWarm.job
  const resumed=pending?.spec.im===im&&pending.spec.key===spec.key
@@ -13039,7 +13053,7 @@ function stepPocketLight(){
   }
   const {spec,row}=pending
   if(houseLightGet(lightingCache.get(spec.im),spec.key)){row.jobs.delete(spec.key);continue}
-  if(!pending.step)pending.step=buildHouseLight(spec,lightingCache.get(spec.im)||new Map())
+  if(!pending.step)pending.step=buildHouseLight(spec,houseLightBank(spec.im))
   const result=pending.step.next()
   if(result.done){row.jobs.delete(spec.key);row.last=result.value}
   if(performance.now()>=until)break
@@ -13241,7 +13255,7 @@ function* buildHouseLight(spec,cache,keep=true){
  }
  // One pixel budget on both pointer types. Desktop must not discard the
  // neighboring shades it will need again as the light moves back.
- if(keep){keepMobileLightTile(key,c,cache);lightingCache.set(im,cache)}
+ if(keep)return keepMobileLightTile(key,c,houseLightBank(im))
  return c
 }
 // ISKRA_TRANSITION_LIGHT_WARM_V1: only idle work; if a colour is needed
@@ -13284,7 +13298,7 @@ function stepHouseLightWarm(deadline){
    const stable=houseLightSpec(row.im,i,0)
    if(stable.key!==row.signature)continue
    if(!row.window){row.window=true;valleyIndoorTexture(row.im);wakeHouseLightWarm();return}
-   const cache=lightingCache.get(row.im)||new Map()
+   const cache=houseLightBank(row.im)
    for(let bin=0;bin<=8;bin++){
     const spec=bin===0?stable:houseLightSpec(row.im,i,bin/8)
     if(cache.has(spec.key))continue
@@ -18060,6 +18074,12 @@ function festiveMovingVehicleSmall(w,h,side,id){
 
 // Orthographic articulated figures. Bake only requested poses, with a bounded sprite cache.
 const unisTiles=new Map()
+function unisTileCacheHit(key){
+ const hit=unisTiles.get(key);
+ if(hit){unisTiles.delete(key);unisTiles.set(key,hit)}
+ return hit;
+}
+
 const unisAngle=(dx,dy)=>(Math.round(Math.atan2(dx/aspect,-dy/.61)*32/Math.PI)+64)%64
 function unitHistory(){return historyId(epoch,cityDevelopmentRoute().group)}
 // Front and back albedo for each articulated volume. Decode once, sample only the visible side.
@@ -18118,7 +18138,7 @@ function winterSleigh(ball,limb,nod){
 }
 function holidayCoach(yaw,bus){
  const key='noel/'+yaw+'/'+bus
- if(unisTiles.has(key))return unisTiles.get(key)
+ {const hit=unisTileCacheHit(key);if(hit)return hit}
  const {ball,limb,finish}=figureRaster(144,120,88,yaw,(x,y,z,c)=>c)
  const gold=0xffcf72,roof=0xfff3d9,trim=bus?0x116346:0xb82424,glass=0x284152
  const stripe=(y0,y1,z,x,c,r=1.5)=>limb([x,y0,z],[x,y1,z],r,r,c)
@@ -18217,15 +18237,22 @@ function iskraLegRig(row,frame,co,si){
  return {x,fore,lift,radius,deep,peek,shade:1-.23*far}
 }
 
-function unisTile(id,era,season,yaw,frame,history=-1,holiday=festiveMovingActive()){
- ensureCostumeAtlas()
- if(holiday)loadNoelOutfits()
- if(!costumeData)return fallbackUnis(id,era,season,yaw,frame===16?8:frame>>1,history)
+// Canonical resident artwork identity: residents sharing the same outfit,
+ // direction, pose and authored variation share one actual native raster.
+function unisPhotoSpec(id,era,season,yaw,frame,history,holiday){
+ if(!costumeData)return null
  const special=holiday&&!!noelData,pixels=special?noelData:costumeData
  const suit=special?99:history===0?(id%3===0?1:0):history===1?(id%3===0?3:15):history===2?5:history===3?7:[0,1,14,4,6,8,9,10,11,12,13][Math.min(10,era)]??0
  const slot=special?holidayRole(id,era,history):suit+16*Number(resident(id).female!==[1,7,10,13,14].includes(suit))
  const key='photo/'+[slot,season,yaw,frame,id%3].join('/')
- if(unisTiles.has(key))return unisTiles.get(key)
+ return {special,pixels,suit,slot,key}
+}
+function unisTile(id,era,season,yaw,frame,history=-1,holiday=festiveMovingActive()){
+ ensureCostumeAtlas()
+ if(holiday)loadNoelOutfits()
+ if(!costumeData)return fallbackUnis(id,era,season,yaw,frame===16?8:frame>>1,history)
+ const {special,pixels,suit,slot,key}=unisPhotoSpec(id,era,season,yaw,frame,history,holiday)
+ {const hit=unisTileCacheHit(key);if(hit)return hit}
  const c=document.createElement('canvas');c.width=96;c.height=144
  const g=c.getContext('2d'),im=g.createImageData(96,144),v=im.data
  const depth=new Float32Array(96*144).fill(-500)
@@ -18317,7 +18344,7 @@ function unisTile(id,era,season,yaw,frame,history=-1,holiday=festiveMovingActive
 function fallbackUnis(id,era,season,yaw,frame,history=-1){
  const role=id%3
  const key=[id,era,season,yaw,frame,history].join('/')
- if(unisTiles.has(key))return unisTiles.get(key)
+ {const hit=unisTileCacheHit(key);if(hit)return hit}
  const {ball,limb,finish}=figureRaster(48,72,62,yaw)
  const female=resident(id).female,winter=season===3,ancient=era<2,modern=era>=5,space=era>=10
  const skin=[0xe6b184,0xba794e,0xffcf9a,0x965c42,0xd5976e][id%5],hair=[0x392824,0x64371f,0x261e1b,0xb57435,0x928171][id%5]
@@ -18499,7 +18526,7 @@ function figureRaster(w,hgt,foot,yaw,surface=null){
 function wagonTile(yaw,frame,style='wagon'){
  ensureHarnessAtlas()
  const key=style+'/'+yaw+'/'+frame+'/'+Number(!!harnessData)
- if(unisTiles.has(key))return unisTiles.get(key)
+ {const hit=unisTileCacheHit(key);if(hit)return hit}
  const mounted=style==='west',egypt=style==='egypt',roman=style==='rome'
  const {ball:orb,limb:rod,finish}=figureRaster(144,120,88,yaw,wagonSurface(style,Math.sin(frame*Math.PI/4)*1.3))
  const offset=mounted?22:0
@@ -22240,6 +22267,55 @@ function growthFrame(a,explicit=null){
 }
 
 function growthWind(a,v,fx){return v.stage==='broken'||v.stage==='sawn'?0:((v.species==='spruce'||v.species==='pine')?coniferLean(fx):treeWindLean(fx))*.58*.40*(a.flip?-1:1)}
+// Device-space raster cache for the actual growth-stage cutouts. Fixed rooted
+// geometry, subpixel angular sampling (<.12 backing-store pixels at the crown).
+// Flood clipping and the full Bora deformation continue through the old path.
+const grownPhysical={bank:new Map(),ids:new WeakMap(),next:0,owner:null,era:-1,bytes:0,stamp:-1,bakes:0,hits:0,misses:0,deferred:0};
+const grownPhysicalRetired=[];let grownPhysicalRetirePending=false;
+function grownPhysicalRetire(im){grownPhysicalRetired.push(im);if(!grownPhysicalRetirePending){grownPhysicalRetirePending=true;setTimeout(()=>{grownPhysicalRetirePending=false;for(const image of grownPhysicalRetired)image.close?.();grownPhysicalRetired.length=0},0)}}
+function grownPhysicalClear(){
+ const b=grownPhysical;
+ for(const r of b.bank.values())grownPhysicalRetire(r.im);
+ b.bank.clear();b.bytes=0;b.owner=s.c;b.era=epoch;
+}
+function grownPhysicalDraw(a,v,to,fx,fy,lean){
+ if(window.iskraGrowthPhysicalOptOut||epoch!==0||s.c.world||typeof OffscreenCanvas!=='function'||quakeView[2]!==1||ctx.globalCompositeOperation!=='source-over'||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return false;
+ const m=ctx.getTransform();if(m.a<=0||m.d<=0||m.b||m.c)return false;
+ const b=grownPhysical;if(b.owner!==s.c||b.era!==epoch)grownPhysicalClear();
+ const [x,y,w,h]=to,sign=a.flip?-1:1,base=a.flip?2*fx:0;
+ const steps=Math.max(128,2**Math.ceil(Math.log2(Math.max(1,m.a*h/.24))));
+ const angle=Math.round(lean*steps)/steps;
+ const ax=m.a*sign,cx=m.a*sign*angle,ex=m.e+m.a*base-cx*fy,dy=m.d,ey=m.f;
+ const x0=ax*x+cx*y+ex,x1=ax*(x+w)+cx*y+ex,x2=ax*x+cx*(y+h)+ex,x3=ax*(x+w)+cx*(y+h)+ex;
+ const left=Math.floor(Math.min(x0,x1,x2,x3))-2,right=Math.ceil(Math.max(x0,x1,x2,x3))+2,top=Math.floor(dy*y+ey)-2,bottom=Math.ceil(dy*(y+h)+ey)+2;
+ const width=right-left,height=bottom-top,bytes=width*height*4;
+ if(width<1||height<1||bytes>1048576)return false;
+ const art=v.legacy?v.tile:v.image,cell=v.legacy?null:v.cell;
+ let id=b.ids.get(art);if(!id){id=++b.next;b.ids.set(art,id)}
+ // Translation is part of the key only to fractional backing-pixel precision.
+ const qn=n=>Math.round(n*1e8)/1e8,key=[id,cell?.join(',')||'',qn(ax*w),qn(cx*h),qn(dy*h),qn(x0-left),qn(dy*y+ey-top),width,height,+ctx.imageSmoothingEnabled,ctx.imageSmoothingQuality].join('|');
+ let r=b.bank.get(key);
+ if(r){b.bank.delete(key);b.bank.set(key,r);b.hits++}
+ else{
+  b.misses++;
+  if(b.stamp!==bakedTreeRenderFrame){b.stamp=bakedTreeRenderFrame;b.bakesFrame=0}
+  if(b.bakesFrame>=4){b.deferred++;return false}
+  const limit=(mobileMeadow.matches?8:24)*1048576;
+  while(b.bank.size&&(b.bytes+bytes>limit||b.bank.size>=512)){const [k,v]=b.bank.entries().next().value;b.bank.delete(k);b.bytes-=v.bytes;grownPhysicalRetire(v.im)}
+  try{
+   const c=new OffscreenCanvas(width,height),q=c.getContext('2d');q.imageSmoothingEnabled=ctx.imageSmoothingEnabled;q.imageSmoothingQuality=ctx.imageSmoothingQuality;
+   q.setTransform(ax,0,cx,dy,ex-left,ey-top);
+   if(cell)q.drawImage(art,...cell,...to);else q.drawImage(art,...to);
+   const im=c.transferToImageBitmap();r={im,bytes};b.bank.set(key,r);b.bytes+=bytes;b.bakes++;b.bakesFrame++;
+  }catch{return false}
+ }
+ // No save/transform/restore on the busy world canvas. The current base
+ // matrix maps this cached rectangle exactly back to integer screen pixels.
+ ctx.drawImage(r.im,(left-m.e)/m.a,(top-m.f)/m.d,width/m.a,height/m.d);
+ return true;
+}
+window.iskraGrowthPhysicalStats=()=>({entries:grownPhysical.bank.size,bytes:grownPhysical.bytes,hits:grownPhysical.hits,bakes:grownPhysical.bakes,misses:grownPhysical.misses,deferred:grownPhysical.deferred});
+
 function paintTreeGrowthStage(a,flood,city=false,reflection=false){
  const v=growthFrame(a);if(!v)return false
  const [x,y,w,h]=v.rect,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
@@ -22247,6 +22323,7 @@ function paintTreeGrowthStage(a,flood,city=false,reflection=false){
  if(cut!==null&&cut<=to[1])return true
  if(flood)floodDecorRipples(flood,fx,fy,to,v.legacy?v.tile:v.image,v.legacy?null:v.cell,31,fx,a.flip)
  const stump=v.stage==='broken'||v.stage==='sawn',bora=stump?0:boraTreeLean(fx,fy)*(a.flip?-1:1),lean=stump||bora?0:growthWind(a,v,fx),state=!!flood||!!a.flip||lean!==0||bora!==0
+ if(!flood&&!bora&&grownPhysicalDraw(a,v,to,fx,fy,lean)){if(!reflection&&!stump)paintRootSnowBank(fx,fy,to[2]*.42,to[3]*.26,flood);return true}
  if(state)ctx.save();if(flood)clipFloodBuilding(flood,fy,fx)
  if(a.flip){ctx.translate(2*fx,0);ctx.scale(-1,1)}
  if(bora){
@@ -33678,10 +33755,16 @@ function draw(ms,animate=true,deferredWorld=false){
  }
 }
 function drawWorldFrame(ms,animate){
+ if(grownPhysical.bank.size&&(epoch!==0||s.c.world||grownPhysical.owner!==s.c||grownPhysical.era!==epoch||window.iskraGrowthPhysicalOptOut))grownPhysicalClear();
  if(dawnWarArt.slots.size&&(epoch!==0||s.c.world||dawnWarArt.owner!==s.c))dawnWarArtReset();
  if(!cinematicGradeOn()&&cinematicGradeState.key!=='off')syncCinematicGrade(null)
  if((epoch!==1||s.c.world!==0)&&hanNightSourcePlane.owner)hanNightSourcePlaneRelease()
  if((epoch!==1||s.c.world!==0)&&hanStaticRuns.owner)hanStaticRunsClear()
+ // Derived Han rasters are useful only in II. Retire the decoded device
+ // bitmaps and seasonal rims at a scene boundary rather than retaining
+ // the old epoch's full raster working set.
+ if((epoch!==1||s.c.world!==0)&&(hanStaticRaster.size||hanStaticCastRaster.size||hanStaticMix.size||hanStaticRims.size||hanContainedRims.size))hanStaticRelease()
+
  if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeDecorLRU.size||landscapeSourceLRU.size)landscapeDecorClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
  if((epoch>1||s.c.world!==0)&&cloudDensityWorker)cloudDensityDispose();
  if((epoch!==0||s.c.world!==0||window.iskraDawnTreePhysicalOptOut===true)&&dawnTreePhysicalLRU.size)dawnTreePhysicalClear()
