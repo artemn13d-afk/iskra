@@ -14488,7 +14488,7 @@ function treeLifeHaulPending(now=clockNow()){
  return treeLifeHaulSafe(now)&&treeLifeFallenEntries().some(({rec})=>rec.reason==='wind'&&rec.clearedAt==null&&now-rec.fellAt>=2300&&!rec.hauling)
 }
 function treeHaulSettle(p){p=clamp01(p);return p*p*(3-2*p)}
-const treeNordostNativeFrames=new WeakMap();
+let treeNordostNativeFrames=new WeakMap();
 function treeNordostMask(tile){
  const c=document.createElement('canvas');c.width=tile.width;c.height=tile.height;const q=c.getContext('2d');
  q.drawImage(tile,0,0);q.globalCompositeOperation='source-in';q.fillStyle='#28282f';q.fillRect(0,0,c.width,c.height);return c
@@ -22357,16 +22357,18 @@ const growthRenderManifest={"oak":{"desktop":{"young":{"autumn":[[1,1,142,160],[
 /* ISKRA_GROWTH_DIRECT_ATLAS_V1. Immutable packed frames are drawn straight
    from decoded color atlases. Only flood/haul/legacy fallbacks need a
    cropped surface. Masks retain the alpha of the exact displayed frame. */
-let growthClimateFrame=null
+let growthClimateFrame=null,growthClimateSerial=0,growthFrameHot=new WeakMap();
+const growthFrameHotStats={hits:0,misses:0,retiredBytes:0,sceneReleases:0};
+window.iskraGrowthFrameHotStats=()=>({...growthFrameHotStats});
 function growthAtlasProfile(){
  // Resize can change target resolution; sample once per render frame.
  if(growthClimateFrame?.stamp===last)return growthClimateFrame
  const mobile=Math.max(window.innerWidth,window.innerHeight)<=1100
  if(growthAssetProfile!==mobile){
-  growthAssetProfile=mobile;growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap()
+  growthAssetProfile=mobile;growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap();growthFrameHot=new WeakMap()
  }
  const time=seasonTime(),night=Math.round(clamp01(darkness*.53)*4)
- growthClimateFrame={stamp:last,mobile,time,night,profiles:new Map()}
+ growthClimateFrame={stamp:last,mobile,time,night,profiles:new Map(),serial:++growthClimateSerial}
  return growthClimateFrame
 }
 function growthArtImage(species,shadow=false){
@@ -22407,6 +22409,11 @@ function growthLeafSeason(species,q){
  const evergreen=species==='spruce'||species==='pine'
  return evergreen?(q.snow>.4?'winter':q.s===2?'autumn':q.s===0?'spring':'summer'):(q.snow>.44?'winter':q.green<.10?'bare':q.gold>.42?'autumn':q.s===0?'spring':'summer')
 }
+function growthFrameGeometry(f,src,foot){return f.ow===src[2]&&f.oh===src[3]&&f.fx===foot[0]&&f.fy===foot[1]}
+function rememberGrowthFrame(hot,a,context,override,species,stage,index,frame){
+ if(!hot){hot={};growthFrameHot.set(a,hot)}
+ hot.serial=context.serial;hot.override=override;hot.species=species;hot.stage=stage;hot.index=index;hot.trunkScale=override.trunkScale;hot.frozenLook=override.frozenLook;hot.frame=frame;return frame;
+}
 function growthFrame(a,explicit=null){
  const override=explicit||growthActiveOverride(a)
  if(!override||override.stage==='mature')return null
@@ -22419,9 +22426,12 @@ function growthFrame(a,explicit=null){
    else treeNordostNativeFrames.delete(r);
   }
  }
- const context=growthAtlasProfile(),im=growthArtImage(species)
+ const context=growthAtlasProfile(),src=a.displaySource??a.source,foot=a.foot,index=a.art?.index??a.index??0;
+ const useHot=!explicit&&stage!=='broken'&&window.iskraGrowthFrameHotOptOut!==true,hot=useHot?growthFrameHot.get(a):null;
+ if(hot&&hot.serial===context.serial&&hot.override===override&&hot.species===species&&hot.stage===stage&&hot.index===index&&hot.trunkScale===override.trunkScale&&hot.frozenLook===override.frozenLook&&growthFrameGeometry(hot.frame,src,foot)){growthFrameHotStats.hits++;return hot.frame}
+ if(useHot)growthFrameHotStats.misses++;
+ const im=growthArtImage(species);
  if(!im.complete||!im.naturalWidth||!im.iskraGrowthDecoded)return null
- const index=a.art?.index??a.index??0
  let q=context.profiles.get(index)
  if(!q){q=leafCycleProfile(context.time,index);context.profiles.set(index,q)}
  const season=['spring','summer','autumn','winter','bare'].includes(override.frozenLook)?override.frozenLook:growthLeafSeason(species,q)
@@ -22436,14 +22446,14 @@ function growthFrame(a,explicit=null){
  const fullKey=[species,stage,season,night,scale,profile,+legacy].join('/')
  let bank=growthFrameCache.get(a)
  if(!bank){bank=new Map();growthFrameCache.set(a,bank)}
- const cached=bank.get(fullKey);if(cached&&cached.image===im)return cached
- const [,,ow,oh]=a.displaySource??a.source,[fx,fy]=a.foot,h=oh*scale,w=h*cell[2]/cell[3]
+ const cached=bank.get(fullKey);if(cached&&cached.image===im&&growthFrameGeometry(cached,src,foot))return useHot?rememberGrowthFrame(hot,a,context,override,species,stage,index,cached):cached;
+ const [,,ow,oh]=src,[fx,fy]=foot,h=oh*scale,w=h*cell[2]/cell[3]
  const rect=[fx-rootRatio[0]*w,fy-rootRatio[1]*h,w,h]
  const tileKey=[species,stage,season,night,profile,+legacy].join('/'),maskKey=[species,stage,season,profile,+legacy].join('/')
- const frame={image:im,cell,dayCell,rect,species,stage,rootRatio,factor,legacy,night,tileKey,maskKey,
+ const frame={image:im,cell,dayCell,rect,species,stage,rootRatio,factor,legacy,night,tileKey,maskKey,ow,oh,fx,fy,
   get tile(){return growthCropFrame(this,false)},get mask(){return growthCropFrame(this,true)}}
  if(bank.size>=4)bank.delete(bank.keys().next().value)
- bank.set(fullKey,frame);return frame
+ bank.set(fullKey,frame);return useHot?rememberGrowthFrame(hot,a,context,override,species,stage,index,frame):frame
 }
 
 function growthWind(a,v,fx){return v.stage==='broken'||v.stage==='sawn'?0:((v.species==='spruce'||v.species==='pine')?coniferLean(fx):treeWindLean(fx))*.58*.40*(a.flip?-1:1)}
@@ -22884,10 +22894,22 @@ function treeLifeAdvanceHaul(z,year,now){
   if(h&&Number.isFinite(h.end)&&h.end>now)target.rec.hauling=h
  }
 }
+function releaseTreeGrowthScene(){
+ let retired=0;
+ for(const im of growthArt.values())retired+=(im.naturalWidth||0)*(im.naturalHeight||0)*4;
+ for(const map of [growthTiles,growthMasks])for(const c of map.values())retired+=c.width*c.height*4;
+ if(deadFallenImages)for(const im of [deadFallenImages.tile,deadFallenImages.mask])retired+=(im.naturalWidth||0)*(im.naturalHeight||0)*4;
+ growthFrameHotStats.retiredBytes+=retired;growthFrameHotStats.sceneReleases++;
+ growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap();growthFrameHot=new WeakMap();growthClimateFrame=null;
+ treeNordostNativeFrames=new WeakMap();deadFallenImages=null;
+}
 function treeLifeStep(now=clockNow(),force=false){
- if(!treeLifeEnabled()){treeLifeCurrent=null;treeLifeVisuals.clear();treeLifeFallenCache=[];treeLifeVisualState=null;return}
+ if(!treeLifeEnabled()){
+  if(treeLifeOwner!==null){releaseTreeGrowthScene();treeLifeOwner=null;treeLifeEra=-1}
+  treeLifeCurrent=null;treeLifeVisuals.clear();treeLifeFallenCache=[];treeLifeVisualState=null;return
+ }
  if(!force&&treeLifeOwner===s&&treeLifeEra===epoch&&now>=treeLifeLastStep&&now-treeLifeLastStep<1000)return
- if(treeLifeOwner!==s||treeLifeEra!==epoch){treeLifeVisuals.clear();treeLifeLastStep=0;treeLifeOwner=s;treeLifeEra=epoch;growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap()}
+ if(treeLifeOwner!==s||treeLifeEra!==epoch){treeLifeVisuals.clear();treeLifeLastStep=0;treeLifeOwner=s;treeLifeEra=epoch;releaseTreeGrowthScene()}
  treeLifeLastStep=now
  let calendarYear=treeLifeYear(now);const z=treeLifeState(calendarYear),registry=treeLifeRegistry();
  // Older test saves may already have a rewound season anchor. Resume
@@ -23332,15 +23354,22 @@ function queueEarlyGroves(flood){
  // The existing phenology queue sorts all natural props directly afterward.
 }
 const earthSeasonSets=new Map()
-let lastEarthSet=null
+let lastEarthSet=null,scenePackRead=null;
+const scenePackStats={checks:0,hits:0};
 function standardEarthSet(){
- return {key:'autumn',terrain:modernTerrainLoad(urbanPlate,'autumn','plate'),
-         rawSupport:modernTerrainLoad(urbanRawSupport,'autumn','raw'),riverSupport:modernTerrainLoad(urbanRiverSupport,'autumn','river'),
+ const frame=scenePackRead?.owner===s.c&&scenePackRead.era===epoch?scenePackRead:null;
+ let ready=frame?.autumn;
+ if(!ready){ready=[modernTerrainLoad(urbanPlate,'autumn','plate'),modernTerrainLoad(urbanRawSupport,'autumn','raw'),modernTerrainLoad(urbanRiverSupport,'autumn','river')];if(frame)frame.autumn=ready;scenePackStats.checks++}else scenePackStats.hits++;
+ return {key:'autumn',terrain:ready[0],
+         rawSupport:ready[1],riverSupport:ready[2],
          houses:cityHouseImage,village:villageImage,roads:cityRoadImage,back:bridgeBackImage,front:bridgeFrontImage,materials:earthRoadMaterials,ready:false}
 }
 function preloadEarthSet(key){
  if(key==='autumn')return standardEarthSet()
  let art=earthSeasonSets.get(key)
+ const city=!!window.iskraLaterArtOptOut||epoch>=4;
+ if(art&&scenePackRead?.owner===s.c&&scenePackRead.era===epoch&&scenePackRead.city===city&&scenePackRead.packs.get(key)===art){scenePackStats.hits++;return art}
+ scenePackStats.checks++;
  if(!art){
   art={key,ready:false,pending:earthSeasonFiles.length,failed:false}
   earthSeasonSets.set(key,art)
@@ -23353,7 +23382,6 @@ function preloadEarthSet(key){
    art[role]=im
   }
  }
- const city=window.iskraLaterArtOptOut||epoch>=4
  for(const [role,file] of earthSeasonFiles){
   const meadow=['terrain','rawSupport','riverSupport'].includes(role)
   if(!city&&!meadow&&role!=='village'&&role!=='materials')continue
@@ -23361,8 +23389,10 @@ function preloadEarthSet(key){
   if(meadow)modernTerrainLoad(im,key,file)
   else if(!im.hasAttribute('src'))im.src='seasons-art/'+key+'/'+file
  }
+ if(scenePackRead?.owner===s.c&&scenePackRead.era===epoch&&scenePackRead.city===city)scenePackRead.packs.set(key,art);
  return art
 }
+window.iskraScenePackStats=()=>({...scenePackStats});
 function activeEarthSet(){
  if(s.c.world!==0)return standardEarthSet()
  const time=seasonTime(),now=Math.floor(time),key=earthSeasonNames[now%4]
@@ -34149,6 +34179,7 @@ function paintHeatMeadowFilter(ms){
  ctx.globalCompositeOperation='source-over';ctx.drawImage(heatMeadowTile(),0,0,W,H);ctx.restore();
 }
 function drawWorldFrame(ms,animate){
+ if(dawnHutDepthState.owner&&(s.c.world!==0||epoch>1||dawnHutDepthState.owner!==s.c))clearDawnHutDepth();
  if(grownPhysical.bank.size&&(!(epoch===0||epoch===1&&darkness>.47&&!window.iskraHanNightGrowthOptOut)||s.c.world||grownPhysical.owner!==s.c||grownPhysical.era!==epoch||window.iskraGrowthPhysicalOptOut))grownPhysicalClear();
  if(dawnWarArt.slots.size&&(epoch!==0||s.c.world||dawnWarArt.owner!==s.c))dawnWarArtReset();
  if(!cinematicGradeOn()&&cinematicGradeState.key!=='off')syncCinematicGrade(null)
@@ -34222,7 +34253,9 @@ function drawWorldFrame(ms,animate){
  if(pocketGround.owner&&!mobileGroundAsync())resetPocketGround()
  if(pocketRoad.family!==null&&!pocketRoadEnabled())resetPocketRoad()
  if(urbanEnabled()){arrange();drawUrban(t,ms);paintVolcanoNight();weatherVeil(t);paintVolcanoNight(true);publishWorldHud(ms,2);paintGameMeteor();ctx.restore();return true}
- const historic=historicalEarth()
+ const historic=historicalEarth();
+ const priorPacks=scenePackRead;scenePackRead=historic&&epoch<=1&&!window.iskraBootPreview&&!window.iskraScenePackOptOut?{owner:s.c,era:epoch,city:!!window.iskraLaterArtOptOut||epoch>=4,packs:new Map(),autumn:null}:null;
+ try{
  if(historic)drawValleyTerrain(t);else landscape(t)
  paintSkyAirFlyby(t);mountScene();if(!historic&&s.c.world!==1)stream(t)
  if(lastEvent!==2)weatherArt(t,false);drawLegacy(t)
@@ -34244,6 +34277,7 @@ function drawWorldFrame(ms,animate){
  paintGroundDepth(t,ms,flood,historic)
  if(historic)paintHeatMeadowFilter(ms);
  renderOccasion(t);weatherArt(t,true);lighting(t,flood);paintUfoNightEmission(t);window.iskraQuakeGlowAfterLight?.();paintDawnResidentialWindows(flood);paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintBarracksApertureNight(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);if(historic)paintVolcanoNight(true);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();paintTribeBattleResult();ctx.restore();return true
+ }finally{scenePackRead=priorPacks}
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers
@@ -34968,14 +35002,31 @@ function dawnVisibleWindows(art,x,y,h,mirror,depth){
  if(dawnWindowVisibilityCache.size>64)dawnWindowVisibilityCache.clear()
  dawnWindowVisibilityCache.set(key,mask);return mask
 }
-function queueDawnDecorHuts(v,flood,add){
- v=physicalBuildingVisual(v);
- for(const {id,x,y,w,h} of dawnHutDecorPlan()){
-  const phase=dawnDecorHutPhase(id)
-  if(!phase)continue
-  // The wall and roof may lie behind the edge of a crown, never above it.
-  // This is paint order only, not a displacement or a collision change.
-  let depth=y,rearTreeDepth=-Infinity
+// Cache hut occlusion against the exact stationary scenery geometry. The
+// simulation and every depth comparison remain unchanged. No object records
+// from the frame pool are retained; asset/era or coordinate changes invalidate.
+const dawnHutDepthState={owner:null,era:-1,w:0,h:0,scene:[],depths:new Map(),hits:0,misses:0,changes:0};
+function clearDawnHutDepth(){const d=dawnHutDepthState;d.owner=null;d.era=-1;d.scene.length=0;d.depths.clear()}
+function syncDawnHutDepth(){
+ const d=dawnHutDepthState,len=sceneryQueue.length;
+ let changed=d.owner!==s.c||d.era!==epoch||d.w!==W||d.h!==H||d.scene.length!==len;
+ d.owner=s.c;d.era=epoch;d.w=W;d.h=H;
+ for(let i=0;i<len;i++){
+  const p=sceneryQueue[i],leaf=p.leaf,source=leaf?.source,foot=leaf?.foot;
+  let r=d.scene[i];if(!r){r=d.scene[i]={};changed=true}
+  const id=leaf?.id,kind=leaf?(source?2:1):p.valley?3:0;
+  const x=leaf?foot?.[0]:p.x,y=leaf?foot?.[1]:p.y;
+  const a=source?.[0],b=source?.[1],c=source?.[2],e=source?.[3];
+  if(r.kind!==kind||r.id!==id||!Object.is(r.x,x)||!Object.is(r.y,y)||!Object.is(r.a,a)||!Object.is(r.b,b)||!Object.is(r.c,c)||!Object.is(r.e,e)){
+   r.kind=kind;r.id=id;r.x=x;r.y=y;r.a=a;r.b=b;r.c=c;r.e=e;changed=true;
+  }
+ }
+ d.scene.length=len;
+ if(changed){d.depths.clear();d.changes++}
+ return d;
+}
+function nativeDawnHutDepth(id,x,y,w,h){
+ let depth=y,rearTreeDepth=-Infinity
   for(const p of sceneryQueue){
    if(!p.leaf){
     if(!p.valley&&Number.isFinite(p.x)&&Math.abs(p.x-x)<w/2+8&&Math.abs(p.y-y)<h+9)depth=Math.min(depth,p.y-2)
@@ -34991,7 +35042,25 @@ function queueDawnDecorHuts(v,flood,add){
    const [a,b,c,d]=p.leaf.source
    if(a*W/1536<=x+w*.48&&(a+c)*W/1536>=x-w*.48&&b*H/1024<=y&&(b+d)*H/1024>=y-h&&Math.abs(tx-x)<w+12&&Math.abs(ty-y)<h+12)depth=Math.min(depth,ty-.02)
   }
-  depth=Math.max(depth,rearTreeDepth)
+ return Math.max(depth,rearTreeDepth)
+
+}
+function cachedDawnHutDepth(d,id,x,y,w,h){
+ const old=d.depths.get(id);
+ if(old&&old.x===x&&old.y===y&&old.w===w&&old.h===h){d.hits++;return old.depth}
+ const depth=nativeDawnHutDepth(id,x,y,w,h);d.depths.set(id,{x,y,w,h,depth});d.misses++;return depth;
+}
+window.iskraDawnHutDepthStats=()=>({hits:dawnHutDepthState.hits,misses:dawnHutDepthState.misses,changes:dawnHutDepthState.changes,entries:dawnHutDepthState.depths.size});
+function queueDawnDecorHuts(v,flood,add){
+ v=physicalBuildingVisual(v);
+ const plan=dawnHutDecorPlan();if(!plan.length)return;
+ const depthState=window.iskraHutDepthCacheOptOut===true?null:syncDawnHutDepth();
+ for(const {id,x,y,w,h} of plan){
+  const phase=dawnDecorHutPhase(id)
+  if(!phase)continue
+  // The wall and roof may lie behind the edge of a crown, never above it.
+  // This is paint order only, not a displacement or a collision change.
+  const depth=window.iskraHutDepthCacheOptOut===true?nativeDawnHutDepth(id,x,y,w,h):cachedDawnHutDepth(depthState,id,x,y,w,h)
   if(epoch===0&&phase<4&&!flood&&!streetSheltering()&&nightRestFactor()===1){
    for(const side of [-1,1]){
     const ax=x+side*w*.43,ay=y+(side===1?.68:1.55)
@@ -40914,11 +40983,13 @@ function variedSeasonalDate(season,day,year){
  hash=(hash^(hash>>>16))>>>0
  return [month,base+allowed[hash%allowed.length]]
 }
-const solarDayCache=new Map()
+const solarDayCache=new Map();let solarAbsoluteDay=-1,solarAbsoluteResult=null;
 function seasonalSolarDay(at=clockNow()){
- const seasonAt=calendarSeasonTime(at),absolute=Math.max(0,Math.floor(seasonAt*seasonGameDays+1e-8)),tick=absolute%(4*seasonGameDays),year=Math.floor(absolute/(4*seasonGameDays))
+ const seasonAt=calendarSeasonTime(at),absolute=Math.max(0,Math.floor(seasonAt*seasonGameDays+1e-8));
+ if(solarAbsoluteDay===absolute&&solarAbsoluteResult)return solarAbsoluteResult;
+ const tick=absolute%(4*seasonGameDays),year=Math.floor(absolute/(4*seasonGameDays))
  const [month,date]=variedSeasonalDate(Math.floor(tick/seasonGameDays)%4,tick%seasonGameDays,year),key=month*32+date
- if(solarDayCache.has(key))return solarDayCache.get(key)
+ if(solarDayCache.has(key)){solarAbsoluteDay=absolute;return solarAbsoluteResult=solarDayCache.get(key)}
  let yearDay=solarMonthOffsets[month-1]+date-1
  if(yearDay<solarYearMarks[0])yearDay+=365
  let part=0;while(part<3&&yearDay>=solarYearMarks[part+1])part++
@@ -40928,7 +40999,7 @@ function seasonalSolarDay(at=clockNow()){
  const light=Math.acos(-Math.tan(delta))/Math.PI
  const rise=(1-light)/2,set=(1+light)/2
  const result={tick,month,date,delta,light,rise,set,label:date+' '+solarMonthNames[month-1]}
- solarDayCache.set(key,result);return result
+ solarDayCache.set(key,result);solarAbsoluteDay=absolute;return solarAbsoluteResult=result
 }
 function winterShadowWeight(day){
  return seasonEase(clamp01((-day.delta-.10)/.295))
@@ -52168,8 +52239,10 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const prevCast=p.dawnCastSnapshot??shadowI;p.dawnCastSnapshot=shadowI;
     const castI=shadowI?['I: кэш теней декора '+(shadowI.decorHits-(prevCast?.decorHits??shadowI.decorHits))+'/'+(shadowI.decorBakes-(prevCast?.decorBakes??shadowI.decorBakes))+' hit/bake; '+n(shadowI.decorBytes/1048576)+' МБ','I: кэш теней источников '+(shadowI.sourceCastHits-(prevCast?.sourceCastHits??shadowI.sourceCastHits))+'/'+(shadowI.sourceCastBakes-(prevCast?.sourceCastBakes??shadowI.sourceCastBakes))+' hit/bake; '+n(shadowI.sourceCastBytes/1048576)+' МБ']:[];
     const c=labRafCadence,rv=Array.from(c.rows.subarray(0,c.used));const oldRAF=p.rafSnapshot??c;const cadence=['rAF median '+n(quant(rv,.5))+' мс; p95 '+n(quant(rv,.95))+' мс','rAF: '+(c.calls-oldRAF.calls)+' вызовов; '+(c.skips-oldRAF.skips)+' пропусков; '+(c.deferred-oldRAF.deferred)+' отложено'];p.rafSnapshot={calls:c.calls,skips:c.skips,deferred:c.deferred};
+    const hutDepth=window.iskraDawnHutDepthStats?.(),packRead=window.iskraScenePackStats?.(),growthHot=window.iskraGrowthFrameHotStats?.(),prevScene=p.sceneMemoSnapshot??{hutDepth,packRead,growthHot};p.sceneMemoSnapshot={hutDepth,packRead,growthHot};
+    const sceneMemo=epoch<=1&&hutDepth&&packRead?['Глубина домов: '+(hutDepth.hits-(prevScene.hutDepth?.hits??hutDepth.hits))+' hit / '+(hutDepth.misses-(prevScene.hutDepth?.misses??hutDepth.misses))+' расчётов; сезонные атласы '+(packRead.hits-(prevScene.packRead?.hits??packRead.hits))+' hit / '+(packRead.checks-(prevScene.packRead?.checks??packRead.checks))+' проверок',...(growthHot?['Деревья: повтор кадров '+(growthHot.hits-(prevScene.growthHot?.hits??growthHot.hits))+' hit / '+(growthHot.misses-(prevScene.growthHot?.misses??growthHot.misses))+' расчётов; освобождено '+n(growthHot.retiredBytes/1048576)+' МБ растров']:[])]:[];
     const wheatNow=window.dawnWheat?.stats?.(),wheatInfo=epoch===0&&wheatNow?['Пшеница: '+wheatNow.live+' кадров ветра; '+n(wheatNow.bytes/1048576)+' МБ; загрузок '+wheatNow.ready+' / ошибок '+wheatNow.errors]:[];
-    const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...wheatInfo,...riverInfo,...cadence,'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
+    const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...sceneMemo,...wheatInfo,...riverInfo,...cadence,'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=text;};
   // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
   // Pause the battle clock at the same arrival phase for every sample.
   // The queued records, depth order, terrain, weather and all other actors
