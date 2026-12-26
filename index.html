@@ -31071,7 +31071,9 @@ const landscapeDecorLRU=new Map(),landscapeDecorBanks=new WeakMap(),landscapeSou
 function landscapeDecorDrop(r){const lru=r.source?landscapeSourceLRU:landscapeDecorLRU;lru.delete(r);r.bank.delete(r.key);if(r.source)landscapeSourceBytes-=r.bytes;else landscapeDecorBytes-=r.bytes;releaseShadowCanvas(r.out.c)}
 function landscapeDecorClear(){for(const lru of [landscapeDecorLRU,landscapeSourceLRU])for(const r of lru.keys())landscapeDecorDrop(r);landscapeDecorBytes=landscapeSourceBytes=0;landscapeCacheStats.decorBytes=landscapeCacheStats.sourceCastBytes=0}
 function dawnUnifiedCast(i,im,m,ray0,lunar,soft=0){
- if(i<-1||epoch!==1||s.c.world!==0)return dawnUnifiedCastNative(i,im,m,ray0,lunar,soft)
+ // Same exact byte-bounded cache in I and II. The native four-entry FIFO
+ // repeatedly discarded casts shared by several houses at different roots.
+ if(i<-1||epoch>1||s.c.world!==0||epoch===0&&window.iskraDawnCastLRUOptOut===true)return dawnUnifiedCastNative(i,im,m,ray0,lunar,soft)
  if(landscapeDecorOwner!==s.c||landscapeDecorEra!==epoch){landscapeDecorClear();landscapeDecorOwner=s.c;landscapeDecorEra=epoch}
  const source=i>=0,authored=i===15&&im.atelier===375&&dawnFarmCastReference.naturalWidth===279&&!lunar;
  const key=[Math.round(ray0.x*48),Math.max(2,Math.round(ray0.y*48)),+authored,Math.round(soft*5)].join(',');
@@ -31083,7 +31085,7 @@ function dawnUnifiedCast(i,im,m,ray0,lunar,soft=0){
  // direction using the identical contact silhouette; source and decor budgets
  // are separate so a transition in one cannot evict the other.
  const proxy=Object.create(m);proxy.casts=new Map();const out=dawnUnifiedCastNative(i,im,proxy,ray0,lunar,soft);
- const bytes=out.c.width*out.c.height*4,limit=(mobileMeadow.matches?8:source?12:16)*1024*1024;
+ const bytes=out.c.width*out.c.height*4,limit=(epoch===0?(mobileMeadow.matches?(source?4:6):(source?6:9)):(mobileMeadow.matches?8:source?12:16))*1024*1024;
  while((source?landscapeSourceBytes:landscapeDecorBytes)+bytes>limit&&lru.size)landscapeDecorDrop(lru.keys().next().value);
  r={out,bank,key,bytes,source};bank.set(key,r);lru.set(r,true);if(source)landscapeSourceBytes+=bytes;else landscapeDecorBytes+=bytes;
  landscapeCacheStats[source?'sourceCastBakes':'decorBakes']++;landscapeCacheStats.decorBytes=landscapeDecorBytes;landscapeCacheStats.sourceCastBytes=landscapeSourceBytes;return out
@@ -33984,7 +33986,8 @@ function drawWorldFrame(ms,animate){
  // the old epoch's full raster working set.
  if((epoch!==1||s.c.world!==0)&&(hanStaticRaster.size||hanStaticCastRaster.size||hanStaticMix.size||hanStaticRims.size||hanContainedRims.size))hanStaticRelease()
 
- if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeDecorLRU.size||landscapeSourceLRU.size)landscapeDecorClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
+ if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
+ if((epoch>1||s.c.world!==0||landscapeDecorOwner!==s.c||landscapeDecorEra!==epoch||epoch===0&&window.iskraDawnCastLRUOptOut===true)&&(landscapeDecorLRU.size||landscapeSourceLRU.size))landscapeDecorClear()
  if((epoch>1||s.c.world!==0)&&cloudDensityWorker)cloudDensityDispose();
  if((epoch!==0||s.c.world!==0||window.iskraDawnTreePhysicalOptOut===true)&&dawnTreePhysicalLRU.size)dawnTreePhysicalClear()
  if((epoch!==1||s.c.world!==0)&&marketPhysicalFrames.size)clearMarketPhysicalFrames()
@@ -40294,6 +40297,20 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
  // ISKRA_CROPPED_SNOW_PATH_CACHE_V1: preserve original alpha/texture, exclude transparent surface.
  const snowPathOpt={calls:0,hits:0,bakes:0,mixes:0,dirtyMixes:0,dirtySkips:0,mixPixels:0,fullMixPixels:0,fullPixels:0,cropPixels:0,bytes:0,byName:{}}
  window.iskraSnowPathProfile=()=>({...snowPathOpt,byName:Object.fromEntries(Object.entries(snowPathOpt.byName).map(([k,v])=>[k,{...v}])),bytes:[...troddenPathLayers.values()].reduce((n,l)=>n+(l.c?.width||0)*(l.c?.height||0)*4+(l.raw?.width||0)*(l.raw?.height||0)*4,0)})
+ // The hut paths are thin quadratic curves; their control-point bounds
+ // contain every stroke. Rasterize that region at the exact world scale,
+ // with integer device-pixel origin and a generous AA guard, then trim
+ // to the same alpha bounds as the full-size renderer.
+ function dawnHutRasterROI(w,h){
+  const paths=visibleDawnHutTrails().paths;
+  let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity
+  for(const path of paths)for(const [x,y] of path){l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)}
+  if(!Number.isFinite(l))return {x:0,y:0,w:1,h:1}
+  const x=Math.max(0,Math.floor((l-3)*w/W)-3),y=Math.max(0,Math.floor((t-3)*h/H)-3),
+   right=Math.min(w,Math.ceil((r+3)*w/W)+3),bottom=Math.min(h,Math.ceil((b+3)*h/H)+3)
+  if(right<=x||bottom<=y)return null
+  return {x,y,w:right-x,h:bottom-y}
+ }
  function snowPathBounds(source){
   const w=source.width,h=source.height
   if(!w||!h)return null
@@ -40369,16 +40386,17 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
   if(!w||!h)return
   if(!layer.prepared||layer.w!==w||layer.h!==h||layer.source!==original||layer.artKey!==artKey||!original&&artKey===null&&(!mask||layer.key!==mask.key)){
    // Rasterize the authored path art only after its topology/style actually changes.
-   const raw=original??document.createElement('canvas')
-   if(!original){raw.width=w;raw.height=h;const p=raw.getContext('2d');p.scale(w/W,h/H);paint(p)}
-   const bounds=snowPathBounds(raw)
+   const raw=original??document.createElement('canvas'),roi=!original&&name==='paintDawnHutPaths'&&epoch===0?dawnHutRasterROI(w,h):null;
+   if(!original){raw.width=roi?.w??w;raw.height=roi?.h??h;const p=raw.getContext('2d');p.setTransform(w/W,0,0,h/H,-(roi?.x??0),-(roi?.y??0));paint(p)}
+   const localBounds=snowPathBounds(raw),bounds=localBounds&&roi?{...localBounds,x:localBounds.x+roi.x,y:localBounds.y+roi.y}:localBounds;
+   d.rasterPixels=(d.rasterPixels||0)+raw.width*raw.height
    layer.prepared=true;layer.w=w;layer.h=h;layer.source=original;layer.artKey=artKey;layer.key=null;layer.bounds=bounds;layer.bareTintSource=null;layer.wetTintSource=null
    // Source or route replacement invalidates the immutable winter variant.
    snowPathPhotoDrop(layer);snowPathSummerDrop(layer)
    snowPathOpt.bakes++;d.bakes++
    if(bounds){
     const B=bounds,c=layer.raw??=document.createElement('canvas');c.width=B.w;c.height=B.h
-    c.getContext('2d').drawImage(raw,B.x,B.y,B.w,B.h,0,0,B.w,B.h)
+    c.getContext('2d').drawImage(raw,localBounds.x,localBounds.y,B.w,B.h,0,0,B.w,B.h)
     layer.c.width=B.w;layer.c.height=B.h
     snowPathOpt.fullPixels+=w*h;snowPathOpt.cropPixels+=B.w*B.h;d.full=w*h;d.crop=B.w*B.h
    }else{if(layer.raw){layer.raw.width=1;layer.raw.height=1}layer.c.width=1;layer.c.height=1}
