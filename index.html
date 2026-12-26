@@ -4751,7 +4751,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wheat.js?v=3"></script>
+<script src="./wheat.js?v=4"></script>
 <script src="./dawn-mill.js?v=3"></script>
 <script src="./wa56.js?v=6w4"></script>
 <script>
@@ -33840,7 +33840,44 @@ function publishWorldHud(ms,mode){
  c.hidden=false
  advanceWorldHud(ms,true)
 }
+const worldHudBandStats={frames:0,clearedPixels:0,unionPixels:0,bands:0};
+window.iskraWorldHudBandStats=()=>({...worldHudBandStats});
 function worldHudBounds(m,ms,mode){
+ if(m.b||m.c||m.d<=0||window.iskraHudBandsOptOut)return worldHudBoundsNative(m,ms,mode);
+ const z=meadowView[2],bands=[];
+ const mark=(a,b)=>{const y=Math.max(0,Math.floor(m.d*a+m.f)-2),end=Math.min(map.height,Math.ceil(m.d*b+m.f)+2);if(end>y)bands.push([y,end])};
+ const label=(paid,base,lifetime,lift,root=null)=>{
+  if(!paid)return;const age=ms-paid.at;if(paid.critical===true)lifetime=1250;
+  if(age<0||age>=lifetime)return;
+  let top=Math.max(13,base-lift)-15,bottom=Math.max(13,base)+15;
+  if(root!==null){top=root+(top-root)/z;bottom=root+(bottom-root)/z}
+  mark(top,bottom);
+ };
+ for(let i=0;i<targets.length;i++){
+  const p=targets[i];if(!p||!s.l[i])continue;
+  const [,y,,h]=p;
+  if(i||mode===1&&s.b?.spark?.auto||mode!==1){const b=Math.min(H-6,y+4.4);if(mode===1)mark(y+(b-y-4)/z,y+(b-y+4)/z);else mark(b-4,b+4)}
+  if(mode===1){
+   const base=y-h*.80*z-5,manual=i===0&&sparkTapLabels.some(p=>p&&ms-p.at>=0&&ms-p.at<700),payout=sparkVfx.get(i);
+   if(!doubleIncomeVfx.has(i))label(payout,base-(manual?48:0),payout?.first?1500:850,13,y);
+   if(manual)for(let k=0;k<sparkTapLabels.length;k++)label(sparkTapLabels[k],base-k*16,700,7,y);
+  }else if(!i){
+   for(let k=0;k<sparkTapLabels.length;k++){const v=sparkTapLabels[k];if(v?.critical)label(v,y-h*.80-16-k*17,1250,8)}
+  }
+  const paid=doubleIncomeVfx.get(i);if(paid)label(paid,y-h*.80-5,1250,10);
+ }
+ if(mode===1&&shouldShowFirstHearthArrow()&&targets[0]){const a=firstHearthArrowLayout(ms);mark(a.sweepTop,a.sweepBottom)}
+ if(!bands.length)return null;
+ bands.sort((a,b)=>a[0]-b[0]);const merged=[];let left=bands[0][0],right=bands[0][1];
+ for(let i=1;i<bands.length;i++){const [a,b]=bands[i];if(a<=right+2)right=Math.max(right,b);else{merged.push([left,right-left]);left=a;right=b}}
+ merged.push([left,right-left]);
+ const top=merged[0][0],end=merged.at(-1)[0]+merged.at(-1)[1],span=end-top,dirty=merged.reduce((n,r)=>n+r[1],0);
+ // Beyond eight clears or when >85% of the union is dirty, avoid overhead.
+ const out=merged.length>8||dirty>=span*.85?[[top,span]]:merged;
+ worldHudBandStats.frames++;worldHudBandStats.unionPixels+=span*map.width;worldHudBandStats.clearedPixels+=out.reduce((n,r)=>n+r[1],0)*map.width;worldHudBandStats.bands+=out.length;
+ return out;
+}
+function worldHudBoundsNative(m,ms,mode){
  let top=Infinity,bottom=-Infinity
  const z=meadowView[2]
  const mark=(a,b)=>{top=Math.min(top,a);bottom=Math.max(bottom,b)}
@@ -33869,7 +33906,7 @@ function worldHudBounds(m,ms,mode){
  }
  if(!Number.isFinite(top))return null
  const y=Math.max(0,Math.floor(m.d*top+m.f)-2),end=Math.min(map.height,Math.ceil(m.d*bottom+m.f)+2)
- return end>y?[y,end-y]:null
+ return end>y?[[y,end-y]]:null
 }
 function advanceWorldHud(ms,force=false){
  const o=worldHudLayer
@@ -33878,7 +33915,7 @@ function advanceWorldHud(ms,force=false){
  // frame need not stall the HUD, and a tooltip/label never queues a world draw.
  if(!force&&(ms-o.at<mobileMeadowPeriod-1.25||worldHudNeedsWorldOrder()))return
  const q=o.q,m=o.camera
- if(o.dirty){q.setTransform(1,0,0,1,0,0);q.clearRect(0,o.dirty[0],worldHudCanvas.width,o.dirty[1])}
+ if(o.dirty){q.setTransform(1,0,0,1,0,0);for(const [y,h] of o.dirty)q.clearRect(0,y,worldHudCanvas.width,h)}
  o.dirty=worldHudBounds(m,ms,o.mode);o.at=ms
  if(o.dirty){q.setTransform(m);paintWorldHud(q,ms,o.mode)}
 }
@@ -36755,7 +36792,8 @@ function paintSparkSources(ms,pen=ctx){
   const a=targets[i];if(!a||!s.l[i])continue
   const [x,y,w,h]=a,u=Math.max(17,Math.min(W-17,x))
   const z=meadowView[2]
-  pen.save();pen.translate(x,y);pen.scale(1/z,1/z);pen.translate(-x,-y)
+  const scoped=z!==1||pen.globalAlpha!==1;
+  if(scoped){pen.save();pen.translate(x,y);pen.scale(1/z,1/z);pen.translate(-x,-y)}
   if(i||s.b?.spark?.auto){
    const q=firstSparkPeriod(i),phase=sourceMeterPresentation(i,work[i]?.[0]??0,q,now,overlayPause)
    // ISKRA_SPARK_FINE_SCALE_V1: fine amber stroke with a small moving tip.
@@ -36778,7 +36816,7 @@ function paintSparkSources(ms,pen=ctx){
   if(!doubleIncomeVfx.has(i))paintSparkIncomeLabel(payout,ms,u,base-(manual?48:0),quiet,payout?.first?1500:850,13,pen)
   if(manual)for(let k=0;k<sparkTapLabels.length;k++)
    paintSparkIncomeLabel(sparkTapLabels[k],ms,u,base-k*16,quiet,700,7,pen)
-  pen.restore()
+  if(scoped)pen.restore()
  }
  pen.restore()
 }
@@ -47078,12 +47116,12 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
 }
 // Smooth visual transitions over five seconds. The authoritative gameplay weather and its rewards do not change.
 const weatherVisual={target:-1,start:0,weights:new Float32Array(19),from:new Float32Array(19)}
-const weatherBlendDuration=5.0
+const weatherBlendDuration=5.0,floodSnowWeatherCodes=[...snowWeatherCodes,freezingRainCode]
 const visualWeatherTarget=()=>floodRainActive()?4:window.iskraGreatDroughtRain?.()?4:window.iskraNordostPrelude?.()?0:window.iskraExtremeNordost?.()?6:window.iskraDryThunder?.()?5:(lastEvent===DROUGHT_EVENT||lastEvent===FOREST_FIRE_EVENT)&&window.iskraDroughtActive?.()?7:lastEvent===NORDOST?12:lastEvent===0?4:visibleAir()
 function weatherMixAt(now=performance.now()/1000,target=visualWeatherTarget(),state=weatherVisual){
  if(state===weatherVisual&&floodRainActive()){
   target=4;
-  for(const snow of [...snowWeatherCodes,freezingRainCode]){
+  for(const snow of floodSnowWeatherCodes){
    if(state.from[snow]){state.from[4]+=state.from[snow];state.from[snow]=0}
    if(state.target===snow)state.target=4
   }

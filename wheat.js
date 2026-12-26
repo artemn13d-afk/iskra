@@ -24,11 +24,12 @@ function request(b,key){
  b.pending.set(key,im);im.src=path(b,key);
  im.decode().then(()=>{
   if(b.generation!==generation||b.pending.get(key)!==im)return;
-  b.pending.delete(key);const [w,h]=dims(b,key);
+  const [w,h]=dims(b,key);
   if(im.naturalWidth!==w||im.naturalHeight!==h)throw Error('Incorrect wheat atlas dimensions '+key);
-  b.images.set(key,im);stats.ready++;
+  b.pending.delete(key);b.images.set(key,im);stats.ready++;
  }).catch(()=>{
-  if(b.generation===generation){b.pending.delete(key);b.retry.set(key,performance.now()+4000);stats.errors++}
+  // A late failure from a cancelled wind decode must never discard the new request.
+  if(b.generation===generation&&b.pending.get(key)===im){b.pending.delete(key);b.retry.set(key,performance.now()+4000);stats.errors++}
  })
 }
 function draw(i,q,x,y,w,h,season,air,night,snow,reduced,circle=false){
