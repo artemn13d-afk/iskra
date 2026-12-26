@@ -659,7 +659,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   ctx.save();
   // Preserve all normal field seasons; overlay premade snow only as the valley freezes.
   const remaining=1-snowCover;
-  if(remaining>.005){
+  const fresh=remaining>.005&&window.dawnWheat?.draw(0,ctx,x+w*26/384,y+h*70/340,w*327/384,h*247/340,seasonTime(),weatherWindStrength(visibleAir()),night,snowCover,cityGeneratorMotionPreference.matches,climate()===1&&window.iskraCropCircleActive?.())
+  if(remaining>.005&&!fresh){
     const aw=a===3?0:1-state.t,bw=b===3?0:state.t,normal=aw+bw;
     if(normal>.001){if(a===b)paint(a,remaining);else{paint(a,remaining*aw/normal);paint(b,remaining*bw/normal)}}
   }

@@ -4751,7 +4751,9 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa56.js?v=6"></script>
+<script src="./wheat.js?v=3"></script>
+<script src="./dawn-mill.js?v=2"></script>
+<script src="./wa56.js?v=6w3"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -9598,7 +9600,7 @@ function quakeSafePlacements(){
  if(epoch===1&&hanReservoirActive())add(...hanReservoirRect(),3)
  // Wheat meadow at the foreground right: reserve its full plot, not just
  // visible stalk pixels. The winter/fallow field remains protected as well.
- if(epoch===0)add(314,250,77,77,3)
+ if(epoch===0){const field=window.iskraWheatFieldBounds?.();if(field?.length===4)add(...field,3);else add(314,250,77,77,3)}
 
  // River and battlefield are excluded; candidate areas sit in open meadow only.
  const overlap=(a,b)=>a[0]<b[0]+b[2]&&a[0]+a[2]>b[0]&&a[1]<b[1]+b[3]&&a[1]+a[3]>b[1];
@@ -14889,6 +14891,7 @@ function paintFirstFarmWheat(q,g,t){
  })
  q.globalAlpha=alpha*(1-farmEase((snow-.30)/.67))
  if(q.globalAlpha>.006)for(let bed=0;bed<2;bed++){
+  if(bed===0&&firstSparkEconomy()&&window.dawnWheat?.draw(1,q,g.x+g.w*79/310,g.y+g.h*179/310,g.w*102/310,g.h*62/310,seasonTime(),weatherWindStrength(visibleAir()),darkness,0,reduced))continue
   const n=phases[bed]*24,lo=Math.floor(n),opacity=q.globalAlpha
   q.save()
   const lean=reduced?0:.056*Math.sin(2.7*t+bed)*phases[bed]
@@ -16532,6 +16535,11 @@ function recordWorkshopFlame(flame,g,x,y){
 }
 function placeHouse(i,x,y,side,t){
  let im=buildingArt(i);if(!im)return
+ if(i===1&&epoch===0&&s.c.world===0&&stage(i)===0&&window.dawnRotor?.ready){
+  const z=side/288,air=visibleAir(),day=dawnSun
+  window.dawnRotor.draw(ctx,x-154*z,y-242*z,z,groundBuildingSeason(),clamp01(darkness),Math.max(winterBlend(),objectSnowDepth()),(air>=3&&air<=5&&!window.iskraDryThunder?.(clockNow())) ? .85 : 0,day?Math.max(-1,Math.min(1,(x-day.sun.x)/Math.max(16,y-day.sun.y))):0,day?day.power*(1-solarCloudCoverAt(x,y)):0)
+  return
+ }
  const stableLightBody=i===1?im.fieldBody:im
  if(i===1)im=im.fieldBody||windmillPose(im,stage(i),t)
  const turningWaterMill=i===2&&im.atelier===120
@@ -31285,8 +31293,9 @@ window.iskraFarmBedShadeProfile=()=>({...farmBedShadeProfile})
 
 function paintDawnSourceShadow(i,im,x,y,side,lights){
  if(!im?.width||!im?.height)return
- const caster=i===4&&im.woodContact?im.groundShadowBody:im
- const g=seatGeometry(im,0,0,side),m=dawnSeatedShadowMask(caster),dx=g.w/m.w,dy=g.h/m.h
+ const spinning=i===1&&epoch===0&&s.c.world===0&&stage(i)===0&&window.dawnRotor?.ready
+ const caster=spinning?window.dawnRotor.art.bodyMask:i===4&&im.woodContact?im.groundShadowBody:im
+ const z=side/288,g=spinning?{x:-154*z,y:-242*z,w:side,h:side}:seatGeometry(im,0,0,side),m=dawnSeatedShadowMask(caster),dx=g.w/m.w,dy=g.h/m.h
  const rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
  const cover=typeof solarCloudCoverAt==='function'?solarCloudCoverAt(x,y):0
  const opacity=ctx.globalAlpha
@@ -31299,11 +31308,15 @@ function paintDawnSourceShadow(i,im,x,y,side,lights){
   const p=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,caster,m,p,light.lunar,soft)
   ctx.globalAlpha=opacity*a
   ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+  if(spinning)window.dawnRotor.cast(ctx,g.w/288,p.x,p.y,1)
   strongest=Math.max(strongest,a)
  }
  ctx.globalAlpha=opacity
  const fill=((i===0?.17:.238)+.064*shadowSnowStrength())*(1-.30*darkness)
- if(i===4&&im.woodContact){
+ if(spinning){
+  ctx.globalAlpha=opacity*(1-.30*darkness)
+  ctx.drawImage(window.dawnRotor.art.contact,g.x+g.w*60/288,g.y+g.h*80/288,g.w*170/288,g.h*152/288)
+ }else if(i===4&&im.woodContact){
   // Separate registered contact raster replaces (not doubles) the generated join.
   ctx.globalAlpha=opacity*(1-.30*darkness)
   ctx.drawImage(im.woodContact,g.x,g.y,g.w,g.h)
@@ -34001,6 +34014,14 @@ function drawWorldFrame(ms,animate){
  last=ms
  let t=ms/1000,dpr=Math.min(devicePixelRatio,2)
  updateIcedMill(t);updateSmokeWind(t);updateTreeWindFrame(t)
+ if(epoch!==0||s.c.world!==0)window.dawnWheat?.reset()
+ if(window.dawnRotor){
+  if(epoch===0&&s.c.world===0&&sourceOnField(1)&&stage(1)===0){
+   if(!window.dawnRotor.ready&&map.clientWidth>0)window.dawnRotor.load(Math.max(map.width||0,map.clientWidth*Math.min(devicePixelRatio,2)))
+   const iceState=activeFirstIce(),glaze=iceState?clamp01(firstIceShare(iceState)/firstIceMillStop):localGlazeAmount()
+   window.dawnRotor.tick(t,weatherWindMeters(weatherWindStrength(visibleAir()))*(boostedBy(1)?1.8:1),glaze,millRotorClock.iced,cityGeneratorMotionPreference.matches)
+  }else window.dawnRotor.reset()
+ }
  const cssW=map.clientWidth,cssH=map.clientHeight
  if(document.body.classList.contains('iskra-map-zoom')||innerHeight>=innerWidth||mobileRailLayout.matches)dpr=Math.max(1,Math.min(dpr,1536/Math.max(1,cssW)))
  const targetW=Math.round(cssW*dpr),targetH=Math.round(cssH*dpr)
@@ -36311,7 +36332,7 @@ function paintGroundSource(i,t,ms,flood,historic){
    if(iskraFestiveArtActive())festiveStaticPaint(ctx,'hearth',x-w*.45,y-h,w*.90,h,festiveStaticMode(),darkness>.32,7)
   }else {const art=buildingArt(i);machine(i,id,x,y,w,h,t);if(i&&art?.atelier==null)frost(art,x,y,w,h);sourceMechanism(i,a,art,x,y,w,h,t)}
   if(!historic&&!flood&&objectSnowDepth()>.024)paintSourceContactSnow(i,id,x,y,w,h)
-  dawnFX.ice(i,x,y,w,t)
+  if(!(i===1&&epoch===0&&s.c.world===0&&stage(i)===0&&window.dawnRotor?.ready))dawnFX.ice(i,x,y,w,t)
   raiseDust(i,x,y,w)
   ctx.restore()
 }
