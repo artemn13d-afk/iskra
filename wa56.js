@@ -1427,16 +1427,16 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  function infoHtml(data){
   const {current,needs,extras,raw,short,well,war,loss,request,warRequest,milestone,wonderNeed,weatherBad,wellAvailable}=data;
-  const needRows=needs.map(x=>'<div><b>'+esc(x.name)+'</b> '+x.lv+'/'+x.req+' ур.'+(x.short>.001?'<span class="happy-short">Не хватает '+num(x.short)+' п. п.</span>':'')+'</div><div class="happy-add">+'+num(x.points)+' / '+num(x.max)+'</div>').join('');
+  const needRows=needs.map(x=>'<div><b>'+esc(x.name)+'</b> '+x.lv+'/'+x.req+' ур.'+(x.short>.001?'<span class="happy-short">Не хватает '+num(x.short)+'%</span>':'')+'</div><div class="happy-add">+'+num(x.points)+' / '+num(x.max)+'</div>').join('');
   return '<p><b>'+current+'% счастья</b> · +'+num(current/2)+'% к выработке · население ×'+num(.5+current/100)+'</p>'+
-   '<h3>Источники счастья</h3><div>Базовое счастье: <b>+20 п. п.</b></div><div class="iskra-happiness-needs">'+needRows+'</div>'+happinessMilestoneHtml(milestone,wonderNeed)+happinessResearchHtml(request)+happinessWarHtml(warRequest)+
-   (extras.length?'<div>'+extras.map(([name,value])=>esc(name)+' <b>+'+num(value)+' п. п.</b>').join('<br>')+'</div>':'')+
-   '<h3>Что снижает счастье</h3><p>'+(short>.001?'Неудовлетворённые потребности: недополучено <b>'+num(short)+' п. п.</b> Поднимайте уровни перечисленных источников.':((request?.penalty||warRequest?.penalty||wonderNeed?.penalty)?'Основные потребности удовлетворены. Есть невыполненная просьба жителей.':'Все текущие потребности удовлетворены.'))+'</p>'+
-   (war?'<p>Война: <b>−'+num(war)+' п. п.</b></p>':'')+
-   (loss?'<p>Последствия поражения: <b>−'+num(loss)+' п. п.</b></p>':'')+
-   weatherBad.map(([name,value])=>'<p>'+esc(name)+': <b>−'+num(Math.abs(value))+' п. п.</b> (пока длится событие)</p>').join('')+
-   (wellAvailable&&!well?'<p>Способность колодца не активна: при активации даёт +25 п. п. счастья.</p>':'')+
-   (raw>100?'<p>Избыток '+num(raw-100)+' п. п. не учитывается: максимум — 100%.</p>':'');
+   '<h3>Источники счастья</h3><div>Базовое счастье: <b>+20%</b></div><div class="iskra-happiness-needs">'+needRows+'</div>'+happinessMilestoneHtml(milestone,wonderNeed)+happinessResearchHtml(request)+happinessWarHtml(warRequest)+
+   (extras.length?'<div>'+extras.map(([name,value])=>esc(name)+' <b>+'+num(value)+'%</b>').join('<br>')+'</div>':'')+
+   '<h3>Что снижает счастье</h3><p>'+(short>.001?'Неудовлетворённые потребности: недополучено <b>'+num(short)+'%</b> Поднимайте уровни перечисленных источников.':((request?.penalty||warRequest?.penalty||wonderNeed?.penalty)?'Основные потребности удовлетворены. Есть невыполненная просьба жителей.':'Все текущие потребности удовлетворены.'))+'</p>'+
+   (war?'<p>Война: <b>−'+num(war)+'%</b></p>':'')+
+   (loss?'<p>Последствия поражения: <b>−'+num(loss)+'%</b></p>':'')+
+   weatherBad.map(([name,value])=>'<p>'+esc(name)+': <b>−'+num(Math.abs(value))+'%</b> (пока длится событие)</p>').join('')+
+   (wellAvailable&&!well?'<p>Способность колодца не активна: при активации даёт +25% счастья.</p>':'')+
+   (raw>100?'<p>Избыток '+num(raw-100)+'% не учитывается: максимум — 100%.</p>':'');
  }
  function refreshDetails(force=false){
   const el=document.getElementById('iskraHappinessDetails');if(!el||!modal.open)return;
