@@ -4842,17 +4842,36 @@ document.addEventListener('DOMContentLoaded',()=>{
  */
 (function(){
  const atlas=new Image();atlas.fetchPriority='high';atlas.src='hearth/stone-base-v2.webp';
+ const layerAtlas=new Image(),coalSprite=new Image();layerAtlas.decoding=coalSprite.decoding='async';
+ function requestLayers(){if(!layerAtlas.hasAttribute('src')){layerAtlas.src='hearth/dawn-hearth-layers-v3.webp';coalSprite.src='hearth/dawn-hearth-coals-v3.webp'}}
+ const layeredReady=()=>layerAtlas.naturalWidth===1936&&layerAtlas.naturalHeight===1602&&coalSprite.naturalWidth===176&&coalSprite.naturalHeight===36;
+ const rearH=36,frontY=21,frontH=53,layerH=89;
+ function layerDraw(q,f,x,y,w,h,front){const sx=f%11*176,sy=Math.floor(f/11)*layerH;const offset=front?frontY:0,ch=front?frontH:rearH;q.drawImage(layerAtlas,sx,sy+(front?rearH:0),176,ch,x,y+h*offset/74,w,h*ch/74)}
+ // The occluder follows the actual inner edge of the photographed masonry.
+ const rim=[[0,21],[11,27],[25,28],[39,29],[53,31],[66,33],[81,34],[101,35],[118,34],[134,31],[148,28],[163,25],[176,21]];
+ function clipFlame(q,[x,y,w,h]){q.beginPath();q.moveTo(x-w*2,y-h*6);q.lineTo(x+w*3,y-h*6);q.lineTo(x+w*3,y+h*21/74);for(let i=rim.length-1;i>=0;i--)q.lineTo(x+w*rim[i][0]/176,y+h*rim[i][1]/74);q.lineTo(x-w*2,y+h*21/74);q.closePath();q.clip()}
+ function paintCoals(q,[x,y,w,h],amount){if(amount<=.0001)return;const alpha=q.globalAlpha,op=q.globalCompositeOperation;q.globalAlpha=alpha*clamp01(amount);q.globalCompositeOperation='screen';q.drawImage(coalSprite,x,y,w,h*36/74);q.globalAlpha=alpha;q.globalCompositeOperation=op}
+ 
  function install(){
   if(window.iskraHearthPhotoBase)return;
   if(typeof drawStoneCampfire!=='function'||typeof hearthWoodTile!=='function'){setTimeout(install,100);return;}
   const oldTile=hearthWoodTile,oldDraw=drawStoneCampfire;
-  const layouts=new WeakMap(),ready=()=>atlas.naturalWidth===1936&&atlas.naturalHeight===1332;
+  const layouts=new WeakMap(),ready=()=>layeredReady()||atlas.naturalWidth===1936&&atlas.naturalHeight===1332;
   const active=()=>s.c.world===0&&(epoch===0||epoch===1);
   const sw=176,sh=74;
-  let paints=0,last=null;
+  let paints=0,last=null,layeredPaints=0,coalPasses=0,frontPasses=0,layerNight=null;
+  if(epoch===0&&s.c.world===0)requestLayers();
+  const oldNight=paintParticleHearthNight;
+  paintParticleHearthNight=function(){
+   const r=layerNight,fire=particleHearthNight;
+   if(!r||epoch!==0||s.c.world!==0||!fire.valid||fire.t!==r.t||darkness<.05)return oldNight.apply(this,arguments);
+   ctx.save();ctx.setTransform(r.matrix);paintCoals(ctx,r.rect,r.heat*r.wet*seasonEase(clamp01(darkness)));coalPasses++;
+   // The late screen-blended flame must not paint through the foreground stones.
+   clipFlame(ctx,r.rect);try{return oldNight.apply(this,arguments)}finally{ctx.restore()}
+  };
   function cut(q,light,snow,x,y,w,h){
    const f=snow*21+light;
-   q.drawImage(atlas,f%11*sw,Math.floor(f/11)*sh,sw,sh,x,y,w,h)
+   if(layeredReady()){layerDraw(q,f,x,y,w,h,false);layerDraw(q,f,x,y,w,h,true)}else q.drawImage(atlas,f%11*sw,Math.floor(f/11)*sh,sw,sh,x,y,w,h)
   }
   function layout(im){
    let l=layouts.get(im);if(l)return l;
@@ -4878,6 +4897,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    return layout(im)?.body||oldTile.apply(this,arguments);
   };
   drawStoneCampfire=function(t,x,y,w,h,flood,worldX,worldY){
+   if(epoch===0&&s.c.world===0)requestLayers();
    if(!ready()||!active())return oldDraw.apply(this,arguments);
    const im=buildingArt(0,0)||tile(0);
    if(!im)return oldDraw.apply(this,arguments);
@@ -4889,6 +4909,18 @@ document.addEventListener('DOMContentLoaded',()=>{
    // One source-over image, no filters or realtime pixel compositing.
    // The existing ground renderer uses hearthWoodTile() for the new silhouette.
    const base=g.y+g.h*(im.atelier===300?.65:.74),f=snow*21+light;
+   if(epoch===0&&layeredReady()){
+    const rect=[g.x+l.x*g.z,g.y+l.y*g.z,l.w*g.z,l.h*g.z],rx=rect[0]+rect[2]*.5,ry=rect[1]+rect[3]*29/74;
+    const heat=firstIceHearthStrength(),water=floodCutY(flood,worldY,worldX),wet=water===null?1:clamp01(1-(worldY-water)/Math.max(2,h*.065));
+    // Rear/wood atlas → precise inner coal emission → original flame → nearest wall.
+    layerDraw(ctx,f,...rect,false);paintCoals(ctx,rect,heat*wet*(.66+.23*darkness));
+    const saved=window.iskraFuelGlowBaked;window.iskraFuelGlowBaked=true;
+    try{drawParticleHearth(t,rx,ry,w,h,flood,worldX,worldY)}finally{window.iskraFuelGlowBaked=saved}
+    layerDraw(ctx,f,...rect,true);frontPasses++;layeredPaints++;paints++;
+    if(darkness>.05&&wet>.002){layerNight={matrix:ctx.getTransform(),rect,t,heat,wet}}else layerNight=null;
+    last={light,snow,base:ry,rect,layers:true,heat,wet};return;
+   }
+   layerNight=null;
    const args=[atlas,f%11*sw,Math.floor(f/11)*sh,sw,sh,g.x+l.x*g.z,g.y+l.y*g.z,l.w*g.z,l.h*g.z];
    const baked=window.iskraPaintReadyHearthSurface?.(ctx,args,t,x,base,w,h,flood,worldX,worldY)||false;
    if(!baked)cut(ctx,light,snow,g.x+l.x*g.z,g.y+l.y*g.z,l.w*g.z,l.h*g.z);
@@ -4942,7 +4974,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    try{drawParticleHearth(ms/1000,fx,base,fw,fh,flood,x,y)}finally{window.iskraFuelGlowBaked=saved}
    return true;
   };
-  window.iskraHearthPhotoBase=()=>({revision:"masonry-v2",ready:ready(),paints,last,atlas:[atlas.naturalWidth,atlas.naturalHeight],hanReady:!!hanReady(),hanPaints,hanLast});
+  window.iskraHearthPhotoBase=()=>({revision:"masonry-layered-v3",ready:ready(),layeredReady:layeredReady(),paints,layeredPaints,frontPasses,coalPasses,last,atlas:[atlas.naturalWidth,atlas.naturalHeight],hanReady:!!hanReady(),hanPaints,hanLast});
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
