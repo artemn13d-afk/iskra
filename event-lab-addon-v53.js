@@ -2612,7 +2612,17 @@ document.addEventListener('DOMContentLoaded',()=>{
  const originalPlace=window.placeHouse,originalArt=window.buildingArt,originalShadow=window.paintDawnSourceShadow;
  if(typeof originalPlace!=='function'||typeof originalArt!=='function'||typeof originalShadow!=='function')return;
  const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
- let pack=null,loading=false,failed=false,owner=null;
+ let pack=null,loading=false,owner=null,retryAt=0,attempt=0,requestSerial=0;
+ let fallback=null,fallbackLoading=false,fallbackRetry=0;
+ const posterFoot=()=>({x:155,y:246,half:82.51});
+ const posterMeta=im=>Object.assign(im,{isBuildingVariant:true,atelier:120,authoredFirstMillPoster:true,waterMillFlow:false,cityGeneratorFoot:posterFoot(),bottom:42});
+ function refreshThumbs(){for(const c of document.querySelectorAll('[data-building-art]')){const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);if(i===2&&a===0)buildingThumb(c,i,a,!!b)}}
+ function loadPoster(){
+  if(fallback||fallbackLoading||performance.now()<fallbackRetry)return;
+  fallbackLoading=true;const im=new Image();im.onload=()=>{fallbackLoading=false;if(im.naturalWidth===288&&im.naturalHeight===288){const c=canvas(288,288);c.getContext('2d').drawImage(im,0,0);fallback=posterMeta(c);if(epochOne())refreshThumbs()}else fallbackRetry=performance.now()+2000};
+  im.onerror=()=>{fallbackLoading=false;fallbackRetry=performance.now()+2000};im.src='first-mill-poster.png?v=1';
+ }
+
  const epochOne=()=>epoch===0&&s.c.world===0;
  const source=(i,a=stage(i))=>+i===2&&a===0&&epochOne();
  function createPack(asset){
@@ -2628,7 +2638,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    const base=make(),out=make(),sil=make(),edge=make(),shadow=make(),moonEdge=make(),dayGrade=make(),dayRim=make();
    const poster=canvas(288,288),posterQ=poster.getContext('2d');
    posterQ.drawImage(images['summer.png'],43,73);layers.chute(posterQ,0);layers.wood(posterQ,0);
-   Object.assign(poster,{isBuildingVariant:true,atelier:120,waterMillFlow:false,cityGeneratorFoot:{x:155,y:246,half:107},bottom:42});
+   posterMeta(poster);
    let prev=-1,season='',night=-1,dir=0,lightBin=-1,lastTime=null,phase=0,speed=1,maskSerial=0,foamReplaced=false;let droughtWaterBin=-1,moonEdgeSerial=-1,moonEdgeDirection=0,gradeKey='',rimKey='',gradeBakes=0,dayMode='';const shadows=new Map();
    function tick(seconds,iced){
     let dt=lastTime===null?0:Math.max(0,Math.min(.25,seconds-lastTime));lastTime=seconds;
@@ -2750,17 +2760,27 @@ document.addEventListener('DOMContentLoaded',()=>{
   });
  }
  function start(){
-  if(loading||failed||pack||!epochOne())return;
-  loading=true;const el=document.createElement('script');const mobile=mobileMeadow.matches||map.clientWidth<=768;
-  el.src=mobile?'first-mill-mobile-v1.js':'first-mill-desktop-v1.js';
+  if(!epochOne())return;
+  if(pack&&owner===s.c)return;
+  loadPoster();
+  if(loading||performance.now()<retryAt)return;
+  const requestOwner=s.c,serial=++requestSerial;loading=true;attempt++;
+  const el=document.createElement('script'),mobile=mobileMeadow.matches||map.clientWidth<=768;
+  el.src=(mobile?'first-mill-mobile-v1.js':'first-mill-desktop-v1.js')+(attempt>1?'?retry='+attempt:'');
+  let settled=false;const timeout=setTimeout(()=>finish(null,Error('mill pack timeout')),10000);
+  function finish(p,error){
+   if(settled)return;settled=true;clearTimeout(timeout);el.remove();
+   if(serial!==requestSerial)return;
+   loading=false;
+   if(!epochOne()||requestOwner!==s.c){retryAt=0;attempt=0;return}
+   if(!p){retryAt=performance.now()+Math.min(8000,500*Math.pow(2,Math.min(4,attempt-1)));if(attempt===1)console.warn('I era mill assets unavailable; retrying',error);return}
+   pack=p;owner=requestOwner;retryAt=0;attempt=0;refreshThumbs();
+  }
   el.onload=()=>{const asset=window.IskraFirstMillAssets;delete window.IskraFirstMillAssets;
-    if(!asset){failed=true;loading=false;el.remove();return}
-    createPack(asset).then(p=>{loading=false;el.remove();if(!epochOne())return;
-      pack=p;owner=s.c;const old=originalArt(2,0);if(old?.cityGeneratorFoot)pack.poster.cityGeneratorFoot={...old.cityGeneratorFoot};
-      for(const c of document.querySelectorAll('[data-building-art]')){const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);if(i===2&&a===0)buildingThumb(c,i,a,!!b)}
-    }).catch(e=>{loading=false;failed=true;el.remove();console.warn('I era mill assets unavailable',e)});
+   if(settled)return;if(!asset){finish(null,Error('missing mill assets'));return}
+   createPack(asset).then(p=>finish(p,null)).catch(e=>finish(null,e));
   };
-  el.onerror=()=>{failed=true;loading=false;el.remove()};document.head.append(el);
+  el.onerror=()=>finish(null,Error('mill script unavailable'));document.head.append(el);
  }
  function prepareAt(t,x,y,lights){
   if(!pack||!epochOne())return false;
@@ -2773,7 +2793,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   pack.prepare(f,a,b,visual.t||0,darkness,-ray.x,(brightest?.alpha||0)*(1-cover),lux);
   return true;
  }
- window.buildingArt=function(i,a=stage(i),ground=true){if(source(i,a)){if(pack&&owner===s.c)return pack.poster;start()}return originalArt.apply(this,arguments)};
+ window.buildingArt=function(i,a=stage(i),ground=true){if(source(i,a)){if(pack&&owner===s.c)return pack.poster;start();return fallback}return originalArt.apply(this,arguments)};
  window.placeHouse=function(i,x,y,side,t){
   if(!source(i)||!pack||owner!==s.c)return originalPlace.apply(this,arguments);
   const g=seatGeometry(pack.poster,x,y,side),lights=valleyKeyLights();
@@ -2801,7 +2821,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   ctx.restore();
  };
  const oldDraw=window.drawWorldFrame;window.drawWorldFrame=function(){
-  if(pack&&(!epochOne()||owner!==s.c)){pack=null;owner=null;failed=false}
+  if(pack&&(!epochOne()||owner!==s.c)){pack=null;owner=null;retryAt=0;attempt=0}
   return oldDraw.apply(this,arguments);
  };
  // Read-only diagnostic for verification, rather than gameplay controls.

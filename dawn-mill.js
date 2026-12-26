@@ -43,12 +43,14 @@ function draw(q,x,y,z,season,night,snow,rain,slope,power){
  if(rain){q.globalAlpha=a*rain;q.drawImage(art.wet,60,80)}
  if(snow){q.globalAlpha=a*snow;q.drawImage(art.winter,60,80)}
  if(night){
- q.globalAlpha=a*night*(1-.5*snow);q.drawImage(art.night,60,80)
+ // Shared meadow night pass already grades the whole valley. Keep only a
+ // small cool material contribution here; windows remain a separate emission.
+ q.globalAlpha=a*.24*night*(1-.5*snow);q.drawImage(art.night,60,80)
  q.globalAlpha=a*night;q.drawImage(art.light,60,80)
  }
  if(power>.01){q.save();q.clip(wall);q.translate(11+slope*12,6);q.globalAlpha=a*power*.46;cell(q,art.shade);q.restore()}
  q.globalAlpha=a;cell(q,art.rotor)
- if(night>0||rain>0){q.globalAlpha=a*Math.min(.9,.86*night+.19*rain);cell(q,art.shade)}
+ if(night>0||rain>0){q.globalAlpha=a*Math.min(.54,.24*night+.19*rain);cell(q,art.shade)}
  q.restore()
 }
 document.addEventListener('visibilitychange',()=>{old=0});
