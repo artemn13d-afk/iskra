@@ -5244,11 +5244,13 @@ window.addEventListener('DOMContentLoaded',()=>{
    if(lastEvent!==2||!last?.active||!last.strength||last.painted)return;
    const art=brightMask||mask,variant=last.variant;
    ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=last.alpha*last.strength;
-   for(let i=0;i<3;i++){
+   const plan=variant===1?window.iskraQuakeSafePlacements?.():null;
+   if(plan){for(const p of plan)ctx.drawImage(art,p.index*360,variant*170,360,170,...p.rect)}
+   else for(let i=0;i<3;i++){
     const r=quakeTerrainRects[variant*3+i];
     ctx.drawImage(art,i*360,variant*170,360,170,r[0],r[1],r[2],r[3]);
    }
-   ctx.restore();frames++;draws+=3;last.painted=true;
+   ctx.restore();frames++;draws+=plan?plan.length:3;last.painted=true;
   }
   // Historical scene draws this one emissive pass after the night lighting,
   // but before fire, windows and other local lights; no duplicate sprites.
