@@ -4721,7 +4721,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./wa52.js?v=1"></script>
+<script src="./wa53.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -10727,7 +10727,7 @@ function paintSagaHomesteads(flood,add=null){
   ctx.save();clipFloodBuilding(flood,y,x,68);ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
   if(!epoch)firstBacklight(seatGeometry(im,0,0,w,w),-1,q=>drawTonedSprite(q,im,0,0,320,320,sceneBrightness(1+sceneNightBand()*.38)),x,y,dawnLightArtKey(im,sceneNightBand()))
   else drawSeated(ctx,im,0,0,w,w,'normal',id+40,sceneBrightness(1+sceneNightBand()*.38))
-  if(darkness>.18)glow(0,-w*.31,w*.24,w*.17,'rgba(255,157,58,'+darkness*.45+')')
+  if(externalObjectAurasAllowed()&&darkness>.18)glow(0,-w*.31,w*.24,w*.17,'rgba(255,157,58,'+darkness*.45+')')
   if(!flood&&objectSnowDepth()>.024)paintObjectSnowBank(im,seatGeometry(im,0,0,w),null,false,false,'homestead:'+x+':'+y)
   ctx.restore()
  }
@@ -16212,7 +16212,7 @@ function firstBacklight(g,id,paint,wx=g.x+g.w/2,wy=g.y+g.h*.86,staticKey=null,ba
  const low=clamp01((sun.y-17)/43),day=1-clamp01(darkness)
  // The surveyed first mill keeps a soft rear-sky rim even when the sun
  // is behind a cloud or ridge. Never relight the wheel mill or night art.
- const rear=id===1&&epoch===0&&s.c.world===0?Math.max(direct,.32*day*day):direct
+ const rear=direct // no forced mill outline under cloud/ridge; preserve actual directional light
  // A 1/64 slope change shifts the native rim by <0.05px; light opacity bins are 1/256.
  // This cache holds the last actual shade, never a new approximated or lower-resolution sprite.
  const bins=source||id===-3?[16,32,64,48,48,64]:[64,128,256,256,256,256]
@@ -16375,7 +16375,7 @@ function placeHouse(i,x,y,side,t){
   for(let n=0;n<10;n++){ctx.rotate(Math.PI/5);line(.12,0,.91,0,'#df573acc',.078)}
   ctx.restore()
  }
- if(story().active[i]>clockNow())glow(x,y-g.h*.28,g.w*.34,g.h*.34,tones[sector[i]]+'57')
+ if(externalObjectAurasAllowed()&&story().active[i]>clockNow())glow(x,y-g.h*.28,g.w*.34,g.h*.34,tones[sector[i]]+'57')
  ctx.restore()
 }
 
@@ -31110,7 +31110,7 @@ function hanStaticRelease(){
  for(const row of hanStaticCastRaster.values())row.bitmap?.close()
  for(const row of hanStaticMix.values())row.bitmap?.close()
  for(const row of hanStaticRims.values())row.bitmap?.close()
- hanStaticRaster.clear();hanStaticCastRaster.clear();hanStaticMix.clear();hanStaticRims.clear();hanStaticRimSeen.clear();hanStaticRasterPixels=0;hanStaticCastRasterPixels=0;hanStaticMixPixels=0
+ hanStaticRaster.clear();hanStaticCastRaster.clear();hanStaticMix.clear();hanStaticRims.clear();hanStaticRimSeen.clear();hanContainedRims.clear();hanContainedRimBytes=0;hanStaticRasterPixels=0;hanStaticCastRasterPixels=0;hanStaticMixPixels=0
 }
 function hanStaticSurface(w,h){
  if(typeof OffscreenCanvas!=='function')return null
@@ -31232,16 +31232,29 @@ function hanStaticPair(a,b,mix,dst){
 // A screen blend is associative in premultiplied channels. Accumulate the
 // authored rim plates at actual backing resolution, then screen them once.
 // Quantisation is 1/255, never a new geometry/lighting approximation.
+const hanContainedRims=new Map();let hanContainedRimBytes=0;
+function hanContainedRim(im,src,body){
+ if(!body)return {im,src};
+ const key=[dawnLightImageId(im),...src,dawnLightImageId(body)].join('/');
+ const old=hanContainedRims.get(key);if(old){hanContainedRims.delete(key);hanContainedRims.set(key,old);return old}
+ const w=src[2],h=src[3],c=detachedTreeCanvas(w,h),q=c.getContext('2d'),bytes=w*h*4;
+ q.drawImage(im,...src,0,0,w,h);q.globalCompositeOperation='destination-in';q.drawImage(body,0,0,w,h);q.globalCompositeOperation='source-over';
+ const row={im:c,src:[0,0,w,h],bytes};
+ while(hanContainedRims.size&&(hanContainedRimBytes+bytes>4*1024*1024||hanContainedRims.size>=96)){const [k,v]=hanContainedRims.entries().next().value;hanContainedRims.delete(k);hanContainedRimBytes-=v.bytes}
+ hanContainedRims.set(key,row);hanContainedRimBytes+=bytes;return row
+}
 function hanStaticRim(im,dst,parts){
  if(!parts.length)return
+ for(const p of parts)if(p.mask){const cell=hanContainedRim(im,p.src,p.mask);p.im=cell.im;p.src=cell.src}
+
  const m=ctx.getTransform(),[x,y,w,h]=dst,left=Math.floor(m.a*x+m.e)-1,top=Math.floor(m.d*y+m.f)-1
  const width=Math.ceil(m.a*(x+w)+m.e)-left+1,height=Math.ceil(m.d*(y+h)+m.f)-top+1
  if(m.b||m.c||m.a<=0||m.d<=0||width<=0||height<=0||width*height>400000||ctx.filter!=='none'||typeof OffscreenCanvas!=='function'){
-  for(const p of parts){ctx.globalAlpha=p.a;hanStaticPhysical(im,dst,p.src,im,'rimPlate')}return
+  for(const p of parts){ctx.globalAlpha=p.a;hanStaticPhysical(p.im||im,dst,p.src,p.im||im,'rimPlate')}return
  }
  const norm=n=>Math.round(n*1e8)/1e8
  const tx=norm(m.a*x+m.e-left),ty=norm(m.d*y+m.f-top),dw=norm(m.a*w),dh=norm(m.d*h)
- const k=[dawnLightImageId(im),tx,ty,dw,dh,width,height,ctx.imageSmoothingQuality,+ctx.imageSmoothingEnabled,parts.map(p=>p.src.join(',')+':'+Math.round(p.a*255)).join(';')].join('|')
+ const k=[dawnLightImageId(im),tx,ty,dw,dh,width,height,ctx.imageSmoothingQuality,+ctx.imageSmoothingEnabled,parts.map(p=>dawnLightImageId(p.im||im)+':'+p.src.join(',')+':'+Math.round(p.a*255)).join(';')].join('|')
  let row=hanStaticRims.get(k)
  if(row){hanStaticStats.rimHits++;hanStaticRims.delete(k);hanStaticRims.set(k,row)}
  else{
@@ -31250,16 +31263,16 @@ function hanStaticRim(im,dst,parts){
   // plates are already cached at physical size; promote repeat states only.
   if(!hanStaticRimSeen.has(k)){
    hanStaticRimSeen.set(k,true);while(hanStaticRimSeen.size>256)hanStaticRimSeen.delete(hanStaticRimSeen.keys().next().value)
-   hanStaticStats.rimTransient++;for(const p of parts){ctx.globalAlpha=p.a;hanStaticPhysical(im,dst,p.src,im,'rimPlate')}return
+   hanStaticStats.rimTransient++;for(const p of parts){ctx.globalAlpha=p.a;hanStaticPhysical(p.im||im,dst,p.src,p.im||im,'rimPlate')}return
   }
   if(!hanStaticBakeAllowed(width*height)){
-   hanStaticStats.rimDeferred++;for(const p of parts){ctx.globalAlpha=p.a;hanStaticPhysical(im,dst,p.src,im,'rimPlate')}return
+   hanStaticStats.rimDeferred++;for(const p of parts){ctx.globalAlpha=p.a;hanStaticPhysical(p.im||im,dst,p.src,p.im||im,'rimPlate')}return
   }
   hanStaticRimSeen.delete(k)
   while(hanStaticRims.size>=80){const k0=hanStaticRims.keys().next().value;hanStaticRims.get(k0).bitmap?.close();hanStaticRims.delete(k0)}
   const {c,q}=hanStaticSurface(width,height)
   q.imageSmoothingEnabled=ctx.imageSmoothingEnabled;q.imageSmoothingQuality=ctx.imageSmoothingQuality;q.globalCompositeOperation='screen'
-  for(const p of parts){q.globalAlpha=Math.round(p.a*255)/255;q.drawImage(im,...p.src,tx,ty,dw,dh)}
+  for(const p of parts){q.globalAlpha=Math.round(p.a*255)/255;q.drawImage(p.im||im,...p.src,tx,ty,dw,dh)}
   const bitmap=c.transferToImageBitmap?.();row={image:bitmap||c,bitmap};hanStaticRims.set(k,row);hanStaticStats.rimMisses++
  }
  hanStaticRunsBarrier();ctx.globalAlpha=1;hanPhysicalBlit(row.image,left,top,m)
@@ -31425,18 +31438,41 @@ function hanReservoirStage(){
 function preloadHanReservoir(){
  if(!hanReservoirActive())return null;
  const r=hanReservoir;
- if(!r.image){r.image=new Image();r.image.decoding='async';r.image.src='han-reservoir-atlas-v1.webp'}
+ if(!r.image){r.image=new Image();r.image.decoding='async';r.image.src='han-reservoir-atlas-v2.webp'}
  return r.image
 }
 function hanReservoirTile(row){
  const r=hanReservoir,im=preloadHanReservoir();
- if(im?.naturalWidth!==512||im.naturalHeight!==660)return null;
+ if(im?.naturalWidth!==512||im.naturalHeight!==1100)return null;
  if(!r.tiles.has(row)){
   const c=document.createElement('canvas');c.width=512;c.height=220;
   c.getContext('2d').drawImage(im,0,220*row,512,220,0,0,512,220);
   c.cityGeneratorFoot={x:256,y:201,half:225};r.tiles.set(row,c);
  }
  return r.tiles.get(row)
+}
+// ISKRA_RESERVOIR_CAST_V2: one stable, baked silhouette for the shallow masonry.
+function paintHanReservoirGroundShadow(skyLights,opacity=ctx.globalAlpha,snow=shadowSnowStrength()){
+ if(!hanReservoirActive()||s.l[16]<75)return;
+ const r=archive().hanReservoirV2;if(!r||r.run!==s.c.runs||r.build<120000)return;
+ const atlas=preloadHanReservoir();if(atlas?.naturalWidth!==512||atlas.naturalHeight!==1100)return;
+ const [x,y,w,h]=hanReservoirRect(),cx=x+w*.5,cy=y+h*.65,cover=solarCloudCoverAt(cx,cy);
+ let dx=0,dy=0,weight=0;
+ for(const light of skyLights){
+  if(light.alpha<=.002)continue;
+  const a=valleyCastCover(light.alpha*shadeLightVisibility(lightShadowCover(light.soft,cover),cover));
+  if(a<=.002)continue;
+  const ray=dawnShadowDirection(light,cx,cy,1,1);
+  dx+=ray.x*5*a;dy+=ray.y*5*a;weight+=a;
+ }
+ const blend=seasonEase(clamp01(weight/.28)),pad=.85;
+ if(weight>.002){dx=dx/weight*blend;dy=dy/weight*blend+(1-blend)*.35}else dy=.35
+ const alpha=(.14+.055*snow)*(1-.18*darkness)+weight*.56*blend;
+ ctx.globalAlpha=opacity*clamp01(alpha);
+ // One immutable atlas sample, no surface copy, no context save/restore.
+ decorGLShadowDraw(ctx,atlas,0,880,512,220,x+dx-pad,y+dy-pad*.6,w+pad*2,h+pad*1.2);
+ ctx.globalAlpha=opacity;
+ hanReservoir.castDraws=(hanReservoir.castDraws||0)+1;
 }
 function hanReservoirContact(base,dst){
  // This is a shallow earthwork, not a tall house. Only cast the registered
@@ -31504,16 +31540,7 @@ function hanReservoirCleanWet(wet,snow){
  hanReservoirAppearanceCache.set(key,c);return c;
 }
 function hanReservoirFrozen(){return climate()===3&&weatherHudTemperature(clockNow(),air())<=-2}
-function hanReservoirIceTile(wet){
- const key='ice';if(hanReservoirAppearanceCache.has(key))return hanReservoirAppearanceCache.get(key);
- const c=document.createElement('canvas');c.width=512;c.height=220;const q=c.getContext('2d');q.save();q.clip(hanReservoirWaterPath);
- // Retain genuine water texture underneath transparent, matte lake ice.
- q.filter='saturate(.22) brightness(1.75)';q.drawImage(wet,0,0);q.filter='none';
- const g=q.createLinearGradient(0,30,0,146);g.addColorStop(0,'rgba(173,203,219,.52)');g.addColorStop(.52,'rgba(180,202,214,.70)');g.addColorStop(1,'rgba(220,230,233,.57)');q.fillStyle=g;q.fillRect(0,0,512,220);
- const cracks=[[[60,122],[115,110],[158,112],[207,101]],[[302,30],[285,59],[302,79],[270,103]],[[446,55],[414,75],[377,73],[341,92]],[[194,139],[229,126],[272,130],[310,118]],[[80,50],[136,65],[159,58]],[[389,130],[406,110],[433,106]]];
- for(const a of cracks){q.strokeStyle='rgba(46,91,117,.29)';q.lineWidth=.85;q.beginPath();a.forEach(([x,y],j)=>j?q.lineTo(x,y):q.moveTo(x,y));q.stroke();q.translate(0,.7);q.strokeStyle='rgba(239,249,250,.48)';q.stroke();q.translate(0,-.7)}
- q.restore();hanReservoirAppearanceCache.set(key,c);return c;
-}
+function hanReservoirIceTile(wet){return hanReservoirTile(3)||wet}
 function hanReservoirReflection(dst,fill,frozen){
  if(fill<.025||!keepMeadowTree(hanReservoirTree))return;
  const [,fy]=uxy(hanReservoirTree.foot),anchor=dst[1]+dst[3]*(96-67*Math.sqrt(fill))/220;
@@ -31524,23 +31551,40 @@ function hanReservoirReflection(dst,fill,frozen){
  if(paintPhenologyTree(hanReservoirTree,null,false,true))hanReservoirMotion.reflections++;
  ctx.restore();
 }
-// Reuse genuine authored residents and prepare 16 small gliding poses in
-// each facing. The push uses two actual wide gait poses, followed by a long
-// one-foot glide; paired runners are drawn under the boot anchor.
-let hanReservoirSkateArt=null,hanReservoirSkateBank=null;
+// ISKRA_HAN_FIGURE_SKATERS_V2. The offline atlas uses the original two
+// resident textures and real independently posed arms/legs. Each cell has
+// the same 128px reference root (64,118), scaled once to 56px.
+const HAN_SKATE_CELL=56,HAN_SKATE_FRAMES=8,HAN_SKATE_DIRS=8,HAN_SKATE_CLIPS=3;
+let hanReservoirSkateArt=null,hanReservoirSkateRetryAt=0;
 function hanReservoirSkateSprites(){
- if(hanReservoirSkateBank)return hanReservoirSkateBank;
- if(!hanReservoirSkateArt){hanReservoirSkateArt=new Image();hanReservoirSkateArt.decoding='async';hanReservoirSkateArt.src='han-extra-citizens-v1.webp?v=han30-original'}
- if(hanReservoirSkateArt.naturalWidth!==3472)return null;
- const c=document.createElement('canvas'),S=36;c.width=S*16;c.height=S*8;const q=c.getContext('2d');
- for(let r=0;r<8;r++)for(let k=0;k<16;k++){
-  const phase=k/16,z=Math.sin(phase*Math.PI*2),kick=Math.max(0,Math.cos(phase*Math.PI*2))**3;
-  const gait=phase<.5?5+Math.round(kick*5):20+Math.round(kick*5),side=r%4===0?-1:r%4===2?1:0;
-  q.save();q.translate(S*k+S/2,S*r+S*.89);q.rotate((side*.12+z*.10));q.scale(1,.94-kick*.08);
-  q.drawImage(hanReservoirSkateArt,gait*112,r*112,112,112,-S*.50,-S*.88,S,S);
-  q.lineCap='round';q.lineWidth=.65;q.strokeStyle='#c7d7e1';for(const leg of [-1,1]){q.beginPath();q.moveTo(leg*2.15-1.6,1.1);q.lineTo(leg*2.15+1.6,1.1);q.stroke()}q.restore();
+ if(!hanReservoirSkateArt){
+  if(performance.now()<hanReservoirSkateRetryAt)return null;
+  const im=new Image();hanReservoirSkateArt=im;im.decoding='async';
+  im.onerror=()=>{if(hanReservoirSkateArt===im){hanReservoirSkateArt=null;hanReservoirSkateRetryAt=performance.now()+8000}};
+  im.src='han-reservoir-skater-v2.webp';
  }
- hanReservoirSkateBank=c;return c;
+ return hanReservoirSkateArt?.naturalWidth===HAN_SKATE_CELL*HAN_SKATE_FRAMES&&hanReservoirSkateArt.naturalHeight===HAN_SKATE_CELL*HAN_SKATE_DIRS*HAN_SKATE_CLIPS*2?hanReservoirSkateArt:null;
+}
+const hanSkaterEase=v=>{v=clamp01(v);return v*v*(3-2*v)};
+function hanSkaterOrbit(dst,t,j){
+ // The two arcs are disjoint, so the support feet cannot cross one another.
+ // Before the spin the arc closes smoothly around a near-stationary center;
+ // after the spin both radius and velocity smoothly return to normal.
+ const [x,y,w,h]=dst,u=((t+j*8.65)%22+22)%22,a=u*Math.PI*2/11+Math.PI*j;
+ const tight=hanSkaterEase((u-15.5)/1.8)*hanSkaterEase((22-u)/1.4),r=1-.82*tight;
+ return [x+w*(.30+j*.40+Math.cos(a)*.11*r),y+h*(.445+Math.sin(a)*.105*r),u];
+}
+function hanSkaterPose(dst,t,j){
+ const [x,y,u]=hanSkaterOrbit(dst,t,j),before=hanSkaterOrbit(dst,t-.035,j),after=hanSkaterOrbit(dst,t+.035,j),dx=after[0]-before[0],dy=after[1]-before[1];
+ let yaw=Math.atan2(dy*1.65,dx),clip=0,f=Math.floor((u*6+j*4)%8);
+ if(u>=10&&u<15.5){clip=1;f=Math.min(7,Math.floor((u-10)/5.5*8));}
+ else if(u>=15.5&&u<21){clip=2;const p=clamp01((u-15.5)/5.5);f=Math.min(7,Math.floor(p*8));yaw+=4*Math.PI*hanSkaterEase(p);}
+ const dir=(Math.round(yaw*4/Math.PI)%8+8)%8;
+ // Same perspective/depth formula as the native Han resident renderer. The
+ // 128 vs 112 authored coordinate system correction preserves actual body
+ // pixel height, not arbitrary atlas-cell height (the old 6.8 world units).
+ const resident=walkerSceneH(y),hh=resident*1.14*128/112,ww=hh*aspect;
+ return {x,y,j,u,clip,f,dir,resident,hh,ww,bodyWorld:hh*96/128};
 }
 // Prebake the ripple cycle once as small transparent atlas cells. Runtime is one
 // clipped direct sprite draw, not 16 new paths per frame.
@@ -31567,26 +31611,30 @@ function hanReservoirRipples(dst,fill,ms){
  ctx.drawImage(atlas,f%8*128,Math.floor(f/8)*64,128,64,...dst);ctx.restore();
 }
 function hanReservoirSkaters(dst,ms){
- const weather=visualWeatherTarget(),comfort=streetWeatherComfort[weather]??0;
+ const weather=visualWeatherTarget(),comfort=streetWeatherComfort[weather]??0,m=hanReservoirMotion;
+ m.skaterVisible=0;
  if(darkness>.30||nightRestFactor()!==1||streetSheltering()||comfort<.8||activeFlood()||activeGreatDrought()||weatherHudTemperature(clockNow(),air())>-4)return;
  const bank=hanReservoirSkateSprites();if(!bank)return;
- const [x,y,w,h]=dst,t=ms/1000;
- ctx.save();hanReservoirBasinClip(dst,1);
- for(let j=0;j<2;j++){
-  const a=t*.40+Math.PI*j+.35,px=x+w*(.50+Math.cos(a)*(.25-j*.045)),py=y+h*(.43+Math.sin(a)*(.10-j*.014));
-  const dx=-Math.sin(a),dy=Math.cos(a)*.5,bearing=((Math.atan2(dx,-dy)*32/Math.PI+64)%64),dir=[3,0,1,2][Math.round(bearing/16)%4];
-  const f=Math.floor(t*8+j*8)%16,hh=6.8*(.94+.10*(py-y)/h),ww=hh*aspect;
-  oval(px,py,hh*.24*aspect,.36,'rgba(36,57,69,.34)');ctx.drawImage(bank,f*36,(j*4+dir)*36,36,36,px-ww*.5,py-hh*.89,ww,hh);
-  hanReservoirMotion.skaters++;hanReservoirMotion.skaterFrames.add(f);
+ const t=ms/1000,poses=[hanSkaterPose(dst,t,0),hanSkaterPose(dst,t,1)];
+ poses.sort((a,b)=>a.y-b.y);
+ // The feet and contact shadows lie inside the frozen water. The upright
+ // body is not clipped by the flat ice boundary, so heads and arms never
+ // disappear when skating near the rear bank. Front rim remains clear.
+ for(const a of poses){
+  const row=(a.j*HAN_SKATE_CLIPS+a.clip)*HAN_SKATE_DIRS+a.dir;
+  oval(a.x,a.y,a.resident*.24*aspect,.36,'rgba(36,57,69,.34)');
+  ctx.drawImage(bank,a.f*HAN_SKATE_CELL,row*HAN_SKATE_CELL,HAN_SKATE_CELL,HAN_SKATE_CELL,a.x-a.ww*.5,a.y-a.hh*(118/128),a.ww,a.hh);
+  m.skaters++;m.skaterFrames.add(a.clip*64+a.dir*8+a.f);
  }
- ctx.restore();
+ m.skaterVisible=poses.length;m.skaterPoses=poses;
 }
+
 function queueHanReservoir(v,flood,add){
  const p=hanReservoirProgress();if(!p.stage)return;
  const {a,b,t}=physicalBuildingBlend(v),snow=a===3||b===3&&t>.5,dst=hanReservoirRect();
  const dry=hanReservoirTile(2),wetOriginal=hanReservoirTile(snow?1:0);if(!dry||!wetOriginal)return;
- const wet=p.build>=1&&p.fill>.001?hanReservoirCleanWet(wetOriginal,snow):wetOriginal;
  const full=p.build>=1,freeze=p.fill>=.995&&hanReservoirFrozen(),m=hanReservoirMotion;
+ const wet=full&&p.fill>.001&&!freeze?hanReservoirCleanWet(wetOriginal,snow):wetOriginal;
  m.ice=freeze;m.visibleBuild=p.build;m.visibleFill=p.fill;
  add(hanReservoir.y,'han-reservoir',()=>{
   const tint=a===2?'sepia(.075) saturate(.94)':a===0?'saturate(1.055)':'none';
@@ -31595,9 +31643,8 @@ function queueHanReservoir(v,flood,add){
   if(!full){const c=hanReservoirConstructTile(dry,p.build,snow);ctx.drawImage(c,...dst)}
   else{
    const base=p.fill>=.995?wet:dry;hanReservoirContact(p.fill>=.995?wetOriginal:dry,dst);
-   ctx.drawImage(resolve(base),...dst);
+   if(freeze)ctx.drawImage(hanReservoir.image,0,660,512,220,...dst);else ctx.drawImage(resolve(base),...dst);
    if(p.fill>.001&&p.fill<.995){ctx.save();hanReservoirBasinClip(dst,p.fill);ctx.drawImage(resolve(wet),...dst);ctx.restore()}
-   if(freeze)ctx.drawImage(hanReservoirIceTile(wet),...dst);
    hanReservoirReflection(dst,p.fill,freeze);
    if(!freeze)hanReservoirRipples(dst,p.fill,performance.now());
    if(freeze&&!flood)hanReservoirSkaters(dst,performance.now());
@@ -31606,7 +31653,7 @@ function queueHanReservoir(v,flood,add){
  },3)
 }
 window.iskraHanReservoir=Object.freeze({
- info:()=>({ready:!!hanReservoir.image?.naturalWidth,stage:hanReservoirStage(),draws:hanReservoir.draws,contacts:hanReservoir.contacts,tiles:hanReservoir.tiles.size,rect:hanReservoirRect(),era:epoch,progress:hanReservoirProgress(),treeStage:window.iskraTreeGrowth?.current(hanReservoirTree.id),reflections:hanReservoirMotion.reflections,ice:hanReservoirMotion.ice,skaters:hanReservoirMotion.skaters,skaterFrames:hanReservoirMotion.skaterFrames.size}),
+ info:()=>({ready:!!hanReservoir.image?.naturalWidth,stage:hanReservoirStage(),draws:hanReservoir.draws,contacts:hanReservoir.contacts,castDraws:hanReservoir.castDraws||0,tiles:hanReservoir.tiles.size,rect:hanReservoirRect(),era:epoch,progress:hanReservoirProgress(),treeStage:window.iskraTreeGrowth?.current(hanReservoirTree.id),reflections:hanReservoirMotion.reflections,ice:hanReservoirMotion.ice,skaters:hanReservoirMotion.skaters,skaterFrames:hanReservoirMotion.skaterFrames.size,skaterVisible:hanReservoirMotion.skaterVisible??0,skaterPoses:hanReservoirMotion.skaterPoses??[]}),
  setStage:stage=>{if(!window.iskraLabControls)return false;const p=hanReservoirProgress(),r=archive().hanReservoirV2;if(!r)return false;r.build=stage?120000:0;r.fill=stage===2?30000:0;return true},
  testProgress:(build,fill=0)=>{if(!window.iskraLabControls)return false;hanReservoirProgress();const r=archive().hanReservoirV2;if(!r)return false;r.build=clamp01(build)*120000;r.fill=clamp01(fill)*30000;return true},rect:hanReservoirRect
 });
@@ -32157,6 +32204,7 @@ function paintValleyDecorShadows(){
  const market=typeof hanMarketNewVisible==='function'&&hanMarketNewVisible()?null:hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
  paintHanTempleGroundShadow(v,skyLights,opacity,snow)
+ paintHanReservoirGroundShadow(skyLights,opacity,snow)
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue
   const g=seatGeometry(im,0,0,side),rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
@@ -32438,7 +32486,7 @@ function sourceMechanism(i,a,art,x,y,w,h,t){
 function machine(i,id,x,y,w,h,t,quiet=false,tone='none'){
  const im=buildingArt(i);if(!im)return
  if(im.atelier!=null){placeHouse(i,x,y,w,t);return}
- if(im.isBuildingVariant){const g=seatGeometry(im,x,y,w,h);drawFinishedSource(ctx,im,g.x,g.y,g.w,g.h,tone);festiveSeated(im,g,i===0?'hearth':'work',i+11);if(darkness>.23&&stage(i)<3&&i!==1&&i!==2)glow(x,y-h*.28,w*.21,w*.13,"rgba(255,176,77,"+darkness*(.32+.045*Math.sin(t*2+i))+")");if(!quiet&&stage(i)>=3)glow(x+w*.12,y-h*.33,w*.14,h*.11,tones[sector[i]]+'70');return}
+ if(im.isBuildingVariant){const g=seatGeometry(im,x,y,w,h);drawFinishedSource(ctx,im,g.x,g.y,g.w,g.h,tone);festiveSeated(im,g,i===0?'hearth':'work',i+11);if(externalObjectAurasAllowed()&&darkness>.23&&stage(i)<3&&i!==1&&i!==2)glow(x,y-h*.28,w*.21,w*.13,"rgba(255,176,77,"+darkness*(.32+.045*Math.sin(t*2+i))+")");if(externalObjectAurasAllowed()&&!quiet&&stage(i)>=3)glow(x+w*.12,y-h*.33,w*.14,h*.11,tones[sector[i]]+'70');return}
  const seat=seatGeometry(im,x,y,w,h)
  ctx.save();ctx.translate(seat.x,seat.y);ctx.scale(seat.w/310,seat.h/310)
  if(id===1){
@@ -32470,7 +32518,7 @@ function machine(i,id,x,y,w,h,t,quiet=false,tone='none'){
  if(!quiet&&id>=64&&id<80&&[66,71,76].includes(id))for(let j=0;j<5;j++){let f=(j*.2+t*.3)%1;glow(153+f*24,64-f*44,10+12*f,12+12*f,"#dee3e94a")}
  if(id===2||id===18||id===38||id===75||id===70)for(let j=0;j<20;j++){let f=((id===2?millBladeTime(t):t)*1.5+j*.33)%1;oval(104+j*7+Math.sin(j)*38,262+f*24,7*(1-f),2,'#acdcffbb')}
  if(id===7){line(88,147+Math.sin(t*2)*28,215,147-Math.sin(t*2)*28,'#5d4031',9);line(90,147+Math.sin(t*2)*28,90,248,'#ba9575',5)}
- if(!quiet&&[4,8,9,24,25,54].includes(id)){
+ if(externalObjectAurasAllowed()&&!quiet&&[4,8,9,24,25,54].includes(id)){
  let p=(t*.35+i*.2)%1;glow(44+p*222,173+Math.sin(p*6)*42,39,39,'#ffec9ee6')
  }
  }
@@ -33704,7 +33752,8 @@ const hanHutArt={im:null,frames:new Map(),ids:[0,1,4,7],seasons:['spring','summe
   if(!lights.length)return
   const row=hanHutArt.ids.indexOf(hanCottageSource(id)),si=hanHutArt.seasons.indexOf(key)
   if(row<0||si<0)return
-  const cover=solarCloudCoverAt(x,y),alpha=ctx.globalAlpha
+  const cover=solarCloudCoverAt(x,y),alpha=ctx.globalAlpha,body=hanHutFrame(id,key,phase)
+  if(!body)return;
   ctx.globalCompositeOperation='screen'
   for(const light of lights){
    const strength=hanHutRimLighting(light,cover)
@@ -33712,8 +33761,8 @@ const hanHutArt={im:null,frames:new Map(),ids:[0,1,4,7],seasons:['spring','summe
    const u=hanRearDirection(light,x)
    const base=Math.min(1,Math.floor(u)),blend=u-base
    const top=((light.lunar?16:0)+si*4+row)*45,w=64,h=45
-   if(1-blend>.014){ctx.globalAlpha=alpha*strength*(1-blend);ctx.drawImage(im,(base*4+phase-1)*w,top,w,h,...dest)}
-   if(blend>.014){ctx.globalAlpha=alpha*strength*blend;ctx.drawImage(im,((base+1)*4+phase-1)*w,top,w,h,...dest)}
+   if(1-blend>.014){ctx.globalAlpha=alpha*strength*(1-blend);const cell=hanContainedRim(im,[(base*4+phase-1)*w,top,w,h],body);ctx.drawImage(cell.im,...cell.src,...dest)}
+   if(blend>.014){ctx.globalAlpha=alpha*strength*blend;const cell=hanContainedRim(im,[((base+1)*4+phase-1)*w,top,w,h],body);ctx.drawImage(cell.im,...cell.src,...dest)}
   }
   ctx.globalAlpha=alpha
   ctx.globalCompositeOperation='source-over'
@@ -35513,6 +35562,7 @@ function paintSourceUpgradeRing(i,x,y,w,ms,flood){
  ctx.restore()
 }
 function paintGroundUpgradeRings(ms,flood,historic){
+ if(!externalObjectAurasAllowed())return;
  for(const i of sparkLevelVfx.keys()){
   const a=stage(i),[x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
   paintSourceUpgradeRing(i,x,y,groundSourceSide(i,a,historic),ms,flood)
@@ -35531,7 +35581,7 @@ function paintSourceAbilityRing(i,art,x,y,side,age,ms,flood){
  ctx.restore()
 }
 function paintGroundAbilityRings(ms,flood,historic,cityQueue=null){
- if(!flashes.length)return
+ if(!externalObjectAurasAllowed()||!flashes.length)return
  const now=clockNow(),age=i=>flashes[i]?now-flashes[i]:Infinity
  if(cityQueue){
   for(const a of cityQueue)if(a.kind==='building'&&a.id>0){
@@ -35631,6 +35681,8 @@ function hanTranslateScale(x,y,sx,sy){
  ctx.translate(x,y);ctx.scale(sx,sy)
 }
 window.iskraTransformFuseStats=()=>({...hanTransformFuseStats});
+// ISKRA_NO_OBJECT_AURAS_V1: artificial visual bonuses/rings are not physical lighting.
+function externalObjectAurasAllowed(){return epoch>1||s.c.world!==0}
 function paintGroundSource(i,t,ms,flood,historic){
   const a=stage(i),id=buildingSlot(i,a,true).id,w=groundSourceSide(i,a,historic)
   const [x,y]=i===0&&!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(i)
@@ -35646,7 +35698,7 @@ function paintGroundSource(i,t,ms,flood,historic){
   if(lift!==1){hanScaleAround(x,y,lift,lift)}
   let rank=life().rare[i]
   if(life().strain>=0&&i!==0&&i%5===0)picture(ctx,184+life().strain,x-w*.26,y,w*.55,w*.55)
-  if(rank){
+  if(rank&&externalObjectAurasAllowed()){
    glow(x,y-w*.32,w*.64,w*.55,rarityColor[rank]+'90')
    if(i===1&&rank>=4)glow(x,y-w*.62,w*.56,w*.54,'#ffc12599')
   }
@@ -40554,7 +40606,7 @@ function overlay(t){
    ctx.beginPath();ctx.arc(0,0,3.15,-Math.PI/2,Math.PI*2*left/(cooldown[i]*1000)-Math.PI/2)
    ctx.strokeStyle='#ffce69';ctx.lineWidth=1;ctx.stroke();ctx.restore()
   }
-  if(elapsed<1200){
+  if(externalObjectAurasAllowed()&&elapsed<1200){
    let p=elapsed/1200
    ctx.save();ctx.globalAlpha=1-p
    let col=tones[sector[i]]
@@ -47373,11 +47425,11 @@ function renderOccasion(t){
  if(id===6||id===7||id===3){
   for(let j=0;j<5;j++){
    let x=40+j*68+12*Math.sin(.53*t+j),y=242+j%2*37
-   glow(x,y-6*mapHumanScale,11*mapHumanScale,15*mapHumanScale,id===6?'#8fdf5788':'#e4382580')
+   if(externalObjectAurasAllowed())glow(x,y-6*mapHumanScale,11*mapHumanScale,15*mapHumanScale,id===6?'#8fdf5788':'#e4382580')
    sprite(actors,id===7?5:id===6?4:2,x,y,17*mapHumanScale)
    festiveMovingPerson(x,y,17*mapHumanScale,id+j)
   }
- }else glow(177,151,72,33,id>7?'#8d8affa0':'#ffce6199')
+ }else if(externalObjectAurasAllowed())glow(177,151,72,33,id>7?'#8d8affa0':'#ffce6199')
 }
 const snowSprites=new Map()
 function frost(im,x,y,w,h,canonicalSeat=null,tone='none'){
@@ -48466,7 +48518,7 @@ async function verifyActiveScene(){
     const homes=window.iskraHanPhotorealHomes?.();if(huts.some(h=>h.phase===4))require(pending,homes?.decoded&&huts.filter(h=>h.phase===4).every(h=>homes.ids.includes(String(h.id))),'жилые дома и маски окон');
     const extra=window.iskraHanExtraHomes?.();if(extra?.visible?.length)require(pending,extra.ready&&extra.draws>0,'дополнительные дома и тени');
     const market=window.iskraHanMarketPhotoV2?.();require(pending,hanMarketNewReady()&&market?.ready&&market.frameDraws>0,'рынок');require(pending,hanTemple.image?.naturalWidth&&hanTemple.draws>0,'храм');
-    if(hanReservoirStage())require(pending,hanReservoir.image?.naturalWidth===512&&hanReservoir.image?.naturalHeight===660&&hanReservoir.draws>0,'водохранилище');
+    if(hanReservoirStage())require(pending,hanReservoir.image?.naturalWidth===512&&hanReservoir.image?.naturalHeight===1100&&hanReservoir.draws>0,'водохранилище');
     require(pending,hanLongji.im.naturalWidth&&hanLongji.im.naturalHeight,'рисовые террасы');
     const city=window.iskraDistantHanCityStats?.();require(pending,city?.ready&&city.visible,'дальний город');require(pending,window.iskraHanPierStats?.()?.pierReady,'пирс');
     if(sourceOnField(4))require(pending,window.iskraHanSawmillBaked?.loaded&&window.iskraHanSawmillBaked?.frame>=0,'лесопилка');
