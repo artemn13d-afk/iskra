@@ -16594,6 +16594,52 @@ return {image,create}
 })()
 
 const hanEra2=(()=>{
+const sawBake=window.iskraHanSawmillBaked=(()=>{
+ const mobile=matchMedia('(pointer:coarse)').matches||innerWidth<=800
+ const w=mobile?61:121,h=mobile?37:73,assets={},surface=document.createElement('canvas')
+ surface.width=mobile?160:320;surface.height=mobile?176:352
+ const q=surface.getContext('2d')
+ q.scale(surface.width/320,surface.height/352)
+ let task,attempt=0,retryAt=0
+ function load(){
+  if(task||api.loaded||performance.now()<retryAt)return task
+  attempt++
+  const names=['winter','spring','summer','autumn','snow','lamp','contact','a','l']
+  task=Promise.all(names.map(async name=>{
+   const im=new Image()
+   im.src='han-saw/'+(mobile?'m-':'')+name+'.webp?v=sawmill1'+(attempt>1?'&retry='+attempt:'')
+   await im.decode()
+   const atlas=name==='a'||name==='l',ew=atlas?16*(w+2):surface.width,eh=atlas?13*(h+2):surface.height
+   if(im.naturalWidth!==ew||im.naturalHeight!==eh)throw Error('Размер текстуры лесопилки: '+name)
+   return [name,im]
+  })).then(pairs=>{Object.assign(assets,Object.fromEntries(pairs));api.loaded=true;api.error=null}).catch(e=>{
+   api.error=String(e?.message||e);retryAt=performance.now()+Math.min(8000,1000*attempt)
+   task=null;console.warn('Han saw fallback',e)
+  })
+  return task
+ }
+ function tile(ctx,im,n,x,y,width,height){
+  ctx.drawImage(im,1+n%16*(w+2),1+Math.floor(n/16)*(h+2),w,h,x+24*width/320,y+149*height/352,242*width/320,146*height/352)
+ }
+ function render(t,season,snow){
+  const n=api.frame=(t%200+200)%200
+  q.clearRect(0,0,320,352)
+  q.drawImage(assets[season]||assets.summer,0,0,320,352)
+  q.drawImage(assets.contact,0,0,320,352)
+  tile(q,assets.a,n,0,0,320,352)
+  if(snow>0){q.globalAlpha=Math.min(1,snow);q.drawImage(assets.snow,0,0,320,352);q.globalAlpha=1}
+  return surface
+ }
+ function light(ctx,g,gain){
+  ctx.globalAlpha=gain*.28
+  ctx.drawImage(assets.lamp,g.x,g.y,g.w,g.h)
+  ctx.globalAlpha=gain*.65
+  tile(ctx,assets.l,api.frame,g.x,g.y,g.w,g.h)
+ }
+ const api={load,render,light,loaded:false,frame:-1,error:null}
+ return api
+})()
+
  const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',15:'farm',16:'well'})
  let loading=false,renderer=null,miller=null,river=null,farming=null,asset=null,forgeIndex=-1,forgeOut=null,bootFailure=null
  const workMillBodies=Object.create(null)
@@ -17514,6 +17560,7 @@ function forge(t,d,night,snow){
   const night=clamp01(darkness),snow=season==='winter'?(activeFirstIce()?Math.max(.92,winterBlend()):winterBlend()):0
   if(part==='ground'&&(!snow||id==='river'))return false
   const rec=sourceSlot(id,d,x,y,side),g=rec.geometry
+  if(id==='saw'&&!sawBake.loaded)sawBake.load()
   if(id==='camp'&&(part==='full'||(snow?part==='ground':part==='body')))paintHanCampContact(g)
   const frameTick=id==='forge'&&!calamityReduced()?Math.floor(ms/25):id==='mill'&&miller.workHanMill&&!calamityReduced()?mechanicalMs:tick
   if(id==='camp'){
@@ -17526,6 +17573,11 @@ function forge(t,d,night,snow){
    if(!rec.frame||rec.campImages!==hanCampImages||rec.campSeason!==season||rec.campSnowBand!==snowBand||rec.campHeatBand!==heatBand){
     rec.frame=hearthFuelAtHeat(hanCampBody(season,snow),heat);rec.poseRevision=(rec.poseRevision||0)+1
     rec.campImages=hanCampImages;rec.campSeason=season;rec.campSnowBand=snowBand;rec.campHeatBand=heatBand
+   }
+  }else if(id==='saw'&&sawBake.loaded){
+   if(rec.tick!==frameTick||rec.season!==season||rec.sawSnow!==snow||sawBake.frame<0||!rec.sawBaked){
+    rec.frame=sawBake.render(tick+i*19,season,snow)
+    rec.tick=frameTick;rec.season=season;rec.sawSnow=snow;rec.sawBaked=true;rec.poseRevision=(rec.poseRevision||0)+1
    }
   }else if(rec.tick!==frameTick||rec.season!==season||Math.abs(rec.night-night)>.05){
    const sample=tick+i*19,options=rec.options
@@ -17569,6 +17621,7 @@ function forge(t,d,night,snow){
   ctx.globalCompositeOperation='screen'
   const f=(quiet?.95:.93+.07*Math.sin(t*4.3+i*1.7))*(i===0?firstIceHearthStrength():1)
   const a=g.w/320,b=g.h/352
+  if(id==='saw'&&sawBake.frame>=0){sawBake.light(ctx,g,n*f);ctx.restore();return}
   for(const [u,v,w,h,gain] of lights){
    ctx.globalAlpha=n*gain*f
    const fx=g.x+u*a,fy=g.y+v*b
