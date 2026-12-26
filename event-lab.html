@@ -180,7 +180,8 @@ body:has(#artFindReceipt:not([hidden])) #unlockCoach{visibility:hidden!important
 @media(max-height:360px){#artFindReceipt{gap:4px;padding:6px 8px;font-size:12px}#artFindReceipt .art-find-content{grid-template-columns:66px minmax(0,1fr);gap:8px}#artFindReceipt .ark-icon{width:60px;height:60px}#artFindReceipt p{margin:2px 0}#artFindReceipt ul{margin:2px 0}#artFindReceipt [data-find-next]{min-height:28px;padding-block:2px}}
 
 /* ISKRA_ARTIFACT_COLLECTION_SECTIONS_V1 */
-.ark-collection-group{margin:.65rem 0 0}
+/* ISKRA_ARTIFACT_TYPES_V1: explicit equipment categories */
+.ark-types{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem;margin:.5rem 0}.ark-types button{white-space:normal;min-height:36px;font-size:.95em;line-height:1.15;padding:.38em .4em}.ark-types button[aria-pressed="true"]{border:1px solid #e6bb65;background:#433920;color:#ffe0a2}.ark-type-label{color:#e6c997;font-weight:600}#info>.ark-back{position:sticky;top:.15rem;z-index:3;display:block;margin:0 0 .45rem;background:#253349;box-shadow:0 2px 6px #0006}.ark-types button small{display:inline;font-size:.8em}.ark-collection-group{margin:.65rem 0 0}
 .ark-collection-group+.ark-collection-group{border-top:1px solid #736248;padding-top:.45rem}
 .ark-collection-group>h3{margin:.3rem 0;color:#e8c994}
 .ark-collection-group .ark-installed-mark{display:block;color:#9be0ad;font-weight:700;font-size:.81em;line-height:1.2}
@@ -4740,7 +4741,7 @@ body #readouts #eventHudControls #eventTrayBadge{flex-shrink:0!important;line-he
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
 <script src="./soundtrack.js?era=china2rome2"></script>
-<script src="./event-lab-addon-v45.js?v=1"></script>
+<script src="./event-lab-addon-v46.js?v=1"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -5223,7 +5224,11 @@ const artCatalog=Object.freeze([
  ...artEraThemes.flatMap((theme,era)=>era?artLaterTemplates.map(([name,rank,k,w,v],j)=>({id:era*100+j,era,rank,source:null,name:name+' · '+theme,desc:'На поверхности видны следы материалов и работы своего времени.',fx:[[k,w,v]]})):[]),
  ...tribeCombatArtifacts
 ])
+for(const d of artCatalog)d.type=tribeCombatIds.has(d.id)?'combat':'economic';
+const artType=d=>d?.type??(tribeCombatIds.has(d?.id)?'combat':'economic');
+const artTypeLabel=d=>artType(d)==='combat'?'Боевой':'Экономический';
 const artById=new Map(artCatalog.map(a=>[a.id,a]))
+let artCollectionType=null,artSourceOrigin=null,artArmyOrigin=null;
 const artPools=Array.from({length:21},(_,e)=>Array.from({length:5},(_,r)=>artCatalog.filter(a=>a.era===e&&a.rank===r)))
 const artExpFloor=[null,0,1,1,2,2,3]
 const artMemos={state:null,rev:-1,level:'',stats:null}
@@ -5253,7 +5258,7 @@ function armyArtifactAvailable(){return epoch>=0&&epoch<2&&s.c.world===0}
 function armyArtifactCanUse(o){return !!o&&(o.def.era<=epoch||window.iskraArmyFutureArtifactCanUse?.(o)===true)}
 function armyArtifactNormalize(a){
  const eq=a.equipped,raw=eq[armyArtifactSeat],prior=armyArtifactNormalized.get(a);
- if(prior?.rev===a.rev&&(a.armyMigration||prior.era===epoch)&&Array.isArray(raw)&&raw.length===armyArtifactSlots)return raw;
+ if(prior?.rev===a.rev&&prior.era===epoch&&Array.isArray(raw)&&raw.length===armyArtifactSlots)return raw;
  let changed=false,row;
  if(Array.isArray(raw)&&raw.length===armyArtifactSlots)row=raw;
  else{row=eq[armyArtifactSeat]=Array.from({length:armyArtifactSlots},(_,i)=>raw?.[i]??null);changed=true}
@@ -5269,20 +5274,21 @@ function armyArtifactNormalize(a){
   if(+key===armyArtifactSeat||!Array.isArray(slots))continue;
   for(let j=0;j<slots.length;j++)if(used.has(byUid.get(slots[j])?.id)){slots[j]=null;changed=true}
  }
- // Migrate only old working combat equipment. Extra distinct legacy gear
- // stays in its original source, still effective, until the player removes
- // it; nothing is destroyed and no old bonus is counted twice.
- if(!a.armyMigration&&armyArtifactAvailable()){
-  for(const [key,slots] of Object.entries(eq)){
-   const i=+key;if(i===armyArtifactSeat||!Array.isArray(slots)||!sourceEraOpen(i)||!s.l[i])continue;
+ // Strict type separation: retain every physical item. Move distinct usable
+ // combat gear from old source seats to free army seats; surplus or unavailable
+ // gear returns to inventory. No bonus from a source seat can survive migration.
+ if(epoch>=0){
+  const legacyRows=Object.entries(eq).filter(([key,slots])=>+key!==armyArtifactSeat&&Array.isArray(slots)).sort(([x],[y])=>Number(!!s.l[+y]&&sourceEraOpen(+y))-Number(!!s.l[+x]&&sourceEraOpen(+x)));
+  for(const [key,slots] of legacyRows){
    for(let j=0;j<slots.length;j++){
-    const slot=row.indexOf(null);if(slot<0)break;
     const o=byUid.get(slots[j]),def=o&&artById.get(o.id);
-    if(!def||!tribeCombatIds.has(o.id)||used.has(o.id)||!armyArtifactCanUse({...o,def,era:def.era}))continue;
-    row[slot]=o.uid;slots[j]=null;used.add(o.id);changed=true
+    if(!def||artType(def)!=='combat')continue;
+    const slot=row.indexOf(null);
+    if(slot>=0&&armyArtifactAvailable()&&!used.has(o.id)&&armyArtifactCanUse({...o,def,era:def.era})){row[slot]=o.uid;used.add(o.id)}
+    slots[j]=null;changed=true
    }
   }
-  a.armyMigration=1;changed=true
+  if(!a.armyMigration){a.armyMigration=1;changed=true}
  }
  if(changed)a.rev++;
  armyArtifactNormalized.set(a,{rev:a.rev,era:epoch});
@@ -5291,7 +5297,7 @@ function armyArtifactNormalize(a){
 function artOwned(){
  const a=artState(),used=new Map();armyArtifactNormalize(a)
  for(const [i,row] of Object.entries(a.equipped))if(Array.isArray(row))row.forEach((uid,slot)=>{if(uid)used.set(uid,[+i,slot])})
- return a.items.flatMap(o=>{const def=artById.get(o.id),seat=used.get(o.uid);return def?[{uid:o.uid,id:o.id,def,source:seat?.[0]??null,slot:seat?.[1]??null,era:def.era,name:def.name,rank:def.rank}]:[]})
+ return a.items.flatMap(o=>{const def=artById.get(o.id),seat=used.get(o.uid);return def?[{uid:o.uid,id:o.id,def,source:seat?.[0]??null,slot:seat?.[1]??null,era:def.era,name:def.name,rank:def.rank,type:artType(def)}]:[]})
 }
 function artGrant(def,{quiet=false,origin='expedition'}={}){
  if(!def||!artById.has(def.id))return null
@@ -5348,7 +5354,7 @@ function artFindTick(){
   const image=n.querySelector('[data-find-image]');image.innerHTML=artIcon(d)
   if(d.era&&!tribeCombatIds.has(d.id)){const note=document.createElement('small');note.textContent='Иллюстрация типа';image.append(note)}
   n.querySelector('[data-find-name]').textContent=artShownName(d)
-  n.querySelector('[data-find-rank]').textContent=artRanks[d.rank]+' · '+(future?'Происхождение неизвестно':artRoman[d.era]+' эпоха')
+  n.querySelector('[data-find-rank]').textContent=artTypeLabel(d)+' · '+artRanks[d.rank]+' · '+(future?'Происхождение неизвестно':artRoman[d.era]+' эпоха')
   n.querySelector('[data-find-description]').textContent=future?'Незнакомый материал. Назначение ясно, но следы изготовления ничего не говорят о времени, из которого прибыл предмет.':d.desc
   const effects=n.querySelector('[data-find-effects]');effects.replaceChildren()
   for(const [k,w,v] of d.fx){const li=document.createElement('li');li.textContent=artEffectName([k,w,v*factor]);effects.append(li)}
@@ -5371,7 +5377,7 @@ function artRemove(uid){
 function artEquip(i,slot,uid){
  if(!s.l[i]||!sourceEraOpen(i)||slot<0||slot>=5||!Number.isInteger(slot))return false
  const a=artState(),o=uid?artOwned().find(x=>x.uid===uid):null
- if(uid&&(!o||tribeCombatIds.has(o.id)||o.source===armyArtifactSeat||o.def.source!==null&&o.def.source!==i))return false
+ if(uid&&(!o||o.type!=='economic'||o.source===armyArtifactSeat||o.def.source!==null&&o.def.source!==i))return false
  const row=(a.equipped[i]??=Array(5).fill(null))
  if(o?.source!==null&&o?.source!==undefined)a.equipped[o.source][o.slot]=null
  row[slot]=uid||null;a.rev++
@@ -5418,7 +5424,7 @@ function artStats(){
   const bucket=(result.local[i]??={yield:{},critical:{}})[k];bucket[w]=(bucket[w]??0)+v*mult
  }
  for(const o of artOwned()){
-  if(o.source===null||(o.source===armyArtifactSeat?!armyArtifactAvailable()||!tribeCombatIds.has(o.id):!sourceEraOpen(o.source)||!s.l[o.source]))continue
+  if(o.source===null||(o.source===armyArtifactSeat?!armyArtifactAvailable()||o.type!=='combat':o.type!=='economic'||!sourceEraOpen(o.source)||!s.l[o.source]))continue
   const factor=1+Math.min(2.5,Math.max(0,o.era-epoch)*.19)
   if(tribeCombatIds.has(o.id)){
    // A repeated copy can exist in the collection but never stacks its combat
@@ -5508,17 +5514,17 @@ function artInstalledLabel(o){
 }
 function artDetails(o){
  const d=o.def
- return artIcon(d)+'<strong style="color:'+artColors[d.rank]+'">'+artShownName(d)+'</strong><br><small>'+artRanks[d.rank]+' · '+(d.era>epoch?'Происхождение неизвестно':artRoman[d.era]+' эпоха')+'</small><p>'+(d.era>epoch?'Незнакомый материал. Назначение ясно, но следы изготовления ничего не говорят о времени, из которого прибыл предмет.':d.desc)+'</p><p>'+artShownFX(d)+'</p><small>'+(tribeCombatIds.has(d.id)?'Совместимость: только армия':d.source===null?'Любой источник':'Совместимость: '+nameOf(d.source))+(o.source!==null?' · <strong class="ark-installed-mark">Установлен: '+artInstalledLabel(o)+'</strong>':'')+'</small>'
+ return artIcon(d)+'<strong style="color:'+artColors[d.rank]+'">'+artShownName(d)+'</strong><br><small><span class="ark-type-label">'+artTypeLabel(d)+'</span> · '+artRanks[d.rank]+' · '+(d.era>epoch?'Происхождение неизвестно':artRoman[d.era]+' эпоха')+'</small><p>'+(d.era>epoch?'Незнакомый материал. Назначение ясно, но следы изготовления ничего не говорят о времени, из которого прибыл предмет.':d.desc)+'</p><p>'+artShownFX(d)+'</p><small>'+(tribeCombatIds.has(d.id)?'Совместимость: только армия':d.source===null?'Любой источник':'Совместимость: '+nameOf(d.source))+(o.source!==null?' · <strong class="ark-installed-mark">Установлен: '+artInstalledLabel(o)+'</strong>':'')+'</small>'
 }
 function artHelp(){
- return '<p><b>Боевые артефакты.</b> В управлении армией доступны три общих слота снаряжения для воинов. Установленный предмет нельзя продать, разобрать или установить в источник; сначала снимите его. Дубликаты не складываются.</p><p><b>Найдите.</b> Откройте <b>«Энциклопедия» → «Артефакты» → «Открыть»</b>, затем <b>«Коллекция»</b>. Цвет рамки и подпись показывают редкость: '+artRanks.map((r,j)=>'<span style="color:'+artColors[j]+'">'+r.toLowerCase()+'</span>').join(', ')+'.</p><p><b>Установите.</b> Откройте <b>«⚡ Источники» → «ℹ Информация»</b> нужного источника. Нажмите на один из пяти слотов, выберите предмет и нажмите <b>«Установить»</b>. В занятом слоте есть <b>«Заменить»</b> и <b>«Снять»</b>. Снятый предмет возвращается в коллекцию.</p><p><b>Проверьте.</b> Под слотами отображаются итоговые свойства источника. В <b>«Артефакты» → «Общие свойства»</b> видны все установленные предметы и действующие бонусы, а в <b>«Наборы»</b> — прогресс и условия бонусов. Погодные эффекты складываются, так что штраф может стать бонусом. Боевые артефакты действуют после установки в слот армии; одинаковые боевые находки не складываются.</p><p><b>Получайте новые.</b> Артефакты можно добыть за победу в битве, в дальних экспедициях и у путешественников во времени. Редкие тайны долины сохраняют особые награды. При получении появляется карточка с изображением, свойствами и описанием. Минутные маршруты артефактов не дают. Чем дальше маршрут, тем выше минимальная редкость. Базовый шанс мифической находки растёт с эпохой: от 2% до 80%.</p>'
+ return '<p><b>Экономические артефакты</b> устанавливаются только в источники; их погодные и экспедиционные свойства усиливают развитие.</p><p><b>Боевые артефакты.</b> В управлении армией доступны три общих слота снаряжения для воинов. Установленный предмет нельзя продать, разобрать или установить в источник; сначала снимите его. Дубликаты не складываются.</p><p><b>Найдите.</b> Откройте <b>«Энциклопедия» → «Артефакты» → «Открыть»</b>, затем <b>«Коллекция»</b>. Цвет рамки и подпись показывают редкость: '+artRanks.map((r,j)=>'<span style="color:'+artColors[j]+'">'+r.toLowerCase()+'</span>').join(', ')+'.</p><p><b>Установите.</b> Откройте <b>«⚡ Источники» → «ℹ Информация»</b> нужного источника. Нажмите на один из пяти слотов, выберите предмет и нажмите <b>«Установить»</b>. В занятом слоте есть <b>«Заменить»</b> и <b>«Снять»</b>. Снятый предмет возвращается в коллекцию.</p><p><b>Проверьте.</b> Под слотами отображаются итоговые свойства источника. В <b>«Артефакты» → «Общие свойства»</b> видны все установленные предметы и действующие бонусы, а в <b>«Наборы»</b> — прогресс и условия бонусов. Погодные эффекты складываются, так что штраф может стать бонусом. Боевые артефакты действуют после установки в слот армии; одинаковые боевые находки не складываются.</p><p><b>Получайте новые.</b> Артефакты можно добыть за победу в битве, в дальних экспедициях и у путешественников во времени. Редкие тайны долины сохраняют особые награды. При получении появляется карточка с изображением, свойствами и описанием. Минутные маршруты артефактов не дают. Чем дальше маршрут, тем выше минимальная редкость. Базовый шанс мифической находки растёт с эпохой: от 2% до 80%.</p>'
 }
 function artLocalText(i,at=clockNow()){
  const st=artStats()?.local[i]
- if(!st)return 'Нет установленных погодных или боевых свойств.'
+ if(!st)return 'Нет установленных погодных свойств.'
  const lines=[],combat=Object.entries(st.combat??{}).map(([k,v])=>artEffectName([k,'',v]))
  for(const k of ['yield','critical'])for(const [w,v] of Object.entries(st[k]))lines.push(artEffectName([k,w,v])+(artWeatherScale(w,firstEraWeatherContext(at))>.3?' · действует сейчас':' · ждёт подходящей погоды'))
- if(!lines.length)return combat.length?combat.join('<br>'):'Нет установленных погодных или боевых свойств.'
+ if(!lines.length)return combat.length?combat.join('<br>'):'Нет установленных погодных свойств.'
  lines.push(...combat)
  const pp=artWeatherEffect(i,at,'yield'),crit=artWeatherEffect(i,at,'critical')
  const baseFactor=firstEraWeatherImpact(i,at,epoch,false,true).factor
@@ -5538,7 +5544,7 @@ function artSourceMarkup(i){
  const tempo=artInterval(i)
  const nextLine=level>=ISKRA_MAX_SOURCE_LEVEL?'Достигнут максимальный уровень.':tempo>1?'Следующий порог: ур. '+next+' · '+ru.format(artInterval(i,next))+' с.':'Следующее свойство: ур. '+next+'.'
  const options=available?'<h4>Уровень '+available+' · выберите одно из трёх</h4>'+artOffers(i,available).map((f,k)=>'<button type="button" data-ark="pick" data-i="'+i+'" data-n="'+available+'" data-j="'+k+'">'+artEffectName(f)+'</button>').join(' '):''
- return '<section class="ark-panel" id="arkSource"><h3>Артефакты источника</h3>'+(hint?'<p class="ark-tip">↓ Нажмите на первый свободный слот. Установите находку, чтобы включить её эффект.</p>':'')+'<div class="ark-slots">'+slots+'</div><h4>Итоговые свойства</h4>'+artLocalText(i)+'<p>Цикл <b>'+ru.format(tempo)+' с</b>. '+nextLine+(chosen?' Свойства выбраны: '+chosen+'.':'')+'</p>'+options+'</section>'
+ return '<section class="ark-panel" id="arkSource"><h3>Экономические артефакты источника</h3>'+(hint?'<p class="ark-tip">↓ Нажмите на первый свободный слот. Установите находку, чтобы включить её эффект.</p>':'')+'<div class="ark-slots">'+slots+'</div><h4>Итоговые свойства</h4>'+artLocalText(i)+'<p>Цикл <b>'+ru.format(tempo)+' с</b>. '+nextLine+(chosen?' Свойства выбраны: '+chosen+'.':'')+'</p>'+options+'</section>'
 }
 function artGuideActive(){
  const a=artState()
@@ -5557,22 +5563,28 @@ function artMenu(tab='collection',selected=0){
  const owned=artOwned(),a=artState(),stats=artStats()
  let p='<nav class="ark-tabs">'+[['collection','Коллекция'],['stats','Общие свойства'],['sets','Наборы'],['help','Обучение']].map(([key,title])=>'<button data-ark="tab" data-tab="'+key+'" '+(tab===key?'aria-current="page"':'')+'>'+title+'</button>').join('')+'</nav>'
  if(tab==='collection'){
-  if(artGuideActive())p+='<p class="ark-tip">↓ Откройте первую находку и нажмите «К подходящему источнику». Затем выберите свободный слот. <button data-ark="skip">Пропустить</button></p>'
-  p+='<p>В коллекции: '+owned.length+' · Базовый шанс мифической находки в этой эпохе: '+ru.format(artBaseMyth(epoch))+'%.</p>'
   const o=owned.find(item=>item.uid===selected)
-  const free=owned.filter(item=>item.source===null),equipped=owned.filter(item=>item.source!==null)
+  if(o)artCollectionType=o.type;
+  else if(!artCollectionType&&owned.length)artCollectionType=owned[0].type;
+  artCollectionType??='economic';
+  const counts={economic:owned.filter(item=>item.type==='economic').length,combat:owned.filter(item=>item.type==='combat').length};
+  p+='<nav class="ark-types" aria-label="Тип артефактов">'+[['economic','Экономические'],['combat','Боевые']].map(([key,label])=>'<button type="button" data-ark="category" data-category="'+key+'" aria-pressed="'+(artCollectionType===key)+'">'+label+' <small>('+counts[key]+')</small></button>').join('')+'</nav>';
+  if(artGuideActive())p+='<p class="ark-tip">↓ Экономические находки идут в источники, боевые — в армию. Откройте предмет и выберите свободный совместимый слот. <button data-ark="skip">Пропустить</button></p>' 
+  p+='<p>В коллекции: '+owned.length+' · Базовый шанс мифической находки в этой эпохе: '+ru.format(artBaseMyth(epoch))+'%.</p>'
+  const category=owned.filter(item=>item.type===artCollectionType),free=category.filter(item=>item.source===null),equipped=category.filter(item=>item.source!==null)
   // Place the selected item's detail in its own group. Addons still locate
   // the single .ark-card and add permitted forge / activation actions.
   const detail=item=>{
    if(!item||item.uid!==selected)return ''
-   const army=tribeCombatIds.has(item.id)&&armyArtifactAvailable()
-   const target=item.source!==null&&item.source!==armyArtifactSeat?item.source:item.def.source
-   const source=target!==null&&s.l[target]&&sourceEraOpen(target)
-   return '<article class="ark-card'+(item.source!==null?' ark-equipped-detail':'')+'" data-ark-selected="'+item.uid+'">'+artDetails(item)+(army?'<p><button type="button" data-army-artifact="open">К снаряжению армии</button></p>':'')+(source?'<p><button data-ark="source" data-i="'+target+'">'+(item.source!==null?'К источнику с артефактом →':'К подходящему источнику →')+'</button></p>':'')+'</article>'
+   const army=item.type==='combat'&&armyArtifactAvailable()
+   const target=item.source!==null&&item.source!==armyArtifactSeat?item.source:item.def.source??s.l.findIndex((l,i)=>l>0&&sourceEraOpen(i))
+   const common=item.type==='economic'&&item.def.source===null;
+   const source=!common&&item.type==='economic'&&target>=0&&s.l[target]&&sourceEraOpen(target)
+   return '<article class="ark-card'+(item.source!==null?' ark-equipped-detail':'')+'" data-ark-selected="'+item.uid+'"><button type="button" data-ark="collection-back">← Назад к списку</button>'+artDetails(item)+(army?'<p><button type="button" data-army-artifact="open" data-army-origin="collection">К снаряжению армии</button></p>':'') +(common?'<p><button type="button" data-ark="universal-source" data-uid="'+item.uid+'"'+(armyArtifactCanUse(item)?'':' disabled')+'>Выбрать источник</button></p>':'')+(source?'<p><button data-ark="source" data-i="'+target+'">'+(item.source!==null?'К источнику с артефактом →':'К подходящему источнику →')+'</button></p>':'')+(item.type==='economic'&&item.source!==null?'<p><button type="button" data-ark="collection-remove" data-uid="'+item.uid+'">Снять</button></p>':'')+'</article>' 
   }
-  const row=item=>'<button class="ark-item" data-ark="item" data-uid="'+item.uid+'" data-equipped="'+(item.source!==null)+'">'+artIcon(item.def)+'<span>'+artShownName(item.def)+'<small>'+artRanks[item.rank]+'</small>'+(item.source!==null?'<small class="ark-installed-mark">Установлен · '+artInstalledLabel(item)+'</small>':'')+'</span></button>'
+  const row=item=>'<button class="ark-item" data-ark="item" data-uid="'+item.uid+'" data-equipped="'+(item.source!==null)+'" data-art-type="'+item.type+'">'+artIcon(item.def)+'<span>'+artShownName(item.def)+'<small>'+artRanks[item.rank]+'</small>'+(item.source!==null?'<small class="ark-installed-mark">Установлен · '+artInstalledLabel(item)+'</small>':'')+'</span></button>'
   const group=(key,label,items,empty)=>'<div class="ark-collection-group" data-ark-collection="'+key+'"><h3>'+label+' · '+items.length+'</h3>'+(items.includes(o)?detail(o):'')+(items.length?items.map(row).join(''):'<p>'+empty+'</p>')+'</div>'
-  p+=group('free','Не установлены',free,'Нет свободных артефактов.')+group('equipped','Установлены',equipped,'Нет установленных артефактов.')
+  p+=group('free','Не установлены',free,'Нет свободных артефактов этого типа.')+group('equipped','Установлены',equipped,'Нет установленных артефактов этого типа.')
  }else if(tab==='stats'){
   p+='<h3>Общие свойства</h3><p>Длительность новых экспедиций: −'+ru.format(stats?.trip||0)+'%. Шанс более редкой находки: +'+ru.format(stats?.rarity||0)+' п. п.</p><h4>Установлено сейчас</h4>'
   const src=[...new Set(owned.filter(o=>o.source!==null&&o.source!==armyArtifactSeat).map(o=>o.source))]
@@ -5590,7 +5602,7 @@ function artSlotMenu(i,slot){
  const all=artOwned().filter(o=>o.def.source===null||o.def.source===i),cur=all.find(o=>o.source===i&&o.slot===slot)
  const used=new Set(artOwned().filter(o=>o.source!==null).map(o=>o.id)),listed=new Set(),free=all.filter(o=>{if(o.source!==null||tribeCombatIds.has(o.id)||used.has(o.id)||listed.has(o.id))return false;listed.add(o.id);return true})
  title.textContent=nameOf(i)+' · слот '+(slot+1)
- info.innerHTML='<div class="ark-panel"><button data-ark="source" data-i="'+i+'">← К источнику</button>'+(cur?'<article class="ark-card">'+artDetails(cur)+'<p><button data-ark="remove" data-i="'+i+'" data-j="'+slot+'">Снять</button></p></article><h4>Заменить на:</h4>':'<h4>Установить артефакт:</h4>')+
+ info.innerHTML='<div class="ark-panel"><button data-ark="source" data-i="'+i+'">← Назад к источнику</button>'+(cur?'<article class="ark-card">'+artDetails(cur)+'<p><button data-ark="remove" data-i="'+i+'" data-j="'+slot+'">Снять</button></p></article><h4>Заменить на:</h4>':'<h4>Установить артефакт:</h4>')+
  free.map(o=>'<article class="ark-card">'+artDetails(o)+'<p><button data-ark="equip" data-i="'+i+'" data-j="'+slot+'" data-uid="'+o.uid+'">'+(cur?'Заменить':'Установить')+'</button></p></article>').join('')+(!free.length?'<p>Нет свободных подходящих предметов. Новые находки можно получить за победы, у путешественников во времени и в дальних экспедициях.</p>':'')+'</div>';modal.scrollTop=0
 }
 function armyArtifactEquip(slot,uid=null){
@@ -5598,7 +5610,7 @@ function armyArtifactEquip(slot,uid=null){
  const all=artOwned(),a=artState(),row=a.equipped[armyArtifactSeat],old=row[slot];
  if(!uid){if(!old)return false;row[slot]=null;a.rev++;return true}
  const o=all.find(x=>x.uid===uid)
- if(!o||!tribeCombatIds.has(o.id)||o.source!==null||!armyArtifactCanUse(o)||all.some(x=>x.id===o.id&&x.uid!==uid&&x.source!==null))return false
+ if(!o||o.type!=='combat'||o.source!==null||!armyArtifactCanUse(o)||all.some(x=>x.id===o.id&&x.uid!==uid&&x.source!==null))return false
  row[slot]=o.uid;a.rev++;return true
 }
 function armyArtifactUnseatLegacy(uid){
@@ -5624,14 +5636,14 @@ function armyArtifactShow(titleText,html){
 function armyArtifactOpen(slot=-1){
  if(!armyArtifactAvailable())return false
  if(!Number.isInteger(slot)||slot<0||slot>=armyArtifactSlots){
-  armyArtifactShow('Артефакты армии','<button type="button" data-army-artifact="back">← К управлению армией</button>'+armyArtifactPanel());return true
+  armyArtifactShow('Артефакты армии','<button type="button" data-army-artifact="back">← Назад '+(artArmyOrigin?'к коллекции':'к управлению армией')+'</button>'+armyArtifactPanel());return true
  }
  const all=artOwned(),cur=all.find(o=>o.source===armyArtifactSeat&&o.slot===slot),used=new Set(all.filter(o=>o.source!==null).map(o=>o.id)),listed=new Set();
  const ready=all.filter(o=>{
   if(o.source!==null||!tribeCombatIds.has(o.id)||used.has(o.id)||listed.has(o.id)||!armyArtifactCanUse(o))return false
   listed.add(o.id);return true
  });
- armyArtifactShow('Армия · слот '+(slot+1),'<div class="ark-panel"><button type="button" data-army-artifact="open">← К артефактам армии</button>'+
+ armyArtifactShow('Армия · слот '+(slot+1),'<div class="ark-panel"><button type="button" data-army-artifact="open">← Назад к артефактам армии</button>'+
  (cur?'<article class="ark-card">'+artDetails(cur)+'<p><button type="button" data-army-artifact="remove" data-slot="'+slot+'">Снять</button></p></article><h4>Заменить на:</h4>':'<h4>Установить артефакт:</h4>')+
  ready.map(o=>'<article class="ark-card">'+artDetails(o)+'<p><button type="button" data-army-artifact="equip" data-slot="'+slot+'" data-uid="'+o.uid+'">'+(cur?'Заменить':'Установить')+'</button></p></article>').join('')+
  (!ready.length?'<p>Нет свободных подходящих боевых артефактов. Находки из будущего сперва активируйте в коллекции.</p>':'')+'<button type="button" data-army-artifact="collection">Открыть коллекцию</button></div>')
@@ -5641,10 +5653,15 @@ function armyArtifactBind(){
  document.addEventListener('click',e=>{
   const b=e.target.closest('button[data-army-artifact]');if(!b)return
   const k=b.dataset.armyArtifact,j=Number(b.dataset.slot),uid=Number(b.dataset.uid)
-  if(k==='open')return armyArtifactOpen()
+  if(k==='open'){
+   if(b.dataset.armyOrigin==='collection'){artArmyOrigin={uid:+(info.querySelector('[data-ark-selected]')?.dataset.arkSelected||0)}}
+   else if(!info.querySelector('[data-army-artifact-panel], [data-army-artifact=slot], [data-army-artifact=equip], [data-army-artifact=remove], [data-army-artifact=collection]'))artArmyOrigin=null;
+   return armyArtifactOpen()
+  }
   if(k==='slot')return armyArtifactOpen(j)
-  if(k==='collection')return artMenu()
+  if(k==='collection'){artCollectionType='combat';return artMenu()}
   if(k==='back'){
+   if(artArmyOrigin){const origin=artArmyOrigin;artArmyOrigin=null;artCollectionType='combat';return artMenu('collection',origin.uid)}
    if(modal.open)modal.close()
    if(typeof window.defenseOpen==='function')return window.defenseOpen(-1)
    if(typeof window.armyManagementOpen==='function')return window.armyManagementOpen()
@@ -5659,7 +5676,40 @@ function armyArtifactBind(){
   }
  })
 }
-function artSourceOpen(i){if(modal.open)modal.close();seeItem(i);document.getElementById('arkSource')?.scrollIntoView({block:'nearest'})}
+function artSourceOpen(i,origin=artSourceOrigin){
+ if(modal.open)modal.close();seeItem(i,origin);document.getElementById('arkSource')?.scrollIntoView({block:'nearest'})
+}
+function artUniversalItem(uid){return artOwned().find(o=>o.uid===uid&&o.type==='economic'&&o.def.source===null)}
+function artUniversalSlots(i){return Array.from({length:5},(_,j)=>artState().equipped[i]?.[j]??null)}
+function artUniversalSource(uid){
+ const o=artUniversalItem(uid);if(!o)return artMenu('collection');
+ const entries=s.l.flatMap((l,i)=>l>0&&sourceEraOpen(i)?[i]:[]);
+ title.textContent='Выбрать источник';info.innerHTML='<div class="ark-panel"><button type="button" data-ark="collection-item" data-uid="'+uid+'">← Назад к артефакту</button><article class="ark-card">'+artDetails(o)+'</article><h3>Доступные источники</h3>'+entries.map(i=>{
+  const spare=artUniversalSlots(i).filter(x=>x===null).length;
+  return '<button class="ark-item" type="button" data-ark="universal-slots" data-uid="'+uid+'" data-i="'+i+'"'+(spare?'':' disabled')+'>'+nameOf(i)+' · свободно '+spare+' / 5'+(o.source===i?' · установлен здесь':'')+'</button>'
+ }).join('')+(!entries.length?'<p>Нет доступных источников.</p>':'')+'</div>';modal.scrollTop=0
+}
+function artUniversalSlotMenu(uid,i){
+ const o=artUniversalItem(uid);if(!o||!s.l[i]||!sourceEraOpen(i))return artUniversalSource(uid);
+ const all=artOwned(),slots=artUniversalSlots(i);
+ title.textContent=nameOf(i)+' · выберите слот';info.innerHTML='<div class="ark-panel"><button type="button" data-ark="universal-source" data-uid="'+uid+'">← Назад к источникам</button><article class="ark-card">'+artDetails(o)+'</article><h3>Свободные слоты</h3><div class="ark-slots">'+slots.map((other,j)=>{
+  const item=all.find(x=>x.uid===other);return '<button class="ark-slot" type="button" data-ark="universal-place" data-uid="'+uid+'" data-i="'+i+'" data-j="'+j+'"'+(other!=null?' disabled':'')+'>'+artIcon(item?.def)+'<span>'+(item?artShownName(item.def)+(other===uid?' · текущий':' · занят'):'Слот '+(j+1))+'</span></button>'
+ }).join('')+'</div><p>Занятые слоты недоступны. При переносе прежний слот освободится; другие предметы останутся на месте.</p></div>';modal.scrollTop=0
+}
+function artUniversalPlace(uid,i,j){
+ const o=artUniversalItem(uid);if(!o||!s.l[i]||!sourceEraOpen(i)||!Number.isInteger(j)||j<0||j>=5||artUniversalSlots(i)[j]!==null)return false;
+ tick();if(!artUniversalItem(uid)||artUniversalSlots(i)[j]!==null||!artEquip(i,j,uid))return false;
+ if(artState().guided===1)artState().guided=2;save();render();artMenu('collection',uid);return true
+}
+function artSourceBack(){
+ const origin=artSourceOrigin;artSourceOrigin=null;
+ if(origin?.kind==='collection'){artCollectionType=origin.type;return artMenu('collection',origin.uid)}
+ if(modal.open)modal.close();
+ if(origin?.kind==='atlas'&&atlas.open)return;
+ if(mapMode('focus'))setMapFocus(false);
+ switchTab(false);showMobileRail(true);paintSourceRows();
+ const row=rows[origin?.source];if(row)row.scrollIntoView({block:'nearest'})
+}
 function artBind(){
  armyArtifactBind();
  document.getElementById('arkOpen').onclick=()=>artMenu()
@@ -5667,9 +5717,24 @@ function artBind(){
  info.addEventListener('click',e=>{
   const b=e.target.closest('button[data-ark]');if(!b)return
   const k=b.dataset.ark,i=+b.dataset.i,j=+b.dataset.j,n=+b.dataset.n,uid=+b.dataset.uid
+  if(k==='category'){artCollectionType=b.dataset.category==='combat'?'combat':'economic';return artMenu('collection')}
   if(k==='tab')return artMenu(b.dataset.tab)
   if(k==='item')return artMenu('collection',uid)
-  if(k==='source')return artSourceOpen(i)
+  if(k==='collection-item')return artMenu('collection',uid)
+  if(k==='universal-source')return artUniversalSource(uid)
+  if(k==='universal-slots')return artUniversalSlotMenu(uid,i)
+  if(k==='universal-place'){if(!artUniversalPlace(uid,i,j))artUniversalSlotMenu(uid,i);return}
+  if(k==='collection-remove'){
+   const o=artOwned().find(x=>x.uid===uid&&x.type==='economic'&&x.source!==null);
+   if(o){tick();if(artState().equipped[o.source]?.[o.slot]===uid&&artEquip(o.source,o.slot,null)){save();render()}}
+   return artMenu('collection',uid)
+  }
+  if(k==='collection-back')return artMenu('collection')
+  if(k==='source-back')return artSourceBack()
+  if(k==='source'){
+   const selected=info.querySelector('[data-ark-selected]');
+   return artSourceOpen(i,selected?{kind:'collection',uid:+selected.dataset.arkSelected,type:artCollectionType}:artSourceOrigin)
+  }
   if(k==='slot')return artSlotMenu(i,j)
   if(k==='skip'){artState().guided=3;artHUD();save();return artMenu()}
   if(k==='equip'||k==='remove'){
@@ -15754,6 +15819,7 @@ function takeShadowCanvas(w,h){
 }
 function evictShadow(bank){const key=bank.keys().next().value;releaseShadowCanvas(bank.get(key).c);bank.delete(key)}
 function meadowActorShadowMask(im,sx,sy,sw,sh,soft){
+ const marketMask=hanMarketBakedActorMask(im,sx,sy,sw,sh,soft);if(marketMask)return marketMask;
  const geo=!window.iskraDawnWarCellsOptOut&&firstTribeShadowGeometry.get(im),owner=geo?.owner??im
  let bank=meadowActorMasks.get(owner)
  if(!bank){bank=new Map();meadowActorMasks.set(owner,bank)}
@@ -17238,9 +17304,9 @@ function hanCampBody(season,snow){
  function start(){
   if(loading)return
   loading=true
-  const workMills=queueWorkHanMills()
+  const workMills=queueWorkHanMills(),forgePack=loadForgeSmooth()
   const tag=document.createElement('script')
-  tag.src='han-era2.v4.js?rev=mine-door-loop'
+  tag.src='han-era2-boot-v1.js?rev=1'
   const farmTag=document.createElement('script')
   const workFarm=new Promise(resolve=>{
    let settled=false
@@ -17262,10 +17328,13 @@ function hanCampBody(season,snow){
     asset=globalThis.HanEra2Assets
     if(!asset||!globalThis.Han)throw Error('Missing Han artist pack')
     const names=globalThis.Han.files
-    const farm=await workFarm
-    const images=Object.fromEntries(names.map(name=>[name,farm?.names.includes(name)?farm.image(name):name.startsWith('mill')?hanMillPack.image(name):asset.image(name)]))
+    // Independent source art can decode while the custom farm pack loads.
+    const images=Object.fromEntries(names.filter(name=>!name.startsWith('farm')).map(name=>[name,name.startsWith('mill')?hanMillPack.image(name):asset.image(name)]))
     const poster=asset.image('forge-poster.webp')
-    await Promise.all([...Object.values(images),poster].map(im=>im.decode()))
+    const independent=Promise.all([...Object.values(images),poster].map(im=>im.decode()))
+    const [,farm]=await Promise.all([independent,workFarm])
+    for(const name of names.filter(name=>name.startsWith('farm')))images[name]=farm?.names.includes(name)?farm.image(name):asset.image(name)
+    await Promise.all(names.filter(name=>name.startsWith('farm')).map(name=>images[name].decode()))
     for(const id of globalThis.Han.ids)for(const suffix of ['','-green','-snow']){
      const name=id+suffix+'.png'
      if(images[name]&&id!=='mill')images[name]=cleanOutdoorEdge(images[name],suffix==='-snow')
@@ -17280,7 +17349,7 @@ function hanCampBody(season,snow){
     }
     hanFlameArt=images['fire.webp']
     cleanHanCampLayers(images);hanCampImages=images
-    const cleanForge=cleanOutdoorEdge(poster,false,true),forgePack=loadForgeSmooth()
+    const cleanForge=cleanOutdoorEdge(poster,false,true)
     await forgePack.promise
     const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h})
     renderer=globalThis.Han.create(images,canvas)
@@ -28750,6 +28819,7 @@ function trodObstacles(ids,city){
  const noStreet=city?[[ulist(cityStreets.n),7.05],[ulist(cityStreets.ew),5.5]]:[]
  const noRail=city?[[ulist(urbanRailRaw),3.65]]:[]
  return (p,owner,allowNear=null)=>{
+  if(hanMarketNewActive()&&!activeFlood()){const mx=p[0]-hanMarket.x,my=p[1]-hanMarket.y;if((Math.abs(mx+15)<8&&my>-17&&my< -9)||(Math.abs(mx-4)<6.8&&my>-18&&my< -11)||(Math.abs(mx-16.65)<6.6&&my>-6.7&&my<.45))return true}
   if(p[0]<7||p[0]>W-7||p[1]<(city?103:121)||p[1]>H-3)return true
   if(kiln&&p[0]>=kiln.left&&p[0]<=kiln.right&&p[1]>=kiln.top&&p[1]<=kiln.bottom)return true
   // The working apron is outside the actual mill, even for its own path.
@@ -31406,7 +31476,123 @@ window.iskraHanReservoir=Object.freeze({
  rect:hanReservoirRect
 });
 
-function queueHanMarket(v,flood,add){
+/* Искра, Хань. Координаты относительно центра нижней границы рынка. */
+function createHanShops(g,image,ground,people){
+ const shops=[[-15,-10,17,18,0],[4,-12,14,16.9,1],[16.65,-.35,13.55,16,3]]
+ const routes=[
+ [[-33,-7],[-24,-6],[-14,-6,9],[-6,-6],[-5,-14],[-5,-33]],
+ [[-5,-33],[-5,-13],[-5,-8],[3,-8,10],[13,-8],[32,-8]],
+ [[32,-8],[20,-8],[8,-8],[7,2],[15,2,9],[7,2],[-5,1],[-5,9]],
+ [[-33,-6],[-20,-4],[-10,-4,2.1],[-5,-5],[-5,10]],
+ [[-5,-34],[-5,-11],[-1,-9],[-.5,-8.5,2.6],[13,-8],[33,-8]],
+ [[-5,10],[-5,3],[5,2],[11,3,2],[5,2],[5,-7],[-5,-8],[-5,-34]],
+ [[33,-8],[14,-8],[7,-8],[0,-6],[-18,-5,1.9],[-33,-7]]]
+ const clamp=x=>Math.min(1,Math.max(0,x)),actors=routes.map((path,j)=>{
+ let time=0,distance=0,steps=[]
+ for(let i=1;i<path.length;i++){
+ const [x,y]=path[i-1],[u,v,wait]=path[i],l=Math.hypot(u-x,v-y),duration=l/(10+j%3)
+ steps.push({x,y,dx:u-x,dy:v-y,start:time,duration,distance,l})
+ time+=duration;distance+=l
+ if(wait){steps.push({x:u,y:v,start:time,duration:wait,distance,l:0,dx:0,dy:0});time+=wait}
+ }
+ const actor={steps,period:time+1.6+j%3,t:0,id:'shop-person-'+j,j};actor.draw=()=>person(actor);return actor})
+ let x0=0,y0=0,night=0,season=0,shade=0,clock=0,shadow=8,open=true,last=-1,frames=0,walking=0,standing=0,visible=0,poses=new Set(),stallDraws=0,personDraws=0,seasonA=0,seasonB=0,seasonMix=0
+ function floorTile(n,alpha){
+ if(alpha<=0)return
+ g.save();g.globalAlpha*=Math.min(1,alpha);g.drawImage(ground,n%4*320,(n>>2)*200,320,200,x0-32,y0-32,64,40);g.restore()
+ }
+ function floor(){
+ const a=+(seasonA===3),b=+(seasonB===3);g.save();g.globalAlpha*=1-.12*shade;seasonalSprite(g,[ground,a*320,0,320,200],a===b?null:[ground,b*320,0,320,200],seasonMix,[x0-32,y0-32,64,40]);g.restore();floorTile(shadow,1-.48*shade-.22*night)
+ 
+ }
+ function stall(s){stallDraws++;
+ let [x,y,w,h,k]=s
+ g.save();g.translate(x0+x-w/2,y0+y-h)
+ let a=g.globalAlpha
+ seasonalSprite(g,[image,k*96+2,seasonA*276+2,92,88],seasonA===seasonB?null:[image,k*96+2,seasonB*276+2,92,88],seasonMix,[0,0,w,h])
+ if(night>0){g.globalAlpha=a*night*.33;seasonalSprite(g,[image,k*96+2,seasonA*276+94,92,88],seasonA===seasonB?null:[image,k*96+2,seasonB*276+94,92,88],seasonMix,[0,0,w,h])}
+ if(shade>.01){g.globalAlpha=a*shade*.33;g.drawImage(image,k*96+2,1106,92,88,0,0,w,h)}
+ 
+ g.restore()
+ }
+ for(let s of shops){s.paint=()=>stall(s);s.id='shop-'+s[4]}
+ function person(p){personDraws++;
+ const h=6.9+(y0+p.y-145)*.041,w=h*.60
+ g.save();g.globalAlpha*=p.alpha
+ const x=x0+p.x,y=y0+p.y;
+ if(!paintMeadowActorShadow(people,p.col*40+1,p.row*54+1,38,52,x,y,-w*.5,-h,w,h,'human',p.flip)){const a=g.globalAlpha;g.globalAlpha*=.28*(1-.32*night);g.drawImage(valleyRootStamp(),x-h*.14,y-h*.04,h*.28,h*.08);g.globalAlpha=a;}
+ g.translate(x,y);
+ 
+ if(p.flip)g.scale(-1,1)
+ g.drawImage(people,p.col*40+1,p.row*54+1,38,52,-w*.5,-h,w,h);g.restore()
+ }
+ function queue(add,x,y,time,key,n,cloud,light,closed,phase){
+ x0=x;y0=y;season=key==='spring'?0:key==='autumn'?2:key==='winter'?3:1
+ night=clamp(n);shade=clamp(cloud);clock=time;shadow=3+Math.round(10*clamp(light));seasonA=phase?.a??season;seasonB=phase?.b??season;seasonMix=phase?.t??0
+ let dt=last<0?0:Math.min(.25,Math.max(0,time-last));frames++;visible=0
+ add(y-31,'shop-square',floor,1)
+ for(let s of shops)add(y+s[1],s.id,s.paint,3)
+ for(let p of actors){
+ let j=p.j
+ if(last<0)p.t=closed?p.period:[6.5,6.1,6.8,2.2,2.1,1.2,.3][j]
+ else if(closed){if(p.t>=p.period)p.t=p.period;else p.t=Math.min(p.period,p.t+dt*1.25)}
+ else p.t=(p.t+dt)%p.period
+ let step=null
+ for(let r of p.steps)if(p.t<r.start+r.duration){step=r;break}
+ if(!step)continue
+ if(closed&&step.l===0){p.t=step.start+step.duration;step=p.steps[p.steps.indexOf(step)+1];if(!step)continue}
+ let u=clamp((p.t-step.start)/step.duration)
+ p.x=step.x+step.dx*u;p.y=step.y+step.dy*u
+ let idle=!step.l,female=j%2,side=Math.abs(step.dx)>Math.abs(step.dy)
+ p.row=idle?6+female*2+(j<3?0:1):female*3+(side?0:step.dy>0?1:2)
+ let f=Math.floor((clock+j)*4)%10
+ p.col=idle?(f<=5?f:10-f):Math.floor((step.distance+step.l*u)*1.12)%8
+ p.flip=!idle&&side&&step.dx<0
+ p.alpha=clamp(Math.min((33-Math.abs(p.x))/6,(p.y+33)/7,(9-p.y)/6));p.moving=!idle
+ if(p.alpha>0){visible++;if(idle)standing++;else walking++;poses.add(p.col+':'+p.row);add(y+p.y,p.id,p.draw,2)}
+ }
+ last=time;open=!closed
+ }
+ function nightGlow(){if(night<.05)return;
+  g.save();g.globalCompositeOperation='screen';g.globalAlpha*=night;
+  floorTile(2,.78);for(const [x,y,w,h,k] of shops)seasonalSprite(g,[image,k*96+2,seasonA*276+186,92,88],seasonA===seasonB?null:[image,k*96+2,seasonB*276+186,92,88],seasonMix,[x0+x-w/2,y0+y-h,w,h]);g.restore()
+ }
+ return {queue,actors,shops,nightGlow,stats:()=>({ready:true,frameDraws:frames,open,visible,walking,standing,stallDraws,personDraws,distinctPoses:poses.size,season,seasonA,seasonB,seasonMix,night,shade,shadow,positions:actors.map(p=>({x:p.x,y:p.y,moving:p.moving,alpha:p.alpha,col:p.col,row:p.row}))})}
+}
+
+
+const hanMarketAssets=[['han-market-stalls-v5.webp',384,1288,'лавки рынка'],['han-market-ground-v5.webp',1280,800,'торговая площадь'],['han-market-people-v5.webp',320,540,'посетители рынка'],['han-market-people-masks-v5.webp',336,2600,'маски теней посетителей']];
+let hanMarketImages=[],shopBlock=null,marketFromEra=-1,marketReadyAt=0;
+function hanMarketNewActive(){return epoch===1&&s.c.world===0}
+function preloadHanMarketNew(){
+ if(!hanMarketNewActive())return [];
+ if(!hanMarketImages.length){
+  hanMarketImages=hanMarketAssets.map(([name])=>{const im=new Image();im.decoding='async';im.src=name;return im});
+ }
+ return hanMarketImages;
+}
+function hanMarketNewReady(){return hanMarketNewActive()&&hanMarketImages.length===4&&hanMarketImages.every((im,i)=>im.complete&&im.naturalWidth===hanMarketAssets[i][1]&&im.naturalHeight===hanMarketAssets[i][2])}
+const hanMarketActorMaskEntries=[];let hanMarketMaskHits=0;
+function hanMarketBakedActorMask(im,sx,sy,sw,sh,soft){
+ if(im!==hanMarketImages[2]||!hanMarketNewReady()||sw!==38||sh!==52)return null;
+ const n=Math.max(0,Math.min(4,Math.round(soft*4))),col=(sx-1)/40,row=(sy-1)/54;
+ if(!Number.isInteger(col)||!Number.isInteger(row)||col<0||col>7||row<0||row>9)return null;
+ const key=(n*10+row)*8+col,pad=3+n,bank=hanMarketActorMaskEntries;
+ hanMarketMaskHits++;return bank[key]??(bank[key]={c:hanMarketImages[3],src:[col*42,(n*10+row)*52,28+2*pad,38+2*pad],w:28,h:38,pad});
+}
+function hanMarketNewVisible(){return hanMarketNewReady()&&!!shopBlock&&!activeFlood()}
+function queueHanMarket(v,flood,add,ms){
+ if(!hanMarketNewActive()){shopBlock=null;hanMarketImages=[];hanMarketActorMaskEntries.length=0;return}
+ preloadHanMarketNew();
+ if(!shopBlock&&hanMarketNewReady()){shopBlock=createHanShops(ctx,...hanMarketImages.slice(0,3));marketReadyAt=performance.now()}
+ if(shopBlock&&!flood){
+  const sky=skyObjectPose(clockNow()),light=darkness>.5?sky.moon:sky.sun;
+  const weather=visibleAir(),closed=darkness>.29||streetSheltering()||weather>=3&&weather<=5||weather>=8&&weather!==11&&weather!==12;
+  const physical=physicalBuildingBlend(v),keys=['spring','summer','autumn','winter'],key=keys[physical.t<.5?physical.a:physical.b]||v.a.key;
+  shopBlock.queue(add,hanMarket.x,hanMarket.y,(Number.isFinite(ms)?ms:performance.now())/1000,key,darkness,solarCloudCoverAt(hanMarket.x,hanMarket.y),.5+(hanMarket.x-light.x)/400,closed,physical);
+  return;
+ }
+
  const base=hanMarketTile(v.a.key)
  if(!base)return
  const alt=isEarthBlend(v)?hanMarketTile(v.b.key):null
@@ -31832,7 +32018,7 @@ function paintValleyDecorShadows(){
  tribeTowerRenderStats.fenceShadows=0;for(const site of tribePalisadeScene()){
   const art=tribePalisadeTile(site,tribeDefenceSnow(v)>.5)||tribePalisadeTile(site,false);if(art){paintTribeFenceShadow(site,art,treeLights,opacity,diffuse,diffuseMix,treeNightSoft,snow);tribeTowerRenderStats.fenceShadows++}
  }
- const market=hanMarketTile(v.a.key)
+ const market=typeof hanMarketNewVisible==='function'&&hanMarketNewVisible()?null:hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
  paintHanTempleGroundShadow(v,skyLights,opacity,snow)
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
@@ -35360,7 +35546,7 @@ function paintGroundDepth(t,ms,flood,historic){
   queueDawnBarracks(scene,flood,add)
   queueHanBarracks(scene,flood,add)
   queueTribeTowers(scene,flood,add)
-  queueHanMarket(scene,flood,add)
+  queueHanMarket(scene,flood,add,ms)
   queueHanTemple(scene,flood,add)
   queueHanReservoir(scene,flood,add)
   paintSagaHomesteads(flood,add)
@@ -44363,10 +44549,11 @@ function seeSourceAbility(i){
  const cooldownLabel=highCooldown(i)+' с'
  show('Способность · '+nameOf(i),'<section class="source-ability-copy"><h3>'+abilities[i]+'</h3><p><b>Эффект:</b> '+effect+'.</p><dl><dt>Длительность</dt><dd>'+duration+'</dd><dt>Перезарядка</dt><dd>'+cooldownLabel+'</dd></dl></section>')
 }
-function seeItem(i){
+function seeItem(i,origin=null){
+ artSourceOrigin=origin??{kind:atlas.open?'atlas':'sources',source:i};
  soundFX('ui_info',3)
  let list=bySource[i].filter(glimpse).map(d=>'<button class="lineinfo" onclick="seeTech(discoveries['+discoveries.indexOf(d)+'])">'+(has(d.id)?'✓ ':d.level+' · ')+(remembered(d)?d.label:techShadow(d))+' ⓘ</button>').join('')
- show(nameOf(i),'<img id="portraitArt" class="ui-raster" alt="" aria-hidden="true" draggable="false"><h3>'+branches[sector[i]]+' · '+s.l[i]+'/'+ISKRA_MAX_SOURCE_LEVEL+'</h3>'+(i?(firstSparkEconomy()?'':fmt(power(i),true)+' ϟ/сек'):hearthBreakdown())+artSourceMarkup(i)+(!i&&firstSparkEconomy()&&s.l[0]>=10?'<p><button id="arkNightWatch">'+(sparkFlow().auto?'Выключить':'Включить')+' Ночной дозор</button></p>':'')+
+ show(nameOf(i),'<button type="button" class="ark-back" data-ark="source-back">← Назад</button><img id="portraitArt" class="ui-raster" alt="" aria-hidden="true" draggable="false"><h3>'+branches[sector[i]]+' · '+s.l[i]+'/'+ISKRA_MAX_SOURCE_LEVEL+'</h3>'+(i?(firstSparkEconomy()?'':fmt(power(i),true)+' ϟ/сек'):hearthBreakdown())+artSourceMarkup(i)+(!i&&firstSparkEconomy()&&s.l[0]>=10?'<p><button id="arkNightWatch">'+(sparkFlow().auto?'Выключить':'Включить')+' Ночной дозор</button></p>':'')+
  ((firstSparkEconomy()||epoch===1&&s.c.world===0&&[2,4,15,16].includes(i))&&s.l[i]?'<section class="first-weather-info" data-source-weather-info="'+i+'" aria-label="Влияние погоды и сезона">'+firstWeatherInfoContents(i)+'</section>':'')+sourceRequirementsHtml(i)+(s.l[i]>25?'<p>Множитель стоимости уровня: <b>×'+ru.format(sourceLevelPriceMultiplier(s.l[i]))+'</b>. Чем выше уровень, тем он больше.</p>':'')+'<p>'+details(i)+'</p>'+(i===3?'Башня кузницы — вытяжная труба горна. При активации кузницы строительство временно дешевеет.<br>':i===24?'Стартовая башня обслуживает ракету. Соседняя диспетчерская вышка управляет полётами аэропорта.<br>':i===16?'Башня создаёт напор и хранит запас воды.<br>':i===18?'Мачта отводит разряд в накопитель.<br>':'')+'Мастерство · 100 / 200 / 300 / 400 / 500 ур. дают 1 / 2 / 3 / 5 / 25 хронитов один раз. На 500-м уровне выработка ×3 и +1,5% всем объектам.<br>После 500: мастерство 550 / 600 / 700 / 800 / 900 / 975 / 1000 усиливает выработку этого источника без новых платных наград.<p>Связи · '+links[i].map(p=>nearby(p)?nameOf(p):'?').join(' и ')+' (+'+Math.round((boost(i)-1)*100)+'%)<p>Каждый уровень усиливает направление «'+branches[sector[i]]+'» при выборе облика города.</p>'+appearanceRoadmap(i)+list)
  buildingThumb(document.getElementById('portraitArt'),i,stage(i),true)
  const watch=document.getElementById('arkNightWatch')
@@ -48183,6 +48370,7 @@ function firstScene(){
   if(!city)add('три дерева перед тропой',historicForegroundTrees,epoch>1)
   add('Ели на склоне',forgeConifers,epoch>1)
   if(epoch===0&&dawnHutDecorPlan().some(h=>dawnDecorHutPhase(h.id)>0))add('жилые хижины',art.village)
+  if(epoch===1)preloadHanMarketNew().forEach((im,i)=>add(hanMarketAssets[i][3],im));
   if(epoch<2){add('фактура тропинок',firstSoil);add('маска реки',riverSheet);for(const item of activeDefenceAssets()){add(item.label,item.im);key+='|'+item.label}}
   if(city){
    add('основные городские слои',cityHouseImage);add('маски улиц',cityRoadImage)
@@ -48324,7 +48512,7 @@ async function verifyActiveScene(){
     require(pending,window.iskraHanIdleReady?.()===true,'позы отдыха жителей и тени');
     const homes=window.iskraHanPhotorealHomes?.();if(huts.some(h=>h.phase===4))require(pending,homes?.decoded&&huts.filter(h=>h.phase===4).every(h=>homes.ids.includes(String(h.id))),'жилые дома и маски окон');
     const extra=window.iskraHanExtraHomes?.();if(extra?.visible?.length)require(pending,extra.ready&&extra.draws>0,'дополнительные дома и тени');
-    const market=window.iskraHanMarketPhotoV2?.();require(pending,market?.ready&&market.frameDraws>0,'рынок');require(pending,hanTemple.image?.naturalWidth&&hanTemple.draws>0,'храм');
+    const market=window.iskraHanMarketPhotoV2?.();require(pending,hanMarketNewReady()&&market?.ready&&market.frameDraws>0,'рынок');require(pending,hanTemple.image?.naturalWidth&&hanTemple.draws>0,'храм');
     if(hanReservoirStage())require(pending,hanReservoir.image?.naturalWidth===512&&hanReservoir.image?.naturalHeight===660&&hanReservoir.draws>0,'водохранилище');
     require(pending,hanLongji.im.naturalWidth&&hanLongji.im.naturalHeight,'рисовые террасы');
     const city=window.iskraDistantHanCityStats?.();require(pending,city?.ready&&city.visible,'дальний город');require(pending,window.iskraHanPierStats?.()?.pierReady,'пирс');
@@ -50189,8 +50377,7 @@ async function startIskra(){
   if(!clockTrusted)s.time=clockNow()
  }
  advance();economy()
- if(!await loadFirstScene())return
- if(!await verifyActiveScene())return
+ // Validate assets once, for the actual saved scene after settling offline time.
  if(!clockTrusted)s.time=clockNow()
  localBoot=Date.now();playBoot=clockNow()
  // Compose underneath the opaque cover without starting the animation loop.
@@ -50203,6 +50390,8 @@ async function startIskra(){
  if(s.weather===3||s.weather>=6&&s.weather<NORDOST&&s.weather!==6+Math.min(10,epoch)||s.weather===RIDGE_WALKER&&(s.c.world!==0||epoch<5))s.weatherEnd=0
  const prev=s.e,away=clockNow()-s.time
  offlineTick=true;tick();offlineTick=document.hidden||vkHidden||rotatePhone.matches;render()
+ booted=false
+ if(!await loadFirstScene())return
  if(!await verifyActiveScene())return
  booted=true;localBoot=Date.now();playBoot=clockNow()
  if(!rotatePhone.matches&&!draw(performance.now(),false))throw new Error('First frame has no :is(canvas,img:where(.ui-raster:not([data-ui-mystery]))) area')
@@ -50238,13 +50427,17 @@ if(typeof window.iskraTraceWrap==='function'){
  render=m('Интерфейс',render);tick=m('Расчёт игры',tick);weatherTick=m('Расчёт погоды',weatherTick)
 }
 artBind()
-startIskra().catch(e=>{
+// Startup addons install their game-calendar and art hooks at DOMContentLoaded.
+// Start after those callbacks; otherwise the real-world holiday fallback can
+// fetch the wrong seasonal terrain and force a second complete scene load.
+const startAfterAddons=()=>startIskra().catch(e=>{
  booted=false;console.error(e)
  const message=location.protocol==='file:'&&e.name==='SecurityError'
    ?'Браузер ограничил доступ к графике при открытии файла напрямую. Откройте сборку через VK или локальный веб-сервер.'
    :'Не удалось собрать первый кадр. Попробуйте вновь загрузить игру.'
  window.iskraLoading.fail(message)
 })
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(startAfterAddons,0),{once:true});else setTimeout(startAfterAddons,0)
 </script><script>
 (()=>{ // ISKRA_UI_PRESS_SWEEP_V4
  const reduced=matchMedia('(prefers-reduced-motion:reduce)')
