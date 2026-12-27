@@ -7014,7 +7014,27 @@ function earlyEngineeringScope(){return s.c.world===0&&epoch<2}
 function engineeringSourceOpen(i){
  return sourceEraOpen(i)&&(sourceEraGates[i]??0)<=epoch&&(!required(i)||!!s.l[i])
 }
-function highSourceAvailable(d,levels=highSourceLevels()){
+// ISKRA_RESEARCH_QUERY_V1: one immutable requirement sample per catalogue
+// scan. Individual purchase checks still read current state independently.
+function highSourceQuery(levels){
+ const early=earlyEngineeringScope(),open=early?levels.map((_,i)=>engineeringSourceOpen(i)):null;
+ const effective=early?levels.map((n,i)=>open[i]?n:0):levels;
+ const sums=[],counts=groups.map(()=>new Map());let total;
+ return {open,levels:effective,need(kind,i,n,m){
+  if(kind==='source')return (effective[i]??0)>=n;
+  if(kind==='count'){
+   const bank=counts[i];let count=bank.get(n);if(count===undefined){count=groups[i].filter(k=>effective[k]>=n).length;bank.set(n,count)}return count>=m;
+  }
+  if(kind==='sum-branch')return (sums[i]??(sums[i]=groups[i].reduce((r,k)=>r+effective[k],0)))>=n;
+  return (total??(total=effective.reduce((r,l)=>r+l,0)))>=i;
+ }};
+}
+function highSourceAvailable(d,levels=highSourceLevels(),query=null){
+ if(query){
+  const open=query.open;
+  if(open&&(!open[d.i]||(d.partners||[]).some(i=>!open[i])))return false;
+  return d.needs.every(([kind,i,n,m])=>query.need(kind,i,n,m));
+ }
  if(earlyEngineeringScope()){
   if(!engineeringSourceOpen(d.i)||(d.partners||[]).some(i=>!engineeringSourceOpen(i)))return false
   levels=levels.map((n,i)=>engineeringSourceOpen(i)?n:0)
@@ -7076,7 +7096,7 @@ const highSourceReceipt=(d,paidPrice)=>{
 
 discoveries.push(...highSourceDiscoveries)
 const has=n=>typeof n==='string'&&n.startsWith('hi-')?highSourceBoost().owned.has(n):s.tech.includes(n)
-const unlocked=(d,levels)=>sourceEraOpen(d.i)&&(d.high?highSourceAvailable(d,levels):s.l[d.i]>=d.level)
+const unlocked=(d,levels,query=null)=>sourceEraOpen(d.i)&&(d.high?highSourceAvailable(d,levels,query):s.l[d.i]>=d.level)
 const bySource=names.map((_,i)=>discoveries.filter(d=>d.i===i))
 // The catalogue price is fixed by the project's tier, not by the player's era.
 function researchCostScale(d){
@@ -7457,19 +7477,20 @@ function syncHighSourcePurchases(){
  for(const x of highSourceCards){
   const price=costTech(x.d),label=x.learned?'Изучено':x.locked?'Выполните условия':'Изучить',v=x.learned?'':techPriceLabel(price)
   if(x.money.textContent!==window.IskraI18n.t(v))x.money.textContent=window.IskraI18n.t(v)
-  x.money.title=x.learned?'':exactTechPrice(price)
+  const title=x.learned?'':exactTechPrice(price);if(x.money.title!==title)x.money.title=title
   if(x.btn.textContent!==window.IskraI18n.t(label))x.btn.textContent=window.IskraI18n.t(label)
-  x.btn.disabled=x.learned||x.locked||s.e<price
+  const disabled=x.learned||x.locked||s.e<price;if(x.btn.disabled!==disabled)x.btn.disabled=disabled
  }
 }
 function paintHighSourcePanel(batch){
- const levels=highSourceLevels(),owned=highSourceBoost().owned
- pending.textContent=window.IskraI18n.t('Доступно · '+batch.pending.filter(d=>!d.network).length)
- studied.textContent=window.IskraI18n.t('Изучено · '+discoveries.filter(d=>!d.network&&has(d.id)).length)
- const key=epoch+'|'+s.c.world+'|'+levels.join(',')+'|'+[...owned].join(',')+'|'+s.l.map((n,i)=>nameOf(i)).join('|')+'|'+(earlyEngineeringScope()?s.l.map((n,i)=>Number(engineeringSourceOpen(i))).join(''):'')
+ const levels=highSourceLevels(),owned=highSourceBoost().owned,query=highSourceQuery(levels);
+ const pendingText=window.IskraI18n.t('Доступно · '+batch.pending.filter(d=>!d.network).length),studiedText=window.IskraI18n.t('Изучено · '+batch.done.filter(d=>!d.network).length);
+ if(pending.textContent!==pendingText)pending.textContent=pendingText;
+ if(studied.textContent!==studiedText)studied.textContent=studiedText;
+ const key=epoch+'|'+s.c.world+'|'+levels.join(',')+'|'+[...owned].join(',')+'|'+s.l.map((n,i)=>nameOf(i)).join('|')+'|'+(query.open?query.open.map(Number).join(''):'')
  if(key!==highSourcePanelKey||!lab.contains(techBatch)||!highSourceView?.list.isConnected){
   highSourcePanelKey=key;lab.replaceChildren(techBatch)
-  const catalogue=highSourceDiscoveries.filter(d=>owned.has(d.id)||highSourceAvailable(d,levels))
+  const catalogue=highSourceDiscoveries.filter(d=>owned.has(d.id)||highSourceAvailable(d,levels,query))
   const intro=document.createElement('section')
   intro.className='epic-section'
   intro.innerHTML=window.IskraI18n.html('<h3>Инженерные рубежи · '+owned.size+' / '+catalogue.length+iskraInputText('</h3><p>Связки двух и трёх объектов открываются по рекордам зданий. Проекты покупаются за энергию и сохраняются после перерождения. «Купить всё» учитывает доступные проекты независимо от фильтров.</p><div class="high-filters"><label>Рубеж<select aria-label="Рубеж уровня"></select></label><label>Статус<select aria-label="Статус проекта"></select></label><label>Тип<select aria-label="Тип проекта"></select></label><label>Тема<select aria-label="Тема связки"></select></label><label class="workshop-search">Поиск по названию или зданию<input type="search" aria-label="Поиск связок"></label></div><p class="high-visible" aria-live="polite"></p><div class="workshop-pages" aria-label="Страницы открытий"><button type="button">Назад</button><span></span><button type="button">Далее</button></div><details class="high-stack"><summary>Как складываются бонусы?</summary><p>Прибавки к одному показателю постепенно уменьшаются. Выработка отдельного источника до +65%, активные эффекты до +42% по длительности, перезарядка до −22% и не ниже 45 с, путь экспедиции до −26%, энергия экспедиций до +40%, ручные клики до +32%.</p></details><div class="workshop-projects"></div><div class="workshop-pages" aria-label="Страницы открытий"><button type="button">Назад</button><button type="button">Далее</button></div>'))
@@ -7555,14 +7576,11 @@ function syncResearchClose(){
 }
 let techBatchText='',techBatchExact=''
 function researchBatch(){
- const ids=new Set([...s.tech,...highSourceBoost().owned]),pending=[],prices=new Map(),levels=highSourceLevels()
- let total=0
- for(const d of discoveries)if(unlocked(d,levels)&&!ids.has(d.id)){
-  ids.add(d.id);pending.push(d);const price=costTech(d);prices.set(d.id,price);total+=price
- }
+ const catalogue=researchEligibility(),pending=catalogue.pending.slice(),prices=new Map();let total=0;
+ for(const d of pending){const price=costTech(d);prices.set(d.id,price);total+=price}
  const weather=firstEraWeatherOffers().filter(o=>o.ready)
  total+=weather.reduce((v,o)=>v+o.price,0)
- return {pending,total,prices,weather}
+ return {pending,total,prices,weather,done:catalogue.done.slice(),catalogueKey:catalogue.key}
 }
 const techPriceLabel=cost=>(cost>=1e6?'≈ ':'')+fmt(cost)+' ϟ'
 const wholeTechPrice=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0})
@@ -7575,7 +7593,7 @@ function paintTechBatch({pending,total,weather=[]}){
  if(techBatchCost.textContent!==window.IskraI18n.t(shown))techBatchCost.textContent=window.IskraI18n.t(shown)
  if(techBatchNote.textContent!==window.IskraI18n.t(note))techBatchNote.textContent=window.IskraI18n.t(note)
  if(techBatchExact!==exact){techBatchCost.title=exact;techBatchExact=exact}
- techBatchButton.disabled=!count||short
+ if(techBatchButton.disabled!==(!count||short))techBatchButton.disabled=!count||short
 }
 function learnAllTech(){
  if(researchSection!=='power'||lab.hidden||epicMode)return
@@ -7949,7 +7967,22 @@ function relicEffect(i){if(i===firstIceRelicId||i===greatDroughtRelicId)return '
 const developmentVisible=()=>landscapeUILayout.matches?!mapMode('focus'):!pocketLayout.matches||
  (document.body.classList.contains('iskra-mobile-rail-open')&&!mapMode('focus'))
 const sourceRowsVisible=()=>!list.hidden&&developmentVisible()
-let researchBadgeKey=null,researchBadgeCount=0,researchBadgeOrdinary=[],firstDiscoveryCardSession=false
+let researchEligibilityCache=null,firstDiscoveryCardSession=false;
+const researchEligibilityStats={scans:0,hits:0,checks:0};
+window.iskraResearchEligibilityStats=()=>({...researchEligibilityStats});
+function researchEligibility(){
+ const levels=highSourceLevels(),owned=highSourceBoost().owned;
+ const key=discoveries.length+'|'+epoch+'|'+s.c.world+'|'+Number(firstHearthUnlit())+'|'+s.l.join(',')+'|'+levels.join(',')+'|'+s.tech.join(',')+'|'+[...owned].join(',');
+ if(researchEligibilityCache?.key===key){researchEligibilityStats.hits++;return researchEligibilityCache}
+ const query=highSourceQuery(levels),regular=new Set(s.tech),found=new Set([...regular,...owned]),pending=[],ordinary=[],done=[];
+ for(const d of discoveries){
+  if(typeof d.id==='string'&&d.id.startsWith('hi-')?owned.has(d.id):regular.has(d.id))done.push(d);
+  if(found.has(d.id))continue;
+  researchEligibilityStats.checks++;
+  if(unlocked(d,levels,query)){found.add(d.id);pending.push(d);if(!d.network)ordinary.push(d)}
+ }
+ researchEligibilityStats.scans++;return researchEligibilityCache={key,pending,ordinary,done};
+}
 const discoveryGoldButtons=[research,document.getElementById('pocketLab')].filter(Boolean)
 let discoveryReadyBefore=null,discoveryHintBefore=null
 function discoveryGoldToggle(attr,value){
@@ -7988,19 +8021,10 @@ function paintFirstDiscoveryCard(){
  discoveryHintCard=card
 }
 function researchAvailableBadge(){
- const levels=highSourceLevels(),owned=highSourceBoost().owned
- const key=epoch+'|'+s.c.world+'|'+Number(firstHearthUnlit())+'|'+s.l.join(',')+'|'+levels.join(',')+'|'+s.tech.join(',')+'|'+[...owned].join(',')
- if(key!==researchBadgeKey){
-  const found=new Set([...s.tech,...owned]);let n=0
-  researchBadgeOrdinary=[]
-  for(const d of discoveries)if(unlocked(d,levels)&&!found.has(d.id)){found.add(d.id);n++;if(!d.network)researchBadgeOrdinary.push(d)}
-  researchBadgeKey=key;researchBadgeCount=n
- }
- const weatherReady=firstEraWeatherOffers().filter(o=>o.ready)
- const totalAvailable=researchBadgeCount+weatherReady.length
- // The ordinary tab shows non-network discoveries and the same weather offers.
- // Reuse cached unlocked identities; quote current prices (discounts can change).
- const affordable=researchBadgeOrdinary.some(d=>s.e>=costTech(d))||weatherReady.some(o=>s.e>=o.price)
+ const catalogue=researchEligibility(),weatherReady=firstEraWeatherOffers().filter(o=>o.ready);
+ const totalAvailable=catalogue.pending.length+weatherReady.length;
+ // Quote current prices; only availability identities are cached.
+ const affordable=catalogue.ordinary.some(d=>s.e>=costTech(d))||weatherReady.some(o=>s.e>=o.price)
  discoveryGoldPaint(affordable)
  const next=totalAvailable?String(totalAvailable):''
  if(research.dataset.count!==next)research.dataset.count=next
@@ -8065,13 +8089,13 @@ function updateTechBeforeResearchClose(){
  if(epicMode){paintEpic();return}
  const batch=researchBatch()
  if(highSourceMode){pending.classList.remove('sel');studied.classList.remove('sel');paintHighSourcePanel(batch);return}
- let todo=batch.pending,done=discoveries.filter(d=>has(d.id))
+ let todo=batch.pending,done=batch.done
  if(!learned)paintTechBatch(batch)
  const standardDone=done.filter(d=>!d.network),standardTodo=todo.filter(d=>!d.network)
  const protections=firstEraWeatherOffers(),weatherDone=protections.filter(o=>o.owned)
  const weatherVisible=protections.filter(o=>!!o.owned===learned)
  let visible=learned?standardDone:standardTodo
- let key=costTech({price:10000})+'|'+learned+'|'+s.l.join(',')+'|'+s.tech.join(',')+'|'+[...highSourceBoost().owned].join(',')+'|'+highSourceLevels().join(',')+'|'+weatherVisible.map(o=>o.i+':'+o.owned).join(',')
+ let key=costTech({price:10000})+'|'+learned+'|'+batch.catalogueKey+'|'+weatherVisible.map(o=>o.i+':'+o.owned).join(',')
  if(key!==signature){
   signature=key
   pending.textContent=window.IskraI18n.t('Доступно · '+(standardTodo.length+batch.weather.length));studied.textContent=window.IskraI18n.t('Изучено · '+(standardDone.length+weatherDone.length))
@@ -8108,7 +8132,7 @@ function updateTechBeforeResearchClose(){
    lab.append(next)
   }
  }
- for(let {r,d} of cards){let can=!learned&&s.e>=costTech(d);r.className='row research-card'+(learned?' done':can?' ready':'');pay(r,learned?'Изучено':'Изучить',learned?'✓':'ϟ '+fmt(costTech(d)),can)}
+ for(let {r,d} of cards){const price=learned?0:batch.prices.get(d.id)??costTech(d),can=!learned&&s.e>=price,cls='row research-card'+(learned?' done':can?' ready':'');if(r.className!==cls)r.className=cls;pay(r,learned?'Изучено':'Изучить',learned?'✓':'ϟ '+fmt(price),can)}
  for(const b of lab.querySelectorAll('[data-weather-cost]')){
   const disabled=b.dataset.weatherReady!=='true'||s.e<Number(b.dataset.weatherCost)
   if(b.disabled!==disabled){b.disabled=disabled;b.closest('.research-card').classList.toggle('ready',!disabled)}
@@ -11207,7 +11231,7 @@ const steady=(at=clockNow(),rest=true)=>s.l.reduce((v,l,i)=>v+(i?power(i,at,fals
 // the panel/cards/total. No global cache, no reuse across taps or tick().
 function uiRenderSnapshot(at=clockNow()){
  const rested=[],unrested=[],totals=[],quotes=new Map(),wall=Date.now(),restFactor=nightRestFactor(at)
- let clickValue
+ let clickValue,cap;
  const snap={
   at,
   power(i,rest=true){
@@ -11237,7 +11261,7 @@ function uiRenderSnapshot(at=clockNow()){
   price(i,mode=qty){
    let prices=quotes.get(mode)
    if(!prices){prices=[];quotes.set(mode,prices)}
-   return prices[i]??(prices[i]=deal(i,mode,at,wall))
+   return prices[i]??(prices[i]=deal(i,mode,at,wall,cap??(cap=getCap())))
   },
   income(){return comfortProductionFactor(at)*(firstHearthBaseRate()+ridgeBonusFactor(at)*(snap.steady()*starFactor(2,at)*(eventAt(at)?.[2]??1)+(firstSparkEconomy()?snap.click()*fireAuto()*restFactor:snap.power(0)*restFactor*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0)))))},
   sparkCycle(i){return i?snap.power(i)*firstSparkPeriod(i)*starFactor(2,at)*(eventAt(at)?.[2]??1)*ridgeBonusFactor(at)*comfortProductionFactor(at):snap.click()*restFactor}
@@ -12291,8 +12315,8 @@ function nextUpgradeLevel(level,i=-1){
  const discovery=marks.find(mark=>mark>level)??500
  return Math.min(500,powerMilestone,discovery)
 }
-function purchaseTarget(i){
- const level=s.l[i],cap=getCap()
+function purchaseTarget(i,cap=getCap()){
+ const level=s.l[i]
  return Math.max(level,Math.min(cap,level?nextUpgradeLevel(level,i):1))
 }
 function bulkPrice(n,c,target=null){
@@ -12376,11 +12400,25 @@ function grantRareDiscount(i){
  save()
  return '«Последняя партия»: '+nameOf(i)+' · следующий купленный уровень дешевле на 25% в течение 2 минут.'
 }
-function deal(i,mode=qty,readAt=null,readWall=null){
- const current=s.l[i],limit=getCap()
- let n=mode===nextUpgradeLot?purchaseTarget(i)-current:Math.max(0,Math.min(current?mode:1,limit-current)),c=0
- const discount=n>0&&rareDiscountApplies(i,readAt,readWall)
- for(let k=0;k<n;k++)c+=sourceBuildUnitCost(i,current+k,score+k)*(discount&&k===0?.75:1)
+// ISKRA_UI_CONSTRUCTION_QUOTE_V1: the price of an unchanged bulk lot
+// only needs a new exact subtotal when its numerical inputs change. The
+// actual purchase always recomputes, and temporary discounts are sampled live.
+const uiConstructionSubtotals=[];let uiConstructionOwner=null;
+const uiConstructionStats={hits:0,misses:0,units:0};
+window.iskraUIConstructionStats=()=>({...uiConstructionStats});
+function constructionSubtotal(i,current,n,discount,ui){
+ if(!ui||!n){let c=0;for(let k=0;k<n;k++)c+=sourceBuildUnitCost(i,current+k,score+k)*(discount&&k===0?.75:1);return c}
+ if(uiConstructionOwner!==s.c){uiConstructionSubtotals.length=0;uiConstructionOwner=s.c}
+ const a=archive(),meteor=a.meteorImpact,defense=!!(meteor?.firstDone&&!meteor.deflected&&meteor.attempt<=2),valley=a.valleyVersion===1,runs=s.c.runs;
+ const old=uiConstructionSubtotals[i];
+ if(old&&old.current===current&&old.n===n&&old.score===score&&old.era===epoch&&old.runs===runs&&old.valley===valley&&old.defense===defense&&old.discount===discount){uiConstructionStats.hits++;return old.value}
+ let value=0;for(let k=0;k<n;k++)value+=sourceBuildUnitCost(i,current+k,score+k)*(discount&&k===0?.75:1);
+ uiConstructionSubtotals[i]={current,n,score,era:epoch,runs,valley,defense,discount,value};uiConstructionStats.misses++;uiConstructionStats.units+=n;return value;
+}
+function deal(i,mode=qty,readAt=null,readWall=null,limit=getCap()){
+ const current=s.l[i];
+ const n=mode===nextUpgradeLot?purchaseTarget(i,limit)-current:Math.max(0,Math.min(current?mode:1,limit-current));
+ const discount=n>0&&rareDiscountApplies(i,readAt,readWall),c=constructionSubtotal(i,current,n,discount,readAt!==null);
  return [n,Math.ceil(c*buildFactor[i]*((readAt===null?boostedBy(3):boostedBy(3,readAt))?.8:1)*((readAt===null?boostedBy(17):boostedBy(17,readAt))&&[3,17].includes(i)?.6:1)-1e-8),discount]
 }
 function buy(i,mode=qty){tick();let [n,c,discount]=deal(i,mode);if(!n||s.e<c||required(i)){if(n&&s.e<c&&!required(i))soundFX('ui_denied');return}let prior=s.l[i],old=sourceLevelStage(i),oldTier=Math.floor(prior/25);if(!prior)raising.set(i,performance.now());s.e-=c;s.l[i]+=n;if(!prior){recordTroddenPurchase(i);revealSourcePurchase(i)}sparkLevelVfx.set(i,performance.now());if(s.c.equipArtifacts)s.c.equipArtifacts.rev++;if(firstSparkEconomy()&&i===0&&prior<10&&s.l[i]>=10){const f=sparkFlow();f.auto=f.autoUnlocked=true;rememberHudEvent('Ночной дозор включён. Костёр собирает энергию автоматически.')}if(discount)delete s.c.rareDiscount;soundFX(prior?'upgrade':'build_create',5);if(!prior&&firstSparkEconomy()&&caveSourceStamps[i])report(CAVE_BUILD_NEWS,i);let found=bySource[i].filter(d=>prior<d.level&&unlocked(d)&&!has(d.id))
@@ -13422,7 +13460,7 @@ function paintEnergyReadout(rateValue,clickValue){
  if(total.title!==balanceTitle)total.title=balanceTitle
  if(rate.title!==rateTitle)rate.title=rateTitle
 }
-function render(){if(window.iskraPortraitBlocked?.())return;if(document.body.dataset.uiEra!==String(epoch))document.body.dataset.uiEra=String(epoch);iskraLabMeasure('render.advance',advance);iskraLabMeasure('render.artHiddenQuestStarter',artHiddenQuestStarter);iskraLabMeasure('render.artHUD',artHUD);iskraLabMeasure('render.updateEraChoice',updateEraChoice);iskraLabMeasure('render.clockLabels',clockLabels);iskraLabMeasure('render.paintWallet',paintWallet);iskraLabMeasure('render.syncFestive',syncFestive);iskraLabMeasure('render.updateChronicle',updateChronicle);iskraLabMeasure('render.guideUpdate',guideUpdate);iskraLabMeasure('render.updateNextGoal',updateNextGoal);iskraLabMeasure('render.arrange',arrange);iskraLabMeasure('render.updateTech',updateTech);iskraLabMeasure('render.paintProgressionUI',paintProgressionUI);iskraLabMeasure('render.paintChargeControls',paintChargeControls);iskraLabMeasure('render.townUpdate',townUpdate);const read=iskraLabMeasure('render.uiRenderSnapshot',uiRenderSnapshot);let v=read.income(),clickValue=read.click(),hearthGain=clickLabel(clickValue);iskraLabMeasure('render.updateBoard',()=>updateBoard(hearthGain,read))
+function render(){if(window.iskraPortraitBlocked?.())return;if(document.body.dataset.uiEra!==String(epoch))document.body.dataset.uiEra=String(epoch);iskraLabMeasure('render.advance',advance);iskraLabMeasure('render.artHiddenQuestStarter',artHiddenQuestStarter);iskraLabMeasure('render.artHUD',artHUD);iskraLabMeasure('render.updateEraChoice',updateEraChoice);iskraLabMeasure('render.clockLabels',()=>clockLabels(sourceRowsVisible()));iskraLabMeasure('render.paintWallet',paintWallet);iskraLabMeasure('render.syncFestive',syncFestive);iskraLabMeasure('render.updateChronicle',updateChronicle);iskraLabMeasure('render.guideUpdate',guideUpdate);iskraLabMeasure('render.updateNextGoal',updateNextGoal);iskraLabMeasure('render.arrange',arrange);iskraLabMeasure('render.updateTech',updateTech);iskraLabMeasure('render.paintProgressionUI',paintProgressionUI);iskraLabMeasure('render.paintChargeControls',paintChargeControls);iskraLabMeasure('render.townUpdate',townUpdate);const read=iskraLabMeasure('render.uiRenderSnapshot',uiRenderSnapshot);let v=read.income(),clickValue=read.click(),hearthGain=clickLabel(clickValue);iskraLabMeasure('render.updateBoard',()=>updateBoard(hearthGain,read))
 iskraLabMeasure('render.paintEnergyReadout',()=>paintEnergyReadout(v,clickValue));offlineFuelPaint();maybeOfflineFuelWelcome();maybeFuelDeliveryHint();maybeFuelStockPointer()
 const pl=prestigeLabel(),resetText='Множитель перерождения: '+pl+' · Перерождений: '+fmt(s.c.runs)+' · Ранг: '+fmt(heritage().depth)
 if(mult.textContent!==window.IskraI18n.t(pl))mult.textContent=window.IskraI18n.t(pl)
@@ -13486,7 +13524,7 @@ const label=nameOf(i),isExpanded=r.dataset.expanded==='true'
 let ref=sourceRowRefs.get(r)
 if(!ref){const head=r.children[1];ref={head,info:r.querySelector('.about'),gate:head.querySelector('.source-gate'),sourceYield:r.querySelector('.source-yield')};sourceRowRefs.set(r,ref)}
 const {head,info,gate,sourceYield}=ref
-paintSourceAbility(r,i,read.at)
+paintSourceClock(r,i,read.at)
 if(r.dataset.sourceLabel!==label){
  r.dataset.sourceLabel=label;sourceExpandA11y(r,isExpanded,label)
  info.setAttribute('aria-label',window.IskraI18n.t('Подробнее: '+label))
@@ -40406,22 +40444,29 @@ function statusText(i,now=clockNow()){
  const a=story(),active=a.active[i]>now,sec=Math.ceil(((active?a.active:a.ends)[i]-now)/1000)
  return sec>0?(active?'Активен · ':'Перезарядка · ')+String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0'):''
 }
-function clockLabels(){
- if(!booted||window.iskraPortraitBlocked?.())return
- const now=clockNow();paintMoonStatus(now);paintExpeditionBadge(now);paintTemporaryBonuses(now);paintAbilityTimers(now)
+let lastClockLabelsAt=-Infinity;
+function clockLabels(skipSourceRows=false){
+ if(!booted||window.iskraPortraitBlocked?.())return;
+ lastClockLabelsAt=performance.now();
+ const now=clockNow();paintMoonStatus(now);paintExpeditionBadge(now);paintTemporaryBonuses(now);paintAbilityTimers(now,skipSourceRows)
 }
-function paintAbilityTimers(now=clockNow()){
- const a=sourceRowsVisible(),b=board.open
- if(!a&&!b)return
+function paintSourceClock(row,i,now){
+ const source=row.lastChild;
+ if(i>0&&cooldown[i]>0){paintSourceAbility(row,i,now);if(source.dataset.clock)source.dataset.clock=''}
+ else{const label=statusText(i,now);if(source.dataset.clock!==label)source.dataset.clock=label}
+}
+function paintAbilityTimers(now=clockNow(),skipSourceRows=false){
+ const a=!skipSourceRows&&sourceRowsVisible(),b=board.open;
+ if(!a&&!b)return;
  rows.forEach((r,i)=>{
-  const source=a&&!r.hidden?r.lastChild:null,tile=b&&!gridCards[i].hidden?gridCards[i].lastChild:null
-  if(!source&&!tile)return
-  const label=statusText(i,now)
-  if(source){if(i>0&&cooldown[i]>0){paintSourceAbility(r,i,now);if(source.dataset.clock)source.dataset.clock=''}else if(source.dataset.clock!==label)source.dataset.clock=label}
-  if(tile&&tile.dataset.clock!==label)tile.dataset.clock=label
+  if(a&&!r.hidden)paintSourceClock(r,i,now);
+  const tile=b&&!gridCards[i].hidden?gridCards[i].lastChild:null;
+  if(tile){const label=statusText(i,now);if(tile.dataset.clock!==label)tile.dataset.clock=label}
  })
 }
-setInterval(function labClockInterval(){iskraLabMeasure("interval.clockLabels",clockLabels)},350)
+// render() normally advances labels every 300ms. Keep the independent
+// timer as a fallback only if a render has not run, avoiding duplicate DOM work.
+setInterval(function labClockInterval(){if(performance.now()-lastClockLabelsAt>=350)iskraLabMeasure("interval.clockLabels",clockLabels)},350)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)clockLabels()})
 function details(i){
  let sec=Math.ceil((story().ends[i]-clockNow())/1000)
@@ -55972,10 +56017,11 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const sceneMemo=epoch<=1&&hutDepth&&packRead?['Глубина домов: '+(hutDepth.hits-(prevScene.hutDepth?.hits??hutDepth.hits))+' hit / '+(hutDepth.misses-(prevScene.hutDepth?.misses??hutDepth.misses))+' расчётов; сезонные атласы '+(packRead.hits-(prevScene.packRead?.hits??packRead.hits))+' hit / '+(packRead.checks-(prevScene.packRead?.checks??packRead.checks))+' проверок',...(growthHot?['Деревья: повтор кадров '+(growthHot.hits-(prevScene.growthHot?.hits??growthHot.hits))+' hit / '+(growthHot.misses-(prevScene.growthHot?.misses??growthHot.misses))+' расчётов; освобождено '+n(growthHot.retiredBytes/1048576)+' МБ растров']:[])]:[];
     const grownNow=window.iskraGrowthPhysicalStats?.(),grownStart=p.growthPhysicalStart??(p.growthPhysicalStart=grownNow);
     const growthPhysicalInfo=grownNow&&grownStart?['Рост: '+(window.iskraGrowthPhysicalOptOut?'прямая отрисовка':window.iskraGrowthEagerCache?'растровый кэш':grownNow.gate?'авто · пропуск одноразовых растров':'авто · растровый кэш')+' · '+grownNow.entries+' записей · '+n(grownNow.bytes/1048576)+' МБ','Рост: '+(grownNow.hits-grownStart.hits)+' hit / '+(grownNow.misses-grownStart.misses)+' miss; '+(grownNow.bakes-grownStart.bakes)+' bake / '+(grownNow.deferred-grownStart.deferred)+' defer; '+(grownNow.coldSkips-grownStart.coldSkips)+' одноразовых пропущено']:[];
+    const researchNow=window.iskraResearchEligibilityStats?.(),prevResearch=p.researchSnapshot??researchNow;p.researchSnapshot=researchNow;const constructionNow=window.iskraUIConstructionStats?.(),prevConstruction=p.constructionSnapshot??constructionNow;p.constructionSnapshot=constructionNow;const constructionInfo=constructionNow?['Цены: '+(constructionNow.hits-prevConstruction.hits)+' повторных / '+(constructionNow.misses-prevConstruction.misses)+' новых расчётов; '+(constructionNow.units-prevConstruction.units)+' уровней']:[];const researchInfo=researchNow?['Открытия: каталог '+(researchNow.scans-prevResearch.scans)+' пересч. / '+(researchNow.hits-prevResearch.hits)+' повторных; '+(researchNow.checks-prevResearch.checks)+' проверок']:[];
     const hudBands=window.iskraWorldHudBandStats?.(),prevHud=p.hudBandSnapshot??hudBands;p.hudBandSnapshot=hudBands;
     const hudInfo=hudBands&&prevHud&&hudBands.frames>prevHud.frames?['HUD: очищено '+n((hudBands.clearedPixels-prevHud.clearedPixels)/Math.max(1,hudBands.unionPixels-prevHud.unionPixels)*100)+'% объединённой области; '+n((hudBands.bands-prevHud.bands)/Math.max(1,hudBands.frames-prevHud.frames))+' полосы/кадр']:[];
     const wheatNow=window.dawnWheat?.stats?.(),wheatInfo=epoch===0&&wheatNow?['Пшеница: '+wheatNow.live+' кадров ветра; '+n(wheatNow.bytes/1048576)+' МБ; загрузок '+wheatNow.ready+' / ошибок '+wheatNow.errors]:[];
-    const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...growthPhysicalInfo,...hudInfo,...wheatInfo,...riverInfo,...cadence,...decorDetailsText(fs,n),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
+    const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...growthPhysicalInfo,...researchInfo,...constructionInfo,...hudInfo,...wheatInfo,...riverInfo,...cadence,...decorDetailsText(fs,n),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
   // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
   // Pause the battle clock at the same arrival phase for every sample.
   // The queued records, depth order, terrain, weather and all other actors
