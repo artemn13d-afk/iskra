@@ -23102,19 +23102,25 @@ const leafCycleManifest={"sourceSize":[1536,1024],"atlas":"leaf-art/phenology.we
 // ISKRA_LEAF_CYCLE_V1. This optional atlas supplies only registered leaves, trunks
 // and local clean-ground tiles. No other asset or game state is involved.
 const leafCycleImage=new Image()
+leafCycleImage.decoding='async';leafCycleImage.fetchPriority='high';
 let leafCycleAllowed=null
 function preloadLeafCycle(){
- if(!leafCycleImage.getAttribute('src'))leafCycleImage.src=leafCycleManifest.atlas
+ if(!leafCycleImage.getAttribute('src'))requestManagedSceneImage(leafCycleImage,leafCycleManifest.atlas,...leafCycleManifest.atlasSize)
  return leafCycleImage
 }
 function sealLeafCycle(allow=true){
  if(leafCycleAllowed===null){
-  const [w,h]=leafCycleManifest.atlasSize,im=preloadLeafCycle()
-  if(allow&&!im.complete)return false;
+  const [w,h]=leafCycleManifest.atlasSize,im=preloadLeafCycle(),record=requiredSceneImages.get(im);
+  // A transient first failure is not a permanent decision to discard trees.
+  // Wait for the existing bounded loader to settle; do not weaken readiness.
+  if(allow&&!sceneManagedAdoptReady(im,record)&&record?.state!=='failed')return false;
   leafCycleAllowed=!!allow&&im.naturalWidth===w&&im.naturalHeight===h
  }
  return leafCycleAllowed
 }
+// Start this common registered Earth atlas during script initialization,
+// in parallel with SDK/session/provider checks, not after them.
+if(s.c?.world===0)preloadLeafCycle();
 function disableLeafCycle(){return sealLeafCycle(false)}
 function leafCycleVisible(){return s.c.world===0&&sealLeafCycle()}
 const leafCycleLookup=Object.fromEntries(leafCycleManifest.trees.map((a,i)=>[a.id,{...a,index:i}]))
@@ -23879,28 +23885,78 @@ window.iskraGrowthFrameHotStats=()=>({...growthFrameHotStats});
 function growthAtlasProfile(){
  // Resize can change target resolution; sample once per render frame.
  if(growthClimateFrame?.stamp===last)return growthClimateFrame
- const mobile=Math.max(window.innerWidth,window.innerHeight)<=1100
+ const mobile=window.ISKRA_RELEASE_MAX_ERA===1||Math.max(window.innerWidth,window.innerHeight)<=1100
  if(growthAssetProfile!==mobile){
-  growthAssetProfile=mobile;growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap();growthFrameHot=new WeakMap()
+  growthAssetProfile=mobile;clearGrowthArtLoads();growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap();growthFrameHot=new WeakMap()
  }
  const time=seasonTime(),night=Math.round(clamp01(darkness*.53)*4)
  growthClimateFrame={stamp:last,mobile,time,night,profiles:new Map(),serial:++growthClimateSerial}
  return growthClimateFrame
 }
-function growthArtImage(species,shadow=false){
- const mobile=growthAtlasProfile().mobile,key=species+(mobile?'-mobile':'')
- if(growthArt.has(key))return growthArt.get(key)
- const im=new Image()
- im.decoding='async';im.fetchPriority='low';im.iskraGrowthDecoded=false;im.iskraLegacy=false
- growthArt.set(key,im)
- const decode=(fallback=false)=>{
-  im.iskraLegacy=fallback
-  im.src='leaf-art/growth-'+species+(fallback?'':'-render')+(mobile?'-mobile':'')+'.webp'
-  im.decode().then(()=>{im.iskraGrowthDecoded=true}).catch(()=>{if(!fallback)decode(true)})
+// ISKRA_GROWTH_BOOT_EXACT_V1. Keep requested full desktop resolution on
+// normal web; validate authored atlases and decode them before admitting a
+// visible growth frame. No substitute blank or mature tree is counted ready.
+const growthArtLoads=new Map(),growthBootLoadStats={started:0,critical:0,ready:0,alternate:0,failed:0,cancelled:0,warmed:0,warmSpecies:[],warmAt:null};
+const growthRenderHeights={oak:[1774,963],birch:[1856,941],willow:[1784,969],spruce:[1626,824],larch:[1724,953],pine:[1814,920],maple:[1802,970],apple:[1780,963]};
+function clearGrowthArtLoads(){
+ for(const r of growthArtLoads.values()){
+  const im=r.im,m=requiredSceneImages.get(im);
+  if(!im?.iskraGrowthDecoded&&m){if(m.timer)clearTimeout(m.timer);if(m.watchdog)clearTimeout(m.watchdog);m.timer=m.watchdog=0;m.state='failed';im.removeAttribute('src');growthBootLoadStats.cancelled++}
  }
- decode()
- return im
+ growthArtLoads.clear()
 }
+function startGrowthArtCandidate(r){
+ if(growthArtLoads.get(r.key)!==r)return;
+ const candidate=r.candidates[r.cursor];
+ if(!candidate){r.failed=true;growthBootLoadStats.failed++;return}
+ const [mobile,legacy]=candidate,im=new Image();
+ im.decoding='async';im.fetchPriority=r.high?'high':'low';im.iskraGrowthDecoded=false;im.iskraLegacy=legacy;im.iskraGrowthMobile=mobile;
+ const size=legacy?[mobile?440:880,mobile?1056:2112]:[mobile?512:1024,growthRenderHeights[r.species]?.[mobile?1:0]||0];
+ const path='leaf-art/growth-'+r.species+(legacy?'':'-render')+(mobile?'-mobile':'')+'.webp';
+ r.im=im;r.path=path;growthArt.set(r.key,im);growthBootLoadStats.started++;
+ // Individual failed candidates are not themselves a boot blocker: the
+ // strict real-frame guard waits for the eventually validated actual atlas.
+ requestManagedSceneImage(im,path,size[0],size[1],true);
+ waitManagedSceneImage(im,path,performance.now()+25000).then(()=>{
+  if(growthArtLoads.get(r.key)!==r||r.im!==im)return;
+  im.iskraGrowthDecoded=true;r.readyAt=performance.now();growthBootLoadStats.ready++;if(mobile!==r.mobile)growthBootLoadStats.alternate++;
+ }).catch(()=>{
+  if(growthArtLoads.get(r.key)!==r||r.im!==im)return;
+  const m=requiredSceneImages.get(im);if(m){if(m.timer)clearTimeout(m.timer);if(m.watchdog)clearTimeout(m.watchdog);m.timer=m.watchdog=0;m.state='failed'}
+  im.removeAttribute('src');r.cursor++;startGrowthArtCandidate(r)
+ })
+}
+function growthArtImage(species,shadow=false,critical=false){
+ const mobile=growthAtlasProfile().mobile,key=species+(mobile?'-mobile':''),existing=growthArtLoads.get(key);
+ if(existing){
+  if(critical&&!existing.high){existing.high=true;existing.im.fetchPriority='high';growthBootLoadStats.critical++}
+  return existing.im
+ }
+ // Current tier first. Packed authored render, then same-tier original
+ // atlas, then the authorized other tier, only after actual failures.
+ const r={key,species,mobile,high:critical,cursor:0,failed:false,im:null,readyAt:null,candidates:[[mobile,false],[mobile,true],[!mobile,false],[!mobile,true]]};
+ growthArtLoads.set(key,r);if(critical)growthBootLoadStats.critical++;startGrowthArtCandidate(r);return r.im
+}
+function warmBootGrowth(){
+ if(!treeLifeEnabled())return;
+ const y=treeLifeYear(),z=treeLifeState(y),registry=treeLifeRegistry();
+ treeLifeOwner=s;treeLifeEra=epoch;treeLifeCurrent=z;treeLifeRefresh(z,Math.max(y,z.cursor),registry);
+ const species=new Set();
+ // Boot's save-dependent ages are already recovered by the normal offline
+ // settle. Only potentially visible, existing non-mature trees need their
+ // age atlases; keep speculative future species off the loading path.
+ for(const a of registry){
+  if(!treeLifeVisible(a))continue;
+  const v=growthActiveOverride(a);if(!v||v.stage==='mature')continue;
+  const sp=v.species||growthSpec(a);if(treeGrowthManifest[sp]?.[v.stage])species.add(sp)
+ }
+ growthBootLoadStats.warmed++;growthBootLoadStats.warmAt=performance.now();growthBootLoadStats.warmSpecies=[...species];
+ for(const sp of species)growthArtImage(sp,false,true)
+}
+function growthArtFailed(species){
+ const key=species+(growthAtlasProfile().mobile?'-mobile':'');return growthArtLoads.get(key)?.failed===true
+}
+window.iskraGrowthBootStats=()=>({...growthBootLoadStats,warmSpecies:[...growthBootLoadStats.warmSpecies],entries:[...growthArtLoads.values()].map(r=>({species:r.species,requested:r.mobile?'mobile':'desktop',actual:r.im?.iskraGrowthMobile?'mobile':'desktop',path:r.path,ready:r.im?.iskraGrowthDecoded===true,failed:r.failed,attempt:r.cursor+1,readyAt:r.readyAt}))});
 function growthActiveOverride(a){return growthOverrides.get(a.id)||treeLifeVisualOverride(a)}
 function growthHasStage(a){const v=growthActiveOverride(a);return !!v&&v.stage!=='mature'}
 function growthCropFrame(frame,mask=false){
@@ -23946,7 +24002,7 @@ function growthFrame(a,explicit=null){
  const useHot=!explicit&&stage!=='broken'&&window.iskraGrowthFrameHotOptOut!==true,hot=useHot?growthFrameHot.get(a):null;
  if(hot&&hot.serial===context.serial&&hot.override===override&&hot.species===species&&hot.stage===stage&&hot.index===index&&hot.trunkScale===override.trunkScale&&hot.frozenLook===override.frozenLook&&growthFrameGeometry(hot.frame,src,foot)){growthFrameHotStats.hits++;return hot.frame}
  if(useHot)growthFrameHotStats.misses++;
- const im=growthArtImage(species);
+ const im=growthArtImage(species,false,window.iskraBootPreview===true);
  if(!im.complete||!im.naturalWidth||!im.iskraGrowthDecoded){
   const r=stage==='broken'?treeLifeCurrent?.trees[a.id]:null;
   if(r?.fellAt){const pack=treeNordostNativePack(a,r);if(pack){r.nordostArtMode='native';return pack.stump}}
@@ -23955,7 +24011,7 @@ function growthFrame(a,explicit=null){
  let q=context.profiles.get(index)
  if(!q){q=leafCycleProfile(context.time,index);context.profiles.set(index,q)}
  const season=['spring','summer','autumn','winter','bare'].includes(override.frozenLook)?override.frozenLook:growthLeafSeason(species,q)
- const night=context.night,factor=context.mobile?.5:1,profile=context.mobile?'mobile':'desktop'
+ const actualMobile=im.iskraGrowthMobile??context.mobile,night=context.night,factor=actualMobile?.5:1,profile=actualMobile?'mobile':'desktop'
  const art=growthRenderManifest[species]?.[profile]?.[stage]?.[season]
  const legacy=im.iskraLegacy||!art
  const legacyCell=base[season]||base.summer
@@ -24502,7 +24558,7 @@ function releaseTreeGrowthScene(){
  for(const map of [growthTiles,growthMasks])for(const c of map.values())retired+=c.width*c.height*4;
  if(deadFallenImages)for(const im of [deadFallenImages.tile,deadFallenImages.mask])retired+=(im.naturalWidth||0)*(im.naturalHeight||0)*4;
  growthFrameHotStats.retiredBytes+=retired;growthFrameHotStats.sceneReleases++;
- growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap();growthFrameHot=new WeakMap();growthClimateFrame=null;
+ clearGrowthArtLoads();growthArt.clear();growthTiles.clear();growthMasks.clear();growthFrameCache=new WeakMap();growthFrameHot=new WeakMap();growthClimateFrame=null;
  treeNordostNativeFrames=new WeakMap();deadFallenImages=null;
 }
 function treeLifeStep(now=clockNow(),force=false){
@@ -52124,7 +52180,7 @@ async function verifyActiveScene(){
  const overlay=window.iskraLoading;if(s.c.world!==0||epoch>1)return true;
  activeSceneBoot.ready=false;activeSceneBoot.pending=[];activeSceneBoot.failed=null;
  const deadline=overlay.deadline-1000,records=new Map(),failedAt=new Map(),retried=new WeakSet(),proto=HTMLImageElement.prototype,descriptor=Object.getOwnPropertyDescriptor(proto,'src');
- const fixed=performance.now(),nativeClock=window.clockNow;let stable=0,peopleAsked=0,peopleMissing=0,treeAsked=0,treeMissing=0,drawn=false;
+ const fixed=performance.now(),nativeClock=window.clockNow;let stable=0,peopleAsked=0,peopleMissing=0,treeAsked=0,treeMissing=0,treeFailed=null,drawn=false;
  // Resolve saved woodland ages before the real offline tick, without
  // running harvest/weather/hauling simulation or advancing the saved cursor.
  if(treeLifeEnabled()){const y=treeLifeYear(),z=treeLifeState(y);treeLifeOwner=s;treeLifeEra=epoch;treeLifeCurrent=z;treeLifeRefresh(z,Math.max(y,z.cursor),treeLifeRegistry(),true)}
@@ -52133,7 +52189,7 @@ async function verifyActiveScene(){
  const pose=window.firstPose,walker=window.iskraHanExtraWalker,growth=window.growthFrame;
  if(typeof pose==='function')window.firstPose=function(){const ok=pose.apply(this,arguments);peopleAsked++;if(!ok)peopleMissing++;return ok};
  if(typeof walker==='function')window.iskraHanExtraWalker=function(){const ok=walker.apply(this,arguments);peopleAsked++;if(!ok)peopleMissing++;return ok};
- if(typeof growth==='function')window.growthFrame=function(a,explicit){const v=explicit||growthActiveOverride(a),frame=growth.apply(this,arguments);if(v&&v.stage!=='mature'&&treeGrowthManifest[v.species||growthSpec(a)]?.[v.stage]){treeAsked++;if(!frame)treeMissing++}return frame};
+ if(typeof growth==='function')window.growthFrame=function(a,explicit){const v=explicit||growthActiveOverride(a),frame=growth.apply(this,arguments);if(v&&v.stage!=='mature'&&treeGrowthManifest[v.species||growthSpec(a)]?.[v.stage]){treeAsked++;if(!frame){treeMissing++;const sp=v.species||growthSpec(a);if(growthArtFailed(sp))treeFailed=sp}}return frame};
  let installed=false;
  const capture=()=>{
   if(!descriptor?.configurable||!descriptor.set)return;
@@ -52144,10 +52200,11 @@ async function verifyActiveScene(){
  try{
   while(!overlay.stopped&&performance.now()<deadline){
    if(rotatePhone.matches){overlay.update(92,'Поверните телефон','Проверка игровой поляны продолжится в альбомном положении.');await new Promise(r=>setTimeout(r,200));continue}
-   peopleAsked=peopleMissing=treeAsked=treeMissing=0;capture();const entryEnergy=s.e,entryTime=s.time,now=clockNow();booted=true;window.iskraBootPreview=true;
+   peopleAsked=peopleMissing=treeAsked=treeMissing=0;treeFailed=null;capture();const entryEnergy=s.e,entryTime=s.time,now=clockNow();booted=true;window.iskraBootPreview=true;
    if(typeof nativeClock==='function')window.clockNow=()=>now;
    try{drawn=draw(fixed,false)}finally{booted=false;window.iskraBootPreview=false;if(typeof nativeClock==='function')window.clockNow=nativeClock;release()}
    if(s.e!==entryEnergy||s.time!==entryTime){activeSceneBoot.energyStable=false;throw new Error('изменение времени или энергии при проверке сцены')}
+   if(treeFailed)throw Error('leaf-art/growth-'+treeFailed+' · все доступные версии не загрузились');
    const pending=[];activeSceneBoot.passes++;activeSceneBoot.people=peopleAsked;activeSceneBoot.trees=treeAsked;activeSceneBoot.requests=records.size;
    require(pending,drawn,'поляна и рельеф');require(pending,!peopleMissing,'видимые жители и работники ('+peopleMissing+')');require(pending,!treeMissing,'фазы роста деревьев ('+treeMissing+')');
    const huts=dawnHutDecorPlan().map(h=>({id:h.id,phase:dawnDecorHutPhase(h.id)})).filter(h=>h.phase>0);
@@ -54156,7 +54213,7 @@ async function startIskra(){
  if(!clockTrusted)s.time=clockNow()
  localBoot=Date.now();playBoot=clockNow()
  // Compose underneath the opaque cover without starting the animation loop.
- overlay.update(94,'Рисуем первый кадр','Собираем поляну, постройки и жителей.')
+ overlay.update(12,'Читаем сохранение','Восстанавливаем мир и игровое время.')
  booted=true
  if(pocketLayout.matches){pocketOpener=pocketSources;switchTab(false);showMobileRail(true)}
  archive().ridgeReward=mergeRidgeReward(ridgeRecord(),ridgeJournal())
@@ -54166,8 +54223,10 @@ async function startIskra(){
  const prev=s.e,away=clockNow()-s.time
  offlineTick=true;tick();offlineTick=document.hidden||vkHidden||rotatePhone.matches;render()
  booted=false
+ warmBootGrowth();
  if(!await loadFirstScene())return
  if(!await verifyActiveScene())return
+ overlay.update(94,'Рисуем первый кадр','Собираем поляну, постройки и жителей.')
  booted=true;localBoot=Date.now();playBoot=clockNow();musicUi()
  if(!rotatePhone.matches&&!draw(performance.now(),false))throw new Error('First frame has no canvas area')
  if(!overlay.finish())throw new Error('Startup deadline expired')
