@@ -7911,16 +7911,59 @@ function relicEffect(i){if(i===firstIceRelicId||i===greatDroughtRelicId)return '
 const developmentVisible=()=>landscapeUILayout.matches?!mapMode('focus'):!pocketLayout.matches||
  (document.body.classList.contains('iskra-mobile-rail-open')&&!mapMode('focus'))
 const sourceRowsVisible=()=>!list.hidden&&developmentVisible()
-let researchBadgeKey=null,researchBadgeCount=0
+let researchBadgeKey=null,researchBadgeCount=0,researchBadgeOrdinary=[],firstDiscoveryCardSession=false
+const discoveryGoldButtons=[research,document.getElementById('pocketLab')].filter(Boolean)
+let discoveryReadyBefore=null,discoveryHintBefore=null
+function discoveryGoldToggle(attr,value){
+ for(const el of discoveryGoldButtons)if(el.hasAttribute(attr)!==value)el.toggleAttribute(attr,value)
+}
+function firstDiscoveryPreviouslyKnown(){
+ return !!(s.c.firstDiscoveryHintV1||s.tech.length||archive().known.length||highSourceBoost().owned.size||Object.values(s.b?.spark?.weatherProtection??{}).some(Boolean))
+}
+function firstDiscoveryOrdinaryView(){
+ return !lab.hidden&&developmentVisible()&&researchSection==='power'&&!learned&&!epicMode&&!highSourceMode
+}
+function discoveryGoldPaint(affordable){
+ if(discoveryReadyBefore!==affordable){discoveryReadyBefore=affordable;discoveryGoldToggle('data-discovery-ready',affordable)}
+ const open=firstDiscoveryOrdinaryView()
+ if(!open)firstDiscoveryCardSession=false
+ const safe=booted&&!firstHearthUnlit()&&!navigatorOverlayOpen()&&!progressionCurrent&&!window.iskraPortraitBlocked?.()
+ const first=affordable&&safe&&!firstDiscoveryPreviouslyKnown()
+ if(first&&open){
+  s.c.firstDiscoveryHintV1=true;firstDiscoveryCardSession=true
+  // Save the acknowledged hint once, outside the render stack.
+  const chronicle=s.c;queueMicrotask(()=>{if(s.c===chronicle&&booted)save()})
+ }
+ const hint=first&&!open
+ if(discoveryHintBefore!==hint){discoveryHintBefore=hint;discoveryGoldToggle('data-first-discovery',hint)}
+}
+let discoveryHintCard=null
+function paintFirstDiscoveryCard(){
+ if(firstDiscoveryCardSession&&(s.tech.length||archive().known.length||highSourceBoost().owned.size||Object.values(s.b?.spark?.weatherProtection??{}).some(Boolean)))firstDiscoveryCardSession=false
+ let card=null
+ if(firstDiscoveryCardSession&&firstDiscoveryOrdinaryView()&&!firstHearthUnlit()&&!navigatorOverlayOpen()&&!progressionCurrent&&!window.iskraPortraitBlocked?.()){
+  card=lab.querySelector('.research-card.ready')
+ }
+ if(card===discoveryHintCard)return
+ discoveryHintCard?.removeAttribute('data-first-discovery-card')
+ if(card)card.setAttribute('data-first-discovery-card','')
+ discoveryHintCard=card
+}
 function researchAvailableBadge(){
  const levels=highSourceLevels(),owned=highSourceBoost().owned
  const key=epoch+'|'+s.c.world+'|'+Number(firstHearthUnlit())+'|'+s.l.join(',')+'|'+levels.join(',')+'|'+s.tech.join(',')+'|'+[...owned].join(',')
  if(key!==researchBadgeKey){
   const found=new Set([...s.tech,...owned]);let n=0
-  for(const d of discoveries)if(unlocked(d,levels)&&!found.has(d.id)){found.add(d.id);n++}
+  researchBadgeOrdinary=[]
+  for(const d of discoveries)if(unlocked(d,levels)&&!found.has(d.id)){found.add(d.id);n++;if(!d.network)researchBadgeOrdinary.push(d)}
   researchBadgeKey=key;researchBadgeCount=n
  }
- const totalAvailable=researchBadgeCount+firstEraWeatherOffers().filter(o=>o.ready).length
+ const weatherReady=firstEraWeatherOffers().filter(o=>o.ready)
+ const totalAvailable=researchBadgeCount+weatherReady.length
+ // The ordinary tab shows non-network discoveries and the same weather offers.
+ // Reuse cached unlocked identities; quote current prices (discounts can change).
+ const affordable=researchBadgeOrdinary.some(d=>s.e>=costTech(d))||weatherReady.some(o=>s.e>=o.price)
+ discoveryGoldPaint(affordable)
  const next=totalAvailable?String(totalAvailable):''
  if(research.dataset.count!==next)research.dataset.count=next
 }
@@ -7975,7 +8018,7 @@ function paintTempo(){
   if(b.disabled!==disabled){b.disabled=disabled;b.closest('.research-card').classList.toggle('ready',!disabled)}
  }
 }
-function updateTech(){try{return updateTechBeforeResearchClose()}finally{syncResearchClose()}}
+function updateTech(){try{return updateTechBeforeResearchClose()}finally{syncResearchClose();paintFirstDiscoveryCard()}}
 function updateTechBeforeResearchClose(){
  researchAvailableBadge()
  if(lab.hidden||!developmentVisible())return
@@ -24042,6 +24085,7 @@ function stripTreeGroundScraps(q,a){
  q.putImageData(pixels,0,start)
 }
 function leafCycleTileNative(a,p){
+ const leafTrace=typeof window!=='undefined'&&window.iskraDecorLeafTrace,leafTraceAt=leafTrace?leafTrace.start():null;
  if(p.s===0&&a.id==='main-junction-orange-canopy'&&p.green>0&&p.green<1){
   const thaw=1-leafRamp(p.snow,.08,.54)
   p={...p,green:clamp01(p.green+p.green*(1-p.green)*.74*thaw)}
@@ -24051,7 +24095,7 @@ function leafCycleTileNative(a,p){
  const k=[green,gold,snow].map(v=>Math.round(v*112))
  const key=k.join(':')+':'+Math.round((p.summerMix??0)*112)+(photo?'|work-'+photo.name:'')
  let cached=leafCycleTileCache.get(a.id)
- if(cached?.key===key)return cached.im
+ if(cached?.key===key){if(leafTraceAt!==null)leafTrace.finish(leafTraceAt,true);return cached.im}
  const [,,w,h]=a.source,cut=name=>[leafCycleImage,...a.tiles[name],w,h],dest=[0,0,w,h]
  const im=document.createElement('canvas');im.width=w;im.height=h
  const q=im.getContext('2d')
@@ -24140,7 +24184,7 @@ function leafCycleTileNative(a,p){
  }
  }
  stripTreeGroundScraps(q,a)
- cleanTreeMatte(q,false,'color');leafCycleTileCache.set(a.id,{key,im});return im
+ cleanTreeMatte(q,false,'color');leafCycleTileCache.set(a.id,{key,im});if(leafTraceAt!==null)leafTrace.finish(leafTraceAt,false);return im
 }
 const treeGrowthManifest={"rowStride":1056,"oak":{"seedling":{"spring":[0,0,94,160],"summer":[176,0,94,160],"root":[0.5,0.975],"autumn":[352,0,94,160],"bare":[528,0,94,160],"winter":[704,0,94,160]},"young":{"spring":[0,176,142,160],"summer":[176,176,142,160],"root":[0.5,0.975],"autumn":[352,176,142,160],"bare":[528,176,142,160],"winter":[704,176,142,160]},"middle":{"spring":[0,352,168,144],"summer":[176,352,168,144],"root":[0.5,0.97222],"autumn":[352,352,168,144],"bare":[528,352,168,144],"winter":[704,352,168,144]},"ancient":{"spring":[0,528,168,122],"summer":[176,528,168,122],"root":[0.5,0.96721],"autumn":[352,528,168,122],"bare":[528,528,168,122],"winter":[704,528,168,122]},"broken":{"spring":[0,704,110,108],"summer":[176,704,110,108],"root":[0.5,0.96296],"autumn":[352,704,110,108],"bare":[528,704,110,108],"winter":[704,704,110,108]},"sawn":{"spring":[0,880,164,108],"summer":[176,880,164,108],"root":[0.5,0.96296],"autumn":[352,880,164,108],"bare":[528,880,164,108],"winter":[704,880,164,108]}},"birch":{"seedling":{"spring":[0,0,80,160],"summer":[176,0,80,160],"root":[0.5,0.975],"autumn":[352,0,80,160],"bare":[528,0,80,160],"winter":[704,0,80,160]},"young":{"spring":[0,176,130,160],"summer":[176,176,130,160],"root":[0.5,0.975],"autumn":[352,176,130,160],"bare":[528,176,130,160],"winter":[704,176,130,160]},"middle":{"spring":[0,352,166,160],"summer":[176,352,166,160],"root":[0.5,0.975],"autumn":[352,352,166,160],"bare":[528,352,166,160],"winter":[704,352,166,160]},"ancient":{"spring":[0,528,168,146],"summer":[176,528,168,146],"root":[0.5,0.9726],"autumn":[352,528,168,146],"bare":[528,528,168,146],"winter":[704,528,168,146]},"broken":{"spring":[0,704,90,108],"summer":[176,704,90,108],"root":[0.5,0.96296],"autumn":[352,704,90,108],"bare":[528,704,90,108],"winter":[704,704,90,108]},"sawn":{"spring":[0,880,130,108],"summer":[176,880,130,108],"root":[0.5,0.96296],"autumn":[352,880,130,108],"bare":[528,880,130,108],"winter":[704,880,130,108]}},"willow":{"seedling":{"spring":[0,0,96,160],"summer":[176,0,96,160],"root":[0.5,0.975],"autumn":[352,0,96,160],"bare":[528,0,96,160],"winter":[704,0,96,160]},"young":{"spring":[0,176,142,160],"summer":[176,176,142,160],"root":[0.5,0.975],"autumn":[352,176,142,160],"bare":[528,176,142,160],"winter":[704,176,142,160]},"middle":{"spring":[0,352,168,146],"summer":[176,352,168,146],"root":[0.5,0.9726],"autumn":[352,352,168,146],"bare":[528,352,168,146],"winter":[704,352,168,146]},"ancient":{"spring":[0,528,168,124],"summer":[176,528,168,124],"root":[0.5,0.96774],"autumn":[352,528,168,124],"bare":[528,528,168,124],"winter":[704,528,168,124]},"broken":{"spring":[0,704,106,108],"summer":[176,704,106,108],"root":[0.5,0.96296],"autumn":[352,704,106,108],"bare":[528,704,106,108],"winter":[704,704,106,108]},"sawn":{"spring":[0,880,162,108],"summer":[176,880,162,108],"root":[0.5,0.96296],"autumn":[352,880,162,108],"bare":[528,880,162,108],"winter":[704,880,162,108]}},"spruce":{"seedling":{"spring":[0,0,104,160],"summer":[176,0,104,160],"root":[0.5,0.975],"autumn":[352,0,104,160],"bare":[528,0,104,160],"winter":[704,0,104,160]},"young":{"spring":[0,176,108,160],"summer":[176,176,108,160],"root":[0.5,0.975],"autumn":[352,176,108,160],"bare":[528,176,108,160],"winter":[704,176,108,160]},"middle":{"spring":[0,352,136,160],"summer":[176,352,136,160],"root":[0.5,0.975],"autumn":[352,352,136,160],"bare":[528,352,136,160],"winter":[704,352,136,160]},"ancient":{"spring":[0,528,106,160],"summer":[176,528,106,160],"root":[0.5,0.975],"autumn":[352,528,106,160],"bare":[528,528,106,160],"winter":[704,528,106,160]},"broken":{"spring":[0,704,88,108],"summer":[176,704,88,108],"root":[0.5,0.96296],"autumn":[352,704,88,108],"bare":[528,704,88,108],"winter":[704,704,88,108]},"sawn":{"spring":[0,880,152,108],"summer":[176,880,152,108],"root":[0.5,0.96296],"autumn":[352,880,152,108],"bare":[528,880,152,108],"winter":[704,880,152,108]}},"larch":{"seedling":{"spring":[0,0,120,160],"summer":[176,0,120,160],"root":[0.5,0.975],"autumn":[352,0,120,160],"bare":[528,0,120,160],"winter":[704,0,120,160]},"young":{"spring":[0,176,92,160],"summer":[176,176,92,160],"root":[0.5,0.975],"autumn":[352,176,92,160],"bare":[528,176,92,160],"winter":[704,176,92,160]},"middle":{"spring":[0,352,142,160],"summer":[176,352,142,160],"root":[0.5,0.975],"autumn":[352,352,142,160],"bare":[528,352,142,160],"winter":[704,352,142,160]},"ancient":{"spring":[0,528,168,154],"summer":[176,528,168,154],"root":[0.5,0.97403],"autumn":[352,528,168,154],"bare":[528,528,168,154],"winter":[704,528,168,154]},"broken":{"spring":[0,704,90,108],"summer":[176,704,90,108],"root":[0.5,0.96296],"autumn":[352,704,90,108],"bare":[528,704,90,108],"winter":[704,704,90,108]},"sawn":{"spring":[0,880,150,108],"summer":[176,880,150,108],"root":[0.5,0.96296],"autumn":[352,880,150,108],"bare":[528,880,150,108],"winter":[704,880,150,108]}},"pine":{"seedling":{"spring":[0,0,108,160],"summer":[176,0,108,160],"root":[0.5,0.975],"autumn":[352,0,108,160],"bare":[528,0,108,160],"winter":[704,0,108,160]},"young":{"spring":[0,176,122,160],"summer":[176,176,122,160],"root":[0.5,0.975],"autumn":[352,176,122,160],"bare":[528,176,122,160],"winter":[704,176,122,160]},"middle":{"spring":[0,352,138,160],"summer":[176,352,138,160],"root":[0.5,0.975],"autumn":[352,352,138,160],"bare":[528,352,138,160],"winter":[704,352,138,160]},"ancient":{"spring":[0,528,168,132],"summer":[176,528,168,132],"root":[0.5,0.9697],"autumn":[352,528,168,132],"bare":[528,528,168,132],"winter":[704,528,168,132]},"broken":{"spring":[0,704,92,108],"summer":[176,704,92,108],"root":[0.5,0.96296],"autumn":[352,704,92,108],"bare":[528,704,92,108],"winter":[704,704,92,108]},"sawn":{"spring":[0,880,168,108],"summer":[176,880,168,108],"root":[0.5,0.96296],"autumn":[352,880,168,108],"bare":[528,880,168,108],"winter":[704,880,168,108]}},"maple":{"seedling":{"spring":[0,0,98,160],"summer":[176,0,98,160],"root":[0.5,0.975],"autumn":[352,0,98,160],"bare":[528,0,98,160],"winter":[704,0,98,160]},"young":{"spring":[0,176,116,160],"summer":[176,176,116,160],"root":[0.5,0.975],"autumn":[352,176,116,160],"bare":[528,176,116,160],"winter":[704,176,116,160]},"middle":{"spring":[0,352,156,160],"summer":[176,352,156,160],"root":[0.5,0.975],"autumn":[352,352,156,160],"bare":[528,352,156,160],"winter":[704,352,156,160]},"ancient":{"spring":[0,528,168,128],"summer":[176,528,168,128],"root":[0.5,0.96875],"autumn":[352,528,168,128],"bare":[528,528,168,128],"winter":[704,528,168,128]},"broken":{"spring":[0,704,94,108],"summer":[176,704,94,108],"root":[0.5,0.96296],"autumn":[352,704,94,108],"bare":[528,704,94,108],"winter":[704,704,94,108]},"sawn":{"spring":[0,880,168,108],"summer":[176,880,168,108],"root":[0.5,0.96296],"autumn":[352,880,168,108],"bare":[528,880,168,108],"winter":[704,880,168,108]}},"apple":{"seedling":{"spring":[0,0,86,160],"summer":[176,0,86,160],"root":[0.5,0.975],"autumn":[352,0,86,160],"bare":[528,0,86,160],"winter":[704,0,86,160]},"young":{"spring":[0,176,156,160],"summer":[176,176,156,160],"root":[0.5,0.975],"autumn":[352,176,156,160],"bare":[528,176,156,160],"winter":[704,176,156,160]},"middle":{"spring":[0,352,168,150],"summer":[176,352,168,150],"root":[0.5,0.97333],"autumn":[352,352,168,150],"bare":[528,352,168,150],"winter":[704,352,168,150]},"ancient":{"spring":[0,528,168,116],"summer":[176,528,168,116],"root":[0.5,0.96552],"autumn":[352,528,168,116],"bare":[528,528,168,116],"winter":[704,528,168,116]},"broken":{"spring":[0,704,90,108],"summer":[176,704,90,108],"root":[0.5,0.96296],"autumn":[352,704,90,108],"bare":[528,704,90,108],"winter":[704,704,90,108]},"sawn":{"spring":[0,880,160,108],"summer":[176,880,160,108],"root":[0.5,0.96296],"autumn":[352,880,160,108],"bare":[528,880,160,108],"winter":[704,880,160,108]}}};
 /* ISKRA_TREE_PHYSICAL_AGE_V1: authored sprite variants, no mature scene changes.
@@ -47707,6 +47751,7 @@ const blankChronicle=()=>({library:newArchive(),long:legacyTemplate(),world:0,pa
 const blankLocal=()=>({story:newStory(),life:lifeTemplate(),answers:[],council:civicBlank(),path:-1,peak:0,auto:false})
 function safeChronicle(raw={},local={},inside=false){
  const c=blankChronicle(),b=blankLocal()
+ c.firstDiscoveryHintV1=raw.firstDiscoveryHintV1===true
  c.rareExpress=raw.rareExpress===true
  const gd=raw.doubleGuest,now=clockNow();if(gd&&Number.isFinite(gd.from)&&Number.isFinite(gd.until)&&gd.from<=now&&gd.until>now&&gd.until-gd.from===90000&&gd.world===raw.world&&gd.run===raw.runs)c.doubleGuest={from:gd.from,until:gd.until,world:gd.world,run:gd.run}
  const rd=raw.rareDiscount
@@ -55138,7 +55183,22 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
   record.animation.finished.then(proceed,proceed)
  },true)
 })()
-</script><style>#iskraEventLab{position:fixed;z-index:2147483640;top:7px;right:7px;width:min(345px,calc(100vw - 14px));max-height:calc(100dvh - 14px);overflow:auto;background:#20251deb;color:#f5e9d4;border:2px solid #c6a46a;border-radius:8px;box-shadow:0 4px 18px #000a;font:13px/1.25 Arial,sans-serif;padding:7px;user-select:auto}#iskraEventLab header{position:static;display:flex;justify-content:space-between;align-items:center;gap:6px;margin:0 0 5px}#iskraEventLab button,#iskraEventLab select{min-height:28px;background:#3a4034;color:#f6e8cd;border:1px solid #a48b60;border-radius:4px;padding:3px 6px;font:inherit}#iskraEventLab label{display:grid;grid-template-columns:94px minmax(0,1fr) 32px;align-items:center;gap:4px;margin:3px 0}#iskraEventLab label span{white-space:normal}#iskraEventLab>.lab-body>button{width:100%;margin:2px 0}#iskraEventLab .lab-body[hidden]{display:none!important}#iskraEventLab p{margin:3px 0}#lab-status{min-height:20px;color:#ffe0a2}</style><script>(()=>{ // Event Lab invokes the actual game state/render, not mock images.
+</script><style>#iskraEventLab{position:fixed;z-index:2147483640;top:7px;right:7px;width:min(345px,calc(100vw - 14px));max-height:calc(100dvh - 14px);overflow:auto;background:#20251deb;color:#f5e9d4;border:2px solid #c6a46a;border-radius:8px;box-shadow:0 4px 18px #000a;font:13px/1.25 Arial,sans-serif;padding:7px;user-select:auto}#iskraEventLab header{position:static;display:flex;justify-content:space-between;align-items:center;gap:6px;margin:0 0 5px}#iskraEventLab button,#iskraEventLab select{min-height:28px;background:#3a4034;color:#f6e8cd;border:1px solid #a48b60;border-radius:4px;padding:3px 6px;font:inherit}#iskraEventLab label{display:grid;grid-template-columns:94px minmax(0,1fr) 32px;align-items:center;gap:4px;margin:3px 0}#iskraEventLab label span{white-space:normal}#iskraEventLab>.lab-body>button{width:100%;margin:2px 0}#iskraEventLab .lab-body[hidden]{display:none!important}#iskraEventLab p{margin:3px 0}#lab-status{min-height:20px;color:#ffe0a2}</style><style id="iskraDiscoveryGold">
+/* Only the two actual navigation controls; never style any other game button. */
+body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-discovery-ready]:not(:disabled):not([data-progress-locked]){
+ color:#2b1d09!important;background:linear-gradient(180deg,#fff1ad 0%,#eac56c 48%,#be8732 100%)!important;
+ background-size:100% 100%!important;border-color:#ffe7a4!important;box-shadow:inset 0 1px 0 #fff7c7,0 0 7px #f4bc4c8c!important;text-shadow:none!important
+}
+body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-discovery-ready] svg{stroke:currentColor!important}
+body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-first-discovery]:not([data-progress-locked]){
+ position:relative!important;overflow:visible!important;outline:2px solid #fff3a8!important;outline-offset:2px!important
+}
+body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-first-discovery]:not([data-progress-locked])::before{
+ content:"▼";position:absolute;left:50%;top:-17px;transform:translateX(-50%);z-index:3;color:#ffdd79;
+ font:bold 17px/1 Arial,sans-serif;text-shadow:0 1px 3px #241400;pointer-events:none
+}
+#lab .research-card[data-first-discovery-card]{outline:2px solid #ffdc84!important;outline-offset:-2px!important;box-shadow:inset 0 0 5px #f4bc4c80!important}
+</style><script>(()=>{ // Event Lab invokes the actual game state/render, not mock images.
 const lab=window.iskraLabControls
 let labWarRequest=0;
 const ready=()=>booted
@@ -55578,6 +55638,106 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   };
   window.iskraRequestOneShadowFlushProbe=()=>{p.shadowProbeOnce=true};
 
+  // ISKRA_LAB_DECOR_TRACE_V1: explicit, sampled diagnostics, no production hooks.
+  const decorTraceParams=new URLSearchParams(location.search);
+  const decorTraceEnabled=decorTraceParams.get('decortrace')==='1';
+  let decorTraceScope=0,decorTraceDetail=null,decorTraceSerial=0;
+  let decorProbeOnce=decorTraceParams.get('decorflush')==='1';
+  // Detail records are separate from inclusive coarse layer timing. Only 1/4
+  // captured frames, per sampled frame and per individual call are shown.
+  const decorateRecord=(detail,label,dt)=>{const r=detail[label]??={total:0,max:0,n:0};r.total+=dt;r.max=Math.max(r.max,dt);r.n++};
+  const detailed=(label,fn)=>function(...args){
+   const d=decorTraceDetail;if(!d)return fn.apply(this,args);const t=performance.now();
+   try{return fn.apply(this,args)}finally{decorateRecord(d,decorTraceScope===2&&label==='Дом: план участка'?'Дорожки: план участка':label,performance.now()-t)}
+  };
+  const decorScope=(kind,fn)=>function(...args){
+   const cap=p.capture;if(!decorTraceEnabled||!p.active||!cap)return fn.apply(this,args);
+   // Both pass timings belong to the same sampled frame even if paths do
+   // not execute (flood/other worlds). No extra frame or render is issued.
+   if(cap.decorSample===undefined)cap.decorSample=(++decorTraceSerial%4===1);
+   if(!cap.decorSample)return fn.apply(this,args);
+   const d=cap.decorDetail??(cap.decorDetail=Object.create(null));d[kind+' sample']=1;
+   const prev=decorTraceDetail,prevScope=decorTraceScope;
+   const q=ctx,methods=kind==='Декор'?['drawImage','restore']:['drawImage','restore','stroke'];
+   const originals=[];const prevSnow=window.iskraSnowPathTiming;
+   let pathStats=null;
+   if(kind==='Дорожки'){
+    const v=snowPathOpt.byName.paintDawnHutPaths||{};
+    pathStats={prepareMs:v.prepareMs||0,mixMs:v.mixMs||0,drawMs:v.drawMs||0,hits:v.hits||0,bakes:v.bakes||0,mixes:v.mixes||0};
+    window.iskraSnowPathTiming=true;
+   }
+   try{
+    // Opt-in ONE readback before decor only; never on ordinary samples.
+    // Its result can contain earlier queued work, not just this pass.
+    if(kind==='Декор'&&decorProbeOnce){decorProbeOnce=false;const t=performance.now();try{q.getImageData(0,0,1,1)}catch{}finally{decorateRecord(d,'GPU: до декора, 1 проба',performance.now()-t)}}
+    decorTraceDetail=d;decorTraceScope=kind==='Декор'?1:2;
+    for(const name of methods){
+     const native=q[name],descriptor=Object.getOwnPropertyDescriptor(q,name);
+     if(typeof native!=='function')continue;
+     const wrapper=function(...a){const t=performance.now();try{return native.apply(this,a)}finally{decorateRecord(d,kind+': '+name,performance.now()-t)}};
+     try{q[name]=wrapper;if(q[name]===wrapper)originals.push([name,descriptor]);else d['hook unavailable']=1}catch{d['hook unavailable']=1}
+    }
+    const t=performance.now();try{return fn.apply(this,args)}finally{decorateRecord(d,kind+': всего',performance.now()-t)}
+   }finally{
+    for(const [name,descriptor] of originals){if(descriptor)Object.defineProperty(q,name,descriptor);else delete q[name]}
+    decorTraceDetail=prev;decorTraceScope=prevScope;
+    if(pathStats){window.iskraSnowPathTiming=prevSnow;const v=snowPathOpt.byName.paintDawnHutPaths||{};
+     for(const [k,label] of [['prepareMs','Дорожки: подготовка'],['mixMs','Дорожки: снег/маска'],['drawMs','Дорожки: финальный draw']]){const dt=(v[k]||0)-pathStats[k];if(dt>0)decorateRecord(d,label,dt)}
+     for(const [k,label] of [['hits','Дорожки: cache'],['bakes','Дорожки: bake'],['mixes','Дорожки: mix']]){const count=(v[k]||0)-pathStats[k];if(count>0)d[label]={total:0,max:0,n:count}}
+    }
+   }
+  };
+  if(decorTraceEnabled){
+   paintValleyDecorShadows=decorScope('Декор',paintValleyDecorShadows);
+   paintDawnHutPaths=decorScope('Дорожки',paintDawnHutPaths);
+   const maskRaw=decorTreeShadeMask;
+   decorTreeShadeMask=function(im,rootX,rootY,soft=0){
+    const d=decorTraceScope===1&&decorTraceDetail;if(!d||!im?.width||!im?.height)return maskRaw.apply(this,arguments);
+    const banks=epoch===1&&s.c.world===0?landscapeTreeShadowBanks:treeShadowMasks;
+    const key=[Math.round(rootX*64),Math.round(rootY*64),Math.round(soft*4)].join(':');
+    const hit=!!banks.get(im)?.has(key),t=performance.now();
+    try{return maskRaw.apply(this,arguments)}finally{decorateRecord(d,hit?'Деревья: маска hit':'Деревья: маска bake',performance.now()-t)}
+   };
+   // leafCycleTileNative is serialized into the real worker. Leave its
+   // function binding intact; the lab source uses a window-guarded hook.
+   window.iskraDecorLeafTrace={start:()=>decorTraceScope===1&&decorTraceDetail?performance.now():null,
+    finish:(t,hit)=>{if(t!==null&&decorTraceDetail)decorateRecord(decorTraceDetail,hit?'Листва: sync cache':'Листва: sync bake',performance.now()-t)}};
+   leafCycleTile=detailed('Листва: выбор/worker',leafCycleTile);
+   const casterRaw=dawnHutCaster;
+   dawnHutCaster=function(raw,art,mirror){const d=decorTraceScope===1&&decorTraceDetail;if(!d)return casterRaw.apply(this,arguments);
+    const hit=!!dawnHutCasterBank.get(raw)?.[+mirror],t=performance.now();try{return casterRaw.apply(this,arguments)}finally{decorateRecord(d,hit?'Дом: caster hit':'Дом: caster cold',performance.now()-t)}
+   };
+   const castRaw=dawnUnifiedCast;
+   dawnUnifiedCast=function(i,...rest){const d=decorTraceScope===1&&decorTraceDetail;if(!d)return castRaw.call(this,i,...rest);
+    const b=landscapeCacheStats.decorBakes,h=landscapeCacheStats.decorHits,t=performance.now();try{return castRaw.call(this,i,...rest)}finally{decorateRecord(d,landscapeCacheStats.decorBakes>b?'Дом: проекция bake':landscapeCacheStats.decorHits>h?'Дом: проекция cache':'Дом: проекция иной путь',performance.now()-t)}
+   };
+   paintDawnHutGroundCast=detailed('Дом: полная тень',paintDawnHutGroundCast);
+   const modelRaw=dawnSeatedShadowMask;
+   dawnSeatedShadowMask=detailed('Дом: маска тела',modelRaw);
+   paintDawnShadowJoin=detailed('Дом: контактный шов',paintDawnShadowJoin);
+   detachedLayers=detailed('Дерево: отдельные слои',detachedLayers);
+   growthFrame=detailed('Дерево: фаза роста',growthFrame);
+   dawnHutDecorPlan=detailed('Дом: план участка',dawnHutDecorPlan);
+   const routeRaw=dawnHutTrail;
+   dawnHutTrail=function(...a){const d=decorTraceScope===2&&decorTraceDetail;if(!d)return routeRaw.apply(this,a);const before=hutRouteColdStats.main,t=performance.now();try{return routeRaw.apply(this,a)}finally{decorateRecord(d,hutRouteColdStats.main>before?'Дорожки: поиск маршрута':'Дорожки: маршрут cache',performance.now()-t)}};
+   visibleDawnHutTrails=detailed('Дорожки: сбор маршрутов',visibleDawnHutTrails);
+   paint_paintDawnHutPaths=detailed('Дорожки: растеризация',paint_paintDawnHutPaths);
+  }
+  function decorDetailsText(fs,n){
+   if(!decorTraceEnabled)return [];
+   const sampled=fs.filter(f=>f.decorDetail),out=Object.create(null),counts={Декор:0,Дорожки:0};
+   for(const f of sampled){const d=f.decorDetail;for(const k of Object.keys(counts))counts[k]+=d[k+' sample']||0;
+    for(const [key,v] of Object.entries(d)){if(typeof v!=='object')continue;const r=out[key]??={total:0,max:0,n:0};r.total+=v.total;r.max=Math.max(r.max,v.max);r.n+=v.n}}
+   if(!sampled.length)return ['Детали декора: ожидание выборки'];
+   const lines=['Детали декора (1/4 кадров, за 3 с): '+counts.Декор+' декор / '+counts.Дорожки+' дорожки','restore может ожидать ранее отправленный Canvas; это не доказательство причины'];
+   for(const [key,v] of Object.entries(out).sort((a,b)=>b[1].total-a[1].total)){
+    const denom=Math.max(1,key.startsWith('Дорожки:')?counts.Дорожки:counts.Декор);
+    lines.push(key+': '+n(v.total/denom)+' мс/кадр; пик вызова '+n(v.max)+'; n='+v.n)
+   }
+   if(sampled.some(f=>f.decorDetail['hook unavailable']))lines.push('Часть методов Canvas не доступна для детализации');
+   return lines;
+  }
+
   const sourceNativeForPerf=paintGroundSource;
   paintGroundSource=function(i,...rest){const capture=p.capture;if(!p.active||!capture)return sourceNativeForPerf.call(this,i,...rest);
    const name='Источник: '+(sourceNames[i]||i),at=performance.now();capture.depth++;
@@ -55632,7 +55792,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
    const name=front?'Погода: передний слой':'Погода: задний слой',at=performance.now();capture.depth++;
    try{return weatherNative.call(this,t,front,...rest)}finally{trace(capture,name,performance.now()-at)}
   };
-  const native=drawWorldFrame;drawWorldFrame=function(...a){if(!p.active||p.capture)return native.apply(this,a);const t=performance.now(),capture={layers:Object.create(null),depth:0,covered:0};p.capture=capture;try{return native.apply(this,a)}finally{const cpu=performance.now()-t,dt=p.last?t-p.last:0;p.last=t;p.capture=null;p.peak=Math.max(p.peak,cpu);p.frames.push({t,dt,cpu,layers:capture.layers,covered:capture.covered,drawn:window.iskraTribeWarRender?.drawn??0});while(p.frames.length>200)p.frames.shift()}};
+  const native=drawWorldFrame;drawWorldFrame=function(...a){if(!p.active||p.capture)return native.apply(this,a);const t=performance.now(),capture={layers:Object.create(null),depth:0,covered:0};p.capture=capture;try{return native.apply(this,a)}finally{const cpu=performance.now()-t,dt=p.last?t-p.last:0;p.last=t;p.capture=null;p.peak=Math.max(p.peak,cpu);p.frames.push({t,dt,cpu,layers:capture.layers,decorDetail:capture.decorDetail,covered:capture.covered,drawn:window.iskraTribeWarRender?.drawn??0});while(p.frames.length>200)p.frames.shift()}};
   try{new PerformanceObserver(list=>{if(p.active)for(const e of list.getEntries()){p.long.push(e.duration);if(p.long.length>200)p.long.shift()}}).observe({entryTypes:['longtask']})}catch{}
   // Optional Long Animation Frame diagnostics: isolate the largest real
   // stall and its contributing script instead of attributing deferred
@@ -55683,7 +55843,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const hudBands=window.iskraWorldHudBandStats?.(),prevHud=p.hudBandSnapshot??hudBands;p.hudBandSnapshot=hudBands;
     const hudInfo=hudBands&&prevHud&&hudBands.frames>prevHud.frames?['HUD: очищено '+n((hudBands.clearedPixels-prevHud.clearedPixels)/Math.max(1,hudBands.unionPixels-prevHud.unionPixels)*100)+'% объединённой области; '+n((hudBands.bands-prevHud.bands)/Math.max(1,hudBands.frames-prevHud.frames))+' полосы/кадр']:[];
     const wheatNow=window.dawnWheat?.stats?.(),wheatInfo=epoch===0&&wheatNow?['Пшеница: '+wheatNow.live+' кадров ветра; '+n(wheatNow.bytes/1048576)+' МБ; загрузок '+wheatNow.ready+' / ошибок '+wheatNow.errors]:[];
-    const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...hudInfo,...wheatInfo,...riverInfo,...cadence,'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
+    const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...hudInfo,...wheatInfo,...riverInfo,...cadence,...decorDetailsText(fs,n),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
   // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
   // Pause the battle clock at the same arrival phase for every sample.
   // The queued records, depth order, terrain, weather and all other actors
