@@ -25504,6 +25504,298 @@ function riverRestoreAlpha(src,left,right,fraction){
  q.globalCompositeOperation='source-over'
  return src.bakeComposite
 }
+function riverBaseSample(src,season,phase){
+ const {w,h}=riverTile;
+ const {tex,cells,points,coords,ripple,weights,alphas}=src,end=coords.length,stride=w*4;
+ const out=new Float32Array(end),night=0,warm=0;
+ // Temperature/wind hydrology controls the shared animation clock. Never
+ // slow a flowing river merely because its landscape is winter.
+ const pace={spring:10,summer:8,autumn:7,winter:8}[season]||8
+ const drift=season==='winter'?16:11,omega=phase*Math.PI*2,flow=phase*pace
+ const waveSin=Math.sin(omega*3),waveCos=Math.cos(omega*3)
+ const flowSin=Math.sin(flow*2*Math.PI),flowCos=Math.cos(flow*2*Math.PI)
+ const tintR=1+warm*.095-night*.78,tintG=1+warm*.025-night*.72,tintB=1-warm*.095-night*.63
+ const nightR=night*9,nightG=night*12,nightB=night*20,maxCol=w-1.001,maxRow=h-1.001
+ // ISKRA_RIVER_PACKED_RGB_V2. Read each native RGBA texel exactly
+ // once per bilinear corner, instead of three separate memory loads.
+ // The endian check preserves the original byte path on other platforms;
+ // the arithmetic, alpha, rounding, phase and shoreline are unchanged.
+ const packed=src.packedRGB??(src.packedRGB=new Uint32Array(tex.buffer,tex.byteOffset,tex.byteLength>>>2))
+ const little=src.littleRGB??(src.littleRGB=new Uint8Array(new Uint32Array([1]).buffer)[0]===1)
+ // Precompute the per-texel phase constants. The two samples still use
+ // the original continuous clock, bilinear weights and full native tile.
+ // ISKRA_RIVER_UNROLL_V1: specialize native little-endian RGBA,
+ // keeping both bilinear passes and the original accumulation order.
+ // The fallback below retains the original byte path for all other hosts.
+ if(little){
+ for(let j=0,u=0,i=0;j<end;j+=3,u+=2,i++){
+  const b=coords[j],origin=b>>>2,col=coords[j+1],row=coords[j+2]
+  const dx=points[j],dy=points[j+1],z=flow+points[j+2]+1
+  const a=z-Math.floor(z),b2=a<.5?a+.5:a-.5
+  const m=.5-.5*(flowCos*weights[u+1]-flowSin*weights[u])
+  const wave=ripple[u]*waveCos-ripple[u+1]*waveSin
+  const wx=dy*wave*.65,wy=dx*wave*.65
+  let r=0,g=0,blue=0
+{
+   const d=((a)-.5)*drift
+   const sx=Math.max(0,Math.min(maxCol,col-d*dx+wx))
+   const sy=Math.max(0,Math.min(maxRow,row-d*dy-wy))
+   const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,k=x0+w*y0,base=k*4,cell=cells[k]
+   const topLeft=cell&1?k:origin,topRight=cell&2?k+1:origin
+   const bottom=k+w,bottomLeft=cell&4?bottom:origin,bottomRight=cell&8?bottom+1:origin
+   const weight=m,left=weight*(1-fx),right=weight*fx
+   const tl=left*(1-fy),tr=right*(1-fy),bl=left*fy,br=right*fy
+{
+    const l=packed[topLeft],rr=packed[topRight],b=packed[bottomLeft],d=packed[bottomRight]
+    r+=(l&255)*tl;r+=(rr&255)*tr;r+=(b&255)*bl;r+=(d&255)*br
+    g+=((l>>>8)&255)*tl;g+=((rr>>>8)&255)*tr;g+=((b>>>8)&255)*bl;g+=((d>>>8)&255)*br
+    blue+=((l>>>16)&255)*tl;blue+=((rr>>>16)&255)*tr;blue+=((b>>>16)&255)*bl;blue+=((d>>>16)&255)*br
+}
+}
+{
+   const d=((b2)-.5)*drift
+   const sx=Math.max(0,Math.min(maxCol,col-d*dx+wx))
+   const sy=Math.max(0,Math.min(maxRow,row-d*dy-wy))
+   const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,k=x0+w*y0,base=k*4,cell=cells[k]
+   const topLeft=cell&1?k:origin,topRight=cell&2?k+1:origin
+   const bottom=k+w,bottomLeft=cell&4?bottom:origin,bottomRight=cell&8?bottom+1:origin
+   const weight=1-m,left=weight*(1-fx),right=weight*fx
+   const tl=left*(1-fy),tr=right*(1-fy),bl=left*fy,br=right*fy
+{
+    const l=packed[topLeft],rr=packed[topRight],b=packed[bottomLeft],d=packed[bottomRight]
+    r+=(l&255)*tl;r+=(rr&255)*tr;r+=(b&255)*bl;r+=(d&255)*br
+    g+=((l>>>8)&255)*tl;g+=((rr>>>8)&255)*tr;g+=((b>>>8)&255)*bl;g+=((d>>>8)&255)*br
+    blue+=((l>>>16)&255)*tl;blue+=((rr>>>16)&255)*tr;blue+=((b>>>16)&255)*bl;blue+=((d>>>16)&255)*br
+}
+}
+  const cap=clamp01((g-105)/110)*Math.max(0,wave)*17
+  out[j]=r+cap;out[j+1]=g+cap;out[j+2]=blue+cap;
+ }
+ }else{
+ for(let j=0,u=0,i=0;j<end;j+=3,u+=2,i++){
+  const b=coords[j],col=coords[j+1],row=coords[j+2]
+  const dx=points[j],dy=points[j+1],z=flow+points[j+2]+1
+  const a=z-Math.floor(z),b2=a<.5?a+.5:a-.5
+  const m=.5-.5*(flowCos*weights[u+1]-flowSin*weights[u])
+  const wave=ripple[u]*waveCos-ripple[u+1]*waveSin
+  const wx=dy*wave*.65,wy=dx*wave*.65
+  let r=0,g=0,blue=0
+  for(let n=0;n<2;n++){
+   const d=((n?b2:a)-.5)*drift
+   const sx=Math.max(0,Math.min(maxCol,col-d*dx+wx))
+   const sy=Math.max(0,Math.min(maxRow,row-d*dy-wy))
+   const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,k=x0+w*y0,base=k*4,cell=cells[k]
+   const topLeft=cell&1?base:b,topRight=cell&2?base+4:b
+   const bottom=base+stride,bottomLeft=cell&4?bottom:b,bottomRight=cell&8?bottom+4:b
+   const weight=n?1-m:m,left=weight*(1-fx),right=weight*fx
+   const tl=left*(1-fy),tr=right*(1-fy),bl=left*fy,br=right*fy
+   if(little){
+    const l=packed[topLeft>>>2],rr=packed[topRight>>>2],b=packed[bottomLeft>>>2],d=packed[bottomRight>>>2]
+    r+=(l&255)*tl;r+=(rr&255)*tr;r+=(b&255)*bl;r+=(d&255)*br
+    g+=((l>>>8)&255)*tl;g+=((rr>>>8)&255)*tr;g+=((b>>>8)&255)*bl;g+=((d>>>8)&255)*br
+    blue+=((l>>>16)&255)*tl;blue+=((rr>>>16)&255)*tr;blue+=((b>>>16)&255)*bl;blue+=((d>>>16)&255)*br
+   }else{
+    r+=tex[topLeft]*tl;r+=tex[topRight]*tr;r+=tex[bottomLeft]*bl;r+=tex[bottomRight]*br
+    g+=tex[topLeft+1]*tl;g+=tex[topRight+1]*tr;g+=tex[bottomLeft+1]*bl;g+=tex[bottomRight+1]*br
+    blue+=tex[topLeft+2]*tl;blue+=tex[topRight+2]*tr;blue+=tex[bottomLeft+2]*bl;blue+=tex[bottomRight+2]*br
+   }
+  }
+  const cap=clamp01((g-105)/110)*Math.max(0,wave)*17
+  out[j]=r+cap;out[j+1]=g+cap;out[j+2]=blue+cap;
+ }
+ }
+ return out
+}
+function riverBlendBase(src,phase,night,shore,warm,left,right,fraction){
+ const {w,h,y}=riverTile,{c,q,frame,coords,alphas,rowStarts,minX,maxX,minY,maxY}=src,p=frame.data;
+ const rowEnd=Math.max(0,Math.min(h,Math.ceil(shore-y))),end=rowStarts[rowEnd];
+ for(let j=end;j<src.oldEnd;j+=3)p[coords[j]+3]=0;
+ const dirtyEnd=Math.min(Math.max(rowEnd,src.oldRow),maxY+1);
+ src.oldEnd=end;src.oldRow=rowEnd;src.directLast=null;
+ if(dirtyEnd<=minY||maxX<minX)return c;
+ const tintR=1+warm*.095-night*.78,tintG=1+warm*.025-night*.72,tintB=1-warm*.095-night*.63;
+ const nightR=night*9,nightG=night*12,nightB=night*20;
+ if(right&&fraction>0){
+  for(let j=0,i=0;j<end;j+=3,i++){
+   const k=coords[j];
+   p[k]=(left[j]+(right[j]-left[j])*fraction)*tintR+nightR;
+   p[k+1]=(left[j+1]+(right[j+1]-left[j+1])*fraction)*tintG+nightG;
+   p[k+2]=(left[j+2]+(right[j+2]-left[j+2])*fraction)*tintB+nightB;
+   p[k+3]=alphas[i]
+  }
+ }else{
+  for(let j=0,i=0;j<end;j+=3,i++){
+   const k=coords[j];p[k]=left[j]*tintR+nightR;p[k+1]=left[j+1]*tintG+nightG;p[k+2]=left[j+2]*tintB+nightB;p[k+3]=alphas[i]
+  }
+ }
+ q.putImageData(frame,0,0,minX,minY,maxX-minX+1,dirtyEnd-minY);
+ return c
+}
+// ISKRA_RIVER_PHASE_BANK_TEST_V1 — periodic, palette-independent native open-water samples.
+// LAB CANDIDATE. 24 samples/s, continuous interpolation of unrounded float RGB.
+// Current scene lighting, shore, and alpha are applied after interpolation.
+// No quantization of clock, weather or lighting. Worker never paints full meadow.
+const riverPhaseBankMode=(()=>{try{const mode=new URLSearchParams(location.search).get('riverbank');return mode==='1'?'bank':mode==='0'?'exact':'legacy'}catch{return 'legacy'}})();
+const riverPhaseBank={worker:null,url:null,failed:false,seq:0,ids:new WeakMap(),sources:new Map(),ready:new Map(),pending:new Map(),last:0,timer:0,hits:0,misses:0,direct:0,repeated:0,frames:0,bytes:0,probeCount:0,probeHits:0,pauseUntil:0,backoff:0,reasonPause:0,reasonUnavailable:0,reasonMiss:0,reasonCold:0,reasonBlend:0,reasonWarm:0,reasonCpu:0,errors:0,blendActive:false,directKernelMs:0,directSamples:0,bankKernelMs:0,bankSamples:0};
+const riverPhaseBankTicks=riverPeriod*24,riverPhaseBankLimit=20,riverPhaseBankQueue=16,riverPhaseBankBytes=8*1048576;
+function dropRiverPhaseReady(b,key){const frame=b.ready.get(key);if(!frame)return;b.ready.delete(key);b.bytes-=frame.byteLength}
+function clearRiverPhaseBank(){
+ const b=riverPhaseBank;
+ if(b.worker)b.worker.terminate();b.worker=null;
+ if(b.url)URL.revokeObjectURL(b.url);b.url=null;
+ b.ready.clear();b.pending.clear();b.sources.clear();b.ids=new WeakMap();b.bytes=0;
+ clearTimeout(b.timer);b.timer=0;
+}
+function startRiverPhaseBank(){
+ const b=riverPhaseBank;
+ if(b.worker)return b.worker;
+ if(b.failed||typeof Worker==='undefined')return null;
+ const code='const riverTile='+JSON.stringify(riverTile)+';const clamp01=x=>Math.max(0,Math.min(1,x));\n'+riverBaseSample.toString()+`
+ const sources=new Map();
+ self.onmessage=e=>{
+  try{
+   const m=e.data;
+   if(m.kind==='drop'){sources.delete(m.id);return}
+   if(m.kind==='source'){sources.set(m.id,m.data);return}
+   const src=sources.get(m.id);if(!src)throw Error('river source missing');
+   const frame=riverBaseSample(src,m.season,m.phase);
+   self.postMessage({kind:'frame',key:m.key,id:m.id,data:frame},[frame.buffer]);
+  }catch(error){self.postMessage({kind:'error',key:e.data.key,id:e.data.id})}
+ }
+ `;
+ try{
+  b.url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+  const worker=b.worker=new Worker(b.url);
+  worker.onmessage=e=>{
+   const m=e.data;
+   if(m.kind!=='frame'){const known=b.pending.delete(m.key);if(known&&b.sources.has(m.id))b.errors++;return}
+   if(!b.pending.delete(m.key)||!b.sources.has(m.id)||b.ready.has(m.key))return;
+   const src=b.sources.get(m.id),frame=m.data;
+   if(!(frame instanceof Float32Array)||frame.length!==src.coords.length){b.errors++;return}
+   b.ready.set(m.key,frame);b.frames++;b.bytes+=frame.byteLength;
+   while(b.ready.size>riverPhaseBankLimit||b.bytes>riverPhaseBankBytes)dropRiverPhaseReady(b,b.ready.keys().next().value);
+  };
+  worker.onerror=()=>{b.errors++;clearRiverPhaseBank();b.failed=true};
+  return worker
+ }catch(e){b.errors++;b.failed=true;clearRiverPhaseBank();return null}
+}
+function riverPhaseBankId(art,src){
+ const b=riverPhaseBank,worker=startRiverPhaseBank();if(!worker)return 0;
+ let id=b.ids.get(src);
+ if(id&&b.sources.has(id)){b.sources.delete(id);b.sources.set(id,src);return id}
+ id=++b.seq;b.ids.set(src,id);b.sources.set(id,src);
+ const {tex,cells,rowStarts,alphas,minX,maxX,minY,maxY,points,coords,ripple,weights}=src;
+ try{worker.postMessage({kind:'source',id,data:{tex,cells,rowStarts,alphas,minX,maxX,minY,maxY,points,coords,ripple,weights}})}
+ catch(e){clearRiverPhaseBank();b.failed=true;b.errors++;return 0}
+ while(b.sources.size>2){
+  const old=b.sources.keys().next().value;b.sources.delete(old);worker.postMessage({kind:'drop',id:old});
+  for(const key of b.ready.keys())if(key.startsWith(old+'|'))dropRiverPhaseReady(b,key);
+  for(const key of b.pending.keys())if(key.startsWith(old+'|'))b.pending.delete(key)
+ }
+ return id
+}
+function riverPhaseBankKey(id,tick){return id+'|'+((tick%riverPhaseBankTicks+riverPhaseBankTicks)%riverPhaseBankTicks)}
+function riverPhaseBankRequest(id,season,tick){
+ const b=riverPhaseBank,key=riverPhaseBankKey(id,tick);
+ if(b.ready.has(key)||b.pending.has(key)||b.pending.size>=riverPhaseBankQueue)return;
+ // Reserve half the queue for the other season. A first source cannot
+ // monopolize the worker while a two-season blend is active.
+ let own=0;for(const k of b.pending.keys())if(k.startsWith(id+'|'))own++;
+ if(own>=8)return;
+ b.pending.set(key,true);
+ try{b.worker.postMessage({kind:'render',id,season,key,phase:((tick%riverPhaseBankTicks+riverPhaseBankTicks)%riverPhaseBankTicks)/riverPhaseBankTicks})}
+ catch(e){b.pending.delete(key);clearRiverPhaseBank();b.failed=true;b.errors++}
+}
+function riverPhaseBankDirectSample(src,season,phase,night,shore,warm){
+ src.bakedLast=null;
+ const t0=performance.now(),result=renderRiverSample(src,season,phase,night,shore,warm);
+ if(src.directRepeated)riverPhaseBank.repeated++;else{
+  const b=riverPhaseBank,dt=performance.now()-t0;b.direct++;
+  b.directKernelMs=b.directSamples?b.directKernelMs*.85+dt*.15:dt;b.directSamples++
+ }
+ return result
+}
+function riverPhaseBankFrame(art,phase,night,shore,cycle,city=false,bankAllowed=true){
+ const src=riverSource(art),b=riverPhaseBank;if(!src){b.reasonCold++;return null}
+ const warm=cycle.evening+.48*cycle.morning;
+ // Dual-season interpolation was not a stable worker win in stress tests.
+ // Keep it exact and stop background raster work during the blend.
+ if(!bankAllowed){if(!b.blendActive){b.blendActive=true;clearRiverPhaseBank()}b.reasonBlend++;return riverPhaseBankDirectSample(src,art.key,phase,night,shore,warm)}
+ if(b.blendActive){b.blendActive=false;b.probeCount=b.probeHits=0;b.pauseUntil=0}
+ if(performance.now()<b.pauseUntil){b.reasonPause++;return riverPhaseBankDirectSample(src,art.key,phase,night,shore,warm)}
+ // Measure exact direct cost on this terrain before starting background work.
+ // Repeated stationary-phase samples do not count as actual raster work.
+ const directWarm=src.phaseBankWarm??(src.phaseBankWarm=[]);
+ if(directWarm.length<6){
+  const at=performance.now(),out=riverPhaseBankDirectSample(src,art.key,phase,night,shore,warm);b.reasonWarm++;
+  if(!src.directRepeated){directWarm.push(performance.now()-at);if(directWarm.length===6){const v=directWarm.slice(1).sort((a,b)=>a-b);src.phaseBankReference=v[v.length>>1]}}
+  return out
+ }
+ const id=riverPhaseBankId(art,src);
+ if(!id){b.reasonUnavailable++;return riverPhaseBankDirectSample(src,art.key,phase,night,shore,warm)}
+ b.last=performance.now();
+ if(!b.timer)b.timer=setTimeout(function releaseIdle(){
+  b.timer=0;if(performance.now()-b.last>10000){clearRiverPhaseBank();return}
+  b.timer=setTimeout(releaseIdle,10000)
+ },10000);
+ const sample=phase*riverPhaseBankTicks,tick=Math.floor(sample),fraction=sample-tick;
+ const strideDelta=src.bakePreviousSample==null?0:(sample-src.bakePreviousSample+riverPhaseBankTicks)%riverPhaseBankTicks;
+ src.bakePreviousSample=sample;
+ const strides=src.bakeStrides??(src.bakeStrides=[]);
+ if(strideDelta>=.06&&strideDelta<=18){if(strides.length===4)strides.shift();strides.push(strideDelta)}
+ else if(strideDelta>18)strides.length=0;
+ const stride=strides.length?[...strides].sort((a,b)=>a-b)[strides.length>>1]:1;
+ const get=k=>{const key=riverPhaseBankKey(id,k),im=b.ready.get(key);if(im){b.ready.delete(key);b.ready.set(key,im)}return im};
+ const left=get(tick),right=fraction>0?get(tick+1):null,hit=left&&(fraction===0||right);
+ if(hit){b.hits++;b.probeHits++}else{b.misses++;b.reasonMiss++}
+ if(++b.probeCount>=36||b.probeCount>=12&&b.probeHits/b.probeCount<.25){
+  const rate=b.probeHits/b.probeCount;b.probeCount=b.probeHits=0;
+  if(rate<.45){b.pauseUntil=performance.now()+Math.min(30000,3000*2**Math.min(4,b.backoff++));setTimeout(()=>clearRiverPhaseBank(),0);return riverPhaseBankDirectSample(src,art.key,phase,night,shore,warm)}
+  if(rate>.6)b.backoff=0;
+ }
+ // Palette-independent contiguous lookahead. On first sample, enqueue the
+ // likely next brackets before nearby guard ticks. A two-season blend is
+ // limited to an 8-tick horizon per source. Reusing an earlier cycle's frame
+ // is exact for its sampled phase regardless of lighting or river level.
+ const horizon=Math.min(b.sources.size>1?8:12,Math.max(5,Math.ceil(stride*3)+2));
+ const prefer=Math.min(horizon-1,Math.max(0,Math.floor(sample+stride)-tick));
+ riverPhaseBankRequest(id,art.key,tick+prefer);
+ riverPhaseBankRequest(id,art.key,tick+prefer+1);
+ for(let k=tick;k<=tick+horizon;k++)if(k!==tick+prefer&&k!==tick+prefer+1)riverPhaseBankRequest(id,art.key,k);
+ if(hit){
+  const m=src.bakedLast,rowEnd=Math.max(0,Math.min(riverTile.h,Math.ceil(shore-riverTile.y)));
+  if(m&&m.phase===phase&&m.night===night&&m.warm===warm&&m.rowEnd===rowEnd){b.repeated++;return src.c}
+  const t0=performance.now(),out=riverBlendBase(src,phase,night,shore,warm,left,right,fraction),dt=performance.now()-t0;
+  b.bankKernelMs=b.bankSamples?b.bankKernelMs*.85+dt*.15:dt;b.bankSamples++;
+  // In addition to low cache hit rejection, stop if the ready bank no
+  // longer outperforms the exact raster on this device. A few spikes do
+  // not trigger the guard. Timings are local raster, also visible in lab.
+  src.phaseBankHits=(src.phaseBankHits||0)+1;
+  if(src.phaseBankHits>=12&&b.bankKernelMs>=Math.max(1,src.phaseBankReference*.95))src.phaseBankSlow=(src.phaseBankSlow||0)+1;else src.phaseBankSlow=0;
+  if(src.phaseBankSlow>=6){
+   src.phaseBankSlow=0;b.reasonCpu++;b.pauseUntil=performance.now()+Math.min(30000,3000*2**Math.min(4,b.backoff++));
+   setTimeout(()=>clearRiverPhaseBank(),0)
+  }
+  src.bakedLast={phase,night,warm,rowEnd};return out
+ }
+ return riverPhaseBankDirectSample(src,art.key,phase,night,shore,warm)
+}
+if(typeof window!=='undefined')window.iskraRiverBankStats=()=>({
+ mode:riverPhaseBankMode,hits:riverPhaseBank.hits,misses:riverPhaseBank.misses,direct:riverPhaseBank.direct,repeated:riverPhaseBank.repeated,frames:riverPhaseBank.frames,
+ bytes:riverPhaseBank.bytes,ready:riverPhaseBank.ready.size,pending:riverPhaseBank.pending.size,failed:riverPhaseBank.failed,pauseMs:Math.max(0,riverPhaseBank.pauseUntil-performance.now()),
+ kernelMs:{direct:riverPhaseBank.directKernelMs,bank:riverPhaseBank.bankKernelMs,directSamples:riverPhaseBank.directSamples,bankSamples:riverPhaseBank.bankSamples},
+ reasons:{pause:riverPhaseBank.reasonPause,unavailable:riverPhaseBank.reasonUnavailable,miss:riverPhaseBank.reasonMiss,cold:riverPhaseBank.reasonCold,blend:riverPhaseBank.reasonBlend,warm:riverPhaseBank.reasonWarm,cpu:riverPhaseBank.reasonCpu,errors:riverPhaseBank.errors}
+});
+
+// Default without a query flag is the original production river unchanged.
+// riverbank=0 uses exact direct raster (no speculative worker); riverbank=1
+// opts into the experimental palette-independent bank for physical A/B.
+function riverRouteFrame(art,phase,night,shore,cycle,city=false,bankAllowed=true){
+ if(riverPhaseBankMode==='bank')return riverPhaseBankFrame(art,phase,night,shore,cycle,city,bankAllowed);
+ if(riverPhaseBankMode==='exact'){const src=riverSource(art);return src?riverDirectSample(src,art.key,phase,night,shore,cycle.evening+.48*cycle.morning):null}
+ return riverBakedFrame(art,phase,night,shore,cycle,city)
+}
+
 function flowingWater(art,phase,night,shore,cycle){
  const src=riverSource(art)
  return src?renderRiverSample(src,art.key,phase,night,shore,cycle.evening+.48*cycle.morning):null
@@ -25547,8 +25839,9 @@ function paintRiverCurrent(t,art,v=null,city=false){
  const rows=Math.max(0,Math.min(h,Math.ceil(shore-y)))
  if(!rows)return
  const phase=((t%riverPeriod)+riverPeriod)%riverPeriod/riverPeriod,cycle=mapDayCycle(),night=city?darkness:0
- const water=riverBakedFrame(art,phase,night,shore,cycle,city)
- const other=!ice&&v&&isEarthBlend(v)?riverBakedFrame(v.b,phase,night,shore,cycle,city):null
+ const blend=!ice&&v&&isEarthBlend(v)
+ const water=riverRouteFrame(art,phase,night,shore,cycle,city,!blend)
+ const other=blend?riverRouteFrame(v.b,phase,night,shore,cycle,city,false):null
  if(!water&&!other)return
  const mix=other?(water?v.t:1):0,mask=city?riverCityMask(mix?[art,v.b]:[art]):null
  let result=water??other
@@ -52531,9 +52824,9 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const snowState=window.iskraPhysicalGroundSnow?.(),wet=window.iskraWetSnowPatches?.(),arch=window.iskraArchitectureShadowStats?.();
     const weatherHead=['Погода: '+weatherDesc+' ('+weatherId+')',...(snowState?['Снег '+n(snowState.effective*100)+'%; сугробы '+n(snowState.banks*100)+'%']:[]),...(wet?['Мокрые пятна: '+wet.visible+' / '+(wet.tiles??'—')]:[])];
     const layerNow=layerWindow(fs), uncovered=fs.map(v=>Math.max(0,v.cpu-v.covered));
-    const rNow={hits:riverBake.hits,misses:riverBake.misses,direct:riverBake.direct,repeated:riverBake.repeated,frames:riverBake.frames},rPrev=p.riverSnapshot??rNow;p.riverSnapshot=rNow;
+    const rBank=window.iskraRiverBankStats?.(),activeRiver=rBank?.mode==='bank'?rBank:riverBake;const rNow={hits:activeRiver.hits,misses:activeRiver.misses,direct:activeRiver.direct,repeated:activeRiver.repeated,frames:activeRiver.frames},rPrev=p.riverSnapshot??rNow;p.riverSnapshot=rNow;
     const rHit=rNow.hits-rPrev.hits,rMiss=rNow.misses-rPrev.misses;
-    const riverInfo=['Река: кэш '+rHit+' попад. / '+rMiss+' промах.; '+(rNow.direct-rPrev.direct)+' прямых; '+(rNow.frames-rPrev.frames)+' запечено; '+(rNow.repeated-rPrev.repeated)+' повторов'];
+    const riverInfo=['Река: кэш '+rHit+' попад. / '+rMiss+' промах.; '+(rNow.direct-rPrev.direct)+' прямых; '+(rNow.frames-rPrev.frames)+' запечено; '+(rNow.repeated-rPrev.repeated)+' повторов'];if(rBank)riverInfo.push('Река A/B: '+rBank.mode+' · '+rBank.ready+' ready / '+rBank.pending+' pending · '+n(rBank.bytes/1048576)+' МБ · kernel direct '+n(rBank.kernelMs.direct)+' / bank '+n(rBank.kernelMs.bank)+' мс; fallback: warm '+rBank.reasons.warm+', miss '+rBank.reasons.miss+', pause '+rBank.reasons.pause+', unavailable '+rBank.reasons.unavailable+', blend '+rBank.reasons.blend+', CPU reject '+rBank.reasons.cpu+', errors '+rBank.reasons.errors);
     const shadowI=epoch===0?window.iskraLandscapeCacheStats?.():null;
     const prevCast=p.dawnCastSnapshot??shadowI;p.dawnCastSnapshot=shadowI;
     const castI=shadowI?['I: кэш теней декора '+(shadowI.decorHits-(prevCast?.decorHits??shadowI.decorHits))+'/'+(shadowI.decorBakes-(prevCast?.decorBakes??shadowI.decorBakes))+' hit/bake; '+n(shadowI.decorBytes/1048576)+' МБ','I: кэш теней источников '+(shadowI.sourceCastHits-(prevCast?.sourceCastHits??shadowI.sourceCastHits))+'/'+(shadowI.sourceCastBakes-(prevCast?.sourceCastBakes??shadowI.sourceCastBakes))+' hit/bake; '+n(shadowI.sourceCastBytes/1048576)+' МБ']:[];
