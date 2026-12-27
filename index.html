@@ -23662,18 +23662,31 @@ function leafCycleField(a,w,h){
  // Y distance instead of destructuring all 27 point arrays at every texel.
  const ux=new Float64Array(27),vy=new Float64Array(27),orders=new Float64Array(27),row=new Float64Array(27)
  for(let i=0;i<27;i++){ux[i]=rand(i*7+1)*w;vy[i]=rand(i*7+2)*h;orders[i]=rand(i*7+3)}
- const f=new Float32Array(w*h)
+ const f=new Float32Array(w*h),chosen=new Uint8Array(w),margins=new Float64Array(w);
+ // Along a row the difference between any two squared distances is linear.
+ // If the same seed wins both endpoints by more than the maximum FP error,
+ // it wins every column between them. Near ties use the original exact scan.
+ const tolerance=32*Number.EPSILON*(w*w+h*h+1);
+ function find(x){
+  let best=Infinity,second=Infinity,id=0;
+  for(let i=0;i<27;i++){
+   const dx=x-ux[i],d=dx*dx+row[i];
+   if(d<best){second=best;best=d;id=i}else if(d<second)second=d;
+  }
+  chosen[x]=id;margins[x]=second-best;
+ }
+ function span(l,r){
+  if(r<=l+1)return;
+  if(chosen[l]===chosen[r]&&Math.min(margins[l],margins[r])>tolerance){chosen.fill(chosen[l],l+1,r);return}
+  const mid=(l+r)>>>1;find(mid);span(l,mid);span(mid,r);
+ }
  for(let y=0;y<h;y++){
   for(let i=0;i<27;i++){const dy=y-vy[i];row[i]=dy*dy}
+  find(0);if(w>1){find(w-1);span(0,w-1)}
   for(let x=0;x<w;x++){
-   let best=Infinity,order=.5
-   for(let i=0;i<27;i++){
-    const dx=x-ux[i],d=dx*dx+row[i]
-    if(d<best){best=d;order=orders[i]}
-   }
-  // An individual twig/leaf cluster loses leaves at a different time from its neighbors.
-  const fringe=((Math.sin(x*.48+y*.27+seed)*Math.sin(y*.57-x*.08))+1)*.025
-  f[y*w+x]=Math.min(.94,Math.max(.06,.12+order*.72+(y/h-.5)*.11+fringe))
+   const order=orders[chosen[x]];
+   const fringe=((Math.sin(x*.48+y*.27+seed)*Math.sin(y*.57-x*.08))+1)*.025
+   f[y*w+x]=Math.min(.94,Math.max(.06,.12+order*.72+(y/h-.5)*.11+fringe))
   }
  }
  leafCycleFields.set(a.id,f);return f
@@ -23694,14 +23707,19 @@ function leafSheddingField(a,w,h){
  const octave=(sx,sy,ox,oy,j)=>{
   const gw=Math.floor(sx+ox)+2,gh=Math.floor(sy+oy)+2,grid=new Float64Array(gw*gh)
   for(let v=0;v<gh;v++)for(let u=0;u<gw;u++)grid[v*gw+u]=rand(u,v,j)
-  const cols=new Uint16Array(w),rows=new Uint16Array(h),px=new Float64Array(w),qy=new Float64Array(h)
+  const cols=new Uint16Array(w),rows=new Uint32Array(h),px=new Float64Array(w),qy=new Float64Array(h)
   for(let x=0;x<w;x++){const n=(x+.5)/w*sx+ox,u=Math.floor(n),f=n-u;cols[x]=u;px[x]=f*f*(3-2*f)}
   for(let y=0;y<h;y++){const n=(y+.5)/h*sy+oy,v=Math.floor(n),f=n-v;rows[y]=v*gw;qy[y]=f*f*(3-2*f)}
-  return {grid,gw,cols,rows,px,qy}
+  // The X interpolation repeats on every output row mapped to the same
+  // lattice row. Compute each horizontal value once, at native precision.
+  const horizontal=new Float64Array(gh*w);
+  for(let v=0;v<gh;v++)for(let x=0;x<w;x++){const k=v*gw+cols[x],p=px[x];horizontal[v*w+x]=grid[k]*(1-p)+grid[k+1]*p}
+  for(let y=0;y<h;y++)rows[y]=rows[y]/gw*w; // row lookup is now into the horizontal table
+  return {horizontal,rows,qy};
  }
  const sample=(o,x,y)=>{
-  const {grid,gw,cols,rows,px,qy}=o,k=rows[y]+cols[x],p=px[x],q=qy[y]
-  return (grid[k]*(1-p)+grid[k+1]*p)*(1-q)+(grid[k+gw]*(1-p)+grid[k+gw+1]*p)*q
+  const {horizontal,rows,qy}=o,k=rows[y]+x,q=qy[y]
+  return horizontal[k]*(1-q)+horizontal[k+w]*q
  }
  const small=octave(15,17,.31,.82,0),medium=octave(27,31,.58,.21,1),large=octave(53,59,.11,.36,2)
  const rootX=(a.foot[0]-a.source[0])/w,rootNear=new Float64Array(w)
@@ -24365,13 +24383,13 @@ function growthWind(a,v,fx){return v.stage==='broken'||v.stage==='sawn'?0:((v.sp
 // Device-space raster cache for the actual growth-stage cutouts. Fixed rooted
 // geometry, subpixel angular sampling (<.12 backing-store pixels at the crown).
 // Flood clipping and the full Bora deformation continue through the old path.
-const grownPhysical={bank:new Map(),ids:new WeakMap(),next:0,owner:null,era:-1,bytes:0,stamp:-1,bakes:0,hits:0,misses:0,deferred:0};
+const grownPhysical={bank:new Map(),probation:new Map(),demand:0,reused:0,gate:false,gates:0,ids:new WeakMap(),next:0,owner:null,era:-1,bytes:0,stamp:-1,bakes:0,hits:0,misses:0,deferred:0,coldSkips:0};
 const grownPhysicalRetired=[];let grownPhysicalRetirePending=false;
 function grownPhysicalRetire(im){grownPhysicalRetired.push(im);if(!grownPhysicalRetirePending){grownPhysicalRetirePending=true;setTimeout(()=>{grownPhysicalRetirePending=false;for(const image of grownPhysicalRetired)image.close?.();grownPhysicalRetired.length=0},0)}}
 function grownPhysicalClear(){
  const b=grownPhysical;
  for(const r of b.bank.values())grownPhysicalRetire(r.im);
- b.bank.clear();b.bytes=0;b.owner=s.c;b.era=epoch;
+ b.bank.clear();b.probation.clear();b.demand=b.reused=0;b.gate=false;b.bytes=0;b.owner=s.c;b.era=epoch;
 }
 function grownPhysicalDraw(a,v,to,fx,fy,lean){
  if(window.iskraGrowthPhysicalOptOut||!(epoch===0||epoch===1&&darkness>.47&&!window.iskraHanNightGrowthOptOut)||s.c.world||typeof OffscreenCanvas!=='function'||quakeView[2]!==1||ctx.globalCompositeOperation!=='source-over'||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return false;
@@ -24390,6 +24408,25 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean){
  // Translation is part of the key only to fractional backing-pixel precision.
  const qn=n=>Math.round(n*1e8)/1e8,key=[id,cell?.join(',')||'',qn(ax*w),qn(cx*h),qn(dy*h),qn(x0-left),qn(dy*y+ey-top),width,height,+ctx.imageSmoothingEnabled,ctx.imageSmoothingQuality].join('|');
  let r=b.bank.get(key);
+ // ISKRA_GROWTH_ADMISSION_V1: adapt only when the exact physical-key
+ // hit rate is very low. Under stable wind or no wind retain eager caching.
+ const adaptive=window.iskraGrowthEagerCache!==true&&lean!==0;
+ let recent=false;
+ if(adaptive){
+  const frame=bakedTreeRenderFrame,seen=b.probation.get(key);
+  recent=seen!==undefined&&seen<frame&&frame-seen<=96;
+  b.demand++;if(r||b.gate&&recent)b.reused++;
+  if(b.demand>=96){
+   const fraction=b.reused/b.demand;
+   if(!b.gate&&fraction<.25){b.gate=true;b.gates++}
+   else if(b.gate&&fraction>.62){b.gate=false;b.probation.clear()}
+   b.demand=b.reused=0;
+  }
+  if(!r&&b.gate&&!recent){
+   if(seen!==frame){b.probation.delete(key);b.probation.set(key,frame);if(b.probation.size>512)b.probation.delete(b.probation.keys().next().value)}
+   b.misses++;b.coldSkips++;return false;
+  }
+ }
  if(r){b.bank.delete(key);b.bank.set(key,r);b.hits++}
  else{
   b.misses++;
@@ -24401,7 +24438,7 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean){
    const c=new OffscreenCanvas(width,height),q=c.getContext('2d');q.imageSmoothingEnabled=ctx.imageSmoothingEnabled;q.imageSmoothingQuality=ctx.imageSmoothingQuality;
    q.setTransform(ax,0,cx,dy,ex-left,ey-top);
    if(cell)q.drawImage(art,...cell,...to);else q.drawImage(art,...to);
-   const im=c.transferToImageBitmap();r={im,bytes};b.bank.set(key,r);b.bytes+=bytes;b.bakes++;b.bakesFrame++;
+   const im=c.transferToImageBitmap();r={im,bytes};b.probation.delete(key);b.bank.set(key,r);b.bytes+=bytes;b.bakes++;b.bakesFrame++;
   }catch{return false}
  }
  // No save/transform/restore on the busy world canvas. The current base
@@ -24409,7 +24446,7 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean){
  ctx.drawImage(r.im,(left-m.e)/m.a,(top-m.f)/m.d,width/m.a,height/m.d);
  return true;
 }
-window.iskraGrowthPhysicalStats=()=>({entries:grownPhysical.bank.size,bytes:grownPhysical.bytes,hits:grownPhysical.hits,bakes:grownPhysical.bakes,misses:grownPhysical.misses,deferred:grownPhysical.deferred});
+window.iskraGrowthPhysicalStats=()=>({entries:grownPhysical.bank.size,bytes:grownPhysical.bytes,hits:grownPhysical.hits,bakes:grownPhysical.bakes,misses:grownPhysical.misses,deferred:grownPhysical.deferred,probation:grownPhysical.probation.size,coldSkips:grownPhysical.coldSkips,gate:grownPhysical.gate,gates:grownPhysical.gates});
 
 function paintTreeGrowthStage(a,flood,city=false,reflection=false){
  const v=growthFrame(a);if(!v)return false
@@ -30509,39 +30546,48 @@ function cleanTreeMatte(q,alreadyClean=false,mode='edge'){
  const {width:w,height:h}=q.canvas
  if(!w||!h||alreadyClean||treeMatteClean.has(q.canvas))return
  const image=q.getImageData(0,0,w,h),a=image.data,raw=new Uint8ClampedArray(a),N=w*h
- const alpha=k=>raw[k*4+3]
  if(mode==='edge'){
   // Keep the large connected crown and all opaque detached leaf details.
   // Delete only tiny faint islands completely detached from the crown.
-  const seen=new Uint8Array(N),group=[]
-  function visit(k){if(!seen[k]&&alpha(k)>9){seen[k]=1;group.push(k)}}
+  // Reuse a fixed typed queue; the exact connected components and limits are unchanged.
+  const seen=new Uint8Array(N),group=new Uint32Array(N),limit=Math.max(4,Math.min(15,Math.round(N/5800)));
+  let length=0;
+  function visit(k){if(!seen[k]&&raw[k*4+3]>9){seen[k]=1;group[length++]=k}}
   for(let i=0;i<N;i++){
-   if(seen[i]||alpha(i)<=9)continue
-   group.length=0;visit(i);let max=0,ink=0
-   for(let j=0;j<group.length;j++){
-    const k=group[j],x=k%w,y=Math.floor(k/w),aa=alpha(k)
-    max=Math.max(max,aa);ink+=aa
-    for(let v=Math.max(0,y-1);v<=Math.min(h-1,y+1);v++)
-     for(let u=Math.max(0,x-1);u<=Math.min(w-1,x+1);u++)visit(v*w+u)
+   if(seen[i]||raw[i*4+3]<=9)continue;
+   length=0;visit(i);let max=0,ink=0;
+   for(let j=0;j<length;j++){
+    const k=group[j],x=k%w,y=Math.floor(k/w),aa=raw[k*4+3];
+    max=Math.max(max,aa);ink+=aa;
+    if(x>0&&x<w-1&&y>0&&y<h-1){
+     visit(k-w-1);visit(k-w);visit(k-w+1);visit(k-1);visit(k+1);visit(k+w-1);visit(k+w);visit(k+w+1);
+    }else{
+     for(let v=Math.max(0,y-1);v<=Math.min(h-1,y+1);v++)for(let u=Math.max(0,x-1);u<=Math.min(w-1,x+1);u++)visit(v*w+u);
+    }
    }
-   if(group.length<=Math.max(4,Math.min(15,Math.round(N/5800)))&&max<160&&ink<570)
-    for(const k of group)a[k*4+3]=0
+   if(length<=limit&&max<160&&ink<570)for(let j=0;j<length;j++)a[group[j]*4+3]=0;
   }
  }
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
   const k=y*w+x,i=k*4,A=a[i+3]
-  if(!A||A>=216)continue
-  let lo=255,R=0,G=0,B=0,total=0
-  for(let v=Math.max(0,y-2);v<=Math.min(h-1,y+2);v++)for(let u=Math.max(0,x-2);u<=Math.min(w-1,x+2);u++){
-   const d=(u-x)**2+(v-y)**2;if(!d)continue
-   const j=(v*w+u)*4,aa=raw[j+3]
-   if(d<=2)lo=Math.min(lo,aa)
-   if(aa<Math.max(60,A+24))continue
-   const z=(aa/255)**2/d
-   R+=raw[j]*z;G+=raw[j+1]*z;B+=raw[j+2]*z;total+=z
+  if(A<=19||A>=216)continue;
+  const L=Math.max(0,x-2),R0=Math.min(w-1,x+2),T=Math.max(0,y-2),B0=Math.min(h-1,y+2),threshold=Math.max(60,A+24);
+  // Reject pixels which cannot touch a sufficiently transparent edge.
+  let edge=false;
+  edgeSearch:for(let v=Math.max(0,y-1);v<=Math.min(h-1,y+1);v++)for(let u=Math.max(0,x-1);u<=Math.min(w-1,x+1);u++){
+   if((u!==x||v!==y)&&raw[(v*w+u)*4+3]<A-19){edge=true;break edgeSearch}
   }
-  if(lo>=A-19)continue
-  if(!total){if(A<11&&mode==='edge')a[i+3]=0;continue}
+  if(!edge)continue;
+  let R=0,G=0,B=0,total=0;
+  for(let v=T;v<=B0;v++){
+   const dy2=(v-y)**2,base=v*w*4;
+   for(let u=L;u<=R0;u++){
+    const d=(u-x)**2+dy2;if(!d)continue;
+    const j=base+u*4,aa=raw[j+3];if(aa<threshold)continue;
+    const z=(aa/255)**2/d;R+=raw[j]*z;G+=raw[j+1]*z;B+=raw[j+2]*z;total+=z;
+   }
+  }
+  if(!total)continue;
   R/=total;G/=total;B/=total
   const lumin=(r,g,b)=>.26*r+.61*g+.13*b
   const dY=lumin(a[i],a[i+1],a[i+2])-lumin(R,G,B)
@@ -36597,7 +36643,7 @@ function paintHeatMeadowFilter(ms){
 function drawWorldFrame(ms,animate){
  if(foregroundMoonOwner&&(foregroundMoonOwner!==s.c||epoch!==0||s.c.world!==0))resetForegroundMoonBanks()
  if(dawnHutDepthState.owner&&(s.c.world!==0||epoch>1||dawnHutDepthState.owner!==s.c))clearDawnHutDepth();
- if(grownPhysical.bank.size&&(!(epoch===0||epoch===1&&darkness>.47&&!window.iskraHanNightGrowthOptOut)||s.c.world||grownPhysical.owner!==s.c||grownPhysical.era!==epoch||window.iskraGrowthPhysicalOptOut))grownPhysicalClear();
+ if((grownPhysical.bank.size||grownPhysical.probation.size)&&(!(epoch===0||epoch===1&&darkness>.47&&!window.iskraHanNightGrowthOptOut)||s.c.world||grownPhysical.owner!==s.c||grownPhysical.era!==epoch||window.iskraGrowthPhysicalOptOut))grownPhysicalClear();
  if(dawnWarArt.slots.size&&(epoch!==0||s.c.world||dawnWarArt.owner!==s.c))dawnWarArtReset();
  if(!cinematicGradeOn()&&cinematicGradeState.key!=='off')syncCinematicGrade(null)
  if((epoch!==1||s.c.world!==0)&&hanNightSourcePlane.owner)hanNightSourcePlaneRelease()
