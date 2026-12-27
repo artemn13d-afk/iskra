@@ -11343,8 +11343,9 @@ trail.onclick=()=>{
  else if(step==='build')buy(1,1)
  else if(step==='upgrade'&&s.e>=deal(1,1)[1]&&!required(1))buy(1,1)
  else if(step==='upgrade'||step==='wait'){
-  switchTab(false);chooseGroup(0);showMobileRail(true)
-  if(rows[1]&&!rows[1].hidden)rows[1].scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})
+  switchTab(false);chooseGroup(step==='wait'?-1:0);showMobileRail(true)
+  /* Expedition wait: show all eligible sources, start at list top. Upgrade keeps its original mill-focused route. */
+  if(step==='upgrade'&&rows[1]&&!rows[1].hidden)rows[1].scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})
  }
  else if(['signal','answer','reply'].includes(step)){
   showMobileRail(false)
@@ -34370,7 +34371,7 @@ function drawWorldFrame(ms,animate){
  const priorPacks=scenePackRead;scenePackRead=historic&&epoch<=1&&!window.iskraBootPreview&&!window.iskraScenePackOptOut?{owner:s.c,era:epoch,city:!!window.iskraLaterArtOptOut||epoch>=4,packs:new Map(),autumn:null}:null;
  try{
  if(historic)drawValleyTerrain(t);else landscape(t)
- paintSkyAirFlyby(t);mountScene();if(!historic&&s.c.world!==1)stream(t)
+ paintSkyAirFlyby(t);if(!historic&&s.c.world!==1)stream(t)
  if(lastEvent!==2)weatherArt(t,false);drawLegacy(t)
  if(historic)drawValleyApproaches();else if(s.c.world!==1)skyline(t)
  paintSkyElysium(t);monuments(t);resetRoadActors();road(t);paintFloodPuddles(t,false);queueSceneryTrees();if(lastEvent===2&&!historic)weatherArt(t,false);traffic(t);roadActors.sort((a,b)=>a.p.y-b.p.y)
@@ -37475,7 +37476,6 @@ map.onclick=e=>{
  if(type==='wonder')return inspectWonder(i)
  if(type==='tower')return defenseOpen(i)
  if(type==='air')return inspectAir(i)
- if(type==='peak')mountainPrize()
  if(type==='cast'){
   if(i===0&&e.isTrusted)hearthTapWave()
   trigger(i,x,y)
@@ -38501,7 +38501,7 @@ function historyPanel(){
  return '<section class="news-page'+(epoch===0?' cave-news-page':'')+'">'+edition()+(epoch===0?'<h3 class="news-card-mast">'+iskraNewsSprite('cavePainting','news-story-art')+'<span>Наскальная живопись</span></h3><p>Шаман говорит о погоде и предсказаниях. Охоту и остальные события племя рисует на скале.</p>':'<h3>Вести · '+lineage(story())+'</h3>')+'<p>'+forecast()+'</p>'+status+newsTripRows.map((row,j)=>{
  const data=newsExpeditionData(row),r=data&&tripReportFor(row),done=data&&expeditionNewsCompleted(row),active=data&&sameActiveExpeditionNews(row),ready=data&&expeditionSignalKnown()&&!done&&!s.c.trip&&expeditionNewsUsable(row)
  const action=done?'✓ Исследовано':active?(s.c.trip.end>clockNow()?'Отряд в пути':'Отряд вернулся'):ready?button('Исследовать','news-trip',j):isCaveFollowupNews(row)&&!expeditionNewsUsable(row)?(s.c.techs.includes(1)?'✓ Пещера уже разведана':'Разведка завершена'):data&&s.c.trip?'Сначала завершите текущую экспедицию':row[0]===1?button('Эффект','reveal',row[1]):''
- const body='<span class="news-expedition-headline">'+headline(row)+'</span>'+(r?'<p><b>Отчёт экспедиции:</b> '+data.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ'+(regionalExpeditionData(row)?' · '+expeditionRewardSummary(row,r.route):'')+'.</p>':ready&&regionalExpeditionData(row)?'<p>Награда: '+expeditionRegionalPreview(row)+'</p>':'')
+ const body='<span class="news-expedition-headline">'+headline(row)+'</span>'+(r?'<p><b>Отчёт экспедиции:</b> '+data.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ'+(regionalExpeditionData(row)?' · '+expeditionRewardSummary(row,r.route):'')+expeditionMountainFindHtml(r.mountainFind)+'.</p>':ready&&regionalExpeditionData(row)?'<p>Награда: '+expeditionRegionalPreview(row)+'</p>':'')
  let markup=card('<span class="news-card-mast">'+(epoch===0?caveNewsFrames(row):iskraNewsSprite(iskraNewsTopicKey(row),'news-story-art'))+'<span>'+newsKind(row)[0]+'</span></span>',body,action)
  if(ready){
   const golden=newsExpeditionCanSend(row,currentGoldRate)
@@ -38552,7 +38552,7 @@ function indexPanel(){
  if(pageType===9)h+=card('Артефакты · обучение','Где найти, установить, снять и проверить свойства.',button('Читать','ark-guide'))+card('Коллекция артефактов','Найденные предметы, общие свойства и наборы.',button('Открыть','ark-inventory'))+artOwned().map(o=>card(artDetails(o),'')).join('')
  return h
 }
-let locals=[],citizenKey='',offer=null,offerDelay=22,frameNow=0,peek=-1,seasonClock=0,mountain=null,mountainWait=20,chatClock=50,watched=null
+let locals=[],citizenKey='',offer=null,offerDelay=22,frameNow=0,peek=-1,seasonClock=0,mountainNewsWait=20,chatClock=50,watched=null
 const completed=()=>story().quest>=0&&story().count>=questGoal[story().quest]
 const seasonalQuests=[
  ['Следы на росе','На тропе появились следы, которые видны только утром. Разожгите костёр 15 раз на рассвете: свет покажет, где заканчивается цепочка.',0,15,'dawn',0,2],
@@ -38851,7 +38851,7 @@ function book(tab,expeditionNewsRow=null){
 function townUpdate(){
  let a=story(),h=archive();validateQuest()
  if(a!==watched){
-  apparition=null;watched=a;offer=null;offerDelay=20;locals=[];mountain=null;mountainWait=18;chatClock=45;flashes=[];newsKey='';inspect=-1
+  apparition=null;watched=a;offer=null;offerDelay=20;locals=[];mountainNewsWait=18;chatClock=45;flashes=[];newsKey='';inspect=-1
   if(!a.news.length)report(8,0)
   discoveries.forEach((d,i)=>{if(has(d.id))addUnique(h.known,i)})
  }
@@ -39358,13 +39358,10 @@ function scheduleValley(dt){
  folkloreTick(dt)
  if(archive().after>0)archive().after-=dt;secretTick(dt);seasonBonus(dt)
  meetQuest(dt);timeIncidents(dt)
- if(mountain){
-  if((mountain.left-=dt)<=0){mountain=null;mountainWait=40+Math.random()*65}
- }else if((mountainWait-=dt)<=0){
-  let n=[2,2,7,8,8,9,10,11,11,12,12][Math.min(10,epoch)]
-  let id=(story().seed+Math.floor(Math.random()*n))%n
-  mountain={id,left:18,x:110+Math.random()*165,y:104+Math.random()*32}
-  if(s.c.world===1)mountain.x=mountain.x<192?50:355
+ // The old timed mountain event is now news only, never a world pickup.
+ if((mountainNewsWait-=dt)<=0){
+  mountainNewsWait=58+Math.random()*65
+  const n=mountainPeakCount(epoch),id=(story().seed+Math.floor(Math.random()*n))%n
   addUnique(archive().mountains,id);report(0,id)
  }
  if((chatClock-=dt)<=0){chatClock=65+Math.random()*75;ambientNews()}
@@ -39451,23 +39448,42 @@ function grantRareStarArtifact(){
  rememberHudEvent(message)
  return message
 }
-function mountainPrize(){
- if(!mountain)return
- const {x,y,id}=mountain
- addUnique(archive().encyclopediaPeaks,id);findRelic();report(7,s.c.relic.at(-1)??0);mountain=null;mountainWait=85;pop('Находка',x,y);save()
+/* ISKRA_EXPEDITION_MOUNTAIN_FIND_V1:
+ * ordinary mountain news remain available; their former clickable meadow
+ * treasure is now an occasional discovery within the existing trip claim. */
+function mountainPeakCount(era){
+ return [2,2,7,8,8,9,10,11,11,12,12][Math.max(0,Math.min(10,Math.floor(Number(era)||0)))]
 }
-function mountScene(){
- if(!mountain)return
- const {x,y}=mountain
- // The old plume and cross were a pickup marker, not actual weather.
- // Show the existing quest cache at its clickable foot instead.
- questWorldPaintProp('crate',x,y,10,0,false)
- ctx.save();ctx.translate(x,y);ctx.scale(Math.min(1,aspect),Math.min(1,1/aspect))
- ctx.font='700 10px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineJoin='round'
- ctx.strokeStyle='#191910e6';ctx.lineWidth=1.35;ctx.strokeText(window.IskraI18n.t('Находка'),0,-8)
- ctx.fillStyle='#fff0c8';ctx.fillText(window.IskraI18n.t('Находка'),0,-8)
- ctx.restore()
+function claimExpeditionMountainFind(trip,plan,random=Math.random){
+ const c=s.c,a=archive()
+ if(!trip||c.trip!==trip||trip.mountainFindResolved===true)return null
+ trip.mountainFindResolved=true
+ // The one-minute introduction expressly promises energy/resources only.
+ // Keep the first lesson and all existing route/equipment rewards unchanged.
+ if(plan?.rank==null||trip.id===0||!a.expeditionLessonSeen||c.trips<=1)return null
+ if(random()>=(expeditionLongRange(trip.id)?.25:.15))return null
+ const n=mountainPeakCount(trip.artEra??epoch),row=trip.newsRow
+ const known=Array.from({length:n},(_,i)=>i),unseen=known.filter(i=>!a.encyclopediaPeaks.includes(i))
+ const pool=unseen.length?unseen:known
+ const peak=row?.[0]===0&&Number.isInteger(row[1])&&row[1]>=0&&row[1]<n?row[1]:pool[Math.min(pool.length-1,Math.floor(random()*pool.length))]
+ if(addUnique(a.mountains,peak))report(0,peak)
+ addUnique(a.encyclopediaPeaks,peak)
+ const before=c.relic.length
+ findRelic(false) // native unique museum reward, or +1 essence at full collection
+ const relic=c.relic.length>before?c.relic.at(-1):-1
+ if(relic>=0)report(7,relic)
+ return [peak,relic]
 }
+function expeditionMountainFindText(v){
+ if(!Array.isArray(v)||v.length!==2||!Number.isInteger(v[0])||v[0]<0||v[0]>=peaks.length||!Number.isInteger(v[1])||v[1]<-1||v[1]>=firstIceRelicId)return ''
+ const [peak,relic]=v,t=window.IskraI18n.t
+ return t('Находка в экспедиции')+': '+t(peaks[peak])+' · '+(relic>=0?t(relics[relic]):'+1 ◎')
+}
+function expeditionMountainFindHtml(v){
+ const text=expeditionMountainFindText(v)
+ return text?'<br>'+esc(text):''
+}
+
 let countryFootKey='',countryFootways=[]
 // Every historical Earth settlement shares these paths through the last
 // pre-city era. The cart has its own town route; it does not turn the
@@ -41995,7 +42011,6 @@ function graphClick(e){
  if(meadowWonderHit?.kind==='ridgeWall'&&wonderHitAt(x,y))return [x,y,'wonder',meadowWonderHit.id]
  if(hanLongjiHit(x,y))return [x,y,'longji']
  if(ridgeRewardEligible()&&ridgeHitAt(x,y))return [x,y,'ridge']
- if(mountain&&(dist(mountain.x,mountain.y)<18||dist(mountain.x,mountain.y-10)<18))return [x,y,'peak']
  if(defenseAvailable()){let foundTower=null,nearest=Infinity;for(const site of tribeTowerScene()){const [l,t,w,h]=tribeTowerRect(site),cx=l+w*.5;if(Math.abs(x-cx)<=w*.34&&y>=t+h*.07&&y<=site.y+h*.025){const d=dist(cx,site.y-h*.46);if(d<nearest){nearest=d;foundTower=site.i}}}if(foundTower!==null)return [x,y,'tower',foundTower]}
  let found=-1,best=Infinity
  for(let i of order)if(sourceOnField(i)&&targets[i]){
@@ -45525,11 +45540,13 @@ function command(act,i){
     if(artGrant(def,{quiet:true,origin:'expedition'}))foundArt.push(artShownName(def))
    }
   }
+  const mountainFind=claimExpeditionMountainFind(a,plan)
   if(epoch===0&&c.world===0&&a.world===0)report(CAVE_EXPEDITION_NEWS,id,c.relic[firstIndex]??-1)
   if(!expeditionLongRange(id))addUnique(c.techs,id);else if(a.artEra===1&&a.newsRow?.[0]===EXPEDITION_OPPORTUNITY_NEWS&&a.newsRow[1]===1)addUnique(c.techs,1);delete c.trip;soundFX(c.relic.length>firstIndex?'trip_find':'trip_home',7)
   notice=worlds[a.world]+' · +'+fmt(reward)+' ϟ · '+minerals[a.world]+' +'+plan.ore+(plan.xp?' · +'+plan.xp+' ◎':'')+' · '+(foundArt.length?'Находки: '+foundArt.join(' / '):id===0?'Без артефактов':'Экипируемый артефакт не добавлен')
+  if(mountainFind)notice+=' · '+expeditionMountainFindText(mountainFind)
   const news=a.newsRow&&newsExpeditionData(a.newsRow)
-  if(news){rememberExpeditionNews(a.newsRow,a.newsRun??c.runs,a.world);const reports=archive().tripReports??=[];reports.push({row:a.newsRow.slice(),run:a.newsRun??c.runs,world:a.world,route:id,reward});if(reports.length>60)reports.shift();notice='Отчёт · '+news.title+': '+news.detail+' '+notice}
+  if(news){rememberExpeditionNews(a.newsRow,a.newsRun??c.runs,a.world);const reports=archive().tripReports??=[];reports.push({row:a.newsRow.slice(),run:a.newsRun??c.runs,world:a.world,route:id,reward,...(mountainFind?{mountainFind}:null)});if(reports.length>60)reports.shift();notice='Отчёт · '+news.title+': '+news.detail+' '+notice}
   if(!archive().expeditionLessonSeen){archive().expeditionLessonSeen=true;if(allTutorialsEnabled())notice+=' · Новые экспедиции отправляются только из новостей: выберите событие для разведки.'}
 
  }
@@ -45606,7 +45623,7 @@ function panel(){
   }
   if(data&&!c.trip){if(isCaveFollowupNews(row))html+='<p>Ближний путь уже изучен. По этой новости доступна только дальняя разведка.</p>';else if(regionalExpeditionData(row))html+='<p>'+expeditionRegionalPreview(row)+'</p>';html+='<div class="trip-routes">'+expeditionNewsRouteIds(row).map(expeditionRouteMarkup).join('')+'</div>';if(first&&!isCaveFollowupNews(row))html+=expeditionRouteGuide()}
   else if(!c.trip)html+=card('Вести о разведке','Найдите новость о месте или событии. Нажмите «Исследовать», чтобы выбрать дальность и время похода.',button('Открыть новости','tab',13))
-  if(!first){const reports=(archive().tripReports||[]).filter(r=>r.world===c.world&&r.run===c.runs).slice(-5).reverse();if(reports.length)html+='<h3>Отчёты разведчиков</h3>'+reports.map(r=>card(newsExpeditionData(r.row)?.title||'Отчёт',newsExpeditionData(r.row)?.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ'+(regionalExpeditionData(r.row)?' · '+expeditionRewardSummary(r.row,r.route):''))).join('')}
+  if(!first){const reports=(archive().tripReports||[]).filter(r=>r.world===c.world&&r.run===c.runs).slice(-5).reverse();if(reports.length)html+='<h3>Отчёты разведчиков</h3>'+reports.map(r=>card(newsExpeditionData(r.row)?.title||'Отчёт',newsExpeditionData(r.row)?.detail+'<br>Награда: +'+fmt(r.reward)+' ϟ'+(regionalExpeditionData(r.row)?' · '+expeditionRewardSummary(r.row,r.route):'')+expeditionMountainFindHtml(r.mountainFind))).join('')}
  }
  if(pane===3&&earlyWonderEra())html=earlyWonderPane();
  else if(pane===3){
