@@ -7003,7 +7003,7 @@ function explain(msg){
  const value=box.querySelector('.feedback-text')
  value.textContent=[...new Set([...value.textContent.split('\n'),msg].filter(Boolean))].slice(-3).join('\n')
 }
-function relicEffect(i){if(i===firstIceRelicId)return 'Постоянно +5% к выработке всех источников';return '+0,5% к общему бонусу производства и +1% к отрасли «'+branches[i%5]+'»'+(doubleIncomeRelics.includes(i)?' · +2% к шансу двойной выплаты':'')}
+function relicEffect(i){if(i===firstIceRelicId||i===greatDroughtRelicId)return 'Постоянно +5% к выработке всех источников';return '+0,5% к общему бонусу производства и +1% к отрасли «'+branches[i%5]+'»'+(doubleIncomeRelics.includes(i)?' · +2% к шансу двойной выплаты':'')}
 // ISKRA_UI_IDLE_V1: render only visible development views while preserving the live badge.
 const developmentVisible=()=>landscapeUILayout.matches?!mapMode('focus'):!pocketLayout.matches||
  (document.body.classList.contains('iskra-mobile-rail-open')&&!mapMode('focus'))
@@ -7737,17 +7737,18 @@ function iceStartRate(attempt,era){return attempt===3?(era>=1?120:80):attempt===
 // Every actual I-era source including the campfire must reach level 30.
 const firstIceLevelGate=30,firstIceBudgetVersion=3,firstIceOldBudgetVersion=2,firstIceSummerSeenMS=6000,firstIceDurationMS=300000,firstIceReserveSeconds=900
 function firstIceSources(){return [eraSignatureSources[0],...foundingEraSources]}
-function firstIceLevelsReady(era=epoch,levels=s.l){return era===0&&s.c.world===0&&firstIceSources().every(i=>levels[i]>=firstIceLevelGate)}
+function firstIceLevelsReady(era=epoch,levels=s.l){return era===0&&s.c.world===0&&bonus()>0}
 function firstIceLevelCount(levels=s.l){return firstIceSources().filter(i=>levels[i]>=firstIceLevelGate).length}
 function firstIceLevelText(){return firstIceLevelCount()+' / '+firstIceSources().length+' источников ур. '+firstIceLevelGate}
 function firstIceArmed(){const p=archive()?.firstIce;return firstIceLevelsReady()&&!!requiredIceAttempt()&&p?.armedRun===s.c.runs&&p?.armedAttempt===requiredIceAttempt()}
-function firstIceGateText(){return firstIceLevelText()+'. '+(firstIceLevelsReady()?'Холодный фронт ожидается после появления зелёного лета.':'Поднимите каждый источник первой эпохи до 30 уровня.')}
+function firstIceGateText(){return firstIceLevelsReady()?'Престиж доступен. Решите, попробовать ли пережить Ледниковый период.':'Заработайте 10 000 энергии за цикл, чтобы открыть престиж и Ледниковый период.'}
 // ISKRA_ICE_ENTRY_BALANCE_V1: five active minutes; the frozen total target
 // includes ALL balance at the start plus 15 minutes of the entry income.
 // Prestige divides only the income component; not the existing balance.
 // The previous v3 timed save format keeps its clock, goal and outcome.
 function iceCurrentIncome(){const rate=uiRenderSnapshot().income();return Number.isFinite(rate)&&rate>=0?Math.min(rate,Number.MAX_VALUE/4000):Math.max(1,civilOutput||1)}
-function firstIcePrestigeDivisor(){return s.c.runs>0?Math.max(1,prestigeMultiplier(s.m,epoch)):1}
+function earlyClimateCycle(era=epoch){return archive().earlyClimateCycles?.[era]??0}
+function firstIcePrestigeDivisor(){return earlyClimateCycle(0)>0?Math.max(1,prestigeMultiplier(s.m,epoch)):1}
 function iceCandidateReserve(attempt,rate=iceCurrentIncome(),divisor=firstIcePrestigeDivisor(),balance=s.e){
  const start=Number.isFinite(balance)?Math.max(0,balance):0;
  const gained=Number.isFinite(rate)?Math.max(0,rate)*firstIceReserveSeconds/Math.max(1,divisor):0;
@@ -7787,7 +7788,7 @@ function firstIcePowerFactor(era,permanent){
 // ISKRA_ICE_PROGRESS_COPY_V1: an inevitable freeze is not a rescue meter.
 // ISKRA_FIRST_ICE_RESCUE_V2. Stored energy and the advancing cold front
 // are independent; players can prepare a reserve before reaching the gross cycle-earnings milestone.
-const firstIceRescueReserve=3000000,firstIceRelicId=150,firstIceRelicName='Уголёк в вечном льду'
+const firstIceRescueReserve=3000000,firstIceRelicId=150,firstIceRelicName='Уголёк в вечном льду',greatDroughtRelicId=151,greatDroughtRelicName='Капля вечного источника'
 function firstIceReserveLabel(p=activeFirstIce()){const goal=p?.goal??iceCandidateReserve(requiredIceAttempt()||1);return ru.format(Math.floor(Math.min(s.e,goal)))+' / '+ru.format(goal)+' ϟ'}
 function firstIceMissing(p=activeFirstIce()){return Math.max(0,(p?.goal??iceCandidateReserve(requiredIceAttempt()||1))-s.e)}
 function firstIceMissingLabel(p=activeFirstIce()){const need=firstIceMissing(p);return need>0?'Не хватает '+iceBudgetLabel(Math.ceil(need)):'Запас собран'}
@@ -7800,7 +7801,7 @@ function firstIceEntryFormula(p){
 const firstIceProgressCopy=p=>'Обледенение: '+firstIcePercent(p)+'%.'+(firstIceTimed(p)?' Осталось: '+firstIceTimeLabel(p)+'.':'')+' Запас тепла: '+firstIceReserveLabel(p)+'. '+firstIceMissingLabel(p)+'. Накопите общую цель до 100%, иначе начнётся новый цикл.'
 function firstIceSafeAdvance(){
  const p=archive().firstIce
- return s.c.world===0&&epoch===0&&p?.attempt===1&&p.survived&&p.safeAdvance&&!p.safeClaimed
+ return s.c.world===0&&epoch===0&&p?.survived&&!p.safeClaimed
 }
 const canCreditIceProduction=()=>{const p=activeFirstIce();return FIRST_ICE_ENABLED&&epoch===0&&booted&&s.c.world===0&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!portalDialog.open&&!rotatePhone.matches&&(!p||(!firstIceTimed(p)&&(p.budgetVersion!==firstIceOldBudgetVersion||p.briefSeen)))}
 const firstIceHeadlines=[
@@ -7811,8 +7812,8 @@ const firstIceHeadlines=[
  'Долина пережила Ледниковый период. Запаса энергии хватило на обогрев. Теперь можно перейти в следующую эпоху.',
  'Люди научились использовать холод. Зимой водные источники вырабатывают на 20% больше энергии.',
  'Поселение не успело накопить запас. Начинается новый цикл; знания о холоде сохранились.',
- 'Люди сохранили огонь в первую стужу. В леднике нашли «Уголёк в вечном льду». Путь в следующую эпоху открыт без сброса.',
- 'Все источники достигли 30 уровня. Шаман предупреждает: после цветущей весны и зелёного лета долину настигнет холодный фронт.'
+ 'Люди сохранили огонь в первую стужу. В леднике нашли «Уголёк в вечном льду». Путь в следующую эпоху открыт: новый цикл начнётся с костра.',
+ 'Престиж доступен. Шаман предупреждает: долину может настигнуть холодный фронт.'
 ]
 const firstIcePanel=['Ледниковый период','Холод нарастает. Подробности и запас энергии указаны в событиях.',1,1]
 const firstIceGlyph='M8 1v14M2 4l12 8M2 12l12-8M6 3l2 2 2-2m-4 10 2-2 2 2M2 7l3-1-1-3m8 10-1-3 3-1M2 9l3 1-1 3m8-10-1 3 3 1'
@@ -7849,11 +7850,11 @@ function normalizeFirstIce(r){
   goal:budgetVersion&&Number.isFinite(r?.goal)&&r.goal>0?r.goal:attempt===1?firstIceRescueReserve:Math.max(0,Math.min(1e8,Number(r?.goal)||0)),
   budgetVersion,elapsedPlayMS,entryPrestige,entryIncome:budgetVersion&&Number.isFinite(r?.entryIncome)&&r.entryIncome>=0?r.entryIncome:null,entryBalance:budgetVersion===firstIceBudgetVersion&&Number.isFinite(r?.entryBalance)&&r.entryBalance>=0?r.entryBalance:null,
   armedRun:Number.isSafeInteger(r?.armedRun)&&r.armedRun>=0?r.armedRun:null,armedAttempt:Number.isInteger(r?.armedAttempt)&&r.armedAttempt>=1&&r.armedAttempt<=3?r.armedAttempt:null,
-  safeAdvance:attempt===1&&r?.survived===true&&r?.safeAdvance===true,
-  safeClaimed:attempt===1&&r?.safeClaimed===true,
+  safeAdvance:r?.survived===true&&r?.safeAdvance===true,
+  safeClaimed:r?.safeClaimed===true,
   briefSeen:r?.briefSeen===true,
-  victorySeen:attempt===1&&r?.victorySeen===true,
-  victoryMultiplier:attempt===1&&Number.isFinite(r?.victoryMultiplier)&&r.victoryMultiplier>=1?Math.min(1e9,r.victoryMultiplier):null,
+  victorySeen:r?.victorySeen===true,
+  victoryMultiplier:Number.isFinite(r?.victoryMultiplier)&&r.victoryMultiplier>=1?Math.min(1e9,r.victoryMultiplier):null,
   era,produced,workTarget,entryRate,entryCycleIncome,run,
   phase:Math.max(0,Math.min(2,Math.floor(Number(r?.phase)||0))),
   season:Math.max(0,Math.min(3,Math.floor(Number(r?.season)||0)))}
@@ -7867,7 +7868,7 @@ function requiredIceAttempt(){
  if(!FIRST_ICE_ENABLED)return 0
  if(s.c.world!==0||epoch!==0)return 0
  const r=archive()?.firstIce
- if(r?.active||r?.survived)return 0
+ if(r?.active||r?.survived&&!r.safeClaimed)return 0
  if(!r?.started)return 1 // First exposure even if an earlier manual reset happened during the pause.
  return Math.min(3,r.attempt+1)
 }
@@ -7899,21 +7900,11 @@ function firstIceWinterReady(){
  return earthSceneAvailable(art)&&art.village?.naturalWidth>0;
 }
 function iceStoryTick(now){
- const attempt=pendingIceAttempt(),a=firstIceArrival
- if(!attempt||!firstIceLevelsReady()||!booted||offlineTick){a.owner=null;a.last=null;a.seen=0;return}
- const p=archive().firstIce
- if(p.armedRun!==s.c.runs||p.armedAttempt!==attempt){
-  p.armedRun=s.c.runs;p.armedAttempt=attempt
-  report(FIRST_ICE_NEWS,8,attempt);rememberHudEvent(firstIceHeadlines[8]);save()
+ if(!booted||offlineTick||epoch!==0||s.c.world!==0)return;
+ if(firstIceSafeAdvance())return; // Old won-but-unclaimed saves can transition explicitly.
+ if(firstIceLevelsReady()&&requiredIceAttempt()&&!activeFirstIce()){
+  firstIceWinterReady();maybeOfferEarlyPrestige();
  }
- if(calendarClimate()===1&&s.weather===0&&s.weatherEnd>now){tick();s.weather=-1;s.weatherEnd=0;lastEvent=-1;save()}
- const winterReady=firstIceWinterReady();
- const visible=winterReady&&meteorCanPlay()&&!navigatorOverlayOpen()&&!introCalamityProtected()&&!eventAt(now)&&firstIceGreenSummer(now)
- const ms=performance.now(),year=Math.floor(calendarSeasonTime(now)/4)
- if(!visible){a.owner=null;a.last=null;a.seen=0;return}
- if(a.owner!==p||a.year!==year||a.last===null){a.owner=p;a.year=year;a.last=ms;a.seen=0;return}
- a.seen+=Math.min(300,Math.max(0,ms-a.last));a.last=ms
- if(a.seen>=firstIceSummerSeenMS)startFirstIce(attempt)
 }
 function navigatorOverlayOpen(){return !!document.querySelector('dialog[open]')}
 // ISKRA_ICE_FIRST_ERA_ONLY: do not schedule the old repeat encounter in China or later.
@@ -7929,14 +7920,14 @@ function firstIceNews(id){
  if(story().news.some(r=>r[0]===FIRST_ICE_NEWS&&r[1]===id&&r[3]===(archive().firstIce.attempt||1)))return
  report(FIRST_ICE_NEWS,id,archive().firstIce.attempt||1);rememberHudEvent(firstIceHeadlines[id])
 }
-function startFirstIce(attempt,testFixture=false){
- if(epoch!==0||s.c.world!==0||introCalamityProtected()||offlineTick||!attempt||attempt!==pendingIceAttempt()||!firstIceLevelsReady())return false
- const forced=testFixture&&!!window.iskraLabControls
- if(!forced&&(!firstIceWinterReady()||!meteorCanPlay()||navigatorOverlayOpen()||eventAt(clockNow())||!firstIceGreenSummer()||firstIceArrival.owner!==archive().firstIce||firstIceArrival.seen<firstIceSummerSeenMS))return false
+function startFirstIce(attempt,testFixture=false,playerChoice=false){
+ const forced=testFixture&&!!window.iskraLabControls;
+ if(epoch!==0||s.c.world!==0||offlineTick||!attempt||attempt!==pendingIceAttempt()||!forced&&!firstIceLevelsReady())return false
+ if(!forced&&(!playerChoice||!meteorCanPlay()||navigatorOverlayOpen()))return false
  tick();advance();economy()
  const entryBalance=Math.max(0,s.e),entryIncome=iceCurrentIncome(),entryPrestige=firstIcePrestigeDivisor(),season=1
- archive().firstIce={...normalizeFirstIce(archive().firstIce),started:true,active:true,attempt,era:epoch,
-  briefSeen:false,budgetVersion:firstIceBudgetVersion,entryBalance,entryIncome,entryPrestige,goal:iceBudget(attempt,entryIncome,entryPrestige,entryBalance),elapsedPlayMS:0,produced:0,phase:0,season,workTarget:firstIceDurationMS,entryRate:iceStartRate(attempt,epoch),entryCycleIncome:s.sum,run:s.c.runs}
+ archive().firstIce={...normalizeFirstIce(archive().firstIce),started:true,active:true,survived:false,safeAdvance:false,safeClaimed:false,victorySeen:false,attempt,era:epoch,
+  briefSeen:playerChoice,budgetVersion:firstIceBudgetVersion,entryBalance,entryIncome,entryPrestige,goal:iceBudget(attempt,entryIncome,entryPrestige,entryBalance),elapsedPlayMS:0,produced:0,phase:0,season,workTarget:firstIceDurationMS,entryRate:iceStartRate(attempt,epoch),entryCycleIncome:s.sum,run:s.c.runs}
  for(const row of Object.values(s.b?.spark?.work??{}))row[2]=0
  preloadEarthSet('winter')
  // The scripted front takes over the weather, not its normal random reward.
@@ -7951,30 +7942,19 @@ function stepFirstIce(ms=performance.now()){
  const progress=firstIceShare(p)
  // Settle all energy earned through the end of the five-minute scenario.
  if(firstIceTimed(p)&&progress>=1)tick()
- // Legacy in-progress runs keep their original early rescue rule and budget.
- // New events always reach 100% before a winner is determined.
- if(p.attempt===1&&s.e>=p.goal&&(firstIceTimed(p)?progress>=1:p.budgetVersion!==firstIceOldBudgetVersion||progress>=firstIceSnowStart)){
-  s.e-=p.goal;p.active=false;p.survived=true;p.safeAdvance=true;p.safeClaimed=false;p.victorySeen=false;p.victoryMultiplier=null
-  addUnique(s.c.relic,firstIceRelicId)
-  firstIceAfterAt=performance.now();firstIceNews(7);soundFX('science_wonder',8)
-  save();weatherTick();render()
-  return true
+ // Legacy already-running saves retain their original progress scale; all new trials complete at 100%.
+ if(progress>=1&&s.e>=p.goal){
+  s.e-=p.goal;p.active=false;p.survived=true;p.safeAdvance=true;p.safeClaimed=false;p.victorySeen=false;p.victoryMultiplier=null;
+  if(p.attempt>=3)p.cold=true;
+  addUnique(s.c.relic,firstIceRelicId);firstIceAfterAt=performance.now();firstIceNews(7);soundFX('science_wonder',8);
+  return cycleReset(0,'first-ice-win');
  }
  const phase=progress>=32/42?2:progress>=12/42?1:0
  if(phase>p.phase){
   for(let n=p.phase+1;n<=phase;n++)firstIceNews(n)
   p.phase=phase;save();headlinesUI()
  }
- if(progress>=1){
-  if(p.attempt>1&&s.e>=p.goal){
-   s.e-=p.goal;p.active=false;p.survived=true
-   if(p.attempt>=3)p.cold=true
-   firstIceAfterAt=performance.now();firstIceNews(p.cold?5:4)
-   soundFX('science_wonder',8);save();weatherTick();render()
-   return true
-  }
-  return cycleReset(0,'first-ice')
- }
+ if(progress>=1)return cycleReset(0,'first-ice')
  return false
 }
 const firstIceSnowStart=.15,firstIceSnowFull=.20,firstIceMillStop=.30
@@ -8011,15 +7991,15 @@ function firstIceWhiteout(){
 // Independent of the seasonal 150 s drought and the ordinary fire scheduler.
 const GREAT_DROUGHT_NEWS=96,GREAT_DROUGHT_LEVEL=75,GREAT_DROUGHT_MS=300000,GREAT_DROUGHT_RESERVE=900;
 const greatDroughtHeadlines=[
- 'Все источники достигли 75 уровня. Старейшины предупреждают: летом ожидается великая засуха. Подготовьте поселение.',
+ 'Престиж доступен. Старейшины предупреждают: долину может настигнуть великая засуха.',
  'Великая засуха: над долиной установилась жара. Нужно накопить запас энергии для спасения водохранилища.',
  'Великая засуха: река мелеет, поля сохнут. Мельница теряет мощность.',
  'Великая засуха: вода почти иссякла. Последний шанс накопить запас и наполнить водохранилище.',
  'Великая засуха: запас иссяк. Люди разожгли первый костёр новой цивилизации; наследие сохранено.',
- 'Водохранилище спасло долину. Вернулись дожди, открыт путь в следующую эпоху.'
+ 'Долина пережила Великую засуху. Вернулись дожди, открыт путь в следующую эпоху.'
 ];
 function greatDroughtSourceIds(){return happinessNeedIds(1)}
-function greatDroughtLevelsReady(era=epoch,levels=s.l){return era===1&&s.c.world===0&&greatDroughtSourceIds().every(i=>levels[i]>=GREAT_DROUGHT_LEVEL)}
+function greatDroughtLevelsReady(era=epoch,levels=s.l){return era===1&&s.c.world===0&&bonus()>0}
 function greatDroughtLevelCount(levels=s.l){return greatDroughtSourceIds().filter(i=>levels[i]>=GREAT_DROUGHT_LEVEL).length}
 function greatDroughtLevelText(){return greatDroughtLevelCount()+' / '+greatDroughtSourceIds().length+' источников ур. '+GREAT_DROUGHT_LEVEL}
 function normalizeGreatDrought(p){if(!p||!Number.isSafeInteger(p.run)||p.run<0)return null;
@@ -8038,7 +8018,7 @@ function activeGreatDrought(){const p=greatDroughtRecord();return s.c.world===0&
 function greatDroughtPending(era=epoch){return s.c.world===0&&era===1&&greatDroughtRecord()?.outcome!=='won'}
 function greatDroughtShare(p=activeGreatDrought()){return p?clamp01(p.elapsed/GREAT_DROUGHT_MS):0}
 function greatDroughtRemain(p=activeGreatDrought()){return Math.max(0,GREAT_DROUGHT_MS-(p?.elapsed??0))}
-function greatDroughtBudget(balance=s.e,rate=iceCurrentIncome(),prestige=s.c.runs>0?Math.max(1,prestigeMultiplier(s.m,1)):1){return Math.max(1,Math.ceil(Math.min(1e300,Math.max(0,balance)+Math.max(0,rate)*GREAT_DROUGHT_RESERVE/Math.max(1,prestige))))}
+function greatDroughtBudget(balance=s.e,rate=iceCurrentIncome(),prestige=earlyClimateCycle(1)>0?Math.max(1,prestigeMultiplier(s.m,1)):1){return Math.max(1,Math.ceil(Math.min(1e300,Math.max(0,balance)+Math.max(0,rate)*GREAT_DROUGHT_RESERVE/Math.max(1,prestige))))}
 const greatDroughtClock={owner:null,last:null,arrival:null,seen:0,arrivalLast:null,brief:null};
 function greatDroughtClockCanRun(){return booted&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!rotatePhone.matches&&!portalDialog.open&&!meteorScene}
 function greatDroughtCanPlay(){return greatDroughtClockCanRun()&&!navigatorOverlayOpen()}
@@ -8053,34 +8033,28 @@ function greatDroughtNotices(){
  if(activeGreatDrought()&&!p.briefSeen){
   p.briefSeen=true;greatDroughtClock.brief=p;save();show('Великая засуха','<p>Река и рисовые поля высыхают. За 5 минут активной игры накопите запас энергии, чтобы наполнить водохранилище и спасти поселение.</p><p><b>'+fmt(p.goal,true)+' ϟ</b> — весь баланс при начале события плюс выработка за 15 минут (после престижа делится выработка). В конце засухи запас будет израсходован.</p><p>Развивайте источники и используйте их способности. Событие не движется в закрытой игре.</p>');return
  }
- if(p.outcome==='won'&&p.run===s.c.runs&&epoch===1&&!p.receiptSeen){
-  p.receiptSeen=true;save();show('Долина спасена','<p>Водохранилище наполнено, жара спала. Потрачено <b>'+fmt(p.goal,true)+' ϟ</b>.</p><p>Путь в следующую эпоху открыт после выполнения остальных условий перехода. Постройки, остаток энергии и открытия сохранятся.</p>');return
+ if(p.outcome==='won'&&p.run===s.c.runs-1&&epoch===2&&!p.receiptSeen){
+  p.receiptSeen=true;save();show('Долина спасена','<p>Жара спала, вода вернулась в долину. Потрачено <b>'+fmt(p.goal,true)+' ϟ</b>.</p><p>Получен уникальный артефакт <b>Капля вечного источника</b>: постоянно +5% к выработке всех источников. Новая эпоха началась с костра, бонус престижа сохранён.</p>');return
  }
- if(p.outcome==='lost'&&p.run===s.c.runs-1&&epoch===0&&!p.receiptSeen){
-  p.receiptSeen=true;save();show('Великая засуха','<p>Запаса энергии не хватило, и долина не пережила засуху. Начался новый цикл.</p><p>Накопленные открытия и бонус престижа сохранены.</p>')
+ if(p.outcome==='lost'&&p.run===s.c.runs-1&&epoch===1&&!p.receiptSeen){
+  p.receiptSeen=true;save();show('Великая засуха','<p>Запаса энергии не хватило, и долина не пережила засуху. Начался новый цикл.</p><p>Постройки и энергия сброшены, артефакты и бонус престижа сохранены. Вы остались в этой эпохе.</p>')
  }
 }
-function startGreatDrought(testFixture=false){
+function startGreatDrought(testFixture=false,playerChoice=false){
  const forced=testFixture&&!!window.iskraLabControls;
- if(!greatDroughtPending()||!greatDroughtLevelsReady()||!booted||offlineTick||activeGreatDrought())return false;
- if(!forced&&(!greatDroughtCanPlay()||!firstIceGreenSummer()||eventAt(clockNow())))return false;
+ if(!greatDroughtPending()||!forced&&!greatDroughtLevelsReady()||!booted||offlineTick||activeGreatDrought())return false;
+ if(!forced&&(!playerChoice||!greatDroughtCanPlay()))return false;
  tick();advance();economy();
- const entryBalance=Math.max(0,s.e),entryIncome=iceCurrentIncome(),entryPrestige=s.c.runs>0?Math.max(1,prestigeMultiplier(s.m,1)):1;
- const p=archive().greatDroughtV1=normalizeGreatDrought({run:s.c.runs,armed:true,active:true,goal:greatDroughtBudget(entryBalance,entryIncome,entryPrestige),entryBalance,entryIncome,entryPrestige,firePossible:forced||seasonalPrecipitationRoll(skyCycle(),193)<.55});
+ const entryBalance=Math.max(0,s.e),entryIncome=iceCurrentIncome(),entryPrestige=earlyClimateCycle(1)>0?Math.max(1,prestigeMultiplier(s.m,1)):1;
+ const p=archive().greatDroughtV1=normalizeGreatDrought({run:s.c.runs,armed:true,active:true,briefSeen:playerChoice,goal:greatDroughtBudget(entryBalance,entryIncome,entryPrestige),entryBalance,entryIncome,entryPrestige,firePossible:forced||seasonalPrecipitationRoll(skyCycle(),193)<.55});
  archive().summerDrought=null;archive().nordostFront=null;
  preloadEarthSet('summer');greatDroughtClock.owner=null;greatDroughtClock.last=null;
  s.weather=DROUGHT_EVENT;s.weatherEnd=clockNow()+GREAT_DROUGHT_MS;lastEvent=DROUGHT_EVENT;s.nextWeather=s.weatherEnd+60000;
  greatDroughtNews(1);save();return true
 }
 function greatDroughtStoryTick(now){
- if(!greatDroughtPending()||!greatDroughtLevelsReady()||!booted||offlineTick||activeGreatDrought())return;
- const p=greatDroughtRecord(true),c=greatDroughtClock;
- if(!p.armed){p.armed=true;greatDroughtNews(0);save()}
- // Natural onset waits for visible green summer, analogous to I-era Ice Age.
- if(!greatDroughtCanPlay()||eventAt(now)||!firstIceGreenSummer()){c.arrival=null;c.seen=0;c.arrivalLast=null;return}
- const ms=performance.now();if(c.arrival!==p||c.arrivalLast===null){c.arrival=p;c.seen=0;c.arrivalLast=ms;return}
- c.seen+=Math.min(500,Math.max(0,ms-c.arrivalLast));c.arrivalLast=ms;
- if(c.seen>=6000)startGreatDrought()
+ if(!booted||offlineTick||epoch!==1||s.c.world!==0||activeGreatDrought()||!greatDroughtPending()||!greatDroughtLevelsReady())return;
+ maybeOfferEarlyPrestige();
 }
 function stepGreatDrought(ms=performance.now()){
  const p=activeGreatDrought(),c=greatDroughtClock;
@@ -8099,7 +8073,7 @@ function stepGreatDrought(ms=performance.now()){
  if(s.e>=p.goal){
   s.e-=p.goal;p.active=false;p.outcome='won';p.receiptSeen=false;p.rainUntil=clockNow()+22000;
   s.weather=-1;s.weatherEnd=0;lastEvent=-1;s.nextWeather=clockNow()+60000;
-  greatDroughtNews(5);soundFX('science_wonder',8);save();weatherTick();render();return true
+  addUnique(s.c.relic,greatDroughtRelicId);greatDroughtNews(5);soundFX('science_wonder',8);return cycleReset(0,'great-drought-win')
  }
  return cycleReset(0,'great-drought')
 }
@@ -8112,19 +8086,45 @@ function greatDroughtWeatherTick(now){
  if(copy.textContent!==msg)copy.textContent=msg;
  weatherJoyTick(now);return true
 }
+// ISKRA_EARLY_PRESTIGE_V1: the first available ordinary prestige in each era is the climate choice.
+let earlyPrestigeOfferOwner=null,earlyPrestigeOfferKey='';
+function earlyPrestigeEligible(){
+ return booted&&s.c.world===0&&(epoch===0||epoch===1)&&bonus()>0&&!activeFirstIce()&&!activeGreatDrought()&&!(epoch===0&&firstIceSafeAdvance())&&!(epoch===1&&!greatDroughtPending());
+}
+function showEarlyPrestigeOffer(){
+ if(!earlyPrestigeEligible()||navigatorOverlayOpen()||!meteorCanPlay())return false;
+ const era=epoch,run=s.c.runs,name=era===0?'Ледниковый период':'Великая засуха',relic=era===0?firstIceRelicName:greatDroughtRelicName;
+ const same=()=>earlyPrestigeEligible()&&epoch===era&&s.c.runs===run;
+ const mul=ru.format(prestigeMultiplier(s.m+Math.max(1,bonus()),era));
+ show('Престиж доступен','<p>Вы можете сбросить постройки и энергию, начав новый цикл с костра. Бонус престижа останется: <b>×'+mul+'</b>.</p><p>Сейчас может начаться <b>'+name+'</b>. Попробуйте выжить за <b>5 минут</b> активной игры. '+(earlyClimateCycle(era)===0?'В первом цикле это сделать очень сложно. ':'После перерождения испытание станет легче. ')+'Если накопите нужный запас энергии, получите уникальный артефакт «'+relic+'» и перейдёте в следующую эпоху, начав с костра с бонусом престижа.</p><p>При неудаче или сбросе без испытания останетесь в текущей эпохе.</p><p><button type="button" class="trail" id="earlyPrestigeContinue">Продолжить</button></p><p><button type="button" class="trail" id="earlyPrestigeReset">Выполнить сброс без '+(era===0?'ледникового периода':'засухи')+'</button></p>');
+ earlyPrestigeOfferOwner=s.c;earlyPrestigeOfferKey=era+':'+run;
+ document.getElementById('earlyPrestigeContinue').onclick=()=>{if(!same())return;modal.close();if(era===0)startFirstIce(requiredIceAttempt(),false,true);else startGreatDrought(false,true)};
+ document.getElementById('earlyPrestigeReset').onclick=()=>{if(!same())return;cycleReset(0,'prestige-skip')};
+ return true;
+}
+function maybeOfferEarlyPrestige(){
+ if(!earlyPrestigeEligible()||earlyPrestigeOfferOwner===s.c&&earlyPrestigeOfferKey===epoch+':'+s.c.runs)return false;
+ return showEarlyPrestigeOffer();
+}
 function greatDroughtEraUI(g,set,full=false){
- if(epoch!==1||s.c.world!==0)return;
- const p=activeGreatDrought(),pending=greatDroughtPending();
- if(!pending)return;
+ if(s.c.world!==0||epoch>1)return;
+ const ice=activeFirstIce(),dry=activeGreatDrought(),ready=epoch===0?firstIceSafeAdvance():!greatDroughtPending(),eligible=earlyPrestigeEligible();
+ const name=epoch===0?'Ледниковый период':'Великая засуха';
+ const active=ice||dry;
+ eraStageButton.dataset.ready=String(ready||eligible);
  if(!full){
-  set(eraAdvanceLabel,p?'Великая засуха':'Эпоха 2/'+eraOutputTargets.length);
-  set(eraSteadyHud,p?'Запас: '+fmt(Math.min(s.e,p.goal),true)+'/'+fmt(p.goal,true):greatDroughtLevelText());
-  eraSteadyHud.title=p?greatDroughtProgressCopy(p):'Поднимите все источники Древнего Китая до 75 уровня.';
+  set(eraAdvanceLabel,active?name:ready?'Готово · переход':eligible?'Престиж доступен':'Эпоха '+(epoch+1));
+  set(eraSteadyHud,active?'Запас: '+fmt(Math.min(s.e,active.goal),true)+'/'+fmt(active.goal,true):ready?'Начать новый цикл':eligible?'Начать испытание':fmt(Math.min(s.sum,10000))+' / 10k');
+  eraSteadyHud.title=ice?firstIceProgressCopy(ice):dry?greatDroughtProgressCopy(dry):name;
   return;
  }
- eraReqPrestige.hidden=false;eraReqAccept.hidden=true;
- set(eraReqPrestige,p?greatDroughtProgressCopy(p):'Великая засуха длится пять минут активной игры. Для начала: '+greatDroughtLevelText()+'. '+(greatDroughtLevelsReady()?'Ожидайте зелёного лета.':'Поднимите каждый источник до 75 уровня.'));
- set(eraReqState,p?'Накопите запас для спасения водохранилища.':'Прежде чем перейти в новую эпоху, переживите Великую засуху.');
+ eraReqPrestige.hidden=false;eraReqNote.hidden=false;eraReqOutput.hidden=true;eraReqProgress.hidden=false;
+ eraReqProgress.value=active?(ice?firstIceShare(ice):greatDroughtShare(dry)):ready?1:Math.min(1,s.sum/10000);
+ set(eraReqNote,'Переход после успешного испытания: новая эпоха с костра, бонус престижа и артефакты сохраняются.');
+ set(eraReqState,active?'Накопите нужный запас энергии до конца испытания.':ready?'Долина спасена. Начните следующую эпоху с костра.':eligible?'Престиж доступен. Выберите испытание или сброс без перехода.':'Заработайте 10 000 энергии за цикл, чтобы открыть престиж.');
+ set(eraReqPrestige,ice?firstIceProgressCopy(ice):dry?greatDroughtProgressCopy(dry):name+' · испытание длится 5 минут активной игры.');
+ eraReqPin.hidden=true;eraReqAccept.hidden=!ready&&!eligible||!!active;
+ set(eraReqAccept,ready?'Перейти в следующую эпоху':'Выбрать испытание');
 }
 window.iskraGreatDroughtRain=()=>{const p=greatDroughtRecord();return s.c.world===0&&epoch===1&&p?.outcome==='won'&&p.rainUntil>clockNow()};
 window.iskraHanReservoirStage=()=>hanReservoirProgress().stage;
@@ -10736,7 +10736,7 @@ wipe.onclick=()=>{
 }
 onstorage=e=>{if(e.key==='iskraReset'){s={...fresh(),c:blankChronicle(),b:blankLocal()};onpagehide=null;location.reload()}}
 function show(t,p,y=false){yes.textContent='Переродиться';modal.scrollTop=0;transfer.hidden=t!=='От искры до звёзд';title.textContent=t;info.innerHTML=p;yes.hidden=!y;modal.showModal()}
-help.onclick=()=>show('От искры до звёзд',iskraInputText('<b>В начале пути</b> У первых людей есть поляна, один костёр и большие планы на Вселенную. Помогите им добыть первые 12 единиц энергии. Нажимайте на костёр, кнопку «Собрать» или пробел.<p><b>Первый путь</b><br>Постройте мельницу, откройте новость о разведке и отправьте отряд в лес. Через минуту заберите находку и решите, что важнее для поселения — сильнее разжечь огонь или научиться ловить ветер.</p><p><b>Истории жителей</b><br>Обычные прохожие не интерактивны. Если на поляне появился путешественник во времени, пасхалка или знак события, его можно осмотреть. В «Заданиях» можно взять поручение, продолжить историю и перечитать её финалы. При повторном прохождении попробуйте выбрать другой путь.</p><p><b>На поляне</b><br>Костёр даёт энергию за клик. С 10-го уровня хранитель поддерживает огонь сам. Нажимайте на здания, чтобы включать их способности. Каждые 1–3 минуты на поляне появляется бонус. За 7 секунд успейте нажать на него, чтобы получить энергию или на 30 секунд усилить клики вчетверо либо выработку вдвое.</p><p><b>Развитие</b><br>Эпохи открывает устойчивая выработка в секунду. Требования следующего перехода показаны в окне эпохи; её название и источники станут известны после открытия. Нажмите на номер эпохи, чтобы проверить условия. Когда они выполнены, нажмите «Перейти в следующую эпоху». Переход не сбрасывает постройки. Перерождение запускает отдельный новый цикл с костром в первой эпохе. В каждой новой эпохе открывается свой основной источник; у некоторых есть требования к другим постройкам. Например, водяной мельнице нужны мельница 4-го и костёр 3-го уровней. Временные усиления не считаются. Источники иногда платят вдвое: базовый шанс 4%, активный шанс повышают отмеченные артефакты, оставшиеся дары, события и бонусы (до 30%). Двойная выплата выделяется красным числом с «!». Офлайн и в требованиях эпох случайные выплаты не учитываются. Каждый уровень связанного объекта добавляет 1% к выработке его партнёра. Нажмите на название города, чтобы увидеть связи и выбрать модель развития. Постройки меняют облик только при переходе в новую эпоху. Уровни повышают мощность, но не меняют спрайт. Открытые облики показаны в карточке источника. Условия можно закрепить в окне эпохи; цель будет видна в «Событиях».</p><p><b>Открытия</b><br>Первое открытие доступно на 10-м уровне источника. Изучите его за энергию, чтобы узнать название. Обычные открытия действуют до перерождения. Доступный предел уровней и условия его повышения смотрите в разделе «Время».</p><p><b>Хроника цивилизации</b><br>Откройте «Цивилизацию» над поляной. В обзоре видно, что нужно жителям и как их счастье влияет на выработку. В «Долине» вас ждут соседи, раскопки и эволюция. В «Автоматике» настройте расходы. Знак ✶ подскажет, когда пора принять решение или забрать награду.</p><p><b>Будущее человечества</b><br>Нажмите на шкалу Кардашёва, чтобы увидеть цели и мегапроекты. За цикл нужно накопить 10 000 энергии для обычного перерождения. Переход на следующую эпоху доступен по её собственным условиям, даже без этой суммы.</p>')+(saveOK?'Игра сохраняется в этом браузере. Энергия за время отсутствия начисляется только при подтверждённом времени.':'Сохранение недоступно в этом браузере.'))
+help.onclick=()=>show('От искры до звёзд',iskraInputText('<b>В начале пути</b> У первых людей есть поляна, один костёр и большие планы на Вселенную. Помогите им добыть первые 12 единиц энергии. Нажимайте на костёр, кнопку «Собрать» или пробел.<p><b>Первый путь</b><br>Постройте мельницу, откройте новость о разведке и отправьте отряд в лес. Через минуту заберите находку и решите, что важнее для поселения — сильнее разжечь огонь или научиться ловить ветер.</p><p><b>Истории жителей</b><br>Обычные прохожие не интерактивны. Если на поляне появился путешественник во времени, пасхалка или знак события, его можно осмотреть. В «Заданиях» можно взять поручение, продолжить историю и перечитать её финалы. При повторном прохождении попробуйте выбрать другой путь.</p><p><b>На поляне</b><br>Костёр даёт энергию за клик. С 10-го уровня хранитель поддерживает огонь сам. Нажимайте на здания, чтобы включать их способности. Каждые 1–3 минуты на поляне появляется бонус. За 7 секунд успейте нажать на него, чтобы получить энергию или на 30 секунд усилить клики вчетверо либо выработку вдвое.</p><p><b>Развитие</b><br>Эпохи открывает устойчивая выработка в секунду. Требования следующего перехода показаны в окне эпохи; её название и источники станут известны после открытия. Нажмите на номер эпохи, чтобы проверить условия. Когда они выполнены, нажмите «Перейти в следующую эпоху». В первых двух эпохах престиж открывает катастрофу. Только успешное испытание позволяет перейти в следующую эпоху: новый цикл начинается с костра, артефакты и бонусы престижа сохраняются. В каждой новой эпохе открывается свой основной источник; у некоторых есть требования к другим постройкам. Например, водяной мельнице нужны мельница 4-го и костёр 3-го уровней. Временные усиления не считаются. Источники иногда платят вдвое: базовый шанс 4%, активный шанс повышают отмеченные артефакты, оставшиеся дары, события и бонусы (до 30%). Двойная выплата выделяется красным числом с «!». Офлайн и в требованиях эпох случайные выплаты не учитываются. Каждый уровень связанного объекта добавляет 1% к выработке его партнёра. Нажмите на название города, чтобы увидеть связи и выбрать модель развития. Постройки меняют облик только при переходе в новую эпоху. Уровни повышают мощность, но не меняют спрайт. Открытые облики показаны в карточке источника. Условия можно закрепить в окне эпохи; цель будет видна в «Событиях».</p><p><b>Открытия</b><br>Первое открытие доступно на 10-м уровне источника. Изучите его за энергию, чтобы узнать название. Обычные открытия действуют до перерождения. Доступный предел уровней и условия его повышения смотрите в разделе «Время».</p><p><b>Хроника цивилизации</b><br>Откройте «Цивилизацию» над поляной. В обзоре видно, что нужно жителям и как их счастье влияет на выработку. В «Долине» вас ждут соседи, раскопки и эволюция. В «Автоматике» настройте расходы. Знак ✶ подскажет, когда пора принять решение или забрать награду.</p><p><b>Будущее человечества</b><br>Нажмите на шкалу Кардашёва, чтобы увидеть цели и мегапроекты. За цикл нужно накопить 10 000 энергии для обычного перерождения. Переход на следующую эпоху доступен по её собственным условиям, даже без этой суммы.</p>')+(saveOK?'Игра сохраняется в этом браузере. Энергия за время отсутствия начисляется только при подтверждённом времени.':'Сохранение недоступно в этом браузере.'))
 const bonus=()=>Math.max(0,Math.floor(Math.log10(s.sum/1000)))
 const firstIcePrestigeBonus=()=>Math.max(1,bonus())
 function latePrestigePreview(depth,n=bonus()){
@@ -10745,7 +10745,7 @@ function latePrestigePreview(depth,n=bonus()){
  const later=prestigeMultiplier(depth?1:s.m+n,LATE_PRESTIGE_ERA,points)
  return '<br>С 11-й эпохи постоянный множитель в следующем цикле: <b>×'+ru.format(later)+'</b>.'+(credit?' Опыт развитой цивилизации: +'+ru.format(credit)+'.':'')
 }
-reset.onclick=()=>{tick();advance();if(requiredIceAttempt()||activeFirstIce()||firstIceSafeAdvance()||activeGreatDrought()){showEraGate();return}let n=bonus();show('Перерождение',prestigeSummary()+'Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Советники, экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Постройки, энергия, обычные открытия и временные бонусы обнулятся. Вы вернётесь в первую эпоху «Первая искра»: на поляне останется только костёр первого уровня. Обычный множитель в новом цикле: <b>×'+ru.format(prestigeMultiplier(s.m+n,0))+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.'+latePrestigePreview(false,n):'Наберите 10 000 энергии за цикл, чтобы поднять обычный множитель до ×'+ru.format(prestigeMultiplier(s.m+1,0))+'.'),!!n);yes.onclick=()=>cycleReset()}
+reset.onclick=()=>{tick();advance();if(s.c.world===0&&epoch<2){if(earlyPrestigeEligible())showEarlyPrestigeOffer();else showEraGate();return}let n=bonus();show('Перерождение',prestigeSummary()+'Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Советники, экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Постройки, энергия, обычные открытия и временные бонусы обнулятся. Вы вернётесь в первую эпоху «Первая искра»: на поляне останется только костёр первого уровня. Обычный множитель в новом цикле: <b>×'+ru.format(prestigeMultiplier(s.m+n,0))+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.'+latePrestigePreview(false,n):'Наберите 10 000 энергии за цикл, чтобы поднять обычный множитель до ×'+ru.format(prestigeMultiplier(s.m+1,0))+'.'),!!n);yes.onclick=()=>cycleReset()}
 const nextUpgradeLot='next',purchaseLots=[1,10,25,100,nextUpgradeLot]
 const purchasePreferenceKey='iskraPurchaseLotV1'
 function purchaseModeFrom(value){return purchaseLots.find(mode=>String(mode)===String(value))??1}
@@ -11732,12 +11732,7 @@ function nextObjective(){
     const missing=earlyWonderSourceIds(era).filter(i=>s.l[i]<earlyWonderLevel).sort((a,b)=>s.l[a]-s.l[b]),id=missing.find(i=>!required(i))??missing[0];
     if(id!==undefined)return objective(nameOf(id)+' '+s.l[id]+'/'+earlyWonderLevel+' · чудо эпохи','source:'+id,'Все источники до 25 уровня');
    }
-   if(!firstIceLevelsReady()){
-    const missing=firstIceSources().filter(i=>s.l[i]<firstIceLevelGate).sort((a,b)=>s.l[a]-s.l[b])
-    const id=missing.find(i=>!required(i))??missing[0]
-    return objective(nameOf(id)+' '+s.l[id]+'/'+firstIceLevelGate+' · подготовка к холоду','source:'+id,'Все шесть источников до 30 уровня')
-   }
-   return objective('Холодный фронт · ждём лето','era-gate','Подготовка к ледниковому периоду')
+   return objective(earlyPrestigeEligible()?'Престиж доступен · Ледниковый период':'Накопите 10 000 энергии за цикл','era-gate','Испытание престижа')
   }
   if(!g.wonder.ready){
    const missing=earlyWonderSourceIds(era).filter(i=>s.l[i]<earlyWonderLevel).sort((a,b)=>s.l[a]-s.l[b]),id=missing.find(i=>!required(i))??missing[0];
@@ -11745,9 +11740,7 @@ function nextObjective(){
    return objective('Развивайте источники для чуда эпохи','wonder-goal','Открыть условия эпохи')
   }
   if(era===1&&greatDroughtPending()){
-   const missing=greatDroughtSourceIds().filter(i=>s.l[i]<GREAT_DROUGHT_LEVEL).sort((a,b)=>s.l[a]-s.l[b]),id=missing.find(i=>!required(i))??missing[0];
-   if(id!==undefined)return objective(nameOf(id)+' '+s.l[id]+'/'+GREAT_DROUGHT_LEVEL+' · подготовка к засухе','source:'+id,'Все восемь источников до 75 уровня');
-   return objective('Великая засуха · ждём лето','era-gate','Подготовка к Великой засухе')
+   return objective(earlyPrestigeEligible()?'Престиж доступен · Великая засуха':'Накопите 10 000 энергии за цикл','era-gate','Испытание престижа')
   }
   return objective(g.ready?'Условия перехода выполнены':'Выработка: '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target),'era-gate','Проверить условия следующей эпохи')
  }
@@ -37586,7 +37579,7 @@ function folkloreStep(f,dt,c,spot){
 function newStory(seed=Math.floor(Math.random()*1e8)){
  return {seed,serial:0,ends:Array(30).fill(0),active:Array(30).fill(0),uses:Array(30).fill(0),quest:-1,seen:[],sagaSeen:[],done:0,count:0,harvest:0,pieces:[],news:[],used:0}
 }
-function newArchive(){return {introSafeMS:0,longjiDiscovered:false,firstIce:normalizeFirstIce(),iceResetReceipt:null,meteorImpact:normalizeMeteorImpact(),ridgeReward:normalizeRidgeReward(),airFlybys:airFlybySaved(),skyCivilLedger:[],folklore:normalizeFolklore(),festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:16},()=>[0,0]),epic:[],highTech:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],encyclopediaPeaks:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
+function newArchive(){return {introSafeMS:0,longjiDiscovered:false,earlyClimateCycles:[0,0],firstIce:normalizeFirstIce(),iceResetReceipt:null,meteorImpact:normalizeMeteorImpact(),ridgeReward:normalizeRidgeReward(),airFlybys:airFlybySaved(),skyCivilLedger:[],folklore:normalizeFolklore(),festiveGiftYear:0,festiveNoticeYear:0,calendar:clockNow(),nextUfo:72000+Math.random()*108000,after:0,mystic:Array.from({length:16},()=>[0,0]),epic:[],highTech:[],known:[],levels:Array(30).fill(0),ages:[],mountains:[],encyclopediaPeaks:[],events:[],past:[],seconds:0,watts:0,stage:0,ring:0,stars:0}}
 const story=()=>s.b.story,archive=()=>s.c.library
 const lineage=x=>peoples[x.seed%12]+' · '+region[x.seed%5]+' №'+(x.serial+1)
 const civilization=x=>x.seed%5
@@ -37665,6 +37658,7 @@ function migrate(c,b,raw,local){
  h.longjiDiscovered=a.longjiDiscovered===true
  h.firstIce=normalizeFirstIce(a.firstIce)
  h.greatDroughtV1=normalizeGreatDrought(a.greatDroughtV1)
+ h.earlyClimateCycles=[0,1].map(i=>Number.isSafeInteger(a.earlyClimateCycles?.[i])?Math.max(0,Math.min(1e9,a.earlyClimateCycles[i])):i===0?Math.max(0,Math.min(1e9,c.runs)):Math.max(0,Math.min(1e9,Number(a.greatDroughtV1?.outcome==='lost'))))
  const hr=a.hanReservoirV2;if(hr?.run===c.runs&&Number.isFinite(hr.build)&&Number.isFinite(hr.fill))h.hanReservoirV2={run:c.runs,build:Math.max(0,Math.min(120000,hr.build)),fill:hr.build>=120000?Math.max(0,Math.min(30000,hr.fill)):0};
  h.mammothRewardDay=mammothRewardStamp(a.mammothRewardDay)
  h.iceResetReceipt=normalizeIceResetRecord(a.iceResetReceipt)
@@ -43568,22 +43562,25 @@ function cycleReset(depth=0,cause=''){
  const impact=archive().meteorImpact,forced=cause==='first-meteor'
  if(forced&&(depth||s.c.world!==0||impact?.stage!==3))return false
  if(!forced&&s.c.world===0&&impact?.stage===3){modal.close();return false}
- const firstIce=cause==='first-ice',ice=activeFirstIce()
- const dry=activeGreatDrought(),greatDroughtLoss=cause==='great-drought';
- if(greatDroughtLoss&&(!dry||greatDroughtShare(dry)<1||depth)||dry&&!greatDroughtLoss)return false
- if(firstIceSafeAdvance()&&!forced)return false
- if(firstIce&&(!ice||firstIceShare(ice)<1||depth))return false
- if(ice&&!firstIce)return false
- if(requiredIceAttempt()&&!firstIce)return false
- // A prestige always begins a fresh run in the first era.
- const eraAfter=0
+ const firstIce=cause==='first-ice',ice=activeFirstIce(),iceWin=cause==='first-ice-win',wonIce=archive().firstIce;
+ const dry=activeGreatDrought(),greatDroughtLoss=cause==='great-drought',dryWin=cause==='great-drought-win',wonDry=greatDroughtRecord(),skip=cause==='prestige-skip';
+ const early=s.c.world===0&&epoch<2;
+ if(greatDroughtLoss&&(!dry||greatDroughtShare(dry)<1||depth)||dry&&!greatDroughtLoss)return false;
+ if(firstIce&&(!ice||firstIceShare(ice)<1||depth)||ice&&!firstIce)return false;
+ if(iceWin&&(!early||epoch!==0||!wonIce?.survived||wonIce.safeClaimed||depth))return false;
+ if(dryWin&&(!early||epoch!==1||wonDry?.outcome!=='won'||depth))return false;
+ if(skip&&(!earlyPrestigeEligible()||depth))return false;
+ if(early&&!forced&&!(firstIce||iceWin||greatDroughtLoss||dryWin||skip))return false;
+ if(!early&&(firstIce||iceWin||greatDroughtLoss||dryWin||skip))return false;
+ const eraAfter=early?(iceWin||dryWin?epoch+1:epoch):0;
+ const previousEra=epoch;
  if(!forced&&meteorScene)meteorScene=null
  let c=s.c,m=heritage(),p=life(),n=bonus()
- if(forced||firstIce||greatDroughtLoss)n=Math.max(1,n)
+ if(forced||firstIce||greatDroughtLoss||iceWin||dryWin)n=Math.max(1,n)
  if(!n||depth&&!mayReset(depth-1))return false
  const meteorArchive=forced?story().news.filter(row=>row[0]===METEOR_NEWS):null
- const iceArchive=firstIce?story().news.filter(row=>row[0]===FIRST_ICE_NEWS):null
- const droughtArchive=greatDroughtLoss?story().news.filter(row=>row[0]===GREAT_DROUGHT_NEWS):null
+ const iceArchive=firstIce||iceWin?story().news.filter(row=>row[0]===FIRST_ICE_NEWS):null
+ const droughtArchive=greatDroughtLoss||dryWin?story().news.filter(row=>row[0]===GREAT_DROUGHT_NEWS):null
  const prestigeBefore=latePrestigePoints()
  archive().past.push([story().seed,story().serial,c.world,Math.floor(p.year),score,s.sum,depth,c.wins.length,c.display<0?epoch%16:wonderArtId(c.display)])
  if(archive().past.length>60)archive().past.shift()
@@ -43595,6 +43592,7 @@ function cycleReset(depth=0,cause=''){
  // accumulated late-era share when this happens.
  m.prestigePoints=Math.min(1e9,Math.max(prestigeBefore+credit,depth?s.m-1:0))
  c.xp+=essence();c.runs++;soundFX('era_prestige',9)
+ if(early){archive().earlyClimateCycles??=[0,0];archive().earlyClimateCycles[previousEra]=(archive().earlyClimateCycles[previousEra]??0)+1}
  if(c.rareDiscount?.world===c.world)delete c.rareDiscount
  const oldStory=story()
  let b=blankLocal(),q=b.life;b.outputEra=eraAfter;b.story.serial=c.runs;q.rival=1+b.story.seed%16
@@ -43616,13 +43614,18 @@ function cycleReset(depth=0,cause=''){
    reserve:Math.max(0,s.e),need:ice.goal,multiplier:prestigeMultiplier(s.m+n,eraAfter),seen:false})
  }
  if(greatDroughtLoss){archive().greatDroughtV1={...dry,active:false,outcome:'lost',receiptSeen:false};b.story.news=droughtArchive}
+ if(iceWin){addUnique(c.relic,firstIceRelicId);wonIce.safeClaimed=true;wonIce.safeAdvance=false;wonIce.victoryMultiplier=prestigeMultiplier(s.m+n,eraAfter);wonIce.victorySeen=false;b.story.news=iceArchive}
+ if(dryWin){addUnique(c.relic,greatDroughtRelicId);b.story.news=droughtArchive;wonDry.receiptSeen=false}
+ if(skip&&previousEra===0){archive().firstIce.armedRun=null;archive().firstIce.armedAttempt=null}
+ if(skip&&previousEra===1)archive().greatDroughtV1=null;
  wellPaidAt=-Infinity;sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();for(const label of sparkTapLabels){label.at=-Infinity;label.amount=0;label.critical=false}sparkTapSlot=0;clearDoubleIncome();delete c.doubleGuest;clearFirstEnergyGuide()
  s={...fresh(depth?1:s.m+n),c,b}
  schedule(s.time);epoch=-1;leader=-1;plotKey='';advance();economy();logYear(9,c.runs)
  if(forced)report(METEOR_NEWS,3,impact.attempt)
  if(firstIce)firstIceNews(ice.attempt===1?3:6)
  if(greatDroughtLoss)greatDroughtNews(4)
- focusGroup=-1;filterBar.value=-1;weatherTick();learned=false;checkStar();lab.scrollTop=0;switchTab(false);list.scrollTop=0;modal.close();save();render();return true
+ if(iceWin||dryWin){soundFX('era_next',8);report(4,epoch);rememberHudEvent('Новая эпоха началась с костра. Бонус престижа: '+prestigeLabel()+'.')}
+ focusGroup=-1;filterBar.value=-1;weatherTick();learned=false;checkStar();lab.scrollTop=0;switchTab(false);list.scrollTop=0;if(eraReq.open)eraReq.close();if(modal.open)modal.close();save();render();return true
 }
 function bestRating(){return Math.max(0,...life().rare)}
 function mayReset(i){return bonus()>0&&score>=tierGates[i]&&heritage().depth>=i}
@@ -44143,7 +44146,7 @@ const pioneers=splitWords('Механик и математик|Мастер В�
 const guilds=splitWords('земледелие|гидрология|инженерия|математика|астрономия|биология|мореплавание|металлургия|программирование|космонавтика')
 for(let a of splitWords('Специалист|Исследователь|Практик|Наставник|Консультант|Мастер|Организатор|Руководитель проекта|Главный эксперт'))for(let b of guilds)pioneers.push(a+' · '+b)
 const relics=splitWords('Кремень|Амулет|Сосуд|Свиток|Печать|Монета|Компас|Песочные часы|Карта|Линза|Хронометр|Кристалл|Ядро|Матрица|Ключ').flatMap(a=>splitWords('предков|горных рек|Атлантиды|императора|кочевников|мореплавателя|алхимика|первопроходца|звёзд|вечности').map(b=>a+' '+b))
-relics.push(firstIceRelicName)
+relics.push(firstIceRelicName,greatDroughtRelicName)
 const firstIceRelicIcon='<svg aria-hidden="true" width="38" height="42" viewBox="0 0 38 42" style="float:left;margin:1px 9px 3px 0"><path fill="#356388" stroke="#bce6f4" stroke-width="1.45" d="M19 2l13 8 4 17-11 13-16-3-7-13 6-16Z"/><path fill="#81c0e0" d="M8 8l11-6 13 8-11 6-12 21-7-13Z"/><path fill="#194164" d="M21 16l11-6 4 17-11 13Z"/><path fill="#f3a252" d="M19 16c2 6 8 8 7 14-1 5-10 6-12 0-1-3 1-7 5-14Z"/><path fill="#ffdd99" d="M20 24c3 2 3 6 0 7-3-1-3-4 0-7Z"/></svg>'
 // ISKRA_PERMANENT_ERA_WONDER_V2: immutable selection per era, separate
 // from the historical exhibition of any extra wonders earned on old saves.
@@ -44730,7 +44733,7 @@ function safeChronicle(raw={},local={},inside=false){
  if(rd&&Number.isInteger(rd.id)&&rd.id>=0&&rd.id<names.length&&Number.isInteger(rd.world)&&rd.world>=0&&rd.world<9&&Number.isSafeInteger(rd.from)&&rd.from>=0&&Number.isSafeInteger(rd.wall)&&rd.wall>0&&Date.now()>=rd.wall&&Date.now()<rd.wall+rareDiscountMs)c.rareDiscount={id:rd.id,world:rd.world,from:Math.min(clockNow(),rd.from),wall:rd.wall}
  const ok=(x,max)=>Number.isInteger(x)&&x>=0&&x<=max
  for(let k of ['xp','runs','trips','peak','world','display'])if(ok(raw[k],k==='world'?8:k==='display'?feats.length-1:1e90))c[k]=raw[k]
- for(let [k,n] of Object.entries({heroes:100,relic:151,wins:300,wonders:feats.length,ends:30,secrets:8,techs:9,crew:100})){
+ for(let [k,n] of Object.entries({heroes:100,relic:152,wins:300,wonders:feats.length,ends:30,secrets:8,techs:9,crew:100})){
   if(Array.isArray(raw[k]))c[k]=[...new Set(raw[k].filter(i=>ok(i,n-1)))]
  }
  c.crew=c.crew.filter(i=>c.heroes.includes(i)).slice(0,3)
@@ -44957,7 +44960,7 @@ function economicModel(permanent=false,era=epoch){
  const warMood=tribeWarMood(permanent);joy=Math.max(0,joy-warMood.war-warMood.loss-(skyMood?.negativePoints??0)-(researchNeed?.penalty??0)-(warNeed?.penalty??0)-(wonderNeed?.penalty??0))
  let popCount=Math.max(1,Math.floor(levelScore**1.32*(.5+joy/100)*(1+.2*c.tree[1])*(active(2)?1.5:1)))
  let network=chains.map(([,m,...ids])=>Math.floor(Math.min(...ids.map(i=>l[i]))/10))
- const commonRelics=c.relic.filter(i=>i<firstIceRelicId),iceRelicBonus=c.relic.includes(firstIceRelicId)?1.05:1
+ const commonRelics=c.relic.filter(i=>i<firstIceRelicId),iceRelicBonus=(c.relic.includes(firstIceRelicId)?1.05:1)*(c.relic.includes(greatDroughtRelicId)?1.05:1)
  let complete=[c.wins.length===300,commonRelics.length===150,c.heroes.length===100,c.ends.length===30,activeWonders.length===wondersByEra.length].filter(Boolean).length
  let cityFactor=(1+c.wins.length*.002+commonRelics.length*.005+c.ends.length*.08+c.techs.length*.08+wonderProduction+complete*.25)*(1+.12*c.tree[0])*(active(1)?1.25:1)*(active(6)?10:1)*(1+joy/200)*(1+Math.log10(popCount)*.08)
  let cycleBonus=(1+wonderTap)*(active(0)?1.5:1)*(a[0]===1?1.25:1)
@@ -45564,6 +45567,7 @@ function panel(){
    const basic=list.filter(i=>i<firstIceRelicId),wonIce=list.includes(firstIceRelicId)
    html+=card('Постоянные бонусы · '+basic.length+'/150','Общее производство +'+ru.format(basic.length*.5)+'% · '+branches.map((v,j)=>v+' +'+basic.filter(i=>i%5===j).length+'%').join(' · '))
    html+=card((wonIce?firstIceRelicIcon:'')+'Уникальный · '+firstIceRelicName,wonIce?relicEffect(firstIceRelicId)+'. Сохраните огонь, и он останется с вами после престижа.':'Сохраните поселение при первом обледенении: накопите запас энергии, рассчитанный по доходу перед похолоданием, до полного замерзания.',wonIce?button('Итог спасения','ice-victory'):'')
+    if(list.includes(greatDroughtRelicId))html+=card('Уникальный · '+greatDroughtRelicName,relicEffect(greatDroughtRelicId)+'. Артефакт сохранён после Великой засухи.');
    all=all.slice(0,firstIceRelicId)
   }
   if(museumTab===2){
@@ -50790,7 +50794,7 @@ function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
  iceSummaryText('iceSummaryCopy',ice?'С гор идёт холодный фронт. Река и тропы постепенно замерзают. '+(firstIceTimed(ice)?'Обледенение длится ровно пять минут активной игры. '+firstIceEntryFormula(ice)+' Исход решится на 100%.':'Шкала обледенения растёт по мере выработки энергии, а не по таймеру.')+' По мере замерзания выработка снижается до −80% дополнительно к погодным штрафам.':'Обледенение достигло 100%. Энергии на обогрев не хватило, и поселение пришлось начать заново.')
  if(ice){
   paintIceSummaryReserve(ice)
-  iceSummaryText('iceSummaryNext',ice.attempt===1?(firstIceTimed(ice)?'Держите нужный запас к концу пяти минут. Обогрев включится автоматически на 100%. После спасения можно перейти в следующую эпоху без сброса, когда выполнены условия эпохи.':'Соберите нужный запас до полного замерзания. Обогрев включится автоматически. После спасения можно перейти в следующую эпоху без сброса, когда выполнены условия эпохи.'):'Держите нужный запас к концу обледенения. '+(ice.attempt===3?'Эта энергия запустит установку, которая позволит использовать холод.':'Эта энергия сохранит тепло и откроет путь к следующей эпохе.'))
+  iceSummaryText('iceSummaryNext',ice.attempt===1?(firstIceTimed(ice)?'Держите нужный запас к концу пяти минут. Обогрев включится автоматически на 100%. После спасения следующая эпоха начнётся с костра, с бонусом престижа и артефактом.':'Соберите нужный запас до полного замерзания. Обогрев включится автоматически. После спасения следующая эпоха начнётся с костра, с бонусом престижа и артефактом.'):'Держите нужный запас к концу обледенения. '+(ice.attempt===3?'Эта энергия запустит установку, которая позволит использовать холод.':'Эта энергия сохранит тепло и откроет путь к следующей эпохе.'))
  }else{
   iceSummaryText('iceSummaryStats','В запасе было '+exactIceEnergy(r.reserve)+' из '+exactIceEnergy(r.need)+'. Не хватило '+exactIceEnergy(r.need-r.reserve)+'.')
   iceSummaryText('iceSummaryNext','Начался новый цикл с костра. Энергия, постройки и открытия этого цикла сброшены. Артефакты и постоянные улучшения сохранены. Множитель престижа: ×'+ru.format(r.multiplier)+'.')
@@ -50834,7 +50838,7 @@ const iceVictory=document.getElementById('iceVictory')
 const iceVictoryTxt=id=>document.getElementById(id)
 function showIceVictory(){
  const p=archive().firstIce
- if(!p?.survived||p.attempt!==1||!s.c.relic.includes(firstIceRelicId))return false
+ if(!p?.survived||!s.c.relic.includes(firstIceRelicId))return false
  const set=(id,txt)=>{iceVictoryTxt(id).textContent=txt}
  set('iceVictoryStats','Потрачено на обогрев: '+iceBudgetLabel(p.goal)+'. Обледенение остановилось на '+firstIcePercent(p)+'%.')
  iceVictoryTxt('iceVictoryIcon').innerHTML=firstIceRelicIcon
@@ -50844,11 +50848,8 @@ function showIceVictory(){
  next.hidden=!pending
  if(pending){
   const g=eraGate()
-  set('iceVictoryPrestige','При переходе в следующую эпоху: множитель престижа ×'+ru.format(prestigeMultiplier(s.m+firstIcePrestigeBonus(),1))+'. Постройки, открытия и остаток энергии сохранятся.')
-  const missing=[]
-  if(!g.wonder.ready)missing.push(g.wonder.selected==null?'выбрать и построить чудо первой эпохи':'завершить «'+feats[g.wonder.selected]+'»')
-  if(!g.powerReady)missing.push('достичь '+eraOutputLabel(g.target)+' устойчивой выработки')
-  set('iceVictoryConditions',missing.length?'Для перехода осталось: '+missing.join(' и ')+'.':'Все условия выполнены. Подтвердите переход без сброса в окне эпохи.')
+  set('iceVictoryPrestige','При переходе в следующую эпоху: множитель престижа ×'+ru.format(prestigeMultiplier(s.m+firstIcePrestigeBonus(),1))+'. Новая эпоха начнётся с костра.')
+  set('iceVictoryConditions','Подтвердите переход к новому циклу с костра.')
  }else{
   set('iceVictoryPrestige',p.victoryMultiplier?'Множитель престижа при переходе начислен: ×'+ru.format(p.victoryMultiplier)+'.':'Бонус престижа начислен при переходе.')
   set('iceVictoryConditions','Артефакт сохранён в музее. Его бонус действует и после перерождений.')
@@ -50857,13 +50858,13 @@ function showIceVictory(){
  return true
 }
 function maybeShowIceVictory(){
- if(!booted||!firstIceSafeAdvance()||archive().firstIce.victorySeen||document.hidden||vkHidden||overlayPause||
+ if(!booted||!archive().firstIce?.survived||!s.c.relic.includes(firstIceRelicId)||archive().firstIce.victorySeen||document.hidden||vkHidden||overlayPause||
   rotatePhone.matches||navigatorOverlayOpen()||performance.now()-firstIceAfterAt<2300)return
  showIceVictory()
 }
 iceVictory.addEventListener('close',()=>{
  const p=archive().firstIce
- if(p?.attempt===1&&p.survived&&!p.victorySeen){p.victorySeen=true;save()}
+ if(p?.survived&&!p.victorySeen){p.victorySeen=true;save()}
 })
 iceVictory.addEventListener('keydown',e=>{if(e.code==='Space')e.stopPropagation()})
 iceVictoryTxt('iceVictoryClose').onclick=()=>iceVictory.close()
@@ -50953,20 +50954,12 @@ function showEraGate(){
  updateEraChoice()
 }
 function advanceAfterFirstIce(expected){
- if(!firstIceSafeAdvance()||!booted||expected!==1)return false
- tick();advance()
- if(!firstIceSafeAdvance()||!eraGate(expected).ready)return false
- // Grant the ordinary prestige multiplier, not a reset. No repeat claim,
- // zeroing of local progress, or increment of the actual reset count.
- archive().firstIce.safeClaimed=true;s.m+=firstIcePrestigeBonus()
- archive().firstIce.victoryMultiplier=prestigeMultiplier(s.m,expected)
- s.b.outputEra=expected;delete s.b.eraGoal;plotKey='';signature=''
- advance();economy();soundFX('era_prestige',9);soundFX('era_next',8);report(4,epoch)
- rememberHudEvent('Древний Китай · Переход без сброса. Бонус престижа: '+prestigeLabel()+'.')
- save();render();return true
+ if(!booted||expected!==1||!firstIceSafeAdvance())return false;
+ addUnique(s.c.relic,firstIceRelicId);return cycleReset(0,'first-ice-win');
 }
 function tryNextEra(expected=epoch+1){
  if(!booted||expected!==epoch+1)return false
+ if(s.c.world===0&&epoch<2){if(epoch===0)return advanceAfterFirstIce(expected);if(epoch===1&&!greatDroughtPending()&&!activeGreatDrought()){addUnique(s.c.relic,greatDroughtRelicId);return cycleReset(0,'great-drought-win')}return false}
  tick();advance()
  if(expected!==epoch+1||activeFirstIce()||requiredIceAttempt()||s.c.world===0&&archive().meteorImpact?.stage===3)return false
  const gate=eraGate()
@@ -50982,7 +50975,8 @@ eraPinTile.onclick=showEraGate
 for(const el of [eraStageButton,eraPinTile,eraReq])el.addEventListener('keydown',e=>{if(e.code==='Space')e.stopPropagation()})
 eraReqAccept.onclick=()=>{
  const expected=epoch+1
- if(tryNextEra(expected))eraReq.close()
+ if(s.c.world===0&&epoch<2&&earlyPrestigeEligible()){eraReq.close();showEarlyPrestigeOffer();return}
+ if(tryNextEra(expected)){if(eraReq.open)eraReq.close()}
  else updateEraChoice()
 }
 eraReqPin.onclick=()=>{
@@ -52222,7 +52216,13 @@ let lastFrameCount=null,lastFrameTime=performance.now(),realFPS=null
 function update(){if(!booted)return;const n=window.iskraDepthSortStats?.frames,now=performance.now();if(Number.isFinite(n)&&lastFrameCount!==null&&now-lastFrameTime>=1800){realFPS=Math.max(0,Math.round((n-lastFrameCount)*1000/(now-lastFrameTime)));lastFrameCount=n;lastFrameTime=now}else if(Number.isFinite(n)&&lastFrameCount===null){lastFrameCount=n;lastFrameTime=now}const x=status();statusEl.textContent='Эпоха '+x.epoch+' · '+seasonWords[x.season]+' · '+dayPartNames[x.part]+' · '+clouds[x.weather]+(x.event>=0?' · '+(events[x.event]?.[0]??''):'')+(realFPS===null?'':' · '+realFPS+' FPS')}
 async function run(fn){try{safe();statusEl.textContent='Запуск…';await fn();update()}catch(e){statusEl.textContent='⚠ '+e.message}}
 menu('Эпоха',Array.from({length:21},(_,i)=>[i,(i+1)+' · '+(i===0?'Доисторическая':epochs[i]??'Эпоха цивилизации')]),setEra)
-menu('Сезон',seasonWords.map((x,i)=>[i,x]),season)
+btn('Престиж: показать выбор',()=>{safe();if(epoch>1)throw Error('Выберите I или II эпоху');stopEvents();closePanels();s.sum=Math.max(10000,s.sum);s.e=Math.max(1000,s.e);advance();economy();return showEarlyPrestigeOffer()});
+ menu('Престиж: итог',[['win','Победа через 5 минут'],['loss','Неудача через 5 минут']],result=>{
+  safe();closePanels();const p=activeFirstIce(),d=activeGreatDrought();if(!p&&!d)throw Error('Сначала нажмите «Продолжить» в выборе престижа');
+  if(p){p.briefSeen=true;p.elapsedPlayMS=firstIceDurationMS;s.e=result==='win'?p.goal*1.001:0;return stepFirstIce(performance.now())}
+  d.briefSeen=true;d.elapsed=GREAT_DROUGHT_MS;s.e=result==='win'?d.goal*1.001:0;greatDroughtClock.owner=d;greatDroughtClock.last=performance.now();return stepGreatDrought(performance.now()+1)
+ });
+ menu('Сезон',seasonWords.map((x,i)=>[i,x]),season)
 menu('Время суток',[['natural','Естественное'],['morning','Утро'],['day','День'],['evening','Вечер'],['night','Ночь']],daytime)
 menu('Погода',[['natural','Естественная'],...clouds.map((x,i)=>[i,x])],weather)
 menu('Событие',[...events.map((x,i)=>[i,x[0]]).filter(x=>![17,19,20].includes(x[0])),['front','Бора: облачный фронт'],['gale','Бора: ураган'],['drought','Засуха'],['great-drought','Великая засуха · II эпоха'],['fire','Лесной пожар'],['ice','Ледниковый период'],['meteor','Падение метеорита']],disaster)
