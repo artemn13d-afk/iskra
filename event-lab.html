@@ -45189,6 +45189,27 @@ function tribeGoalStatement(d){
  return '<p class="tribe-stated-intention">«'+esc(words[p.goal]||words[0])+'»</p>'
 }
 function tribePerson(d){return d.personality??(d.personality=tribePersonality(1))}
+// The original character and goal never reroll. A tactical, reversible stance
+// is derived from the actual situation and the neighbour's own temperament.
+// No game resource is changed by observing the face.
+function tribeSituation(d,p=tribePerson(d),playerRate=0){
+ const clamp=v=>Math.max(0,Math.min(1,Number.isFinite(v)?v:0))
+ const e=d.economy||{},w=d.war||{},x=d.strategy||{}
+ const scarcity=e.eps>0?clamp(1-e.reserve/Math.max(1,e.eps*105)):0
+ const hardship=x.hardship&&!x.hardship.assisted?clamp(x.hardship.severity/3):0
+ const recent=(d.history||[]).slice(-5);let battle=0
+ for(let i=recent.length-1;i>=0;i--){const a=recent[i][0];if(a==='victory'||a==='defeat'){battle=(a==='victory'?1:-1)*(.80-(recent.length-1-i)*.12);break}}
+ const pressure=e.eps>0&&playerRate>0?clamp((Math.log2(playerRate/e.eps)-.2)/2.8):0
+ const fight=w.fight?.own>0&&w.fight?.foe>0?clamp((Math.log2(w.fight.own/w.fight.foe)-.1)/2):0
+ const danger=clamp(Math.max(scarcity*.93,hardship*.9,Math.max(0,battle),pressure*.86,fight*.85))
+ const h=p.honesty/100,r=p.responsibility/100,c=p.courage/100,l=p.loyalty/100,g=p.greed/100
+ const firm=h>=.70&&r>=.60&&c>=.58
+ const pliability=firm?0:clamp((1-h)*(.72+.18*g+.14*(1-l))*(1-.18*r))
+ const fawn=clamp(pliability*danger*(p.goal===3?1.12:1))
+ const assertive=clamp(pliability*(1-danger)*(.62+.38*g)*(.8+.2*c))
+ return {danger,fawn,assertive,firm}
+}
+function tribeCurrentSituation(d,p=tribePerson(d)){return tribeSituation(d,p,typeof tribeWarRate==='function'?tribeWarRate():0)}
 function tribeUnit(d,id,salt=0){return tribeHash(tribePerson(d).seed,tribeHash(id,salt))/4294967296}
 const tribeRememberWeights={help:1.5,fair:1,paid:1,tribute:.8,peace:1.5,greed:-2,refuse:-.6,denied:-1,war:-2,counter:-1.6,jointPact:.8,tradePact:1,pactEnd:-.7,hardshipHelp:2}
 function tribeMemoryBias(d){
@@ -45207,7 +45228,8 @@ function tribeMemoryBias(d){
  return Math.max(-1,Math.min(1,bias))
 }
 function tribeTone(d){
- const p=tribePerson(d),bias=tribeMemoryBias(d)
+ const p=tribePerson(d),bias=tribeMemoryBias(d),stance=tribeCurrentSituation(d,p)
+ if(stance.fawn>.36&&(!d.war?.declared||d.war?.truce)&&d.trust>=-59)return 2
  if(d.trust<=-35||d.trust<=-10&&bias<-.42&&p.aggression>65)return 3 // hard
  if(d.trust>=65||d.trust>=25&&p.generosity>65&&bias>=0)return 2 // cordial
  if(d.trust<0||bias<-.22||p.prudence>73)return 1 // guarded
@@ -45426,7 +45448,7 @@ function tribeStrategyCommand(act,id=0){
   s.e-=h.cost;tribeExchangeEnergy(d,h.cost);h.assisted=true
   d.trust=tribeBound(d.trust+10,-100,100);tribeRemember(d,'hardshipHelp')
   const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,h.id,507)
-  const keep=tribeBound(.20+p.honesty*.006+p.responsibility*.0015+(p.loyalty-50)*.0018+(p.forgiveness-50)*.0012+bias*.08+(p.goal===0?.045:p.goal===3?-.045:p.goal===1?-.018:0),.25,.96),bargain=tribeBound(.18+(p.greed-50)*.002,.08,.28)
+  const keep=tribeBound(.20+p.honesty*.006+p.responsibility*.0015+(p.loyalty-50)*.0018+(p.forgiveness-50)*.0012+bias*.08+(p.goal===0?.045:p.goal===3?-.045:p.goal===1?-.018:0)+tribeCurrentSituation(d,p).fawn*.05,.25,.96),bargain=tribeBound(.18+(p.greed-50)*.002,.08,.28)
   const decision=u<keep?1:u<keep+bargain?2:0
   const amount=decision===2?Math.max(1,Math.floor(h.promised*(.58+tribeUnit(d,h.id,508)*.28))):h.promised
   x.concession={id:h.id,state:'waiting',decision,left:90,promised:h.promised,amount}
@@ -45595,14 +45617,14 @@ const tribeGoods=Object.freeze([
 ])
 const tribeTradeRep=d=>Number.isFinite(d.tradeRep)?Math.round(tribeBound(d.tradeRep,-100,100)):0
 function tribeTradeKind(id,d){
- const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,id,61)
+ const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,id,61),stance=tribeCurrentSituation(d,p)
  if(d.trust<=-25){
   const eligible=d.trust<=-35||((d.memory?.greed||0)>(d.memory?.fair||0)+1)
-  const demand=tribeBound(.21+(p.aggression-50)*.004+(p.greed-50)*.002-bias*.13+Math.abs(d.trust+25)*.001+(p.goal===3?.065:p.goal===0?-.035:0),.08,.54)
+  const demand=tribeBound(.21+(p.aggression-50)*.004+(p.greed-50)*.002-bias*.13+Math.abs(d.trust+25)*.001+(p.goal===3?.065:p.goal===0?-.035:0)+stance.assertive*.08-stance.fawn*.18,.08,.54)
   if(eligible&&u<demand)return 3
   return tribeUnit(d,id,62)<.48?0:2
  }
- const share=tribeBound(.32+Math.max(0,d.trust)*.0031+tribeTradeRep(d)*.0015+(p.greed-50)*.0018+(p.honesty-50)*.0013+bias*.08+(p.goal===1?.085:p.goal===0?.035:p.goal===2?-.035:-.025),.17,.81)
+ const share=tribeBound(.32+Math.max(0,d.trust)*.0031+tribeTradeRep(d)*.0015+(p.greed-50)*.0018+(p.honesty-50)*.0013+bias*.08+(p.goal===1?.085:p.goal===0?.035:p.goal===2?-.035:-.025)+stance.fawn*.12,.17,.81)
  if(u<share)return 1
  return tribeUnit(d,id,62)<.52?0:2
 }
@@ -45616,9 +45638,9 @@ function tribeSeasonalGoods(){
 function tribeTradeTerms(d,kind,rate){
  const goods=kind===1?tribeSeasonalGoods():null,season=kind===1?calendarClimate():null
  const p=tribePerson(d),bias=tribeMemoryBias(d)
- const scarcity=goods!==null&&goods>=12?1.12:1
+ const stance=tribeSituation(d,p,rate),scarcity=goods!==null&&goods>=12?1.12:1
  const pressure=kind===1?(p.greed-50)*.003:kind===3?(p.aggression-50)*.004+(p.greed-50)*.002:(p.prudence-50)*.002
- const cost=Math.max(8,Math.ceil(rate*(kind===1?12:kind===3?36:16)*scarcity*tribeBound(1+pressure,.82,1.22)))
+ const cost=Math.max(8,Math.ceil(rate*(kind===1?12:kind===3?36:16)*scarcity*tribeBound(1+pressure-stance.fawn*.105+stance.assertive*.055,.82,1.22)))
  const rep=tribeTradeRep(d),factor=tribeBound(1.15+.12*tribeBound(d.trust,-25,100)/100+.08*rep/100+(p.honesty-50)*.0015-(p.greed-50)*.0013+bias*.055,1.025,1.43)
  const reward=kind===1?Math.floor(cost*factor):0
  const self=kind!==3&&d.trust>-25?Math.max(reward,Math.floor(cost*tribeBound((kind===1?1.50:1.28)+(p.generosity-50)*.0008-(p.prudence-50)*.0012,1.13,1.55))):reward
@@ -46005,7 +46027,7 @@ function tribeAidTick(d,dt){
  if(!a.pending)return false
  a.pending.left=Math.max(0,a.pending.left-dt);if(a.pending.left>0)return false
  const roll=a.pending.roll,t=d.trust,e=tribeEconomy(d),rate=tribeWarRate(),hostile=tribeWarActive(d)&&!d.war.truce
- const p=tribePerson(d),bias=tribeMemoryBias(d),chance=t===100?1:tribeBound(.45+t*.006+(p.generosity-50)*.0035+(p.honesty-50)*.0015+(p.loyalty-50)*.0015-(p.suspicion-50)*.0010+bias*.13+(p.goal===0?.045:p.goal===3?-.05:p.goal===2?-.02:0),.06,.98)
+ const p=tribePerson(d),bias=tribeMemoryBias(d),chance=t===100?1:tribeBound(.45+t*.006+(p.generosity-50)*.0035+(p.honesty-50)*.0015+(p.loyalty-50)*.0015-(p.suspicion-50)*.0010+bias*.13+(p.goal===0?.045:p.goal===3?-.05:p.goal===2?-.02:0)+tribeSituation(d,p,rate).fawn*.075,.06,.98)
  let amount=0,reason=hostile?'war':t<=-25||roll>=chance?'trust':'reserve'
  if(!hostile&&t>-25&&roll<chance){
   const share=tribeBound(.25+(p.generosity-50)*.002-(p.prudence-50)*.001,.15,.34)
@@ -46068,7 +46090,7 @@ function tribeFaceRead(d){
  const honesty=trait('honesty'),greed=trait('greed'),courage=trait('courage'),responsibility=trait('responsibility'),loyalty=trait('loyalty'),vindictive=trait('vindictiveness'),composure=trait('composure'),peace=trait('peacefulness'),suspicion=trait('suspicion'),aggression=trait('aggression')
  const seed=((p.seed||1)^Math.imul(request?.id||0,51787)^Math.imul(concession?.id||0,9419)^Math.imul(x.hardshipSerial||0,2311)^Math.imul(d.history?.length||0,2879)^Math.imul(w.notice||0,607))|0
  const secret=concession?.state==='waiting'?concession.decision:null,exposed=.36+.64*(1-composure),goal=p.goal
- const falseSmile=(goal===3||goal===1&&greed>=.72&&loyalty<=.42)&&honesty<.50&&!w.fight&&!w.declared&&(!request||request.kind!==3)&&t>-25
+ const stance=tribeCurrentSituation(d,p),falseSmile=!stance.firm&&honesty<.56&&!w.fight&&(!w.declared||w.truce)&&(!request||request.kind!==3)&&t>-59&&(stance.fawn>.30||(goal===3||goal===1&&greed>=.72&&loyalty<=.42)&&honesty<.50&&stance.assertive<.53)
  const scores={neutral:1.2,joy:.2,delight:0,warm:.24,amused:0,relief:.15,confidence:.30,determined:.22,cunning:.24,smug:.05,curiosity:.23,surprise:.16,shock:0,confusion:.2,doubt:.38,suspicion:.32,nervous:.25,deceit:.03,worry:.28,fear:.18,panic:0,anger:.24,rage:0,annoyance:.17,contempt:0,disgust:0,sadness:.2,grief:0,guilt:.08,boredom:.14}
  const add=(name,value)=>{scores[name]+=Math.max(0,value)}
  // Personality is the steady undercurrent; the current message and its true
@@ -46093,7 +46115,9 @@ function tribeFaceRead(d){
  else if(secret===1){add('confidence',2+courage);add('determined',1+responsibility*2);add('relief',2);add('joy',loyalty*2);add('worry',responsibility*.8)}
  else if(concession?.state==='offer'){add('cunning',3+greed);add('doubt',3);add('guilt',honesty*2);add('confusion',1.6)}
  if(goal===0){add('warm',1.25);add('joy',loyalty*.8)}else if(goal===1){add('cunning',.75+greed*.75)}else if(goal===2){add('worry',.85+responsibility*.5);add('suspicion',suspicion*.8)}else if(goal===3){add('determined',courage*.85);add('smug',greed*.8)}
- if(falseSmile){add('warm',2.2+composure);add('smug',.8+greed);add('cunning',1.8)}
+ if(stance.firm){add('determined',stance.danger*courage*1.6);add('confidence',stance.danger*.5)}
+ else if(falseSmile){add('warm',2.5+composure+stance.fawn*2.7);add('smug',.65+greed);add('cunning',1.8);add('nervous',stance.fawn*exposed)}
+ else if(stance.assertive>.28&&honesty<.56){add('smug',stance.assertive*3);add('contempt',stance.assertive*2.4);add('confidence',stance.assertive*2.1)}
  if(w.fight||w.declared&&!w.truce){add('determined',1.3+courage*4.4);add('anger',2+aggression*2.2);add('rage',aggression*1.6*exposed);add('fear',1+(1-courage)*3.2);add('worry',peace*1.2)}
  else if(w.truce){add('relief',1.5+peace*2);add('suspicion',suspicion*2)}
  const last=d.lastReply?.key||d.aid?.last?.reply?.key
@@ -46107,16 +46131,16 @@ function tribeFaceRead(d){
  let total=0;for(const k of choices)total+=scores[k]**2
  let ticket=tribeFaceHash(seed,431)*total,pose=choices[0]
  for(const k of choices){ticket-=scores[k]**2;if(ticket<=0){pose=k;break}}
- if(falseSmile)pose=tribeFaceHash(seed,522)<(.60+.25*composure)?'warm':'cunning'
+ if(falseSmile)pose=tribeFaceHash(seed,522)<(.60+.20*composure+stance.fawn*.20)?'warm':'cunning'
  const secondary=falseSmile?'cunning':ranked.find(k=>k!==pose)||'neutral',base=tribeFacePoses[pose],other=tribeFacePoses[secondary],neutral=tribeFacePoses.neutral
  const shape=new Float32Array(base.length),blend=.14+.11*tribeFaceHash(seed,519),mask=composure*.17
  for(let i=0;i<shape.length;i++)shape[i]=((1-blend)*base[i]+blend*other[i])*(1-mask)+neutral[i]*mask
  // Give actual hidden intentions occasional leaks, not an infallible tell.
- const micro=secret===0?'deceit':secret===2?'doubt':falseSmile?(goal===3?'contempt':'deceit'):secret===1?'warm':secondary
+ const micro=secret===0?'deceit':secret===2?'doubt':falseSmile?(goal===3||stance.assertive>.2?'contempt':'deceit'):secret===1?'warm':secondary
  const variation=(tribeFaceHash(seed,613)-.5)*.24
  let gaze=.08+.27*suspicion+.16*(1-honesty)+.14*(1-courage)+variation+(secret===0?.37*exposed:secret===2?.14:0)+(['fear','panic','worry','doubt','deceit','nervous','suspicion','confusion'].includes(pose)?.22:0)+(pose==='cunning'?.10:0)
  gaze*=.70+.30*exposed
- if(falseSmile)gaze=tribeFaceClamp(gaze+(1-composure)*.22-.08*composure,.04,1)
+ if(falseSmile)gaze=tribeFaceClamp(gaze+(1-composure)*(.18+.14*stance.fawn)-.08*composure,.04,1)
  if(['determined','confidence'].includes(pose)&&secret!==0)gaze*=.40
  if(pose==='deceit')gaze+=.12*exposed
  return {pose,shape,gaze:tribeFaceClamp(gaze,.04,1),seed,composure,courage,microShape:tribeFacePoses[micro],microStrength:(.16+.25*exposed)*(secret===0?1:falseSmile?.84:.75)}
