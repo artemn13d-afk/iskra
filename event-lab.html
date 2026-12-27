@@ -45160,7 +45160,33 @@ function tribePersonality(seed){
  p.militarism=100-p.peacefulness;p.forgiveness=100-p.vindictiveness;p.prudence=p.suspicion
  p.aggression=Math.round(Math.max(0,Math.min(100,p.militarism*.66+p.vindictiveness*.24+p.courage*.10)))
  p.generosity=Math.round(Math.max(0,Math.min(100,(100-p.greed)*.68+p.loyalty*.32)))
+ p.goal=tribeChooseGoal(p)
  return p
+}
+// The same seeded goal remains fixed through saves, menus and epoch changes.
+// Goals bias existing diplomatic actions within their established bounds.
+function tribeChooseGoal(p){
+ const w=[24+p.loyalty*.34+p.peacefulness*.20,20+p.greed*.53,
+  22+p.suspicion*.27+p.responsibility*.13+(100-p.courage)*.15,
+  9+(100-p.peacefulness)*.38+p.courage*.22+p.vindictiveness*.13+p.greed*.13]
+ let ticket=tribeHash(p.seed,817)/4294967296*w.reduce((a,b)=>a+b,0)
+ for(let i=0;i<w.length;i++){ticket-=w[i];if(ticket<=0)return i}
+ return 3
+}
+function tribeGoalDisclosure(p){return p.honesty>=70&&(p.courage>=45||p.suspicion<=55)}
+const tribeGoalWords=Object.freeze({
+ ru:['Я хочу, чтобы наши поселения помогали друг другу и развивались вместе.','Я хочу, чтобы моя община процветала благодаря выгодной торговле.','Я хочу защитить свой народ и обеспечить его запасами.','Я хочу, чтобы моя община стала самой влиятельной в долине.'],
+ en:['I want our settlements to help each other and grow together.','I want my community to prosper through profitable trade.','I want to protect my people and secure their supplies.','I want my community to become the most influential in the valley.'],
+ de:['Ich möchte, dass unsere Siedlungen einander helfen und gemeinsam wachsen.','Ich möchte, dass meine Gemeinschaft durch gewinnbringenden Handel gedeiht.','Ich möchte mein Volk schützen und seine Vorräte sichern.','Ich möchte, dass meine Gemeinschaft die einflussreichste im Tal wird.'],
+ fr:['Je veux que nos villages s’entraident et se développent ensemble.','Je veux que ma communauté prospère grâce à des échanges avantageux.','Je veux protéger mon peuple et assurer ses réserves.','Je veux que ma communauté devienne la plus influente de la vallée.'],
+ it:['Voglio che i nostri insediamenti si aiutino e crescano insieme.','Voglio che la mia comunità prosperi grazie a scambi vantaggiosi.','Voglio proteggere il mio popolo e garantire le sue scorte.','Voglio che la mia comunità diventi la più influente della valle.'],
+ zh:['我希望我们的聚落互相帮助，共同发展。','我希望我的部族通过有利的贸易繁荣起来。','我希望保护我的族人，确保物资充足。','我希望我的部族成为山谷里最有影响力的部族。'],
+ tr:['Yerleşimlerimizin birbirine yardım etmesini ve birlikte gelişmesini istiyorum.','Topluluğumun kazançlı ticaretle refaha ulaşmasını istiyorum.','Halkımı korumak ve erzaklarını güvence altına almak istiyorum.','Topluluğumun vadideki en etkili yerleşim olmasını istiyorum.']
+})
+function tribeGoalStatement(d){
+ const p=tribePerson(d);if(!tribeGoalDisclosure(p))return ''
+ const lang=window.IskraI18n?.lang||'ru',words=tribeGoalWords[lang]||tribeGoalWords.ru
+ return '<p class="tribe-stated-intention">«'+esc(words[p.goal]||words[0])+'»</p>'
 }
 function tribePerson(d){return d.personality??(d.personality=tribePersonality(1))}
 function tribeUnit(d,id,salt=0){return tribeHash(tribePerson(d).seed,tribeHash(id,salt))/4294967296}
@@ -45263,7 +45289,7 @@ function tribeReadReply(v){
 }
 function tribeRaidSeconds(d){
  const p=tribePerson(d)
- return Math.round(tribeBound(480-(p.militarism-50)*1.7-(p.aggression-50)*1.25-(p.courage-50)*.65+tribeMemoryBias(d)*50,340,620))
+ return Math.round(tribeBound(480-(p.militarism-50)*1.7-(p.aggression-50)*1.25-(p.courage-50)*.65+tribeMemoryBias(d)*50+(p.goal===3?-23:p.goal===0?18:p.goal===2?12:0),340,620))
 }
 function tribeTruceSeconds(d,peace){
  const p=tribePerson(d),bias=tribeMemoryBias(d)
@@ -45400,7 +45426,7 @@ function tribeStrategyCommand(act,id=0){
   s.e-=h.cost;tribeExchangeEnergy(d,h.cost);h.assisted=true
   d.trust=tribeBound(d.trust+10,-100,100);tribeRemember(d,'hardshipHelp')
   const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,h.id,507)
-  const keep=tribeBound(.20+p.honesty*.006+p.responsibility*.0015+(p.loyalty-50)*.0018+(p.forgiveness-50)*.0012+bias*.08,.25,.96),bargain=tribeBound(.18+(p.greed-50)*.002,.08,.28)
+  const keep=tribeBound(.20+p.honesty*.006+p.responsibility*.0015+(p.loyalty-50)*.0018+(p.forgiveness-50)*.0012+bias*.08+(p.goal===0?.045:p.goal===3?-.045:p.goal===1?-.018:0),.25,.96),bargain=tribeBound(.18+(p.greed-50)*.002,.08,.28)
   const decision=u<keep?1:u<keep+bargain?2:0
   const amount=decision===2?Math.max(1,Math.floor(h.promised*(.58+tribeUnit(d,h.id,508)*.28))):h.promised
   x.concession={id:h.id,state:'waiting',decision,left:90,promised:h.promised,amount}
@@ -45572,11 +45598,11 @@ function tribeTradeKind(id,d){
  const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,id,61)
  if(d.trust<=-25){
   const eligible=d.trust<=-35||((d.memory?.greed||0)>(d.memory?.fair||0)+1)
-  const demand=tribeBound(.21+(p.aggression-50)*.004+(p.greed-50)*.002-bias*.13+Math.abs(d.trust+25)*.001,.08,.54)
+  const demand=tribeBound(.21+(p.aggression-50)*.004+(p.greed-50)*.002-bias*.13+Math.abs(d.trust+25)*.001+(p.goal===3?.065:p.goal===0?-.035:0),.08,.54)
   if(eligible&&u<demand)return 3
   return tribeUnit(d,id,62)<.48?0:2
  }
- const share=tribeBound(.32+Math.max(0,d.trust)*.0031+tribeTradeRep(d)*.0015+(p.greed-50)*.0018+(p.honesty-50)*.0013+bias*.08,.17,.81)
+ const share=tribeBound(.32+Math.max(0,d.trust)*.0031+tribeTradeRep(d)*.0015+(p.greed-50)*.0018+(p.honesty-50)*.0013+bias*.08+(p.goal===1?.085:p.goal===0?.035:p.goal===2?-.035:-.025),.17,.81)
  if(u<share)return 1
  return tribeUnit(d,id,62)<.52?0:2
 }
@@ -45979,7 +46005,7 @@ function tribeAidTick(d,dt){
  if(!a.pending)return false
  a.pending.left=Math.max(0,a.pending.left-dt);if(a.pending.left>0)return false
  const roll=a.pending.roll,t=d.trust,e=tribeEconomy(d),rate=tribeWarRate(),hostile=tribeWarActive(d)&&!d.war.truce
- const p=tribePerson(d),bias=tribeMemoryBias(d),chance=t===100?1:tribeBound(.45+t*.006+(p.generosity-50)*.0035+(p.honesty-50)*.0015+(p.loyalty-50)*.0015-(p.suspicion-50)*.0010+bias*.13,.06,.98)
+ const p=tribePerson(d),bias=tribeMemoryBias(d),chance=t===100?1:tribeBound(.45+t*.006+(p.generosity-50)*.0035+(p.honesty-50)*.0015+(p.loyalty-50)*.0015-(p.suspicion-50)*.0010+bias*.13+(p.goal===0?.045:p.goal===3?-.05:p.goal===2?-.02:0),.06,.98)
  let amount=0,reason=hostile?'war':t<=-25||roll>=chance?'trust':'reserve'
  if(!hostile&&t>-25&&roll<chance){
   const share=tribeBound(.25+(p.generosity-50)*.002-(p.prudence-50)*.001,.15,.34)
@@ -46041,7 +46067,8 @@ function tribeFaceRead(d){
  const trait=k=>tribeFaceClamp(Number(p[k]??50),0,100)/100
  const honesty=trait('honesty'),greed=trait('greed'),courage=trait('courage'),responsibility=trait('responsibility'),loyalty=trait('loyalty'),vindictive=trait('vindictiveness'),composure=trait('composure'),peace=trait('peacefulness'),suspicion=trait('suspicion'),aggression=trait('aggression')
  const seed=((p.seed||1)^Math.imul(request?.id||0,51787)^Math.imul(concession?.id||0,9419)^Math.imul(x.hardshipSerial||0,2311)^Math.imul(d.history?.length||0,2879)^Math.imul(w.notice||0,607))|0
- const secret=concession?.state==='waiting'?concession.decision:null,exposed=.36+.64*(1-composure)
+ const secret=concession?.state==='waiting'?concession.decision:null,exposed=.36+.64*(1-composure),goal=p.goal
+ const falseSmile=(goal===3||goal===1&&greed>=.72&&loyalty<=.42)&&honesty<.50&&!w.fight&&!w.declared&&(!request||request.kind!==3)&&t>-25
  const scores={neutral:1.2,joy:.2,delight:0,warm:.24,amused:0,relief:.15,confidence:.30,determined:.22,cunning:.24,smug:.05,curiosity:.23,surprise:.16,shock:0,confusion:.2,doubt:.38,suspicion:.32,nervous:.25,deceit:.03,worry:.28,fear:.18,panic:0,anger:.24,rage:0,annoyance:.17,contempt:0,disgust:0,sadness:.2,grief:0,guilt:.08,boredom:.14}
  const add=(name,value)=>{scores[name]+=Math.max(0,value)}
  // Personality is the steady undercurrent; the current message and its true
@@ -46065,6 +46092,8 @@ function tribeFaceRead(d){
  else if(secret===2){add('cunning',2.4+greed*1.8);add('doubt',2.5);add('confusion',1.2);add('nervous',1.6*exposed);add('confidence',courage*2)}
  else if(secret===1){add('confidence',2+courage);add('determined',1+responsibility*2);add('relief',2);add('joy',loyalty*2);add('worry',responsibility*.8)}
  else if(concession?.state==='offer'){add('cunning',3+greed);add('doubt',3);add('guilt',honesty*2);add('confusion',1.6)}
+ if(goal===0){add('warm',1.25);add('joy',loyalty*.8)}else if(goal===1){add('cunning',.75+greed*.75)}else if(goal===2){add('worry',.85+responsibility*.5);add('suspicion',suspicion*.8)}else if(goal===3){add('determined',courage*.85);add('smug',greed*.8)}
+ if(falseSmile){add('warm',2.2+composure);add('smug',.8+greed);add('cunning',1.8)}
  if(w.fight||w.declared&&!w.truce){add('determined',1.3+courage*4.4);add('anger',2+aggression*2.2);add('rage',aggression*1.6*exposed);add('fear',1+(1-courage)*3.2);add('worry',peace*1.2)}
  else if(w.truce){add('relief',1.5+peace*2);add('suspicion',suspicion*2)}
  const last=d.lastReply?.key||d.aid?.last?.reply?.key
@@ -46078,17 +46107,19 @@ function tribeFaceRead(d){
  let total=0;for(const k of choices)total+=scores[k]**2
  let ticket=tribeFaceHash(seed,431)*total,pose=choices[0]
  for(const k of choices){ticket-=scores[k]**2;if(ticket<=0){pose=k;break}}
- const secondary=ranked.find(k=>k!==pose)||'neutral',base=tribeFacePoses[pose],other=tribeFacePoses[secondary],neutral=tribeFacePoses.neutral
+ if(falseSmile)pose=tribeFaceHash(seed,522)<(.60+.25*composure)?'warm':'cunning'
+ const secondary=falseSmile?'cunning':ranked.find(k=>k!==pose)||'neutral',base=tribeFacePoses[pose],other=tribeFacePoses[secondary],neutral=tribeFacePoses.neutral
  const shape=new Float32Array(base.length),blend=.14+.11*tribeFaceHash(seed,519),mask=composure*.17
  for(let i=0;i<shape.length;i++)shape[i]=((1-blend)*base[i]+blend*other[i])*(1-mask)+neutral[i]*mask
  // Give actual hidden intentions occasional leaks, not an infallible tell.
- const micro=secret===0?'deceit':secret===2?'doubt':secret===1?'warm':secondary
+ const micro=secret===0?'deceit':secret===2?'doubt':falseSmile?(goal===3?'contempt':'deceit'):secret===1?'warm':secondary
  const variation=(tribeFaceHash(seed,613)-.5)*.24
  let gaze=.08+.27*suspicion+.16*(1-honesty)+.14*(1-courage)+variation+(secret===0?.37*exposed:secret===2?.14:0)+(['fear','panic','worry','doubt','deceit','nervous','suspicion','confusion'].includes(pose)?.22:0)+(pose==='cunning'?.10:0)
  gaze*=.70+.30*exposed
+ if(falseSmile)gaze=tribeFaceClamp(gaze+(1-composure)*.22-.08*composure,.04,1)
  if(['determined','confidence'].includes(pose)&&secret!==0)gaze*=.40
  if(pose==='deceit')gaze+=.12*exposed
- return {pose,shape,gaze:tribeFaceClamp(gaze,.04,1),seed,composure,courage,microShape:tribeFacePoses[micro],microStrength:(.16+.25*exposed)*(secret===0?1:.75)}
+ return {pose,shape,gaze:tribeFaceClamp(gaze,.04,1),seed,composure,courage,microShape:tribeFacePoses[micro],microStrength:(.16+.25*exposed)*(secret===0?1:falseSmile?.84:.75)}
 }
 // A brief secondary reaction is smoothly superimposed on the steady pose.
 // Seeded timing varies per neighbour and event but never changes outcomes.
@@ -46158,7 +46189,7 @@ function tribePanel(){
  const d=tribeState(),p=d.pending,t=d.trust,signed=t>0?'+'+t:String(t),friend=life().friend
  const makeCard=(title,body,actions='')=>'<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><div class="tribePortraitHeader">'+tribeFaceMarkup()+'<strong>'+title+'</strong></div><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
  let copy='<b>'+tribeLabel(t)+'</b> · отношения '+signed+' / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')+tribeMailboxCopy(d)
- const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(tribeNeighbourEffectiveEps(d))+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)
+ const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(tribeNeighbourEffectiveEps(d))+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)+tribeGoalStatement(d)
  if(d.lastReply)copy+='<p>'+tribeReplyText(d.lastReply)+'</p>';else if(d.last)copy+='<p>'+d.last+'</p>'
  if(t===100)copy+='<p><b>Помощь союзников:</b> каждые 5 минут активной игры соседи дарят энергию до '+tribeAllianceSeconds(d)+' секунд текущей выработки, если хватает запасов. Следующая помощь через '+Math.ceil(d.extremeWait)+' с.</p>'
  if(epoch<2&&(t<=-60||d.war.declared||d.war.truce||d.war.recovery||d.war.fight))copy+='<p>Военное положение и способы переговоров — ниже.</p>'
