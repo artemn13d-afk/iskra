@@ -32828,16 +32828,20 @@ function buildingContact(im){
  if(!im)return null
  if(buildingContactCache.has(im))return buildingContactCache.get(im)
  const {width:w,height:h}=im,data=im.getContext('2d').getImageData(0,0,w,h).data
+ // The first pass only needs a count, not the span: stop on the exact
+ // qualifying pixel. The second pass computes the same span once per row.
  let bottom=-1,minX=w,maxX=0
- const span=(y,coverage)=>{
-  let n=0,lo=w,hi=-1
-  for(let x=Math.floor(w*.075);x<Math.ceil(w*.925);x++)if(data[(y*w+x)*4+3]>145){n++;lo=Math.min(lo,x);hi=x}
-  return n>=coverage?[lo,hi]:null
+ const x0=Math.floor(w*.075),x1=Math.ceil(w*.925),stride=w*4,coverage=Math.max(3,Math.floor(w*.068))
+ scan:for(let y=h-1;y>=0;y--){
+  let n=0,p=y*stride+x0*4+3
+  for(let x=x0;x<x1;x++,p+=4)if(data[p]>145&&++n>=coverage){bottom=y;break scan}
  }
- for(let y=h-1;y>=0;y--)if(span(y,Math.max(3,Math.floor(w*.068)))){bottom=y;break}
  if(bottom<0)bottom=h-1
- for(let y=bottom;y>=Math.max(0,bottom-Math.ceil(h*.095));y--){
-  const row=span(y,3);if(row){minX=Math.min(minX,row[0]);maxX=Math.max(maxX,row[1])}
+ const top=Math.max(0,bottom-Math.ceil(h*.095))
+ for(let y=bottom;y>=top;y--){
+  let n=0,lo=w,hi=-1,p=y*stride+x0*4+3
+  for(let x=x0;x<x1;x++,p+=4)if(data[p]>145){if(n===0)lo=x;hi=x;n++}
+  if(n>=3){minX=Math.min(minX,lo);maxX=Math.max(maxX,hi)}
  }
  const foot={y:bottom+1,x:minX<=maxX?(minX+maxX+1)/2:w/2,half:minX<=maxX?(maxX-minX+1)/2:w*.24}
  buildingContactCache.set(im,foot);return foot
@@ -33194,9 +33198,11 @@ function dawnSeatedShadowMask(im){
 function dawnShadowFootEdge(rgba,w,h,foot){
  const column=new Float32Array(w).fill(-1),start=Math.max(0,Math.floor(foot-.245*h))
  let left=w,right=-1
+ const stride4=w*4,bottom4=(h-1)*stride4+3
  for(let x=0;x<w;x++){
-  for(let y=h-1;y>=start;y--)if(rgba[(y*w+x)*4+3]>=158){
-   column[x]=y+.45;left=Math.min(left,x);right=Math.max(right,x);break
+  let p=bottom4+x*4
+  for(let y=h-1;y>=start;y--,p-=stride4)if(rgba[p]>=158){
+   column[x]=y+.45;if(left===w)left=x;right=x;break
   }
  }
  if(right-left<2)return []
@@ -34969,7 +34975,7 @@ function paintValleyDecorShadows(){
  const diffuseMix=1-seasonEase(clamp01(peak/.28))
  const diffuse={x:W*.5,y:H*.06,reach:.27,lunar:darkness>.5,soft:1,alpha:diffuseMix*.33}
  const treeLights=diffuseMix>.006?[...lights,diffuse]:lights
- const treeNightSoft=seasonEase(clamp01(darkness/.70))*.95
+ const treeNightSoft=seasonEase(clamp01(darkness/.70))*.95,lightPowerSum=lights.reduce((v,l)=>v+l.alpha*l.alpha,0)
  if(epoch===1)hanHutReuseRearLights(lights)
  if(epoch>=1&&epoch<7)for(const [x,y] of historicTrailLamps())paintHistoricTorchShadow(x,y,historicTorchHeight(y),lights)
  if(epoch===0&&darkness>.47)for(const i of [4,16]){
@@ -35033,7 +35039,7 @@ function paintValleyDecorShadows(){
   let strongest=0
   for(const light of dawn?treeLights:lights){
    const soft=dawn?Math.max(lightShadowCover(light.soft,cover),treeNightSoft,seasonEase(clamp01((light.soft-.08)/.25))*.92):lightShadowCover(light.soft,cover)
-   const nativeAlpha=dawn?dawnHutTreeAlpha(light,soft,cover,diffuse,diffuseMix,treeNightSoft,snow,lights.reduce((v,l)=>v+l.alpha*l.alpha,0)):valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));const a=defence?Math.max(nativeAlpha,valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))):nativeAlpha
+   const nativeAlpha=dawn?dawnHutTreeAlpha(light,soft,cover,diffuse,diffuseMix,treeNightSoft,snow,lightPowerSum):valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));const a=defence?Math.max(nativeAlpha,valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))):nativeAlpha
    if(a<.002)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
    ctx.globalAlpha=opacity*a
@@ -43390,13 +43396,20 @@ function variedSeasonalDate(season,day,year){
  hash=(hash^(hash>>>16))>>>0
  return [month,base+allowed[hash%allowed.length]]
 }
-const solarDayCache=new Map();let solarAbsoluteDay=-1,solarAbsoluteResult=null;
+// Exact four-day hot set: current, previous-night and next-night samples
+// used by the same celestial pose no longer displace each other.
+const solarDayCache=new Map(),solarAbsoluteDays=new Map();let solarAbsoluteDay=-1,solarAbsoluteResult=null;
+function keepSolarAbsolute(absolute,result){
+ if(solarAbsoluteDays.size>=4&&!solarAbsoluteDays.has(absolute))solarAbsoluteDays.delete(solarAbsoluteDays.keys().next().value);
+ solarAbsoluteDays.set(absolute,result);solarAbsoluteDay=absolute;return solarAbsoluteResult=result;
+}
 function seasonalSolarDay(at=clockNow()){
  const seasonAt=calendarSeasonTime(at),absolute=Math.max(0,Math.floor(seasonAt*seasonGameDays+1e-8));
  if(solarAbsoluteDay===absolute&&solarAbsoluteResult)return solarAbsoluteResult;
+ if(solarAbsoluteDays.has(absolute)){solarAbsoluteDay=absolute;return solarAbsoluteResult=solarAbsoluteDays.get(absolute)}
  const tick=absolute%(4*seasonGameDays),year=Math.floor(absolute/(4*seasonGameDays))
  const [month,date]=variedSeasonalDate(Math.floor(tick/seasonGameDays)%4,tick%seasonGameDays,year),key=month*32+date
- if(solarDayCache.has(key)){solarAbsoluteDay=absolute;return solarAbsoluteResult=solarDayCache.get(key)}
+ if(solarDayCache.has(key))return keepSolarAbsolute(absolute,solarDayCache.get(key))
  let yearDay=solarMonthOffsets[month-1]+date-1
  if(yearDay<solarYearMarks[0])yearDay+=365
  let part=0;while(part<3&&yearDay>=solarYearMarks[part+1])part++
@@ -43406,7 +43419,7 @@ function seasonalSolarDay(at=clockNow()){
  const light=Math.acos(-Math.tan(delta))/Math.PI
  const rise=(1-light)/2,set=(1+light)/2
  const result={tick,month,date,delta,light,rise,set,label:date+' '+solarMonthNames[month-1]}
- solarDayCache.set(key,result);solarAbsoluteDay=absolute;return solarAbsoluteResult=result
+ solarDayCache.set(key,result);return keepSolarAbsolute(absolute,result)
 }
 function winterShadowWeight(day){
  return seasonEase(clamp01((-day.delta-.10)/.295))
