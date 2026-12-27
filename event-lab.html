@@ -37329,6 +37329,25 @@ const hanHutApertures=Object.freeze({
  4:[[[150,68],[160,65],[160,77],[150,80]]],
  7:[[[131,79],[158,75],[158,83],[131,88]]]
 })
+// ISKRA_HAN_APERTURE_GEOMETRY_V1: cache exact, immutable subpixel window coverage separately from seasonal artwork.
+const hanHutApertureCache=new Map()
+function hanHutApertureSamples(id,w,h,windows,q){
+ const key=id+':'+w+':'+h,hit=hanHutApertureCache.get(key)
+ if(hit)return hit
+ const path=new Path2D();let left=w,right=0,top=h,bottom=0
+ for(const p of windows){
+  path.moveTo(...p[0]);for(const pt of p.slice(1))path.lineTo(...pt);path.closePath()
+  for(const [x,y] of p){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y)}
+ }
+ const samples=[]
+ for(let y=Math.max(0,Math.floor(top));y<Math.min(h,Math.ceil(bottom));y++)for(let x=Math.max(0,Math.floor(left));x<Math.min(w,Math.ceil(right));x++){
+  if(!q.isPointInPath(path,x+.5,y+.5))continue
+  let cover=0
+  for(const a of [.22,.78])for(const b of [.22,.78])cover+=Number(q.isPointInPath(path,x+a,y+b))
+  samples.push(4*(y*w+x),cover)
+ }
+ const value=new Uint32Array(samples);hanHutApertureCache.set(key,value);return value
+}
 function hanHutWindowGlow(id,key,day){
  if(hanHutWindows.has(day))return hanHutWindows.get(day)
  const windows=hanHutApertures[hanCottageSource(id)]
@@ -37339,13 +37358,10 @@ function hanHutWindowGlow(id,key,day){
  const night=hanHutFrame(id,key,4,true)
  const authored=night?.getContext('2d').getImageData(0,0,w,h).data
  const pixels=q.createImageData(w,h),v=pixels.data
- const path=new Path2D()
- for(const p of windows){path.moveTo(...p[0]);for(const pt of p.slice(1))path.lineTo(...pt);path.closePath()}
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  const i=4*(y*w+x)
-  if(dayPixels[i+3]<120||!q.isPointInPath(path,x+.5,y+.5))continue
-  let cover=0
-  for(const a of [.22,.78])for(const b of [.22,.78])cover+=Number(q.isPointInPath(path,x+a,y+b))
+ const samples=hanHutApertureSamples(hanCottageSource(id),w,h,windows,q)
+ for(let n=0;n<samples.length;n+=2){
+  const i=samples[n],cover=samples[n+1]
+  if(dayPixels[i+3]<120)continue
   const luminance=.25*dayPixels[i]+.60*dayPixels[i+1]+.15*dayPixels[i+2]
   // Keep the original lattice contrast, not a flat yellow rectangle.
   const grain=seasonEase(clamp01((luminance-22)/94))
