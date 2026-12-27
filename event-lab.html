@@ -46097,7 +46097,7 @@ function tribeFaceRead(d){
  // outcome are stronger signals. Courage and peacefulness are independent.
  add('confidence',courage*1.35);add('determined',courage*.75);add('curiosity',(1-suspicion)*.58)
  add('suspicion',suspicion*1.35);add('cunning',greed*.95);add('warm',loyalty*.85+peace*.32)
- add('nervous',(1-courage)*.70*exposed);add('doubt',(1-courage)*.55);add('worry',responsibility*.42)
+ add('nervous',(1-courage)*.70*exposed+(1-composure)**2*3.1);add('doubt',(1-courage)*.55);add('worry',responsibility*.42)
  if(t>25){add('joy',t*.024+loyalty*.70);add('warm',t*.028+loyalty);add('relief',t*.009+peace*.55);if(t>=75){add('delight',1.2);add('amused',.7)}}
  else if(t<-20){add('anger',-t*.022+vindictive*1.15);add('suspicion',-t*.018+suspicion);add('annoyance',1+vindictive);add('doubt',1);if(t<-65){add('contempt',1.8*exposed);add('disgust',.5)}}
  const recent=d.history?.slice(-4)||[]
@@ -46115,7 +46115,9 @@ function tribeFaceRead(d){
  else if(secret===1){add('confidence',2+courage);add('determined',1+responsibility*2);add('relief',2);add('joy',loyalty*2);add('worry',responsibility*.8)}
  else if(concession?.state==='offer'){add('cunning',3+greed);add('doubt',3);add('guilt',honesty*2);add('confusion',1.6)}
  if(goal===0){add('warm',1.25);add('joy',loyalty*.8)}else if(goal===1){add('cunning',.75+greed*.75)}else if(goal===2){add('worry',.85+responsibility*.5);add('suspicion',suspicion*.8)}else if(goal===3){add('determined',courage*.85);add('smug',greed*.8)}
- if(stance.firm){add('determined',stance.danger*courage*1.6);add('confidence',stance.danger*.5)}
+ const steadyFace=stance.firm||courage>=.67&&composure>=.62
+ if(stance.firm){add('determined',1.8+stance.danger*courage*7.0);add('confidence',1.1+stance.danger*1.2);scores.fear*=.38;scores.panic*=.22;scores.nervous*=.30;scores.worry*=.65}
+ else if(steadyFace&&!falseSmile){add('determined',.8+stance.danger*courage*3.6);scores.nervous*=.50}
  else if(falseSmile){add('warm',2.5+composure+stance.fawn*2.7);add('smug',.65+greed);add('cunning',1.8);add('nervous',stance.fawn*exposed)}
  else if(stance.assertive>.28&&honesty<.56){add('smug',stance.assertive*3);add('contempt',stance.assertive*2.4);add('confidence',stance.assertive*2.1)}
  if(w.fight||w.declared&&!w.truce){add('determined',1.3+courage*4.4);add('anger',2+aggression*2.2);add('rage',aggression*1.6*exposed);add('fear',1+(1-courage)*3.2);add('worry',peace*1.2)}
@@ -46140,6 +46142,8 @@ function tribeFaceRead(d){
  const variation=(tribeFaceHash(seed,613)-.5)*.24
  let gaze=.08+.27*suspicion+.16*(1-honesty)+.14*(1-courage)+variation+(secret===0?.37*exposed:secret===2?.14:0)+(['fear','panic','worry','doubt','deceit','nervous','suspicion','confusion'].includes(pose)?.22:0)+(pose==='cunning'?.10:0)
  gaze*=.70+.30*exposed
+ if(!stance.firm)gaze+=(1-composure)*.15
+ if(steadyFace&&secret!==0&&!falseSmile)gaze*=.43
  if(falseSmile)gaze=tribeFaceClamp(gaze+(1-composure)*(.18+.14*stance.fawn)-.08*composure,.04,1)
  if(['determined','confidence'].includes(pose)&&secret!==0)gaze*=.40
  if(pose==='deceit')gaze+=.12*exposed
@@ -46169,7 +46173,7 @@ function tribeFaceDraw(ms,still=false,dt=0){
   if(delta>=0&&delta<.19)return 1-.97*Math.sin(Math.PI*delta/.19)**2
   if(p.gaze>.52&&tribeFaceHash(noise,lap*41+306)<.35&&delta>.29&&delta<.45)return 1-.9*Math.sin(Math.PI*(delta-.29)/.16)**2
   return 1}
- const aimBlinkL=blink(0),aimBlinkR=blink(.018),aimBrowL=still?0:Math.sin(t*2.15+noise%7)*(.48+p.gaze*.56)+aimX*.10,aimBrowR=still?0:Math.sin(t*1.72+noise%11+1.4)*(.45+p.gaze*.48)-aimX*.10;
+ const jitter=(1-p.composure)*p.gaze*.62,aimBlinkL=blink(0),aimBlinkR=blink(.018),aimBrowL=still?0:Math.sin(t*2.15+noise%7)*(.48+p.gaze*.56)+aimX*.10+jitter*Math.sin(t*8.6),aimBrowR=still?0:Math.sin(t*1.72+noise%11+1.4)*(.45+p.gaze*.48)-aimX*.10+jitter*Math.sin(t*7.3+1.4);
  const motion=f.motion,ease=(i,target,tau)=>{const blend=still?1:1-Math.exp(-Math.max(0,dt)/tau);motion[i]+=(target-motion[i])*blend;return motion[i]};
  const gx=ease(0,aimX,135),gy=ease(1,aimY,135),browL=ease(2,aimBrowL,145),browR=ease(3,aimBrowR,145),blinkL=ease(4,aimBlinkL,25),blinkR=ease(5,aimBlinkR,25);
  const z=n=>Math.round(n*100)/100;
@@ -55636,7 +55640,22 @@ function expedition(id){
  s.e=Math.max(s.e,expeditionQuote(id).cost);command('send',id);if(!s.c.trip)throw Error('Не удалось отправить из тестовой новости');closePanels();return apply()
 }
 function claim(){safe();if(!s.c.trip)throw Error('Нет экспедиции');s.c.trip.end=clockNow()-1;command('claim',0);closePanels();return apply()}
+// Isolated laboratory presets: actual seed-generated personalities, not
+// hard-coded faces. These controls are absent from the release entry point.
+function labNeighborFace(mode){
+ safe();labWarRequest++;closePanels();archive().smokeNeighbourReply=true;archive().smokeSignalAnswered=true;archive().smokeSignalUnlocked=true
+ const d=tribeState(),isFirm=mode==='face-weak-firm',isNervous=mode==='face-strong-nervous',weak=isFirm||mode==='face-weak-fawn'
+ const select=p=>isFirm?p.honesty>=76&&p.courage>=65&&p.responsibility>=68&&p.composure>=60:isNervous?p.courage<40&&p.composure<30&&p.suspicion>60:p.honesty<=35&&p.greed>=65&&p.loyalty<50&&p.goal===3
+ let sample=null;for(let seed=1;seed<20000;seed++){const p=tribePersonality(seed);if(select(p)){sample=p;break}}
+ if(!sample)throw Error('Не найдена модель характера')
+ d.personality=sample;d.trust=18;d.pending=null;d.next=clockNow()+600000;d.war=tribeWarBlank();d.strategy=tribeStrategyBlank();d.history=[];d.memory={};d.lastReply=null;d.last='';d.extremeLast=null;d.extremeWait=45;d.aid={wait:0,pending:null,last:null}
+ const cap=tribeCampaignCycle();if(cap){cap.outcome=0;cap.eras[epoch]=null}
+ const rate=tribeWarRate(),eps=Math.max(1,rate*(weak?.35:3));d.economy={eps,reserve:eps*(weak?4:1200),level:weak?1:10,era:epoch}
+ if(weak){d.strategy.hardshipSerial=1;d.strategy.hardship={id:1,kind:0,severity:3,left:150,cost:Math.ceil(rate*12),promised:Math.ceil(rate*16),assisted:false}}
+ save();render();book(0);return apply()
+}
 async function diplomacy(mode){
+ if(String(mode).startsWith('face-'))return labNeighborFace(mode)
  safe();labWarRequest++;closePanels();archive().smokeNeighbourReply=true;archive().smokeSignalAnswered=true;archive().smokeSignalUnlocked=true
  const d=tribeState();d.pending=null;d.next=0
  if(mode==='trade'){d.trust=45;d.serial=1;for(let j=0;j<100&&tribeTradeKind(d.serial+1,d)!==1;j++)d.serial++;tribeTick();book(0)}
@@ -55817,7 +55836,7 @@ menu('Небесные явления',airFlybys.map((r,i)=>[i,r[1]]),sky)
 menu('Экспедиция',voyages.map((x,i)=>[i,x]),expedition)
 btn('Завершить экспедицию / награда',claim)
 menu('Боевые артефакты',tribeCombatArtifacts.map(x=>[x.id,x.name]),artifact)
-menu('Соседи',[['trade','Торговля'],['friend','Помощь союзников'],['war','Битва (тест с бюджетом)'],['war-natural','Война · копить бюджет']],diplomacy)
+menu('Соседи',[['trade','Торговля'],['friend','Помощь союзников'],['war','Битва (тест с бюджетом)'],['war-natural','Война · копить бюджет'],['face-strong-nervous','Мимика · сильный, нервный'],['face-weak-firm','Мимика · слабый, твёрдый'],['face-weak-fawn','Мимика · слабый, заискивает'],['face-strong-fawn','Мимика · тот же подлый, сильный']],diplomacy)
 menu('Вышки (тест)',[['clear','Убрать все'],['1','Все 5 · I'],['2','Все 5 · II'],['3','Все 5 · III'],['4','Все 5 · IV'],['5','Все 5 · V'],['damaged','Повредить построенные'],['repair','Починить построенные']],mode=>{
  safe();if(epoch>1)setEra(1);archive().smokeNeighbourReply=true;const w=tribeState().war;if(w.fight)throw Error('Сначала завершите бой.');
  const states=tribeTowerStates(w),levels=tribeTowerLevels(w),n=Number(mode);
