@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><script src="./iskra-i18n-v3.js"></script><style id="earlyPrestigeCompactStyle">#earlyPrestigeCopy p{margin:0 0 .45em;line-height:1.28}#earlyPrestigeActions{display:grid;grid-template-columns:1fr;gap:6px;margin-top:8px}#earlyPrestigeActions button.trail{margin:0;padding:8px 10px;min-height:36px}@media (max-height:450px){#earlyPrestigeCopy{font-size:clamp(11px,1.58vw,13px)}#earlyPrestigeCopy p{margin-bottom:5px;line-height:1.24}#earlyPrestigeActions{gap:4px;margin-top:5px}#earlyPrestigeActions button.trail{padding:5px 8px;min-height:30px;font-size:12px}}</style><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#121c20"><title>Искра · тестовый стенд</title>
+<!doctype html><html lang="ru"><meta charset=utf-8><script src="./iskra-i18n-v4.js"></script><style id="earlyPrestigeCompactStyle">#earlyPrestigeCopy p{margin:0 0 .45em;line-height:1.28}#earlyPrestigeActions{display:grid;grid-template-columns:1fr;gap:6px;margin-top:8px}#earlyPrestigeActions button.trail{margin:0;padding:8px 10px;min-height:36px}@media (max-height:450px){#earlyPrestigeCopy{font-size:clamp(11px,1.58vw,13px)}#earlyPrestigeCopy p{margin-bottom:5px;line-height:1.24}#earlyPrestigeActions{gap:4px;margin-top:5px}#earlyPrestigeActions button.trail{padding:5px 8px;min-height:30px;font-size:12px}}</style><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#121c20"><title>Искра · тестовый стенд</title>
 <script src="iskra-phone-preview-v1.js"></script>
 <script>(()=>{ // All local/session Storage APIs are isolated before any game JS.
  const labFile=location.pathname.split('/').pop(),labVariant=labFile==='event-lab.html'?'event':labFile==='gpu-lab.html'?'gpu':'river';
@@ -66,7 +66,7 @@
  const delay=(t)=>Math.max(0,Math.round(performance.now()-(t>1e12?t-(performance.timeOrigin||Date.now()-performance.now()):t)));
  const redraw=()=>{
   if(!panel){if(!document.body)return;panel=document.createElement('output');
-   panel.setAttribute('aria-label','Диагностика нажатий');panel.id='iskraLocalInputDiagnostic';
+   panel.setAttribute('aria-label','Диагностика нажатий');panel.id='iskraLocalInputDiagnostic';panel.dataset.i18nFixed='1';panel.lang='ru';
    panel.style.cssText='position:fixed;left:8px;bottom:max(55px,calc(env(safe-area-inset-bottom) + 55px));z-index:2147483647;pointer-events:none;background:#101b28ed;color:#fff4d2;padding:4px 7px;border-radius:4px;font:11px/1.3 monospace;white-space:pre-wrap;overflow-wrap:anywhere;box-sizing:border-box;max-width:calc(100vw - 16px)';
    document.body.append(panel);}
   // A modal lives above normal page layers. Keep the readout inside it
@@ -4799,8 +4799,8 @@ html body #readouts #calendar #hudSeason>span,html body main>#calendar #hudSeaso
 <script src="./soundtrack.js?era=china2rome2"></script>
 <script src="./wheat-wind-i18n-v1.js?v=1"></script>
 <script src="./dawn-mill-composition-i18n-v1.js?v=1"></script>
-<script src="./event-lab-addon-i18n-hearth-v5-fps-v1.js?v=1"></script>
-<script src="camp-keeper-schedule-v1.js?v=1"></script>
+<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-v1.js?v=1"></script>
+<script src="camp-keeper-schedule-v2.js?v=2"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -5222,9 +5222,126 @@ const names=`Костёр|Печь|Котельная|Плазменный оч�
 const ISKRA_MAX_SOURCE_LEVEL=1000
 const highSourceMilestones=Object.freeze([550,600,700,800,900,975,1000])
 const ISKRA_MAX_BUILD_RECORD=30*ISKRA_MAX_SOURCE_LEVEL
-const fresh=(m=1)=>({tech:[],e:0,sum:0,l:[1,...Array(29).fill(0)],m,time:clockNow()})
+/* ISKRA_FOUNDING_IGNITION_V1 — first new account only; never inferred from
+ * a legacy save, a prestige cycle, or an already-developed settlement. */
+const FOUNDING_TAPS=12,FOUNDING_PERIOD_MS=3000;
+const foundingLabels={
+ ru:['ЭПОХА','Первая искра','Пламя дракона','Вечный город','Разожгите костёр','Базовый доход'],
+ en:['ERA','First Spark','Dragon’s Flame','Eternal City','Light the campfire','Base income'],
+ tr:['ÇAĞ','İlk Kıvılcım','Ejderhanın Alevi','Ebedî Şehir','Kamp ateşini yak','Temel gelir'],
+ de:['EPOCHE','Der erste Funke','Flamme des Drachen','Ewige Stadt','Entzünde das Lagerfeuer','Grundeinkommen'],
+ fr:['ÈRE','Première étincelle','Flamme du dragon','Ville éternelle','Allumez le feu de camp','Revenu de base'],
+ zh:['时代','第一缕火花','龙之焰','永恒之城','点燃篝火','基础收入'],
+ it:['EPOCA','La prima scintilla','La fiamma del drago','Città eterna','Accendi il falò','Reddito di base']
+};
+const foundingText=()=>foundingLabels[window.IskraI18n?.lang]||foundingLabels.ru;
+function newFoundingIgnition(){return {v:1,taps:0,litAt:0,lastAt:0,carryMs:0}}
+function normalizeFoundingIntro(state,raw=state){
+ const v=raw?.ignitionV1,title=raw?.eraTitleV1,era=state.b?.outputEra??0;
+ if(v?.v===1&&Number.isInteger(v.taps)&&v.taps>=0&&v.taps<=FOUNDING_TAPS&&state.c?.world===0&&!state.c?.runs&&era===0&&
+    (v.taps===FOUNDING_TAPS||state.l?.[0]===1&&!state.l.slice(1).some(Boolean))){
+  const x=newFoundingIgnition();x.taps=v.taps;
+  if(x.taps===FOUNDING_TAPS){
+   const time=Number.isFinite(state.time)?state.time:0;
+   x.litAt=Number.isFinite(v.litAt)&&v.litAt>=0?Math.min(time,v.litAt):time;
+   x.lastAt=Number.isFinite(v.lastAt)?Math.max(x.litAt,Math.min(time,v.lastAt)):x.litAt;
+   x.carryMs=Number.isFinite(v.carryMs)&&v.carryMs>=0&&v.carryMs<FOUNDING_PERIOD_MS?v.carryMs:0
+  }
+  state.ignitionV1=x
+ }else delete state.ignitionV1;
+ if(title?.v===1&&Number.isInteger(title.era)&&title.era>=0&&title.era<=2&&title.era===era&&state.c?.world===0&&
+   (title.era===0?!!state.ignitionV1:state.c.runs>0))state.eraTitleV1={v:1,era:title.era,seen:title.seen===true};
+ else delete state.eraTitleV1;
+ return state
+}
+function firstHearthState(era=epoch){
+ const v=s.ignitionV1;
+ return v?.v===1&&s.c?.world===0&&!s.c?.runs&&(era===0||era<0&&(s.b?.outputEra??0)===0)?v:null
+}
+function firstHearthUnlit(){const v=firstHearthState();return !!v&&v.taps<FOUNDING_TAPS}
+function firstHearthBaseRate(era=epoch){const v=firstHearthState(era);return v?.taps===FOUNDING_TAPS?1000/FOUNDING_PERIOD_MS:0}
+function firstHearthPrompt(){return foundingText()[4]+' · '+(firstHearthState()?.taps??0)+'/'+FOUNDING_TAPS}
+function firstHearthBaseLabel(){return firstHearthBaseRate()?foundingText()[5]+': +1 ϟ / 3 '+(window.IskraI18n?.lang==='ru'?'с':'s'):''}
+let foundingWaveQueued=false,foundingFlashAt=-Infinity,foundingTitleReady=false,foundingTitleNode=null;
+function registerFoundingTap(at=clockNow()){
+ const v=firstHearthState();if(!v||v.taps>=FOUNDING_TAPS)return false;
+ v.taps++;
+ if(v.taps===FOUNDING_TAPS){v.litAt=v.lastAt=at;v.carryMs=0;foundingFlashAt=performance.now()}
+ return true
+}
+function persistFoundingTap(){
+ if(!booted)return;
+ // The native fast pointer path must not run a full render/economy for
+ // every one of the first eleven input events. Save just this fresh
+ // tiny state durably; the periodic tick/onpagehide still settles time.
+ if(!firstHearthUnlit()){save();return}
+ s.generation=generation;saveClock();
+ try{localStorage.iskra3=JSON.stringify(s)}catch{saveOK=false}
+}
+function settleFoundingHearth(at,end){
+ const v=firstHearthState();
+ if(!v||v.taps!==FOUNDING_TAPS||!(end>at))return 0;
+ // Respect tick()'s trusted-offline check and capped starting edge.
+ // Never pay the partial pre-ignition interval or a repeated edge.
+ const start=Math.max(at,v.litAt,v.lastAt);
+ if(end<=start)return 0;
+ const elapsed=v.carryMs+(end-start),payout=Math.floor(elapsed/FOUNDING_PERIOD_MS);
+ v.carryMs=elapsed-payout*FOUNDING_PERIOD_MS;v.lastAt=end;
+ if(payout>0){
+  const credit=canCreditIceProduction()&&!!activeFirstIce();
+  addProducedEnergy(payout,credit?payout:0);
+  if(!offlineTick&&!document.hidden){
+   const now=performance.now(),prior=sparkVfx.get(0);
+   sparkVfx.set(0,{at:now,amount:(prior&&now-prior.at<250?prior.amount:0)+payout})
+  }
+ }
+ return payout
+}
+function paintFoundingSparks(ms,flood){
+ const before=firstHearthUnlit(),flash=ms-foundingFlashAt;
+ if((!before&&(flash<0||flash>=440))||!targets[0])return;
+ if(before&&(!firstHearthState()?.taps||hearthTapOwner!==s.c||(!hearthTapSparkPending&&ms>=hearthTapSparkUntil)))return;
+ const [x,y]=targets[0],w=groundSourceSide(0,stage(0),historicalEarth()),h=w;
+ if(floodCutY(flood,y,x)!==null)return;
+ ctx.save();hanScaleAround(x,y,Math.min(1,aspect),Math.min(1,1/aspect));
+ if(before){
+  // The actual authored tap-spark sheet is already in the game. It
+  // is painted once above the meadow lighting, even during a dark night.
+  const part=(firstHearthState()?.taps??0)/FOUNDING_TAPS;
+  const evening=seasonEase(clamp01((darkness-.05)/.55)),late=evening>=.5,weight=Math.max(evening,1-evening);
+  const amplitude=(.17+.77*part)/weight,size=.42+.55*part;
+  const wind=Math.max(-.22,Math.min(.22,(smokeWindState.drift||0)*.14));
+  paintHearthTapSparks(ms,x,y-h*.20,w*size,h*size,amplitude,1,wind,late);
+ }else{
+  // Exactly one brief ignition flash; no perpetual artificial halo.
+  const p=1-flash/440;
+  ctx.globalAlpha*=.48*p*p;ctx.globalCompositeOperation='screen';
+  drawWarmLight(x,y-h*.22,w*(.20+.14*(1-p)),h*(.15+.12*(1-p)))
+ }
+ ctx.restore()
+}
+function maybeShowFoundingTitle(){
+ const r=s.eraTitleV1;
+ if(!foundingTitleReady||!booted||window.iskraBootPreview||!r||r.seen||r.era!==epoch||s.c.world||document.hidden||window.iskraPortraitBlocked?.()||navigatorOverlayOpen())return false;
+ r.seen=true;
+ if(foundingTitleNode)foundingTitleNode.remove();
+ if(!document.getElementById('foundingTitleStyle')){
+  const css=document.createElement('style');css.id='foundingTitleStyle';
+  css.textContent='.founding-era-title{position:fixed;inset:0;pointer-events:none;z-index:1800;display:grid;place-content:center;text-align:center;gap:8px;color:#ffe4a8;text-shadow:0 2px 6px #000,0 3px 20px #000;opacity:0;animation:founding-title-fade 3s ease-in-out both}.founding-era-title strong{font:700 clamp(26px,5vw,57px)/1.1 Georgia,serif;letter-spacing:.13em}.founding-era-title span{color:#fff3db;font:500 clamp(20px,3.8vw,40px)/1.2 Georgia,serif;letter-spacing:.02em}@keyframes founding-title-fade{0%,100%{opacity:0;transform:translateY(5px)}20%,70%{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.founding-era-title{animation:founding-title-static 2s linear both}@keyframes founding-title-static{0%,100%{opacity:0}10%,90%{opacity:1}}}';
+  document.head.append(css)
+ }
+ const node=foundingTitleNode=document.createElement('div'),labels=foundingText(),n=['I','II','III'][r.era];
+ node.className='founding-era-title';node.setAttribute('aria-hidden','true');
+ const main=document.createElement('strong'),sub=document.createElement('span');
+ main.textContent=labels[0]+' '+n;sub.textContent=labels[r.era+1];node.append(main,sub);document.body.append(node);
+ const remove=()=>{if(foundingTitleNode!==node)return;foundingTitleNode=null;node.remove();if(r.era===0&&typeof maybeMobileWelcome==='function')maybeMobileWelcome()};
+ node.addEventListener('animationend',remove,{once:true});setTimeout(remove,3400);
+ save();return true
+}
+
+const fresh=(m=1,founding=false)=>({tech:[],e:0,sum:0,l:[1,...Array(29).fill(0)],m,time:clockNow(),...(founding?{ignitionV1:newFoundingIgnition(),eraTitleV1:{v:1,era:0,seen:false}}:null)})
 const EARTH_ONLY=true
-let s=fresh(),qty=1,audio,muted=true,saveOK=true
+let s=fresh(1,true),qty=1,audio,muted=true,saveOK=true
 if(sourceSave&&Array.isArray(sourceSave.l))s=sourceSave
 // ISKRA_QUESTS_PAUSED_V1: preserve quests in saves, hide UI and pause simulation.
 const residentQuestsPaused=true
@@ -5938,7 +6055,7 @@ function earthSourceCanBuy(i,levels=s.l,currentEra=epoch){
  if(!sourceEraOpen(i,currentEra))return false
  return !!levels[i]||Boolean(earthSourceGraph[i]?.every(([id,n])=>sourceEraOpen(id,currentEra)&&levels[id]>=n)&&currentEra>=(sourceEraGates[i]??0))
 }
-const required=i=>!sourceEraOpen(i)?1:s.c.world===0?Number(!earthSourceCanBuy(i)):s.l[i]?0:Math.max(0,unlockAt[i]-score)||Number(!!sourceWait(i))
+const required=i=>firstHearthUnlit()?1:!sourceEraOpen(i)?1:s.c.world===0?Number(!earthSourceCanBuy(i)):s.l[i]?0:Math.max(0,unlockAt[i]-score)||Number(!!sourceWait(i))
 let focusGroup=-1,branchScores=[0,0,0,0,0],leader=-1,oldLeader=-1
 const viewOrder=names.map((_,i)=>i).sort((a,b)=>base(a)-base(b))
 function chooseGroup(g){
@@ -7483,6 +7600,7 @@ const hearthTapSparkStarts=new Float64Array(4);hearthTapSparkStarts.fill(-Infini
 let hearthTapSparkPending=0,hearthTapSparkUntil=-Infinity
 function hearthTapWave(){
  if(s.c.world!==0||epoch>1||!sourceOnField(0))return
+ if(firstHearthUnlit())foundingWaveQueued=true
  const now=performance.now()
  if(hearthTapOwner!==s.c||hearthTapEra!==epoch){hearthTapOwner=s.c;hearthTapEra=epoch;hearthTapWaves.fill(-Infinity);hearthTapSparkStarts.fill(-Infinity);hearthTapSparkPending=0;hearthTapSparkUntil=-Infinity;hearthTapCursor=0;lastHearthTapWave=-Infinity;hearthFlareFrom=0}
  hearthFlareFrom=hearthTapFlash(now)
@@ -7500,6 +7618,7 @@ function hearthTapFlash(ms){
  return .5+.5*Math.cos(Math.PI*(age-390)/930)
 }
 function paintGroundHearthTapRings(ms,flood,historic){
+ if(firstHearthUnlit())return
  if(!historic||s.c.world||epoch>1||hearthTapOwner!==s.c||hearthTapEra!==epoch||!sourceOnField(0))return
  const a=stage(0),[x,y]=!a&&activeCount===1&&epoch===0?hearthPlace():worldSourceFoot(0)
  if(floodCutY(flood,y,x,12)!==null)return
@@ -7563,6 +7682,7 @@ const NORDOST=17, RIDGE_WALKER=18, DROUGHT_EVENT=19, FOREST_FIRE_EVENT=20
 // before random disasters or a new scripted catastrophe; no calendar change.
 const introCalamityGraceMS=180000
 function introCalamityProtected(){
+ if(firstHearthUnlit())return true
  return s.c.world===0&&s.c.runs===0&&epoch===0&&(archive().introSafeMS??0)<introCalamityGraceMS
 }
 const eventSeconds=id=>id===DROUGHT_EVENT?150:id===FOREST_FIRE_EVENT?60:id===RIDGE_WALKER?30:22
@@ -9972,6 +10092,7 @@ function earlyEarthYieldCap(era=epoch){
  return s.c.world===0?(earlyEarthYieldCaps[Math.max(0,era)]??Infinity):Infinity
 }
 function clickBreakdown(at=clockNow(),weatherAt=at,readSnapshot=null){
+ if(firstHearthUnlit())return {total:1,hearth:1,linked:0}
  // Teach 12 taps = 12 energy even when the new settlement starts in a storm.
  if(booted&&(pocketLayout.matches||landscapeUILayout.matches)&&firstSparkEconomy()&&!s.c.runs&&!s.l[1]&&s.l[0]===1&&!firstGuide.hidden&&firstGuide.dataset.step==='collect')
   return {total:1,hearth:1,linked:0}
@@ -9988,7 +10109,7 @@ function prestigeSummary(){
 }
 function hearthBreakdown(){
  const d=clickBreakdown()
- return '<p><b>Костёр: +'+clickLabel(d.hearth)+' ϟ</b>'+(d.linked>0?' · вклад источников: +'+clickLabel(d.linked)+' ϟ':'')+iskraInputText('<br>Итого за клик с действующими бонусами: <b>+')+clickLabel(d.total)+' ϟ</b>.</p>'+prestigeSummary()
+ return '<p><b>Костёр: +'+clickLabel(d.hearth)+' ϟ</b>'+(d.linked>0?' · вклад источников: +'+clickLabel(d.linked)+' ϟ':'')+iskraInputText('<br>Итого за клик с действующими бонусами: <b>+')+clickLabel(d.total)+' ϟ</b>.</p>'+(firstHearthBaseRate()?'<p>'+esc(firstHearthBaseLabel())+'</p>':'')+prestigeSummary()
 }
 // ISKRA_FOUNDING_WEATHER_V1: calendar-based payouts, never a cycle-speed change.
 const firstEraWeatherSources=Object.freeze([0,1,2,3,4,15,16,17])
@@ -10163,7 +10284,7 @@ function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  }
  return weather*(era===0&&s.c.world===0&&i>0?firstSparkBasePeriod(i)/firstSparkPeriod(i):1)*winterGain*Math.min(inherited,ceiling)*timeFactor(i,at,permanent,era,1)*local*abilities*epicPowerFactor(i)*boost(i,era)*techFactor(i)*s.l[i]*2.25**sourceLevelStage(i)*1.22**Math.max(0,tier(i)-4)*(i?base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2):1)
 }
-const steady=(at=clockNow(),rest=true)=>s.l.reduce((v,l,i)=>v+(i?power(i,at,false,factors,epoch,at,rest):0),0),income=()=>ridgeBonusFactor()*(steady()*starFactor(2)*(eventAt(clockNow())?.[2]??1)+(firstSparkEconomy()?tap()*fireAuto()*nightRestFactor():power(0)*nightRestFactor()*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0)))),tap=()=>clickBreakdown().total
+const steady=(at=clockNow(),rest=true)=>s.l.reduce((v,l,i)=>v+(i?power(i,at,false,factors,epoch,at,rest):0),0),income=()=>firstHearthBaseRate()+ridgeBonusFactor()*(steady()*starFactor(2)*(eventAt(clockNow())?.[2]??1)+(firstSparkEconomy()?tap()*fireAuto()*nightRestFactor():power(0)*nightRestFactor()*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0)))),tap=()=>clickBreakdown().total
 // ISKRA_UI_SNAPSHOT_V1: values belong only to one synchronous readout.
 // Clock samples, weather, event multipliers and source prices are shared by
 // the panel/cards/total. No global cache, no reuse across taps or tick().
@@ -10201,7 +10322,7 @@ function uiRenderSnapshot(at=clockNow()){
    if(!prices){prices=[];quotes.set(mode,prices)}
    return prices[i]??(prices[i]=deal(i,mode,at,wall))
   },
-  income(){return ridgeBonusFactor(at)*(snap.steady()*starFactor(2,at)*(eventAt(at)?.[2]??1)+(firstSparkEconomy()?snap.click()*fireAuto()*restFactor:snap.power(0)*restFactor*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))))},
+  income(){return firstHearthBaseRate()+ridgeBonusFactor(at)*(snap.steady()*starFactor(2,at)*(eventAt(at)?.[2]??1)+(firstSparkEconomy()?snap.click()*fireAuto()*restFactor:snap.power(0)*restFactor*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))))},
   sparkCycle(i){return i?snap.power(i)*firstSparkPeriod(i)*starFactor(2,at)*(eventAt(at)?.[2]??1)*ridgeBonusFactor(at):snap.click()*restFactor}
  }
  return snap
@@ -10532,7 +10653,7 @@ function tick(){
   let dt=(end-at)/1000
   if(dt>0){
    const bonus=offlineTick?epicOfflineFactor()*(at<t.adBoost?2:1)*(at<penaltyUntil?1-penaltyRate:1):1
-   if(firstSparkEconomy()){settleSparkFlow(at,dt,bonus);return}
+   if(firstSparkEconomy()){settleFoundingHearth(at,end);settleSparkFlow(at,dt,bonus);return}
    const passive=starFactor(2,at)*(eventAt(at)?.[2]??1)
    const hearth=power(0,at)*nightRestFactor((at+end)/2)*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))
    const scale=bonus*(offlineTick?1:ridgeBonusFactor(at))
@@ -10735,7 +10856,7 @@ function readProgress(raw,inside=false){
  if(Number.isInteger(data.weather)&&events[data.weather]&&Number.isFinite(data.weatherEnd)){
   state.weather=data.weather;state.weatherEnd=Math.min(data.weatherEnd,clockNow()+eventSeconds(data.weather)*1000)
  }
- return Object.assign(state,safeChronicle(data.c,data.b,inside))
+ return normalizeFoundingIntro(Object.assign(state,safeChronicle(data.c,data.b,inside)),data)
 }
 exportGame.onclick=()=>{
  save()
@@ -10761,13 +10882,13 @@ wipe.onclick=()=>{
  show('Полный сброс','Удалить прогресс в этом браузере, во всех мирах, включая музей, выбранные чудеса, память, открытия, множитель, выбор архитектуры и резервную копию импорта? Вы начнёте с костра и ×1. Отменить удаление нельзя.',true)
  yes.textContent=window.IskraI18n.t('Удалить прогресс')
  yes.onclick=()=>{
-  s={...fresh(),c:blankChronicle(),b:blankLocal()};schedule(s.time)
+  s={...fresh(1,true),c:blankChronicle(),b:blankLocal()};schedule(s.time)
   try{localStorage.removeItem('iskraPrevious');localStorage.setItem('iskra3',JSON.stringify(s));localStorage.setItem('iskraReset',String(clockNow()))}
   catch{modal.close();show('Хранилище недоступно','Не удалось подтвердить удаление сохранения в браузере.');render();return}
   location.reload()
  }
 }
-onstorage=e=>{if(e.key==='iskraReset'){s={...fresh(),c:blankChronicle(),b:blankLocal()};onpagehide=null;location.reload()}}
+onstorage=e=>{if(e.key==='iskraReset'){s={...fresh(1,true),c:blankChronicle(),b:blankLocal()};onpagehide=null;location.reload()}}
 function show(t,p,y=false){yes.textContent=window.IskraI18n.t('Переродиться');modal.scrollTop=0;transfer.hidden=t!=='От искры до звёзд';title.textContent=window.IskraI18n.t(t);info.innerHTML=window.IskraI18n.html(p);yes.hidden=!y;modal.showModal()}
 help.onclick=()=>show('От искры до звёзд',iskraInputText('<b>В начале пути</b> У первых людей есть поляна, один костёр и большие планы на Вселенную. Помогите им добыть первые 12 единиц энергии. Нажимайте на костёр, кнопку «Собрать» или пробел.<p><b>Первый путь</b><br>Постройте мельницу, откройте новость о разведке и отправьте отряд в лес. Через минуту заберите находку и решите, что важнее для поселения — сильнее разжечь огонь или научиться ловить ветер.</p><p><b>Истории жителей</b><br>Обычные прохожие не интерактивны. Если на поляне появился путешественник во времени, пасхалка или знак события, его можно осмотреть. В «Заданиях» можно взять поручение, продолжить историю и перечитать её финалы. При повторном прохождении попробуйте выбрать другой путь.</p><p><b>На поляне</b><br>Костёр даёт энергию за клик. С 10-го уровня хранитель поддерживает огонь сам. Нажимайте на здания, чтобы включать их способности. Каждые 1–3 минуты на поляне появляется бонус. За 7 секунд успейте нажать на него, чтобы получить энергию или на 30 секунд усилить клики вчетверо либо выработку вдвое.</p><p><b>Развитие</b><br>Эпохи открывает устойчивая выработка в секунду. Требования следующего перехода показаны в окне эпохи; её название и источники станут известны после открытия. Нажмите на номер эпохи, чтобы проверить условия. Когда они выполнены, нажмите «Перейти в следующую эпоху». В первых двух эпохах престиж открывает катастрофу. Только успешное испытание позволяет перейти в следующую эпоху: новый цикл начинается с костра, артефакты и бонусы престижа сохраняются. В каждой новой эпохе открывается свой основной источник; у некоторых есть требования к другим постройкам. Например, водяной мельнице нужны мельница 4-го и костёр 3-го уровней. Временные усиления не считаются. Источники иногда платят вдвое: базовый шанс 4%, активный шанс повышают отмеченные артефакты, оставшиеся дары, события и бонусы (до 30%). Двойная выплата выделяется красным числом с «!». Офлайн и в требованиях эпох случайные выплаты не учитываются. Каждый уровень связанного объекта добавляет 1% к выработке его партнёра. Нажмите на название города, чтобы увидеть связи и выбрать модель развития. Постройки меняют облик только при переходе в новую эпоху. Уровни повышают мощность, но не меняют спрайт. Открытые облики показаны в карточке источника. Условия можно закрепить в окне эпохи; цель будет видна в «Событиях».</p><p><b>Открытия</b><br>Первое открытие доступно на 10-м уровне источника. Изучите его за энергию, чтобы узнать название. Обычные открытия действуют до перерождения. Доступный предел уровней и условия его повышения смотрите в разделе «Время».</p><p><b>Хроника цивилизации</b><br>Откройте «Цивилизацию» над поляной. В обзоре видно, что нужно жителям и как их счастье влияет на выработку. В «Долине» вас ждут соседи, раскопки и эволюция. В «Автоматике» настройте расходы. Знак ✶ подскажет, когда пора принять решение или забрать награду.</p><p><b>Будущее человечества</b><br>Открывайте цели развития по мере продвижения. В первых двух эпохах престиж открывается после 50 млрд суммарно заработанной энергии за текущий цикл независимо от уровней источников. Переход открывается только после успешного испытания.</p>')+(saveOK?'Игра сохраняется в этом браузере. Энергия за время отсутствия начисляется только при подтверждённом времени.':'Сохранение недоступно в этом браузере.'))
 const bonus=()=>s.c?.world===0&&epoch<2&&s.sum<EARLY_PRESTIGE_EARNINGS?0:Math.max(0,Math.floor(Math.log10(s.sum/1000)))
@@ -11025,6 +11146,7 @@ function villageHud(){
 }
 function advisorEra(i){return [2,3,5,5,7,9,2,5,4,6][i]??[2,2,2,2,2,3,4,4,6,7][i%10]}
 function campKeepers(t,flood,add=null){
+ if(firstHearthUnlit())return
  if(s.c.world||epoch||!s.l[0]||flood||streetSheltering())return
  if(add){
   const [x,y]=hearthPlace(),h=walkerSceneH(y),u=x-h*.79*aspect
@@ -11280,13 +11402,14 @@ function introGuidePreference(){
  if(!allTutorialsEnabled())return 'skipped'
  if(introGuidePrefs.includes(a.introGuide))return a.introGuide
  // Never open the upgraded guide automatically over an existing player's save.
- const pref=timeline().origin?'done':initialClockExists||sourceSave?'legacy':'active'
+ const pref=timeline().origin?'done':firstHearthState()?'active':initialClockExists||sourceSave?'legacy':'active'
  if(pref==='active'&&!a.firstJourney&&!s.c.runs&&!s.c.world)a.firstJourney={version:1,stage:0,closed:false,wheel:false}
  return (a.introGuide=pref)
 }
 function introGuideStep(){
  const m=timeline(),trip=s.c.trip,price=deal(1,1)[1]
  if(m.origin||epoch>0||s.c.runs||s.c.world)return 'done'
+ if(firstHearthUnlit())return 'collect'
  if(m.finds.includes(0))return 'choose'
  if(trip)return clockNow()<trip.end?'wait':'claim'
  if(s.l[1]){
@@ -11322,7 +11445,7 @@ function guideUpdate(){
   upgrade:s.e>=price?'Улучшить · '+fmt(price)+' ϟ':'К источникам',signal:'К поляне',answer:'К костру',reply:'К поляне',
   send:'Открыть новости',wait:'К источникам',claim:'Забрать награду',choose:'Сравнить пути'
  }[step]
- introGuideSetText(firstGuideTitle,title)
+ introGuideSetText(firstGuideTitle,step==='collect'&&firstHearthUnlit()?firstHearthPrompt():title)
  introGuideSetText(firstGuideHint,step==='collect'?hint+' '+fmt(Math.min(Math.floor(s.e),price))+' / '+fmt(price)+' ϟ.':
    step==='wait'?'До возвращения '+waitTime(s.c.trip.end-clockNow())+'. '+hint:step==='upgrade'?hint+' '+fmt(Math.min(Math.floor(s.e),price))+' / '+fmt(price)+' ϟ.':hint)
  introGuideSetText(trail,text)
@@ -11863,7 +11986,7 @@ if(bulk.title!==bulkTitle)bulk.title=bulkTitle
 if(sourceRowsVisible())paintSourceRows(hearthGain,read)
 syncFirstWeatherInfo(read)
 flushIncomeFeedback()
-earlyWonderPulse(v)
+earlyWonderPulse(v);maybeShowFoundingTitle()
 }
 // ISKRA_SOURCE_ABILITY_PANEL_V1: no new cooldown or gain; call the existing field trigger.
 const sourceAbilityRefs=new WeakMap()
@@ -11935,7 +12058,7 @@ if(!isExpanded&&gateText){
 if(gate.textContent!==window.IskraI18n.t(gateText))gate.textContent=window.IskraI18n.t(gateText)
 if(gate.title!==gateFull){gate.title=gateFull;if(gateFull)gate.setAttribute('aria-label',window.IskraI18n.t(gateFull));else gate.removeAttribute('aria-label')}
 if(gate.hidden===!!gateText)gate.hidden=!gateText
-const p=i&&l?read.power(i):0,yieldText='Выработка:\n'+(i?fmt(p*yieldGlobal,true)+' ϟ/с':hearthGain+' ϟ/'+iskraInputText('клик'));if(sourceYield.textContent!==window.IskraI18n.t(yieldText))sourceYield.textContent=window.IskraI18n.t(yieldText)
+const p=i&&l?read.power(i):0,yieldText='Выработка:\n'+(i?fmt(p*yieldGlobal,true)+' ϟ/с':hearthGain+' ϟ/'+iskraInputText('клик')+(firstHearthBaseRate()?' · +'+fmt(firstHearthBaseRate(),true)+' ϟ/s':''));if(sourceYield.textContent!==window.IskraI18n.t(yieldText))sourceYield.textContent=window.IskraI18n.t(yieldText)
 if(isExpanded){
 const linked=links[i],gain=s.l[linked[0]]+s.l[linked[1]],next=sourceNextDiscovery(i,l)
 const extra='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+
@@ -33321,7 +33444,7 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
  }
  const rows=hanNightSourcePlaneEligible(study)&&!decorGLShadowOptIn?[]:null
  for(const i of order){
-  if(!sourceOnField(i))continue
+  if(!sourceOnField(i)||i===0&&firstHearthUnlit())continue
   const a=stage(i),[x,y]=worldSourceFoot(i)
   const han=i===15&&epoch===1?hanFarmCastBody(hanEra2.poster(i)):hanEra2.shadowBody(i)
   let art=han||buildingArt(i)
@@ -33632,6 +33755,7 @@ function eraGate(next=epoch+1,rate=civilOutput){
 function outputProduction(atEra=Math.max(0,epoch)){
  const {factors:f}=economicModel(true,atEra),levels=s.l,now=clockNow()
  const output=levels.map((_,i)=>power(i,now,true,f,atEra)*(i?1:atEra===0&&s.c.world===0?(s.b?.spark?.auto?1/firstSparkPeriod(0):0):fireAuto()+(s.b.auto?s.c.tree[3]/10:0)))
+ output[0]+=firstHearthBaseRate(atEra)
  return {rate:output.reduce((a,b)=>a+b,0),branches:groups.map(group=>group.reduce((v,i)=>v+output[i],0))}
 }
 const expansion=['Эпоха автономных колоний','Пояс астероидов','Солнечный союз','Эпоха живых планет','Квантовое содружество','Эпоха двойных звёзд','Архив цивилизаций','Перекрёсток времени','Эпоха созвездий','Хранители галактики']
@@ -34394,7 +34518,7 @@ function worldHudBounds(m,ms,mode){
  for(let i=0;i<targets.length;i++){
   const p=targets[i];if(!p||!s.l[i])continue;
   const [,y,,h]=p;
-  if(i||mode===1&&s.b?.spark?.auto||mode!==1){const b=Math.min(H-6,y+4.4);if(mode===1)mark(y+(b-y-4)/z,y+(b-y+4)/z);else mark(b-4,b+4)}
+  if(i||mode===1&&(s.b?.spark?.auto||firstHearthBaseRate())||mode!==1){const b=Math.min(H-6,y+4.4);if(mode===1)mark(y+(b-y-4)/z,y+(b-y+4)/z);else mark(b-4,b+4)}
   if(mode===1){
    const base=y-h*.80*z-5,manual=i===0&&sparkTapLabels.some(p=>p&&ms-p.at>=0&&ms-p.at<700),payout=sparkVfx.get(i);
    if(!doubleIncomeVfx.has(i))label(payout,base-(manual?48:0),payout?.first?1500:850,13,y);
@@ -34422,7 +34546,7 @@ function worldHudBoundsNative(m,ms,mode){
  for(let i=0;i<targets.length;i++){
   const p=targets[i];if(!p||!s.l[i])continue
   const [,y,,h]=p
-  if(i||mode===1&&s.b?.spark?.auto||mode!==1){
+  if(i||mode===1&&(s.b?.spark?.auto||firstHearthBaseRate())||mode!==1){
    const b=Math.min(H-6,y+4.4)
    if(mode===1)mark(y+(b-y-4)/z,y+(b-y+4)/z);else mark(b-4,b+4)
   }
@@ -34716,7 +34840,7 @@ function drawWorldFrame(ms,animate){
  paintGroundHearthTapRings(ms,flood,historic)
  paintGroundDepth(t,ms,flood,historic)
  if(historic)paintHeatMeadowFilter(ms);
- renderOccasion(t);weatherArt(t,true);lighting(t,flood);paintUfoNightEmission(t);window.iskraQuakeGlowAfterLight?.();paintDawnResidentialWindows(flood);paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintBarracksApertureNight(flood);paintParticleHearthNight();paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);if(historic)paintVolcanoNight(true);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();paintTribeBattleResult();ctx.restore();return true
+ renderOccasion(t);weatherArt(t,true);lighting(t,flood);paintUfoNightEmission(t);window.iskraQuakeGlowAfterLight?.();paintDawnResidentialWindows(flood);paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintBarracksApertureNight(flood);paintParticleHearthNight();paintFoundingSparks(ms,flood);paintHearthSignalEffect(ms,flood);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);if(historic)paintVolcanoNight(true);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();paintTribeBattleResult();ctx.restore();return true
  }finally{scenePackRead=priorPacks}
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
@@ -37167,6 +37291,7 @@ function paintFirstWorkTorch(i,t,flood,relight=false){
  ctx.restore()
 }
 function paintSourceContactSnow(i,id,x,y,w,h){
+ if(i===0&&firstHearthUnlit())return
  let body=buildingArt(i)
  const hearth=id===0
  if(hearth)body=body&&hearthWoodTile(body)
@@ -37214,6 +37339,7 @@ function paintGroundSource(i,t,ms,flood,historic){
   let sx=Math.min(1,aspect),sy=Math.min(1,1/aspect)
   const target=targets[i]??(targets[i]=[0,0,0,0])
   target[0]=x;target[1]=y;target[2]=Math.max(18,w*sx);target[3]=Math.max(18,w*sy)
+  if(i===0&&firstHearthUnlit())return
   if(flood&&i)floodBuildingRipples(flood,t,x,y,w*sx,i,x,floodSourceContact(i,buildingArt(i),x,y,w,sourceUpgradeLift(i,ms)))
   paintFirstWorkTorch(i,t,flood)
   ctx.save();clipFloodBuilding(flood,y,x);hanScaleAround(x,y,sx,sy)
@@ -37240,6 +37366,7 @@ function paintGroundSource(i,t,ms,flood,historic){
   ctx.restore()
 }
 function shouldShowFirstHearthArrow(){
+ if(firstHearthUnlit())return !activeFlood()
  return firstSparkEconomy()&&introGuidePreference()!=='skipped'&&!s.c.runs&&!s.b?.spark?.tapped&&s.sum<=0&&s.l[0]===1&&activeCount===1&&!activeFlood()
 }
 const firstHearthPointer=new Path2D('M0 .6 Q-.5 1 -1.1 .1 L-7 -6.2 Q-7.5 -7.1 -6.5 -7.5 L-3.2 -7.1 L-3.8 -13.1 Q-3.8 -14.4 -2.7 -14.4 H2.7 Q3.8 -14.4 3.8 -13.1 L3.2 -7.1 L6.5 -7.5 Q7.5 -7.1 7 -6.2 L1.1 .1 Q.5 1 0 .6Z')
@@ -37555,8 +37682,8 @@ function sourceMeterFraction(progress,period,settled,now,paused){
  const phase=total-Math.floor(total+1e-10);
  return Math.max(0,phase)
 }
-function sourceMeterPresentation(i,progress,period,now,paused=false){
- const phase=sourceMeterFraction(progress,period,s.time,now,paused),track=sourceMeterTracks[i];
+function sourceMeterPresentation(i,progress,period,now,paused=false,settled=s.time){
+ const phase=sourceMeterFraction(progress,period,settled,now,paused),track=sourceMeterTracks[i];
  const same=track.owner===s.c&&track.era===epoch&&track.period===period;
  // Draw the left endpoint on the first presented frame after a wrap. A
  // skipped frame does not rewind or stall the underlying production clock.
@@ -37575,8 +37702,9 @@ function paintSparkSources(ms,pen=ctx){
   const z=meadowView[2]
   const scoped=z!==1||pen.globalAlpha!==1;
   if(scoped){pen.save();pen.translate(x,y);pen.scale(1/z,1/z);pen.translate(-x,-y)}
-  if(i||s.b?.spark?.auto){
-   const q=firstSparkPeriod(i),phase=sourceMeterPresentation(i,work[i]?.[0]??0,q,now,overlayPause)
+  if(i||s.b?.spark?.auto||firstHearthBaseRate()){
+   const founding=i===0&&!s.b?.spark?.auto&&firstHearthBaseRate()>0,record=founding?firstHearthState():null;
+   const q=founding?3:firstSparkPeriod(i),phase=sourceMeterPresentation(i,founding?record.carryMs/FOUNDING_PERIOD_MS:work[i]?.[0]??0,q,now,overlayPause,founding?Math.max(s.time,record.lastAt,record.litAt):s.time)
    // ISKRA_SPARK_FINE_SCALE_V1: fine amber stroke with a small moving tip.
    // No text box or hard border competing with the building art.
    const by=Math.min(H-6,y+4.4),bw=Math.min(31,Math.max(18,w*.44))
@@ -37756,17 +37884,19 @@ function updatePocketFirstMillButton(){
  syncFirstMillGuide(row,price,ready)
 }
 function hit(x,y,fastPocket=false,multiplier=1){
- const firstGuideTap=firstTapLearning()
+ const firstGuideTap=firstTapLearning(),igniting=firstHearthUnlit()
+ if(igniting&&!foundingWaveQueued)hearthTapWave();foundingWaveQueued=false
  // The normal 300 ms game tick still settles passive income. Do not recalculate
  // the economy, sort sources or repaint menus in the mobile pointer handler.
  if(!fastPocket)tick()
  if(specialDay())story().greeting=(story().greeting||0)+1
- const base=tap()*multiplier,extra=(!firstSparkEconomy()||s.l[1]>0)&&canDoubleIncome()?doubleIncomeRoll(base,artCrit(0)):0
+ const base=igniting?1:tap()*multiplier,extra=!igniting&&(!firstSparkEconomy()||s.l[1]>0)&&canDoubleIncome()?doubleIncomeRoll(base,artCrit(0)):0
  const v=base+extra;addProducedEnergy(base,base,true);if(extra)add(extra)
+ if(igniting)registerFoundingTap(clockNow())
  soundFX('energy',4)
  if(firstSparkEconomy()||extra){
   if(firstSparkEconomy()){sparkFlow().tapped=true;if(firstGuideTap)pointToFirstEnergy(v)}
-  if(targets[0]){
+  if(igniting&&firstHearthUnlit()){ /* only sparks on the empty meadow */ }else if(targets[0]){
    const label=sparkTapLabels[sparkTapSlot];label.at=performance.now();label.amount=v;label.critical=!!extra
    sparkTapSlot=(sparkTapSlot+1)%sparkTapLabels.length
   }else pop('+'+clickLabel(v)+(extra?'!':''),x,y,!!extra)
@@ -37779,6 +37909,7 @@ function hit(x,y,fastPocket=false,multiplier=1){
   updatePocketFirstMillButton()
  }else render()
  if(fastPocket)flushIncomeFeedback()
+ if(igniting){persistFoundingTap();if(firstHearthState()?.taps===8)window.iskraWarmHearthV5?.()}
  return v
 }
 function point(e){return graphClick(e)}
@@ -42174,7 +42305,7 @@ function lighting(t,flood=null){
    }
   }
   ctx.restore()
-  for(const i of order)if(sourceOnField(i)&&targets[i]){
+  for(const i of order)if(sourceOnField(i)&&targets[i]&&!(i===0&&firstHearthUnlit())){
    if(hanEra2.poster(i)){hanEra2.paintNight(i,t,flood,t*1000);continue}
    const [x,y,w,h]=targets[i]
    if(floodCutY(flood,y,x)!==null)continue
@@ -44002,6 +44133,7 @@ function cycleReset(depth=0,cause=''){
  if(skip&&previousEra===1)archive().greatDroughtV1=null;
  wellPaidAt=-Infinity;sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();for(const label of sparkTapLabels){label.at=-Infinity;label.amount=0;label.critical=false}sparkTapSlot=0;clearDoubleIncome();delete c.doubleGuest;clearFirstEnergyGuide()
  s={...fresh(depth?1:s.m+n),c,b}
+ if((iceWin||dryWin)&&eraAfter>previousEra&&eraAfter<=2)s.eraTitleV1={v:1,era:eraAfter,seen:false}
  schedule(s.time);epoch=-1;leader=-1;plotKey='';advance();economy();logYear(9,c.runs)
  if(forced)report(METEOR_NEWS,3,impact.attempt)
  if(firstIce)firstIceNews(ice.attempt===1?3:6)
@@ -45258,7 +45390,7 @@ function safeChronicle(raw={},local={},inside=false){
  c.library.questCycle={run:c.runs,tasks,stories}
  return {c,b}
 }
-Object.assign(s,safeChronicle(s.c,s.b))
+Object.assign(s,safeChronicle(s.c,s.b));normalizeFoundingIntro(s)
 const hasWonder=i=>s.c.wonders.includes(i),advisor=i=>s.c.crew.includes(i)
 const chapter=(era=epoch)=>Math.min(5,[2,3,4,6,7].filter(i=>era>=i).length)
 const climate=()=>Math.floor(seasonTime())%4
@@ -49311,6 +49443,7 @@ const sourceEraGates=Object.freeze(Object.fromEntries([
 ]))
 const eraSignatureName=(e)=>names[eraSignatureSources[e]][stage(eraSignatureSources[e],e)]
 function sourceWait(i){
+ if(firstHearthUnlit())return firstHearthPrompt()
  if(s.l[i]&&sourceEraOpen(i))return ''
  const era=sourceEraGates[i]??0
  const parts=epoch<era?[eraVisible(era)?'Эпоха '+(era+1)+' · '+epochs[era]:'Откроется по мере развития']:[]
@@ -51941,6 +52074,8 @@ function showTrainingSettingsHint(){
 }
 window.addEventListener('resize',()=>{if(trainingSettingsHint&&!trainingSettingsHint.hidden)requestAnimationFrame(layoutTrainingSettingsHint)},{passive:true})
 function maybeMobileWelcome(){
+ if(foundingTitleNode)return
+ if(s.eraTitleV1?.era===0&&!s.eraTitleV1.seen&&maybeShowFoundingTitle())return
  if(!allTutorialsEnabled()||sourceSave||s.c.runs||s.c.world||s.l[1]||navigatorOverlayOpen())return
  try{if(localStorage.getItem(welcomeSeenKey))return}catch{}
  mobileWelcome.showModal()
@@ -51949,7 +52084,7 @@ function chooseWelcomeTraining(accepted){
  try{localStorage.setItem(welcomeSeenKey,'1')}catch{}
  const a=archive();setAllTutorials(accepted)
  if(accepted&&!a.firstJourney&&!s.c.runs&&!s.c.world)a.firstJourney={version:1,stage:0,closed:false,wheel:false}
- mobileWelcome.close();guideUpdate();save();render()
+ mobileWelcome.close();guideUpdate();save();render();maybeShowFoundingTitle()
 
 }
 mobileWelcome.querySelector('[data-accept]').onclick=()=>chooseWelcomeTraining(true)
@@ -51958,7 +52093,7 @@ mobileWelcome.addEventListener('cancel',e=>{e.preventDefault()})
 let mobileTap=null,mobileTapConsumed=null,pocketRippleAnimation=null
 const pocketRipple=document.getElementById('pocketTapRipple')
 function pressPocketHearth(e){
- if(!pocketRipple.animate)return
+ if(firstHearthUnlit()||!pocketRipple.animate)return
  const bounds=map.getBoundingClientRect()
  pocketRippleAnimation?.cancel()
  pocketRipple.style.left=(e.clientX-bounds.left)+'px'
@@ -52037,6 +52172,7 @@ function spawnHearthSmokeRing(strength){
  r.start=performance.now();r.owner=s.c;r.era=epoch;r.x=t[0];r.y=t[1]-Math.max(5,t[3]*.68);r.drift=weatherWindStrength(visibleAir());r.strength=strength
 }
 function paintHearthSignalEffect(ms,flood){
+ if(firstHearthUnlit())return
  if(s.c.world!==0||epoch>1||!sourceOnField(0))return
  for(const r of hearthSignalRings){
   const age=ms-r.start,p=age/4600
@@ -52280,7 +52416,7 @@ async function startIskra(){
  booted=true;localBoot=Date.now();playBoot=clockNow()
  if(!rotatePhone.matches&&!draw(performance.now(),false))throw new Error('First frame has no :is(canvas,img:where(.ui-raster:not([data-ui-mystery]))) area')
  if(!overlay.finish())throw new Error('Startup deadline expired')
- earlyWonderUiReady=true
+ foundingTitleReady=true;earlyWonderUiReady=true
  requestAnimationFrame(draw)
  if(rotatePhone.matches)orientationWelcome={earned:Math.max(0,s.e-prev),away};else showOfflineWelcome(Math.max(0,s.e-prev),away)
  setInterval(weatherTick,250);weatherTick();setInterval(checkStar,100)
@@ -52289,7 +52425,7 @@ async function startIskra(){
  setInterval(()=>{if(window.iskraPortraitBlocked?.())return;tick();if(!overlayPause&&!portalDialog.open)living();render()},300)
  document.addEventListener('visibilitychange',()=>{tick();offlineTick=document.hidden||vkHidden||rotatePhone.matches||orientationSuspended;if(!document.hidden)syncPhoneOrientation();save()})
  document.querySelectorAll('main,aside').forEach(el=>{el.inert=rotatePhone.matches})
- orientationReady=true;syncPhoneOrientation();if(!rotatePanel.open&&!window.iskraPortraitBlocked())maybeMobileWelcome()
+ orientationReady=true;syncPhoneOrientation();maybeShowFoundingTitle();if(!foundingTitleNode&&!rotatePanel.open&&!window.iskraPortraitBlocked())maybeMobileWelcome()
 }
 
 // These wrappers exist only when diagnostic mode is explicitly open.
@@ -52582,26 +52718,27 @@ function artifact(id){
 function reset(){window.iskraLabResetting=true;localStorage.clear();sessionStorage.clear();location.reload()}
 function status(){return {ready:ready(),epoch:epoch+1,season:calendarClimate(),part:mapDayCycle().part,weather:visibleAir(),normalWeather:air(),forced:lab.weather,disaster:lab.disaster,event:s.weather,eventRemaining:Math.max(0,(s.weatherEnd||0)-clockNow()),saveNamespace:window.iskraEventLabPrefix,bonus:!star.hidden,guest:life().guest,mystery:apparition?.i??null,sky:airFlybyLive?.id??null,trip:s.c.trip?.id??null,tribe:tribeKnown()?tribeState().trust:null}}
 window.iskraEventLab={setEra,setSeason:season,setTime:daytime,setWeather:weather,natural,stopEvents,disaster,bonus,guest,mystery,folklore,sky,expedition,claim,diplomacy,reset,status,ball,circles,artifact,mammoths}
-const panel=document.createElement('section');panel.id='iskraEventLab';panel.innerHTML=window.IskraI18n.html('<header><b>Тестовый стенд · отдельное сохранение</b><button type="button" data-toggle>▾</button></header><div class="lab-body"><p>Все изменения только в тестовом сохранении.</p><div id="lab-status" role="status">Загрузка игры…</div></div>');document.body.append(panel)
+const labRussian=value=>value;
+const panel=document.createElement('section');panel.id='iskraEventLab';panel.dataset.i18nFixed='1';panel.lang='ru';panel.innerHTML=labRussian('<header><b>Тестовый стенд · отдельное сохранение</b><button type="button" data-toggle>▾</button></header><div class="lab-body"><p>Все изменения только в тестовом сохранении.</p><div id="lab-status" role="status">Загрузка игры…</div></div>');document.body.append(panel)
 const body=panel.querySelector('.lab-body'),statusEl=panel.querySelector('#lab-status')
 if(window.iskraSharedLabVariant==='river'){
 const riverChoice=document.createElement('label'),riverSelect=document.createElement('select'),riverInfo=document.createElement('p');
-riverChoice.textContent=window.IskraI18n.t('Река: ');
-for(const [v,label] of [['0','Canvas (оригинал)'],['1','WebGL 2 (аппаратный)']]){const o=document.createElement('option');o.value=v;o.textContent=window.IskraI18n.t(label);riverSelect.append(o)}
+riverChoice.textContent=labRussian('Река: ');
+for(const [v,label] of [['0','Canvas (оригинал)'],['1','WebGL 2 (аппаратный)']]){const o=document.createElement('option');o.value=v;o.textContent=labRussian(label);riverSelect.append(o)}
 riverSelect.value=window.iskraRiverGPUOptOut?'0':'1';riverChoice.append(riverSelect);body.insertBefore(riverInfo,statusEl);body.insertBefore(riverChoice,riverInfo);
-riverSelect.onchange=()=>{window.iskraRiverGPUMode(riverSelect.value==='1');riverInfo.textContent=window.IskraI18n.t('Режим переключён. Сохранение и природный цикл не меняются.')};
-setInterval(()=>{if(!panel.isConnected||panel.hidden||document.hidden)return;const r=iskraRiverGPUStats(),text=riverSelect.value==='0'?'Canvas · исходный рендер':r.disabled?'Canvas · WebGL недоступен, резервный путь':r.hits?'WebGL 2 · '+r.hits+' кадров · '+r.renderer:'WebGL 2 · подготавливается';if(riverInfo.textContent!==window.IskraI18n.t(text))riverInfo.textContent=window.IskraI18n.t(text);},1000);
+riverSelect.onchange=()=>{window.iskraRiverGPUMode(riverSelect.value==='1');riverInfo.textContent=labRussian('Режим переключён. Сохранение и природный цикл не меняются.')};
+setInterval(()=>{if(!panel.isConnected||panel.hidden||document.hidden)return;const r=iskraRiverGPUStats(),text=riverSelect.value==='0'?'Canvas · исходный рендер':r.disabled?'Canvas · WebGL недоступен, резервный путь':r.hits?'WebGL 2 · '+r.hits+' кадров · '+r.renderer:'WebGL 2 · подготавливается';if(riverInfo.textContent!==labRussian(text))riverInfo.textContent=labRussian(text);},1000);
 
 }
 
 ;(()=>{
 const panel=document.createElement('details')
-panel.id='iskraTreeGrowthLab'
-panel.innerHTML=window.IskraI18n.html('<summary>Деревья: возраст и пни</summary><p>Пни растут по игровому календарю. Другие стадии можно просмотреть вручную.</p>')
+panel.id='iskraTreeGrowthLab';panel.dataset.i18nFixed='1';panel.lang='ru'
+panel.innerHTML=labRussian('<summary>Деревья: возраст и пни</summary><p>Пни растут по игровому календарю. Другие стадии можно просмотреть вручную.</p>')
 const tree=document.createElement('select'),stage=document.createElement('select'),type=document.createElement('select'),fixed=document.createElement('input'),note=document.createElement('p');fixed.type='checkbox';note.setAttribute('role','status')
 const stages={seedling:'Сеянец',young:'Молодое',middle:'Среднее',mature:'Взрослое (исходное)',ancient:'Очень старое',broken:'Сломанный пень',sawn:'Спиленный пень'}
 const species={oak:'Дуб',birch:'Берёза',willow:'Ива',spruce:'Ель',larch:'Лиственница',pine:'Сосна',maple:'Клён',apple:'Плодовое'}
-const option=(select,value,label)=>{const a=document.createElement('option');a.value=value;a.textContent=window.IskraI18n.t(label);select.append(a)}
+const option=(select,value,label)=>{const a=document.createElement('option');a.value=value;a.textContent=labRussian(label);select.append(a)}
 for(const [id,title] of Object.entries(stages))option(stage,id,title)
 option(type,'','Родной вид дерева')
 for(const [id,title] of Object.entries(species))option(type,id,title)
@@ -52613,16 +52750,16 @@ function refresh(){
  if([...tree.options].some(o=>o.value===was))tree.value=was
  stage.value=iskraTreeGrowth.current(tree.value);type.value='';syncTreeOptions();treeNote()
 }
-function field(name,input){const label=document.createElement('label');label.textContent=window.IskraI18n.t(name);label.append(input);panel.append(label)}
+function field(name,input){const label=document.createElement('label');label.textContent=labRussian(name);label.append(input);panel.append(label)}
 field('Дерево',tree);field('Стадия',stage);field('Вид',type);field('Закрепить пень для осмотра',fixed)
 const stumpSelected=()=>stage.value==='broken'||stage.value==='sawn';
 function syncTreeOptions(){fixed.disabled=!stumpSelected();type.disabled=stumpSelected()&&!fixed.checked;if(type.disabled)type.value=''}
 function treeNote(){
  const id=tree.value,z=treeLifeEnabled()?treeLifeCurrent:null,r=z?.trees[id],y=z?Math.max(treeLifeYear(),z.cursor):0;
- if(growthOverrides.has(id))note.textContent=window.IskraI18n.t('Закреплённый вид: для естественного роста снимите просмотр.');
- else if(r?.fellAt&&r.clearedAt==null&&r.reason!=='sawn')note.textContent=window.IskraI18n.t('Сначала нужно убрать упавший ствол; затем появится росток.');
- else if(Number.isFinite(r?.stumpUntil)&&y<r.stumpUntil)note.textContent=window.IskraI18n.t('Новый росток через '+waitTime(Math.max(0,(r.stumpUntil-y)*4*seasonSpan))+' игрового времени. От ростка до старого дерева — 2 игровых года.');
- else note.textContent=window.IskraI18n.t('Естественный рост по календарю.');
+ if(growthOverrides.has(id))note.textContent=labRussian('Закреплённый вид: для естественного роста снимите просмотр.');
+ else if(r?.fellAt&&r.clearedAt==null&&r.reason!=='sawn')note.textContent=labRussian('Сначала нужно убрать упавший ствол; затем появится росток.');
+ else if(Number.isFinite(r?.stumpUntil)&&y<r.stumpUntil)note.textContent=labRussian('Новый росток через '+waitTime(Math.max(0,(r.stumpUntil-y)*4*seasonSpan))+' игрового времени. От ростка до старого дерева — 2 игровых года.');
+ else note.textContent=labRussian('Естественный рост по календарю.');
 }
 // A real test stump at precisely the native site, not a forever pinned
 // picture. It represents the cleared workshop yard, so no fictitious
@@ -52659,24 +52796,24 @@ function realTestAgeBreak(id){
 }
 window.iskraEventLab.treeAgeBreak=realTestAgeBreak;
 tree.onfocus=refresh;tree.onchange=()=>{stage.value=iskraTreeGrowth.current(tree.value);type.value='';fixed.checked=false;syncTreeOptions();treeNote()};stage.onchange=syncTreeOptions;fixed.onchange=syncTreeOptions;
-const apply=document.createElement('button');apply.type='button';apply.textContent=window.IskraI18n.t('Применить');apply.onclick=()=>{if(stumpSelected()&&!fixed.checked)realTestStump(tree.value,stage.value);else iskraTreeGrowth.setStage(tree.value,stage.value,type.value||undefined);treeNote()};
-const natural=document.createElement('button');natural.type='button';natural.textContent=window.IskraI18n.t('Естественный рост');natural.onclick=()=>{growthOverrides.delete(tree.value);stage.value=iskraTreeGrowth.current(tree.value);fixed.checked=false;syncTreeOptions();treeNote()};
-const reset=document.createElement('button');reset.type='button';reset.textContent=window.IskraI18n.t('Снять закреплённые спрайты');reset.onclick=()=>{iskraTreeGrowth.clear();refresh()}
-const ageBreak=document.createElement('button');ageBreak.type='button';ageBreak.textContent=window.IskraI18n.t('Сломать от старости');ageBreak.onclick=()=>{if(realTestAgeBreak(tree.value)){stage.value='broken';fixed.checked=false;syncTreeOptions();treeNote();note.textContent+=' '+treeLifeSawmillLabel(4)}else note.textContent=window.IskraI18n.t('Выберите живое дерево на поляне.')};
+const apply=document.createElement('button');apply.type='button';apply.textContent=labRussian('Применить');apply.onclick=()=>{if(stumpSelected()&&!fixed.checked)realTestStump(tree.value,stage.value);else iskraTreeGrowth.setStage(tree.value,stage.value,type.value||undefined);treeNote()};
+const natural=document.createElement('button');natural.type='button';natural.textContent=labRussian('Естественный рост');natural.onclick=()=>{growthOverrides.delete(tree.value);stage.value=iskraTreeGrowth.current(tree.value);fixed.checked=false;syncTreeOptions();treeNote()};
+const reset=document.createElement('button');reset.type='button';reset.textContent=labRussian('Снять закреплённые спрайты');reset.onclick=()=>{iskraTreeGrowth.clear();refresh()}
+const ageBreak=document.createElement('button');ageBreak.type='button';ageBreak.textContent=labRussian('Сломать от старости');ageBreak.onclick=()=>{if(realTestAgeBreak(tree.value)){stage.value='broken';fixed.checked=false;syncTreeOptions();treeNote();note.textContent+=' '+treeLifeSawmillLabel(4)}else note.textContent=labRussian('Выберите живое дерево на поляне.')};
 panel.append(apply,natural,ageBreak,reset,note);body.append(panel);
 panel.addEventListener('toggle',()=>{if(panel.open)refresh()})
 })();
 
-panel.querySelector('[data-toggle]').onclick=()=>{body.hidden=!body.hidden;panel.querySelector('[data-toggle]').textContent=window.IskraI18n.t(body.hidden?'▸':'▾')}
+panel.querySelector('[data-toggle]').onclick=()=>{body.hidden=!body.hidden;panel.querySelector('[data-toggle]').textContent=labRussian(body.hidden?'▸':'▾')}
 function menu(label,items,fn){
- const row=document.createElement('label'),select=document.createElement('select'),icon=document.createElement('span'),btn=document.createElement('button');icon.textContent=window.IskraI18n.t(label);btn.textContent=window.IskraI18n.t('▶');btn.type='button'
- for(const [id,title] of items){const o=document.createElement('option');o.value=id;o.textContent=window.IskraI18n.t(title);select.append(o)}
+ const row=document.createElement('label'),select=document.createElement('select'),icon=document.createElement('span'),btn=document.createElement('button');icon.textContent=labRussian(label);btn.textContent=labRussian('▶');btn.type='button'
+ for(const [id,title] of items){const o=document.createElement('option');o.value=id;o.textContent=labRussian(title);select.append(o)}
  btn.onclick=()=>run(()=>fn(select.value));row.append(icon,select,btn);body.append(row);return select
 }
-const btn=(text,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=window.IskraI18n.t(text);b.onclick=()=>run(fn);body.append(b);return b}
+const btn=(text,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=labRussian(text);b.onclick=()=>run(fn);body.append(b);return b}
 let lastFrameCount=null,lastFrameTime=performance.now(),realFPS=null
-function update(){if(!booted)return;const n=window.iskraDepthSortStats?.frames,now=performance.now();if(Number.isFinite(n)&&lastFrameCount!==null&&now-lastFrameTime>=1800){realFPS=Math.max(0,Math.round((n-lastFrameCount)*1000/(now-lastFrameTime)));lastFrameCount=n;lastFrameTime=now}else if(Number.isFinite(n)&&lastFrameCount===null){lastFrameCount=n;lastFrameTime=now}const x=status();statusEl.textContent=window.IskraI18n.t('Эпоха '+x.epoch+' · '+seasonWords[x.season]+' · '+dayPartNames[x.part]+' · '+clouds[x.weather]+(x.event>=0?' · '+(events[x.event]?.[0]??''):'')+(realFPS===null?'':' · '+realFPS+' FPS'))}
-async function run(fn){try{safe();statusEl.textContent=window.IskraI18n.t('Запуск…');await fn();update()}catch(e){statusEl.textContent=window.IskraI18n.t('⚠ '+e.message)}}
+function update(){if(!booted)return;const n=window.iskraDepthSortStats?.frames,now=performance.now();if(Number.isFinite(n)&&lastFrameCount!==null&&now-lastFrameTime>=1800){realFPS=Math.max(0,Math.round((n-lastFrameCount)*1000/(now-lastFrameTime)));lastFrameCount=n;lastFrameTime=now}else if(Number.isFinite(n)&&lastFrameCount===null){lastFrameCount=n;lastFrameTime=now}const x=status();statusEl.textContent=labRussian('Эпоха '+x.epoch+' · '+seasonWords[x.season]+' · '+dayPartNames[x.part]+' · '+clouds[x.weather]+(x.event>=0?' · '+(events[x.event]?.[0]??''):'')+(realFPS===null?'':' · '+realFPS+' FPS'))}
+async function run(fn){try{safe();statusEl.textContent=labRussian('Запуск…');await fn();update()}catch(e){statusEl.textContent=labRussian('⚠ '+e.message)}}
 menu('Эпоха',Array.from({length:21},(_,i)=>[i,(i+1)+' · '+(i===0?'Доисторическая':epochs[i]??'Эпоха цивилизации')]),setEra)
 btn('Престиж: показать выбор',()=>{safe();if(epoch>1)throw Error('Выберите I или II эпоху');stopEvents();closePanels();s.sum=Math.max(EARLY_PRESTIGE_EARNINGS,s.sum);s.e=Math.max(1000,s.e);advance();economy();return showEarlyPrestigeOffer()});
  menu('Престиж: итог',[['win','Победа через 5 минут'],['loss','Неудача через 5 минут']],result=>{
@@ -52712,7 +52849,7 @@ menu('Вышки (тест)',[['clear','Убрать все'],['1','Все 5 · 
  }
  w.defence=states.filter(Boolean).length;return apply()
 })
-btn('Сбросить ТОЛЬКО тестовое сохранение',()=>{if(confirm(window.IskraI18n.t('Удалить только сохранение тестового стенда?')))reset()})
+btn('Сбросить ТОЛЬКО тестовое сохранение',()=>{if(confirm(labRussian('Удалить только сохранение тестового стенда?')))reset()})
 setInterval(()=>{if(!body.hidden&&booted)update()},2000)
 const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWelcome.open){chooseWelcomeTraining(false)}update()},200)
 })()
@@ -52720,23 +52857,24 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
 <script>
 /* Optional local test profiler: never runs on ordinary lab visits. No network or telemetry. */
 (()=>{
+ const labRussian=value=>value;
  if(new URLSearchParams(location.search).get('perf')!=='1')return;
  const begin=()=>{
   if(typeof booted==='undefined'||!booted||typeof drawWorldFrame!=='function'){setTimeout(begin,500);return}
   if(window.iskraLocalPerf)return;
   const p={active:true,frames:[],capture:null,riverSnapshot:null,long:[],loafWorst:null,loafSupported:false,last:0,start:performance.now(),lastText:'',peak:0};window.iskraLocalPerf=p;
-  const box=document.createElement('section');box.id='iskraLocalPerfPanel';box.setAttribute('aria-label',window.IskraI18n.t('Локальный профайлер'));
+  const box=document.createElement('section');box.id='iskraLocalPerfPanel';box.dataset.i18nFixed='1';box.lang='ru';box.setAttribute('aria-label',labRussian('Локальный профайлер'));
   box.style.cssText='position:fixed;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));z-index:2147482000;max-width:min(345px,46vw);max-height:calc(100dvh - 16px);overflow:auto;color:#e6f4f7;background:#14212ded;border:1px solid #6f9fa8;border-radius:8px;box-shadow:0 2px 9px #0008;font:11px/1.35 monospace;padding:7px;pointer-events:auto;user-select:text';
-  box.innerHTML=window.IskraI18n.html('<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <span><button id="perfPlates" title="Экспериментальное объединение совместимых слоёв I эпохи" style="font-size:10px;padding:2px 4px;margin-right:4px">Слои</button><button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></span></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button><button id="perfWarAB" style="font-size:10px;padding:3px" title="Одинаковая фаза выхода бойцов, поочередное отключение только визуальных компонентов">A/B бойцов</button></div><div style="margin-top:4px"><button id="perfWarPlane" style="font-size:10px;padding:3px" title="Экспериментальная отрисовка бойцов на отдельном атласе без изменения глубины">Бойцы: Canvas</button></div><div id="perfWarABResult" style="white-space:pre-wrap;margin-top:4px;color:#ffe1a0"></div></div>');
+  box.innerHTML=labRussian('<div style="font:bold 12px sans-serif;display:flex;justify-content:space-between;align-items:center;gap:7px">ПРОФАЙЛЕР <span><button id="perfPlates" title="Экспериментальное объединение совместимых слоёв I эпохи" style="font-size:10px;padding:2px 4px;margin-right:4px">Слои</button><button id="perfFold" style="font-size:11px;padding:2px 5px">−</button></span></div><div id="perfBody"><pre id="perfReadout" style="white-space:pre-wrap;margin:5px 0;max-height:55vh;overflow:auto"></pre><div style="display:flex;gap:4px"><button id="perfReset" style="font-size:10px;padding:3px">Сброс</button><button id="perfStop" style="font-size:10px;padding:3px">Стоп</button><button id="perfCopy" style="font-size:10px;padding:3px">Копировать</button><button id="perfWarAB" style="font-size:10px;padding:3px" title="Одинаковая фаза выхода бойцов, поочередное отключение только визуальных компонентов">A/B бойцов</button></div><div style="margin-top:4px"><button id="perfWarPlane" style="font-size:10px;padding:3px" title="Экспериментальная отрисовка бойцов на отдельном атласе без изменения глубины">Бойцы: Canvas</button></div><div id="perfWarABResult" style="white-space:pre-wrap;margin-top:4px;color:#ffe1a0"></div></div>');
   document.body.append(box);const pre=box.querySelector('#perfReadout'),body=box.querySelector('#perfBody'),stop=box.querySelector('#perfStop');
-  box.querySelector('#perfFold').onclick=()=>{body.hidden=!body.hidden;box.querySelector('#perfFold').textContent=window.IskraI18n.t(body.hidden?'+':'−')};
+  box.querySelector('#perfFold').onclick=()=>{body.hidden=!body.hidden;box.querySelector('#perfFold').textContent=labRussian(body.hidden?'+':'−')};
   const reset=()=>{p.cacheStart=null;p.frames.length=0;p.capture=null;p.riverSnapshot=null;p.long.length=0;p.loafWorst=null;p.last=0;p.start=performance.now();p.peak=0};
-  const plates=box.querySelector('#perfPlates');const planeButton=box.querySelector('#perfWarPlane');const planeLabel=()=>{planeButton.textContent=window.IskraI18n.t(window.iskraWarPlaneOptOut?'Бойцы: общий Canvas':'Бойцы: отдельный Canvas')};
-  const plateLabel=()=>{plates.textContent=window.IskraI18n.t(window.iskraDawnDepthPlateOptOut?'Слои: выкл':'Слои: вкл')};plateLabel();planeLabel();
+  const plates=box.querySelector('#perfPlates');const planeButton=box.querySelector('#perfWarPlane');const planeLabel=()=>{planeButton.textContent=labRussian(window.iskraWarPlaneOptOut?'Бойцы: общий Canvas':'Бойцы: отдельный Canvas')};
+  const plateLabel=()=>{plates.textContent=labRussian(window.iskraDawnDepthPlateOptOut?'Слои: выкл':'Слои: вкл')};plateLabel();planeLabel();
   plates.onclick=()=>{if(run)return;window.iskraDawnDepthPlateOptOut=!window.iskraDawnDepthPlateOptOut;if(!window.iskraDawnDepthPlateOptOut)window.iskraWarPlaneOptOut=true;if(window.iskraDawnDepthPlateOptOut)dawnDepthPlateReset();plateLabel();planeLabel();reset();frameCount=0;};
   planeButton.onclick=()=>{if(run)return;window.iskraWarPlaneOptOut=!window.iskraWarPlaneOptOut;if(!window.iskraWarPlaneOptOut){window.iskraDawnDepthPlateOptOut=true;dawnDepthPlateReset()}plateLabel();planeLabel();reset();frameCount=0;};
-  box.querySelector('#perfReset').onclick=reset;stop.onclick=()=>{p.active=!p.active;p.last=0;stop.textContent=window.IskraI18n.t(p.active?'Стоп':'Старт');if(p.active)reset()};
-  box.querySelector('#perfCopy').onclick=async()=>{try{await navigator.clipboard.writeText(p.lastText);box.querySelector('#perfCopy').textContent=window.IskraI18n.t('Готово')}catch{const sel=getSelection(),r=document.createRange();r.selectNodeContents(pre);sel.removeAllRanges();sel.addRange(r)}};
+  box.querySelector('#perfReset').onclick=reset;stop.onclick=()=>{p.active=!p.active;p.last=0;stop.textContent=labRussian(p.active?'Стоп':'Старт');if(p.active)reset()};
+  box.querySelector('#perfCopy').onclick=async()=>{try{await navigator.clipboard.writeText(p.lastText);box.querySelector('#perfCopy').textContent=labRussian('Готово')}catch{const sel=getSelection(),r=document.createRange();r.selectNodeContents(pre);sel.removeAllRanges();sel.addRange(r)}};
   // Timings must refer to the same rolling interval as FPS, not the previous seasons.
   const trace=(capture,name,dt)=>{const r=capture.layers[name]??={total:0,max:0,n:0};r.total+=dt;r.max=Math.max(r.max,dt);r.n++;if(--capture.depth===0)capture.covered+=dt};
   const wrap=(name,fn)=>function(...a){const capture=p.capture;if(!p.active||!capture)return fn.apply(this,a);capture.depth++;const t=performance.now();try{return fn.apply(this,a)}finally{trace(capture,name,performance.now()-t)}};
@@ -52836,7 +52974,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const hudBands=window.iskraWorldHudBandStats?.(),prevHud=p.hudBandSnapshot??hudBands;p.hudBandSnapshot=hudBands;
     const hudInfo=hudBands&&prevHud&&hudBands.frames>prevHud.frames?['HUD: очищено '+n((hudBands.clearedPixels-prevHud.clearedPixels)/Math.max(1,hudBands.unionPixels-prevHud.unionPixels)*100)+'% объединённой области; '+n((hudBands.bands-prevHud.bands)/Math.max(1,hudBands.frames-prevHud.frames))+' полосы/кадр']:[];
     const wheatNow=window.dawnWheat?.stats?.(),wheatInfo=epoch===0&&wheatNow?['Пшеница: '+wheatNow.live+' кадров ветра; '+n(wheatNow.bytes/1048576)+' МБ; загрузок '+wheatNow.ready+' / ошибок '+wheatNow.errors]:[];
-    const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...sceneMemo,...hudInfo,...wheatInfo,...riverInfo,...cadence,'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=window.IskraI18n.t(text);};
+    const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...sceneMemo,...hudInfo,...wheatInfo,...riverInfo,...cadence,'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
   // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
   // Pause the battle clock at the same arrival phase for every sample.
   // The queued records, depth order, terrain, weather and all other actors
@@ -52852,9 +52990,9 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
   const schedule=['full','plane','off','noWalkers','noShadow','noBody','noBody','noShadow','noWalkers','off','plane','full'];
   const labels={full:'Обычный Canvas',plane:'Отдельный Canvas',off:'Без рендера бойцов',noShadow:'Без теней бойцов',noBody:'Без спрайтов бойцов',noWalkers:'Бойцы без прохожих'};
   function finish(msg){
-   const r=run;if(!r)return;run=null;ab.textContent=window.IskraI18n.t('A/B бойцов');window.iskraWarPlaneOptOut=r.originalPlane;window.iskraDawnDepthPlateOptOut=r.originalPlates;plateLabel();planeLabel();if(r.fight)r.fight.elapsed=r.originalAge;
+   const r=run;if(!r)return;run=null;ab.textContent=labRussian('A/B бойцов');window.iskraWarPlaneOptOut=r.originalPlane;window.iskraDawnDepthPlateOptOut=r.originalPlates;plateLabel();planeLabel();if(r.fight)r.fight.elapsed=r.originalAge;
    const lines=Object.keys(labels).map(k=>{const a=r.samples[k]||[],d=a.map(x=>x.dt),c=a.map(x=>x.cpu),sum=d.reduce((v,x)=>v+x,0);return labels[k]+': '+(d.length&&sum>0?n(1000*d.length/sum)+' FPS; кадр '+n(quant(d,.5))+'; CPU '+n(quant(c,.5))+'; n='+d.length:'нет данных')});
-   result.textContent=window.IskraI18n.t((msg||'A/B завершён (одна фаза выхода)')+'\n'+lines.join('\n'));p.lastText+='\n'+result.textContent;
+   result.textContent=labRussian((msg||'A/B завершён (одна фаза выхода)')+'\n'+lines.join('\n'));p.lastText+='\n'+result.textContent;
   }
   drawWorldFrame=function(...a){
    const r=run;if(!r)return abFrame.apply(this,a);
@@ -52869,17 +53007,17 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     window.iskraLabWarPoseAge=oldPose;
     const dt=r.last?t-r.last:0,offset=(t-r.start)%3500;
     if(r.index===index&&offset>=800&&dt>0&&document.visibilityState==='visible')(r.samples[r.mode]??=[]).push({dt,cpu:performance.now()-t});
-    if(r.index!==index){r.index=index;result.textContent=window.IskraI18n.t('A/B '+(index+1)+'/'+schedule.length+': '+labels[r.mode])}
+    if(r.index!==index){r.index=index;result.textContent=labRussian('A/B '+(index+1)+'/'+schedule.length+': '+labels[r.mode])}
     r.last=t;
    }
   };
   ab.onclick=()=>{
    if(run){finish('Тест прерван');return}
-   if(epoch!==0){result.textContent=window.IskraI18n.t('Тест предназначен для I эпохи.');return}
+   if(epoch!==0){result.textContent=labRussian('Тест предназначен для I эпохи.');return}
    const fight=tribeState().war.fight;
-   if(!fight){result.textContent=window.IskraI18n.t('Сначала запустите «Набег / война».');return}
+   if(!fight){result.textContent=labRussian('Сначала запустите «Набег / война».');return}
    run={fight,originalAge:fight.elapsed,originalPlane:window.iskraWarPlaneOptOut,originalPlates:window.iskraDawnDepthPlateOptOut,start:performance.now(),last:0,index:-1,mode:'full',samples:Object.create(null)};
-   ab.textContent=window.IskraI18n.t('Стоп A/B');result.textContent=window.IskraI18n.t('Прогрев…');
+   ab.textContent=labRussian('Стоп A/B');result.textContent=labRussian('Прогрев…');
   };
   addEventListener('visibilitychange',()=>{if(document.hidden&&run)finish('Тест прерван: вкладка скрыта')});
   box.querySelector('#perfCopy').addEventListener('click',()=>{if(result.textContent&&!run)p.lastText=pre.textContent+'\n'+result.textContent},true);
