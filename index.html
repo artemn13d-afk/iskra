@@ -3578,7 +3578,7 @@ body[data-ui-era="0"] #hearthGuidePrompt::before,body[data-ui-era="0"] #firstTap
 /* A second copy of the hearth pointer identifies the equivalent gold tap button. */
 #hearthButtonGuide{position:fixed;z-index:91;pointer-events:none;width:26px;height:40px;overflow:visible}
 #hearthButtonGuide[hidden],body:has(dialog[open]) #hearthButtonGuide{display:none!important}
-#foundingEnergySpark{position:fixed;z-index:91;pointer-events:none;overflow:visible}#foundingEnergySpark svg{display:block;width:100%;height:100%;overflow:visible}#foundingEnergySpark[hidden],body:has(dialog[open]) #foundingEnergySpark{display:none!important}
+#foundingEnergySpark{position:fixed;z-index:91;pointer-events:none;overflow:visible}#foundingEnergySpark .foundingEmber{position:absolute;display:block;opacity:0;pointer-events:none;transform-origin:50% .7px;border-radius:65% 65% 40% 40%;background:linear-gradient(to bottom,#fffdf0 0%,#fff5b2 16%,#ffc755 33%,#ef861fc0 54%,#b9501300 100%);box-shadow:none}#foundingEnergySpark[hidden],body:has(dialog[open]) #foundingEnergySpark{display:none!important}
 #hearthButtonGuide svg{display:block;width:100%;height:100%;overflow:visible}
 #hearthButtonGuide[data-above] svg{transform:rotate(180deg)}
 #hearthButtonGuide .hearth-button-bob{animation:hearthButtonBob 1.7s ease-in-out infinite alternate}
@@ -4855,6 +4855,21 @@ html body #mobileDevelopment #list#list>.source-card[data-expanded="true"] .sour
 html body #mobileDevelopment #list#list>.source-card[data-expanded="true"] .source-detail:not([hidden]){display:block!important;min-width:0!important;margin-top:3px!important}
 html body #mobileDevelopment #list#list>.source-card[data-expanded="true"] .source-detail :is(span,small){display:block!important;margin:2px 0!important;min-width:0!important}
 html body #mobileDevelopment #list#list>.source-card[data-expanded="true"]>.cost>:is(span,.source-yield){font-size:clamp(12px,1.04vw,14px)!important;line-height:1.2!important;min-height:0!important;height:auto!important;max-height:none!important;white-space:pre-line!important;overflow-wrap:anywhere!important}
+</style><style id="iskraDiscoveryGold">
+/* Only the two actual navigation controls; never style any other game button. */
+body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-discovery-ready]:not(:disabled):not([data-progress-locked]){
+ color:#2b1d09!important;background:linear-gradient(180deg,#fff1ad 0%,#eac56c 48%,#be8732 100%)!important;
+ background-size:100% 100%!important;border-color:#ffe7a4!important;box-shadow:inset 0 1px 0 #fff7c7,0 0 7px #f4bc4c8c!important;text-shadow:none!important
+}
+body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-discovery-ready] svg{stroke:currentColor!important}
+body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-first-discovery]:not([data-progress-locked]){
+ position:relative!important;overflow:visible!important;outline:2px solid #fff3a8!important;outline-offset:2px!important
+}
+body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-first-discovery]:not([data-progress-locked])::before{
+ content:"▼";position:absolute;left:50%;top:-17px;transform:translateX(-50%);z-index:3;color:#ffdd79;
+ font:bold 17px/1 Arial,sans-serif;text-shadow:0 1px 3px #241400;pointer-events:none
+}
+#lab .research-card[data-first-discovery-card]{outline:2px solid #ffdc84!important;outline-offset:-2px!important;box-shadow:inset 0 0 5px #f4bc4c80!important}
 </style>
 
 <script src="./vk-bridge.min.js"></script>
@@ -5327,42 +5342,72 @@ function firstHearthBaseRate(era=epoch){const v=firstHearthState(era);return v?.
 function firstHearthPrompt(){return foundingText()[4]+' · '+(firstHearthState()?.taps??0)+'/'+FOUNDING_TAPS}
 function firstHearthBaseLabel(){return firstHearthBaseRate()?foundingText()[5]+': +1 ϟ / 3 '+(window.IskraI18n?.lang==='ru'?'с':'s'):''}
 let foundingWaveQueued=false,foundingFlashAt=-Infinity,foundingTitleReady=false,foundingTitleNode=null,foundingTitlePause=false,foundingTitleOwner=null;
-// ISKRA_FOUNDING_ENERGY_SPARK_V1. One recycled artwork, only a trusted founding strike.
-let foundingEnergySpark=null,foundingEnergySparkAnim=null,foundingEnergySparkPending=false,foundingEnergySparkOwner=null;
+// ISKRA_FOUNDING_ENERGY_SPARK_V2. Ten tiny reused ember streaks, no idle RAF.
+let foundingEnergySpark=null,foundingEnergySparkAnim=[],foundingEnergySparkPending=false,foundingEnergySparkOwner=null,foundingEnergySparkTap=0;
+const foundingSparkPieces=[];
 function hideFoundingEnergySpark(){
  foundingEnergySparkOwner=null;
- foundingEnergySparkAnim?.cancel();
+ for(const a of foundingEnergySparkAnim)a.cancel();
+ foundingEnergySparkAnim.length=0;
  if(foundingEnergySpark)foundingEnergySpark.hidden=true
+}
+// Local seeded variation does not consume gameplay RNG. Coordinates are CSS pixels,
+// independent of the width of the amount; every ember moves AWAY from the digits.
+function foundingSparkFlight(i,tap,w,h,reduced=false){
+ let seed=((tap+1)*2654435761^(i+1)*2246822519)>>>0;
+ const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+ // Tap-local imbalance and three staggered microbursts prevent a mirrored comb.
+ const rightCount=3+((tap*7+Math.floor(tap/3))%5),side=i<rightCount?1:-1;
+ const burst=(i+tap)%3,delay=burst*19+Math.round(rand()*9);
+ const x=side<0?-9.5-rand()*5:w+9.5+rand()*5;
+ const center=[.24,.70,.46][(burst+tap)%3],y=h*Math.max(.04,Math.min(.94,center+(rand()-.5)*.37))+rand()*3-1.5;
+ const size=1.18+rand()*.65,length=3.8+rand()*3.7;
+ const duration=330+Math.round(rand()*165),sec=duration/1000;
+ const vx=side*(21+rand()*35),vy=-(38+rand()*37),gravity=72+rand()*26,sway=rand()*1.25,phase=rand()*6.283;
+ const keyframes=[];
+ for(let k=0;k<=8;k++){
+  const u=k/8,t=u*sec;
+  // Air drag, nearly ballistic rise/deceleration, tiny individual flutter.
+  const dx=vx*(1-Math.exp(-1.3*t))/1.3+side*sway*Math.sin(phase+t*11)*u;
+  const dy=vy*t+.5*gravity*t*t;
+  const ang=Math.atan2(vx*Math.exp(-1.3*t),-(vy+gravity*t))*180/Math.PI;
+  const fade=(1-u)**1.15;
+  const op=k===8?0:(.85+.15*Math.sin(phase+u*13))*fade;
+  keyframes.push({offset:u,transform:'translate('+dx.toFixed(2)+'px,'+dy.toFixed(2)+'px) rotate('+ang.toFixed(1)+'deg) scale(1,'+(.34+.66*fade).toFixed(2)+')',opacity:op})
+ }
+ if(reduced)return {side,x,y,size,length:3,delay:0,duration:210,keyframes:[{opacity:.9},{opacity:0}]};
+ return {side,x,y,size,length,delay,duration,keyframes}
 }
 function queueFoundingEnergySpark(owner,tap){
  if(!booted||tap<1||tap>FOUNDING_TAPS||owner!==firstHearthState()||document.hidden||overlayPause||vkHidden||window.iskraPortraitBlocked?.()||navigatorOverlayOpen())return;
- foundingEnergySparkOwner=owner;
+ foundingEnergySparkOwner=owner;foundingEnergySparkTap=tap;
  if(foundingEnergySparkPending)return;
  foundingEnergySparkPending=true;
  requestAnimationFrame(()=>{
   foundingEnergySparkPending=false;
   if(!foundingEnergySparkOwner||foundingEnergySparkOwner!==firstHearthState()||document.hidden||overlayPause||vkHidden||window.iskraPortraitBlocked?.()||navigatorOverlayOpen()){hideFoundingEnergySpark();return}
-  // Read after the tap has updated energy, using only the actual visible text variant.
   const text=[...total.querySelectorAll('.energyFull,.energyShort')].find(e=>e.getClientRects().length);
   const r=text?.getBoundingClientRect();
-  if(!r||!r.width||!r.height||r.bottom<=0||r.top>=innerHeight)return;
+  if(!r||!r.width||!r.height||r.bottom<=0||r.top>=innerHeight){hideFoundingEnergySpark();return}
   if(!foundingEnergySpark){
    const el=document.createElement('div');el.id='foundingEnergySpark';el.hidden=true;el.setAttribute('aria-hidden','true');
-   // The centre is empty: sparks appear around the amount, not over the digits.
-   el.innerHTML='<svg viewBox="0 0 100 52" preserveAspectRatio="none" aria-hidden="true"><g fill="#ffe49a" stroke="#f8b946" stroke-width=".6"><path d="M5 8 8 1 11 8 18 11 11 14 8 21 5 14 0 11Z"/><path d="M12 37 15 31 18 37 24 40 18 43 15 49 12 43 6 40Z"/><path d="M86 10 90 2 94 10 100 13 94 16 90 24 86 16 80 13Z"/><path d="M88 38 90 33 92 38 98 41 92 44 90 49 88 44 82 41Z"/><circle cx="27" cy="3" r="1.8"/><circle cx="73" cy="49" r="1.6"/></g></svg>';
+   for(let i=0;i<10;i++){const p=document.createElement('i');p.className='foundingEmber';el.append(p);foundingSparkPieces.push(p)}
    document.body.append(el);foundingEnergySpark=el
   }
   const b=foundingEnergySpark;
-  b.style.left=Math.round(r.left-17)+'px';
-  b.style.top=Math.round(r.top-8)+'px';
-  b.style.width=Math.round(r.width+34)+'px';
-  b.style.height=Math.round(r.height+16)+'px';
-  b.hidden=false;
-  foundingEnergySparkAnim?.cancel();
-  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const frames=reduced?[{opacity:.9},{opacity:0}]:[{opacity:1,transform:'scale(.96)'},{opacity:0,transform:'scale(1.13)'}];
-  const anim=b.animate(frames,{duration:360,easing:'ease-out'});foundingEnergySparkAnim=anim;
-  anim.onfinish=()=>{if(foundingEnergySparkAnim===anim)b.hidden=true}
+  b.style.left=Math.round(r.left)+'px';b.style.top=Math.round(r.top)+'px';
+  b.style.width=Math.round(r.width)+'px';b.style.height=Math.round(r.height)+'px';b.hidden=false;
+  for(const a of foundingEnergySparkAnim)a.cancel();
+  const animations=[];foundingEnergySparkAnim=animations;
+  const reduced=!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  for(let i=0;i<foundingSparkPieces.length;i++){
+   const p=foundingSparkPieces[i],f=foundingSparkFlight(i,foundingEnergySparkTap,r.width,r.height,reduced);
+   p.style.left=f.x.toFixed(2)+'px';p.style.top=f.y.toFixed(2)+'px';p.style.width=f.size.toFixed(2)+'px';p.style.height=f.length.toFixed(2)+'px';
+   if(!p.animate){b.hidden=true;return}
+   const anim=p.animate(f.keyframes,{duration:f.duration,delay:f.delay,easing:'linear'});animations.push(anim)
+  }
+  let remaining=animations.length;
+  for(const anim of animations)anim.onfinish=()=>{if(--remaining===0&&foundingEnergySparkAnim===animations){b.hidden=true;foundingEnergySparkAnim=[]}}
  })
 }
 
@@ -7855,16 +7900,59 @@ function relicEffect(i){if(i===firstIceRelicId||i===greatDroughtRelicId)return '
 const developmentVisible=()=>landscapeUILayout.matches?!mapMode('focus'):!pocketLayout.matches||
  (document.body.classList.contains('iskra-mobile-rail-open')&&!mapMode('focus'))
 const sourceRowsVisible=()=>!list.hidden&&developmentVisible()
-let researchBadgeKey=null,researchBadgeCount=0
+let researchBadgeKey=null,researchBadgeCount=0,researchBadgeOrdinary=[],firstDiscoveryCardSession=false
+const discoveryGoldButtons=[research,document.getElementById('pocketLab')].filter(Boolean)
+let discoveryReadyBefore=null,discoveryHintBefore=null
+function discoveryGoldToggle(attr,value){
+ for(const el of discoveryGoldButtons)if(el.hasAttribute(attr)!==value)el.toggleAttribute(attr,value)
+}
+function firstDiscoveryPreviouslyKnown(){
+ return !!(s.c.firstDiscoveryHintV1||s.tech.length||archive().known.length||highSourceBoost().owned.size||Object.values(s.b?.spark?.weatherProtection??{}).some(Boolean))
+}
+function firstDiscoveryOrdinaryView(){
+ return !lab.hidden&&developmentVisible()&&researchSection==='power'&&!learned&&!epicMode&&!highSourceMode
+}
+function discoveryGoldPaint(affordable){
+ if(discoveryReadyBefore!==affordable){discoveryReadyBefore=affordable;discoveryGoldToggle('data-discovery-ready',affordable)}
+ const open=firstDiscoveryOrdinaryView()
+ if(!open)firstDiscoveryCardSession=false
+ const safe=booted&&!firstHearthUnlit()&&!navigatorOverlayOpen()&&!progressionCurrent&&!window.iskraPortraitBlocked?.()
+ const first=affordable&&safe&&!firstDiscoveryPreviouslyKnown()
+ if(first&&open){
+  s.c.firstDiscoveryHintV1=true;firstDiscoveryCardSession=true
+  // Save the acknowledged hint once, outside the render stack.
+  const chronicle=s.c;queueMicrotask(()=>{if(s.c===chronicle&&booted)save()})
+ }
+ const hint=first&&!open
+ if(discoveryHintBefore!==hint){discoveryHintBefore=hint;discoveryGoldToggle('data-first-discovery',hint)}
+}
+let discoveryHintCard=null
+function paintFirstDiscoveryCard(){
+ if(firstDiscoveryCardSession&&(s.tech.length||archive().known.length||highSourceBoost().owned.size||Object.values(s.b?.spark?.weatherProtection??{}).some(Boolean)))firstDiscoveryCardSession=false
+ let card=null
+ if(firstDiscoveryCardSession&&firstDiscoveryOrdinaryView()&&!firstHearthUnlit()&&!navigatorOverlayOpen()&&!progressionCurrent&&!window.iskraPortraitBlocked?.()){
+  card=lab.querySelector('.research-card.ready')
+ }
+ if(card===discoveryHintCard)return
+ discoveryHintCard?.removeAttribute('data-first-discovery-card')
+ if(card)card.setAttribute('data-first-discovery-card','')
+ discoveryHintCard=card
+}
 function researchAvailableBadge(){
  const levels=highSourceLevels(),owned=highSourceBoost().owned
  const key=epoch+'|'+s.c.world+'|'+Number(firstHearthUnlit())+'|'+s.l.join(',')+'|'+levels.join(',')+'|'+s.tech.join(',')+'|'+[...owned].join(',')
  if(key!==researchBadgeKey){
   const found=new Set([...s.tech,...owned]);let n=0
-  for(const d of discoveries)if(unlocked(d,levels)&&!found.has(d.id)){found.add(d.id);n++}
+  researchBadgeOrdinary=[]
+  for(const d of discoveries)if(unlocked(d,levels)&&!found.has(d.id)){found.add(d.id);n++;if(!d.network)researchBadgeOrdinary.push(d)}
   researchBadgeKey=key;researchBadgeCount=n
  }
- const totalAvailable=researchBadgeCount+firstEraWeatherOffers().filter(o=>o.ready).length
+ const weatherReady=firstEraWeatherOffers().filter(o=>o.ready)
+ const totalAvailable=researchBadgeCount+weatherReady.length
+ // The ordinary tab shows non-network discoveries and the same weather offers.
+ // Reuse cached unlocked identities; quote current prices (discounts can change).
+ const affordable=researchBadgeOrdinary.some(d=>s.e>=costTech(d))||weatherReady.some(o=>s.e>=o.price)
+ discoveryGoldPaint(affordable)
  const next=totalAvailable?String(totalAvailable):''
  if(research.dataset.count!==next)research.dataset.count=next
 }
@@ -7919,7 +8007,7 @@ function paintTempo(){
   if(b.disabled!==disabled){b.disabled=disabled;b.closest('.research-card').classList.toggle('ready',!disabled)}
  }
 }
-function updateTech(){try{return updateTechBeforeResearchClose()}finally{syncResearchClose()}}
+function updateTech(){try{return updateTechBeforeResearchClose()}finally{syncResearchClose();paintFirstDiscoveryCard()}}
 function updateTechBeforeResearchClose(){
  researchAvailableBadge()
  if(lab.hidden||!developmentVisible())return
@@ -47242,6 +47330,7 @@ const blankChronicle=()=>({library:newArchive(),long:legacyTemplate(),world:0,pa
 const blankLocal=()=>({story:newStory(),life:lifeTemplate(),answers:[],council:civicBlank(),path:-1,peak:0,auto:false})
 function safeChronicle(raw={},local={},inside=false){
  const c=blankChronicle(),b=blankLocal()
+ c.firstDiscoveryHintV1=raw.firstDiscoveryHintV1===true
  c.rareExpress=raw.rareExpress===true
  const gd=raw.doubleGuest,now=clockNow();if(gd&&Number.isFinite(gd.from)&&Number.isFinite(gd.until)&&gd.from<=now&&gd.until>now&&gd.until-gd.from===90000&&gd.world===raw.world&&gd.run===raw.runs)c.doubleGuest={from:gd.from,until:gd.until,world:gd.world,run:gd.run}
  const rd=raw.rareDiscount
