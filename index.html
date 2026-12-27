@@ -4545,10 +4545,10 @@ body:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-
 <style id="ISKRA_TRIBE_EMOTION_FACE_V1">
 #atlas #atlasBody article.tribeDiplomacyCard>.tribeDiplomacyCopy>.tribePortraitHeader{display:flex!important;position:static!important;inset:auto!important;align-items:center;gap:8px;min-width:0;margin:0 0 7px;line-height:1.2}
 #atlas #atlasBody .tribePortraitHeader>strong{display:block;min-width:0;color:#ffe0a2;font-size:clamp(15px,2.1vw,20px);letter-spacing:normal;overflow-wrap:anywhere}
-#atlas #atlasBody .tribeEmotionFace{display:block;flex:0 0 auto;width:clamp(28px,2.4vw,36px);height:auto;overflow:visible;pointer-events:none;contain:layout style;filter:none!important;box-shadow:none!important}
+#atlas #atlasBody .tribeEmotionFace{display:block;flex:0 0 auto;width:clamp(32px,2.65vw,40px);height:auto;overflow:visible;pointer-events:none;contain:layout style;filter:none!important;box-shadow:none!important}
 #atlas #atlasBody .tribeEmotionFace .tribeFaceBrow{fill:none;stroke:#51321c;stroke-width:5.2;stroke-linecap:round}
 #atlas #atlasBody .tribeEmotionFace .tribeFaceMouthLine{fill:none;stroke:#51321c;stroke-width:4;stroke-linecap:round}
-@media (orientation:landscape) and (max-height:430px){#atlas #atlasBody .tribeEmotionFace{width:clamp(28px,3.8vw,32px)}#atlas #atlasBody .tribePortraitHeader{gap:8px;margin-bottom:4px}}
+@media (orientation:landscape) and (max-height:430px){#atlas #atlasBody .tribeEmotionFace{width:clamp(30px,4.25vw,36px)}#atlas #atlasBody .tribePortraitHeader{gap:8px;margin-bottom:4px}}
 </style>
 
 <style id="ISKRA_TRIBE_CARD_LAYOUT_V2">
@@ -44701,7 +44701,7 @@ function lifeTemplate(){return {start:clockNow(),strain:-1,mutated:false,artifac
 // ISKRA_NEIGHBOUR_PERSONALITY_V2 — stable identity, hidden traits, remembered
 // actions and deterministic messages. No player-visible numeric personality.
 // A prestige makes a new settlement; advancing epochs does not reroll its neighbor.
-const tribeTraitKeys=['honesty','militarism','aggression','generosity','greed','prudence','forgiveness']
+// Legacy profiles provide stable seed-compatible anchors for the nine dimensions.
 const tribeProfiles=[
  [82,25,25,76,23,48,80], // fair and generous
  [75,37,35,45,38,78,60], // careful traders
@@ -44721,13 +44721,73 @@ function tribeIdentity(start,seed,run,world=0){
  const t=Math.max(0,Number(start)||0)
  return tribeHash(tribeHash(t,Math.floor(t/4294967296)),tribeHash(seed,run+world*101))||1
 }
+/* Nine independent-facing personality dimensions. The old seed stays the stable
+   identity of an existing settlement, while the old economic model consumes
+   derived compatibility traits. None of these dimensions is rendered as text. */
+const tribeTraitKeys=Object.freeze(['honesty','courage','responsibility','loyalty','greed','vindictiveness','composure','peacefulness','suspicion'])
 function tribePersonality(seed){
  seed=(Number(seed)>>>0)||1
- const profile=tribeProfiles[tribeHash(seed,11)%tribeProfiles.length],p={seed}
- for(let i=0;i<tribeTraitKeys.length;i++)p[tribeTraitKeys[i]]=Math.max(14,Math.min(90,profile[i]+(tribeHash(seed,37+i)%23)-11))
+ const profileIndex=tribeHash(seed,11)%tribeProfiles.length,profile=tribeProfiles[profileIndex]
+ const old=i=>Math.max(14,Math.min(90,profile[i]+(tribeHash(seed,37+i)%23)-11))
+ const value=(i,base)=>Math.max(0,Math.min(100,Math.round(base+(tribeHash(seed,110+i)%61)-30)))
+ const p={seed,version:3,honesty:old(0),courage:value(0,[61,43,78,59,37,66][profileIndex]),
+  responsibility:value(1,[74,81,61,44,66,55][profileIndex]),loyalty:value(2,[79,65,58,33,49,71][profileIndex]),
+  greed:old(4),vindictiveness:100-old(6),composure:value(3,[57,76,59,73,43,38][profileIndex]),
+  peacefulness:100-old(1),suspicion:old(5)}
+ // Aliases are deterministic consequences, not re-rolled hidden dimensions.
+ p.militarism=100-p.peacefulness;p.forgiveness=100-p.vindictiveness;p.prudence=p.suspicion
+ p.aggression=Math.round(Math.max(0,Math.min(100,p.militarism*.66+p.vindictiveness*.24+p.courage*.10)))
+ p.generosity=Math.round(Math.max(0,Math.min(100,(100-p.greed)*.68+p.loyalty*.32)))
+ p.goal=tribeChooseGoal(p)
  return p
 }
+// The same seeded goal remains fixed through saves, menus and epoch changes.
+// Goals bias existing diplomatic actions within their established bounds.
+function tribeChooseGoal(p){
+ const w=[24+p.loyalty*.34+p.peacefulness*.20,20+p.greed*.53,
+  22+p.suspicion*.27+p.responsibility*.13+(100-p.courage)*.15,
+  9+(100-p.peacefulness)*.38+p.courage*.22+p.vindictiveness*.13+p.greed*.13]
+ let ticket=tribeHash(p.seed,817)/4294967296*w.reduce((a,b)=>a+b,0)
+ for(let i=0;i<w.length;i++){ticket-=w[i];if(ticket<=0)return i}
+ return 3
+}
+function tribeGoalDisclosure(p){return p.honesty>=70&&(p.courage>=45||p.suspicion<=55)}
+const tribeGoalWords=Object.freeze({
+ ru:['Я хочу, чтобы наши поселения помогали друг другу и развивались вместе.','Я хочу, чтобы моя община процветала благодаря выгодной торговле.','Я хочу защитить свой народ и обеспечить его запасами.','Я хочу, чтобы моя община стала самой влиятельной в долине.'],
+ en:['I want our settlements to help each other and grow together.','I want my community to prosper through profitable trade.','I want to protect my people and secure their supplies.','I want my community to become the most influential in the valley.'],
+ de:['Ich möchte, dass unsere Siedlungen einander helfen und gemeinsam wachsen.','Ich möchte, dass meine Gemeinschaft durch gewinnbringenden Handel gedeiht.','Ich möchte mein Volk schützen und seine Vorräte sichern.','Ich möchte, dass meine Gemeinschaft die einflussreichste im Tal wird.'],
+ fr:['Je veux que nos villages s’entraident et se développent ensemble.','Je veux que ma communauté prospère grâce à des échanges avantageux.','Je veux protéger mon peuple et assurer ses réserves.','Je veux que ma communauté devienne la plus influente de la vallée.'],
+ it:['Voglio che i nostri insediamenti si aiutino e crescano insieme.','Voglio che la mia comunità prosperi grazie a scambi vantaggiosi.','Voglio proteggere il mio popolo e garantire le sue scorte.','Voglio che la mia comunità diventi la più influente della valle.'],
+ zh:['我希望我们的聚落互相帮助，共同发展。','我希望我的部族通过有利的贸易繁荣起来。','我希望保护我的族人，确保物资充足。','我希望我的部族成为山谷里最有影响力的部族。'],
+ tr:['Yerleşimlerimizin birbirine yardım etmesini ve birlikte gelişmesini istiyorum.','Topluluğumun kazançlı ticaretle refaha ulaşmasını istiyorum.','Halkımı korumak ve erzaklarını güvence altına almak istiyorum.','Topluluğumun vadideki en etkili yerleşim olmasını istiyorum.']
+})
+function tribeGoalStatement(d){
+ const p=tribePerson(d);if(!tribeGoalDisclosure(p))return ''
+ const lang=window.IskraI18n?.lang||'ru',words=tribeGoalWords[lang]||tribeGoalWords.ru
+ return '<p class="tribe-stated-intention">«'+esc(words[p.goal]||words[0])+'»</p>'
+}
 function tribePerson(d){return d.personality??(d.personality=tribePersonality(1))}
+// The original character and goal never reroll. A tactical, reversible stance
+// is derived from the actual situation and the neighbour's own temperament.
+// No game resource is changed by observing the face.
+function tribeSituation(d,p=tribePerson(d),playerRate=0){
+ const clamp=v=>Math.max(0,Math.min(1,Number.isFinite(v)?v:0))
+ const e=d.economy||{},w=d.war||{},x=d.strategy||{}
+ const scarcity=e.eps>0?clamp(1-e.reserve/Math.max(1,e.eps*105)):0
+ const hardship=x.hardship&&!x.hardship.assisted?clamp(x.hardship.severity/3):0
+ const recent=(d.history||[]).slice(-5);let battle=0
+ for(let i=recent.length-1;i>=0;i--){const a=recent[i][0];if(a==='victory'||a==='defeat'){battle=(a==='victory'?1:-1)*(.80-(recent.length-1-i)*.12);break}}
+ const pressure=e.eps>0&&playerRate>0?clamp((Math.log2(playerRate/e.eps)-.2)/2.8):0
+ const fight=w.fight?.own>0&&w.fight?.foe>0?clamp((Math.log2(w.fight.own/w.fight.foe)-.1)/2):0
+ const danger=clamp(Math.max(scarcity*.93,hardship*.9,Math.max(0,battle),pressure*.86,fight*.85))
+ const h=p.honesty/100,r=p.responsibility/100,c=p.courage/100,l=p.loyalty/100,g=p.greed/100
+ const firm=h>=.70&&r>=.60&&c>=.58
+ const pliability=firm?0:clamp((1-h)*(.72+.18*g+.14*(1-l))*(1-.18*r))
+ const fawn=clamp(pliability*danger*(p.goal===3?1.12:1))
+ const assertive=clamp(pliability*(1-danger)*(.62+.38*g)*(.8+.2*c))
+ return {danger,fawn,assertive,firm}
+}
+function tribeCurrentSituation(d,p=tribePerson(d)){return tribeSituation(d,p,typeof tribeWarRate==='function'?tribeWarRate():0)}
 function tribeUnit(d,id,salt=0){return tribeHash(tribePerson(d).seed,tribeHash(id,salt))/4294967296}
 const tribeRememberWeights={help:1.5,fair:1,paid:1,tribute:.8,peace:1.5,greed:-2,refuse:-.6,denied:-1,war:-2,counter:-1.6,jointPact:.8,tradePact:1,pactEnd:-.7,hardshipHelp:2}
 function tribeMemoryBias(d){
@@ -44746,7 +44806,8 @@ function tribeMemoryBias(d){
  return Math.max(-1,Math.min(1,bias))
 }
 function tribeTone(d){
- const p=tribePerson(d),bias=tribeMemoryBias(d)
+ const p=tribePerson(d),bias=tribeMemoryBias(d),stance=tribeCurrentSituation(d,p)
+ if(stance.fawn>.36&&(!d.war?.declared||d.war?.truce)&&d.trust>=-59)return 2
  if(d.trust<=-35||d.trust<=-10&&bias<-.42&&p.aggression>65)return 3 // hard
  if(d.trust>=65||d.trust>=25&&p.generosity>65&&bias>=0)return 2 // cordial
  if(d.trust<0||bias<-.22||p.prudence>73)return 1 // guarded
@@ -44828,7 +44889,7 @@ function tribeReadReply(v){
 }
 function tribeRaidSeconds(d){
  const p=tribePerson(d)
- return Math.round(tribeBound(480-(p.militarism-50)*1.7-(p.aggression-50)*1.4+tribeMemoryBias(d)*50,340,620))
+ return Math.round(tribeBound(480-(p.militarism-50)*1.7-(p.aggression-50)*1.25-(p.courage-50)*.65+tribeMemoryBias(d)*50+(p.goal===3?-23:p.goal===0?18:p.goal===2?12:0),340,620))
 }
 function tribeTruceSeconds(d,peace){
  const p=tribePerson(d),bias=tribeMemoryBias(d)
@@ -44965,7 +45026,7 @@ function tribeStrategyCommand(act,id=0){
   s.e-=h.cost;tribeExchangeEnergy(d,h.cost);h.assisted=true
   d.trust=tribeBound(d.trust+10,-100,100);tribeRemember(d,'hardshipHelp')
   const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,h.id,507)
-  const keep=tribeBound(.20+p.honesty*.0075+(p.forgiveness-50)*.0015+bias*.08,.25,.96),bargain=tribeBound(.18+(p.greed-50)*.002,.08,.28)
+  const keep=tribeBound(.20+p.honesty*.006+p.responsibility*.0015+(p.loyalty-50)*.0018+(p.forgiveness-50)*.0012+bias*.08+(p.goal===0?.045:p.goal===3?-.045:p.goal===1?-.018:0)+tribeCurrentSituation(d,p).fawn*.05,.25,.96),bargain=tribeBound(.18+(p.greed-50)*.002,.08,.28)
   const decision=u<keep?1:u<keep+bargain?2:0
   const amount=decision===2?Math.max(1,Math.floor(h.promised*(.58+tribeUnit(d,h.id,508)*.28))):h.promised
   x.concession={id:h.id,state:'waiting',decision,left:90,promised:h.promised,amount}
@@ -45134,14 +45195,14 @@ const tribeGoods=Object.freeze([
 ])
 const tribeTradeRep=d=>Number.isFinite(d.tradeRep)?Math.round(tribeBound(d.tradeRep,-100,100)):0
 function tribeTradeKind(id,d){
- const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,id,61)
+ const p=tribePerson(d),bias=tribeMemoryBias(d),u=tribeUnit(d,id,61),stance=tribeCurrentSituation(d,p)
  if(d.trust<=-25){
   const eligible=d.trust<=-35||((d.memory?.greed||0)>(d.memory?.fair||0)+1)
-  const demand=tribeBound(.21+(p.aggression-50)*.004+(p.greed-50)*.002-bias*.13+Math.abs(d.trust+25)*.001,.08,.54)
+  const demand=tribeBound(.21+(p.aggression-50)*.004+(p.greed-50)*.002-bias*.13+Math.abs(d.trust+25)*.001+(p.goal===3?.065:p.goal===0?-.035:0)+stance.assertive*.08-stance.fawn*.18,.08,.54)
   if(eligible&&u<demand)return 3
   return tribeUnit(d,id,62)<.48?0:2
  }
- const share=tribeBound(.32+Math.max(0,d.trust)*.0031+tribeTradeRep(d)*.0015+(p.greed-50)*.0018+(p.honesty-50)*.0013+bias*.08,.17,.81)
+ const share=tribeBound(.32+Math.max(0,d.trust)*.0031+tribeTradeRep(d)*.0015+(p.greed-50)*.0018+(p.honesty-50)*.0013+bias*.08+(p.goal===1?.085:p.goal===0?.035:p.goal===2?-.035:-.025)+stance.fawn*.12,.17,.81)
  if(u<share)return 1
  return tribeUnit(d,id,62)<.52?0:2
 }
@@ -45155,9 +45216,9 @@ function tribeSeasonalGoods(){
 function tribeTradeTerms(d,kind,rate){
  const goods=kind===1?tribeSeasonalGoods():null,season=kind===1?calendarClimate():null
  const p=tribePerson(d),bias=tribeMemoryBias(d)
- const scarcity=goods!==null&&goods>=12?1.12:1
+ const stance=tribeSituation(d,p,rate),scarcity=goods!==null&&goods>=12?1.12:1
  const pressure=kind===1?(p.greed-50)*.003:kind===3?(p.aggression-50)*.004+(p.greed-50)*.002:(p.prudence-50)*.002
- const cost=Math.max(8,Math.ceil(rate*(kind===1?12:kind===3?36:16)*scarcity*tribeBound(1+pressure,.82,1.22)))
+ const cost=Math.max(8,Math.ceil(rate*(kind===1?12:kind===3?36:16)*scarcity*tribeBound(1+pressure-stance.fawn*.105+stance.assertive*.055,.82,1.22)))
  const rep=tribeTradeRep(d),factor=tribeBound(1.15+.12*tribeBound(d.trust,-25,100)/100+.08*rep/100+(p.honesty-50)*.0015-(p.greed-50)*.0013+bias*.055,1.025,1.43)
  const reward=kind===1?Math.floor(cost*factor):0
  const self=kind!==3&&d.trust>-25?Math.max(reward,Math.floor(cost*tribeBound((kind===1?1.50:1.28)+(p.generosity-50)*.0008-(p.prudence-50)*.0012,1.13,1.55))):reward
@@ -45544,7 +45605,7 @@ function tribeAidTick(d,dt){
  if(!a.pending)return false
  a.pending.left=Math.max(0,a.pending.left-dt);if(a.pending.left>0)return false
  const roll=a.pending.roll,t=d.trust,e=tribeEconomy(d),rate=tribeWarRate(),hostile=tribeWarActive(d)&&!d.war.truce
- const p=tribePerson(d),bias=tribeMemoryBias(d),chance=t===100?1:tribeBound(.45+t*.006+(p.generosity-50)*.004+(p.honesty-50)*.0015+bias*.13,.06,.98)
+ const p=tribePerson(d),bias=tribeMemoryBias(d),chance=t===100?1:tribeBound(.45+t*.006+(p.generosity-50)*.0035+(p.honesty-50)*.0015+(p.loyalty-50)*.0015-(p.suspicion-50)*.0010+bias*.13+(p.goal===0?.045:p.goal===3?-.05:p.goal===2?-.02:0)+tribeSituation(d,p,rate).fawn*.075,.06,.98)
  let amount=0,reason=hostile?'war':t<=-25||roll>=chance?'trust':'reserve'
  if(!hostile&&t>-25&&roll<chance){
   const share=tribeBound(.25+(p.generosity-50)*.002-(p.prudence-50)*.001,.15,.34)
@@ -45590,7 +45651,7 @@ function tribeTick(dt=0){
 const tribeFaceLabel={ru:'Выражение лица соседа',en:'Neighbour’s facial expression',de:'Gesichtsausdruck des Nachbarn',fr:'Expression du voisin',it:'Espressione del vicino',zh:'邻居的面部表情',tr:'Komşunun yüz ifadesi'};
 function tribeFaceMarkup(){
  const label=tribeFaceLabel[window.IskraI18n?.lang]||tribeFaceLabel.ru;
- return '<svg class="tribeEmotionFace" data-tribe-face role="img" aria-label="'+esc(label)+'" viewBox="0 0 120 126" focusable="false"><defs><radialGradient id="tribeFaceBronze" cx="33%" cy="23%" r="78%"><stop offset="0" stop-color="#fff1cf"/><stop offset=".40" stop-color="#dfbd86"/><stop offset=".85" stop-color="#755232"/><stop offset="1" stop-color="#755232"/></radialGradient><radialGradient id="tribeFaceIris" cx="32%" cy="28%" r="75%"><stop offset="0" stop-color="#ad8443"/><stop offset="1" stop-color="#543321"/></radialGradient><clipPath id="tribeFaceClipL"><ellipse cx="-19" cy="-7" rx="12.4" ry="11" data-face-clip="l"/></clipPath><clipPath id="tribeFaceClipR"><ellipse cx="19" cy="-7" rx="12.4" ry="11" data-face-clip="r"/></clipPath></defs><g transform="translate(60 65)"><path d="M-29 -50Q-9 -55 9 -51L30 -47Q48 -43 50 -27L50 22Q46 40 29 49L9 54L-11 52Q-33 49 -46 34L-51 9L-48 -26Q-43 -44 -29 -50Z" fill="url(#tribeFaceBronze)" stroke="#755232" stroke-width="2.1" stroke-linejoin="round"/><path d="M-36 -30Q-18 -42 6 -41Q-8 -31 -20 -27L-36 -20Z" fill="#fff8c0" opacity=".16"/><path d="M-29 -50Q-9 -55 9 -51L30 -47Q48 -43 50 -27L50 22Q46 40 29 49L9 54L-11 52Q-33 49 -46 34L-51 9L-48 -26Q-43 -44 -29 -50Z" fill="#de3e1f" opacity="0" data-face-red/><ellipse cx="-35" cy="13" rx="11" ry="6" fill="#e45f39" opacity="0" data-face-cheek="l"/><ellipse cx="35" cy="13" rx="11" ry="6" fill="#e45f39" opacity="0" data-face-cheek="r"/>'+[-19,19].map((x,i)=>{const side=i?'r':'l',clip=i?'R':'L';return '<ellipse cx="'+x+'" cy="-7" rx="12.4" ry="11" fill="#fff9e0" stroke="#774315" stroke-width="1.3" data-face-eye="'+side+'"/><g clip-path="url(#tribeFaceClip'+clip+')"><g data-face-pupil="'+side+'"><ellipse cx="'+x+'" cy="-7" rx="6.1" ry="7.7" fill="url(#tribeFaceIris)"/><ellipse cx="'+x+'" cy="-7" rx="3.5" ry="5.1" fill="#2a1e18"/><circle cx="'+(x-1.6)+'" cy="-9.8" r="1.7" fill="#fff9d8"/></g></g><path d="M'+(x-14)+' -26Q'+x+' -29 '+(x+14)+' -26" class="tribeFaceBrow" data-face-brow="'+side+'"/>'}).join('')+'<path d="M-20 23Q0 23 20 23" class="tribeFaceMouthLine" data-face-line/><path d="M-20 23Q0 23 20 23Q0 23 -20 23Z" fill="#63331d" stroke="#733f1d" stroke-width="1.4" opacity="0" data-face-mouth/><path fill="#fff5db" opacity="0" data-face-teeth/><ellipse cy="23" rx="0" ry="0" fill="#e17c62" opacity="0" data-face-tongue/><path d="M38 -36 C30 -24 30 -18 38 -17 C46 -18 46 -25 38 -36Z" fill="#7bc8ed" stroke="#e1f7ff" stroke-width="1.4" opacity="0" data-face-sweat/><path d="M -31 4 Q -41 17 -31 21 Q -22 17 -31 4Z M 31 4 Q 21 17 31 21 Q 40 17 31 4Z" fill="#72c8f2" stroke="#d7f7ff" stroke-width="1.3" opacity="0" data-face-tear/></g></svg>';
+ return '<svg class="tribeEmotionFace" data-tribe-face role="img" aria-label="'+esc(label)+'" viewBox="0 0 120 126" focusable="false"><defs><radialGradient id="tribeFaceBronze" cx="33%" cy="23%" r="78%"><stop offset="0" stop-color="#fff1cf"/><stop offset=".40" stop-color="#dfbd86"/><stop offset=".85" stop-color="#755232"/><stop offset="1" stop-color="#755232"/></radialGradient><radialGradient id="tribeFaceIris" cx="32%" cy="28%" r="75%"><stop offset="0" stop-color="#ad8443"/><stop offset="1" stop-color="#543321"/></radialGradient><clipPath id="tribeFaceClipL"><ellipse cx="-19" cy="-7" rx="12.4" ry="11" data-face-clip="l"/></clipPath><clipPath id="tribeFaceClipR"><ellipse cx="19" cy="-7" rx="12.4" ry="11" data-face-clip="r"/></clipPath></defs><g transform="translate(60 65)" data-face-head><path d="M-29 -50Q-9 -55 9 -51L30 -47Q48 -43 50 -27L50 22Q46 40 29 49L9 54L-11 52Q-33 49 -46 34L-51 9L-48 -26Q-43 -44 -29 -50Z" fill="url(#tribeFaceBronze)" stroke="#755232" stroke-width="2.1" stroke-linejoin="round"/><path d="M-36 -30Q-18 -42 6 -41Q-8 -31 -20 -27L-36 -20Z" fill="#fff8c0" opacity=".16"/><path d="M-29 -50Q-9 -55 9 -51L30 -47Q48 -43 50 -27L50 22Q46 40 29 49L9 54L-11 52Q-33 49 -46 34L-51 9L-48 -26Q-43 -44 -29 -50Z" fill="#de3e1f" opacity="0" data-face-red/><ellipse cx="-35" cy="13" rx="11" ry="6" fill="#e45f39" opacity="0" data-face-cheek="l"/><ellipse cx="35" cy="13" rx="11" ry="6" fill="#e45f39" opacity="0" data-face-cheek="r"/>'+[-19,19].map((x,i)=>{const side=i?'r':'l',clip=i?'R':'L';return '<ellipse cx="'+x+'" cy="-7" rx="12.4" ry="11" fill="#fff9e0" stroke="#774315" stroke-width="1.3" data-face-eye="'+side+'"/><g clip-path="url(#tribeFaceClip'+clip+')"><g data-face-pupil="'+side+'"><ellipse cx="'+x+'" cy="-7" rx="6.1" ry="7.7" fill="url(#tribeFaceIris)"/><ellipse cx="'+x+'" cy="-7" rx="3.5" ry="5.1" fill="#2a1e18"/><circle cx="'+(x-1.6)+'" cy="-9.8" r="1.7" fill="#fff9d8"/></g></g><path d="M'+(x-14)+' -26Q'+x+' -29 '+(x+14)+' -26" class="tribeFaceBrow" data-face-brow="'+side+'"/>'}).join('')+'<path d="M-20 23Q0 23 20 23" class="tribeFaceMouthLine" data-face-line/><path d="M-20 23Q0 23 20 23Q0 23 -20 23Z" fill="#63331d" stroke="#733f1d" stroke-width="1.4" opacity="0" data-face-mouth/><path fill="#fff5db" opacity="0" data-face-teeth/><ellipse cy="23" rx="0" ry="0" fill="#e17c62" opacity="0" data-face-tongue/><path d="M38 -36 C30 -24 30 -18 38 -17 C46 -18 46 -25 38 -36Z" fill="#7bc8ed" stroke="#e1f7ff" stroke-width="1.4" opacity="0" data-face-sweat/><path d="M -31 4 Q -41 17 -31 21 Q -22 17 -31 4Z M 31 4 Q 21 17 31 21 Q 40 17 31 4Z" fill="#72c8f2" stroke="#d7f7ff" stroke-width="1.3" opacity="0" data-face-tear/></g></svg>';
 }
 // All thirty authored reference presets: independent brow inner/outer,
 // eye scales, gaze, smile/open/asymmetry plus cheek/red/sweat/tear layers.
@@ -45602,39 +45663,77 @@ function tribeFaceClamp(x,a=0,b=1){return Math.max(a,Math.min(b,x))}
 // That decision influences a noisy cue, but innocent nervousness and a liar's
 // composed mask overlap. No future seed/offer decision is recalculated here.
 function tribeFaceRead(d){
- const p=d.personality||{},t=tribeFaceClamp(Number(d.trust)||0,-100,100),x=d.strategy||{},w=d.war||{},request=d.pending,concession=x.concession,hardship=x.hardship;
- const honesty=tribeFaceClamp(Number(p.honesty??50),0,100),greed=tribeFaceClamp(Number(p.greed??50),0,100),aggression=tribeFaceClamp(Number(p.aggression??50),0,100),prudence=tribeFaceClamp(Number(p.prudence??50),0,100),generosity=tribeFaceClamp(Number(p.generosity??50),0,100);
- const seed=((p.seed||1)^(Math.imul(request?.id||0,51787))^(Math.imul(concession?.id||0,9419))^(Math.imul(x.hardshipSerial||0,2311))^(Math.imul(d.history?.length||0,2879))^(Math.imul(w.notice||0,607)))|0;
- const scores={neutral:2,joy:.22,delight:0,warm:.24,amused:0,relief:.15,confidence:.55,determined:.35,cunning:.24,smug:.05,curiosity:.23,surprise:.16,shock:0,confusion:.2,doubt:.55,suspicion:.32,nervous:.25,deceit:.08,worry:.28,fear:.18,panic:0,anger:.24,rage:0,annoyance:.17,contempt:0,disgust:0,sadness:.2,grief:0,guilt:.08,boredom:.14};
- const add=(name,value)=>{scores[name]+=value};
- if(t>25){add('joy',t*.021);add('warm',t*.022);add('relief',t*.009);add('confidence',.5);if(t>=75){add('delight',1);add('amused',.7)}}else if(t<-20){add('anger',-t*.023);add('suspicion',-t*.019);add('annoyance',1);add('doubt',1);if(t<-65){add('contempt',1.8);add('disgust',.5)}}
- add('suspicion',prudence/100*.65);add('cunning',greed/100*.7);add('confidence',aggression/100*.8);add('warm',generosity/100*.65);
+ const p=tribePerson(d),t=tribeFaceClamp(Number(d.trust)||0,-100,100),x=d.strategy||{},w=d.war||{},request=d.pending,concession=x.concession,hardship=x.hardship
+ const trait=k=>tribeFaceClamp(Number(p[k]??50),0,100)/100
+ const honesty=trait('honesty'),greed=trait('greed'),courage=trait('courage'),responsibility=trait('responsibility'),loyalty=trait('loyalty'),vindictive=trait('vindictiveness'),composure=trait('composure'),peace=trait('peacefulness'),suspicion=trait('suspicion'),aggression=trait('aggression')
+ const seed=((p.seed||1)^Math.imul(request?.id||0,51787)^Math.imul(concession?.id||0,9419)^Math.imul(x.hardshipSerial||0,2311)^Math.imul(d.history?.length||0,2879)^Math.imul(w.notice||0,607))|0
+ const secret=concession?.state==='waiting'?concession.decision:null,exposed=.36+.64*(1-composure),goal=p.goal
+ const stance=tribeCurrentSituation(d,p),falseSmile=!stance.firm&&honesty<.56&&!w.fight&&(!w.declared||w.truce)&&(!request||request.kind!==3)&&t>-59&&(stance.fawn>.30||(goal===3||goal===1&&greed>=.72&&loyalty<=.42)&&honesty<.50&&stance.assertive<.53)
+ const scores={neutral:1.2,joy:.2,delight:0,warm:.24,amused:0,relief:.15,confidence:.30,determined:.22,cunning:.24,smug:.05,curiosity:.23,surprise:.16,shock:0,confusion:.2,doubt:.38,suspicion:.32,nervous:.25,deceit:.03,worry:.28,fear:.18,panic:0,anger:.24,rage:0,annoyance:.17,contempt:0,disgust:0,sadness:.2,grief:0,guilt:.08,boredom:.14}
+ const add=(name,value)=>{scores[name]+=Math.max(0,value)}
+ // Personality is the steady undercurrent; the current message and its true
+ // outcome are stronger signals. Courage and peacefulness are independent.
+ add('confidence',courage*1.35);add('determined',courage*.75);add('curiosity',(1-suspicion)*.58)
+ add('suspicion',suspicion*1.35);add('cunning',greed*.95);add('warm',loyalty*.85+peace*.32)
+ add('nervous',(1-courage)*.70*exposed+(1-composure)**2*3.1);add('doubt',(1-courage)*.55);add('worry',responsibility*.42)
+ if(t>25){add('joy',t*.024+loyalty*.70);add('warm',t*.028+loyalty);add('relief',t*.009+peace*.55);if(t>=75){add('delight',1.2);add('amused',.7)}}
+ else if(t<-20){add('anger',-t*.022+vindictive*1.15);add('suspicion',-t*.018+suspicion);add('annoyance',1+vindictive);add('doubt',1);if(t<-65){add('contempt',1.8*exposed);add('disgust',.5)}}
+ const recent=d.history?.slice(-4)||[]
+ if(recent.some(v=>['refuse','denied','war','greed','counter'].includes(v[0]))){add('annoyance',vindictive*1.7);add('contempt',vindictive*.95);add('anger',vindictive*.75)}
  if(request){
-  if(request.kind===3){add('anger',4.2);add('determined',4.4);add('annoyance',1);add('rage',aggression/100)}
-  else if(request.kind===1){add('cunning',2.4);add('confidence',2.2);add('joy',1.5);add('curiosity',1.2);add('smug',greed/100*.8)}
-  else{add('doubt',1.8);add('sadness',1.7);add('worry',2);add('fear',1.2);add('nervous',.6)}
-  if(request.tone===1)add('suspicion',2);else if(request.tone===2)add('warm',2);else if(request.tone===3)add('anger',2);else if(request.tone===4)add('cunning',2);
+  if(request.kind===3){add('anger',2.4+aggression*2+vindictive);add('determined',2+courage*3.4);add('annoyance',1);add('fear',(1-courage)*2.1)}
+  else if(request.kind===1){add('cunning',1+greed*2.7);add('confidence',1+courage*2);add('joy',honesty*1.7+loyalty);add('curiosity',1.2);add('smug',greed*1.6*exposed)}
+  else{add('doubt',1.2);add('sadness',1.6);add('worry',1.5+responsibility*2);add('fear',.55+(1-courage)*2.1);add('nervous',(.8+(1-courage))*exposed)}
+  if(request.tone===1)add('suspicion',1.6+suspicion);else if(request.tone===2)add('warm',2);else if(request.tone===3)add('anger',2);else if(request.tone===4)add('cunning',2)
   if(request.id>(d.readSerial||0))add('surprise',.6)
  }
- if(hardship&&!hardship.assisted){add('fear',1.7+hardship.severity*.8);add('sadness',1.8);add('worry',2.8);add('nervous',(100-honesty)/100*1.1);if(hardship.severity===3){add('panic',1.5);add('grief',.7);add('shock',.6)}}
- if(concession?.state==='waiting'){
-  if(concession.decision===0){add('deceit',4.4);add('nervous',1.8);add('suspicion',1.2);add('confidence',1.8);add('neutral',1.2)}
-  else if(concession.decision===2){add('cunning',3.3);add('doubt',3.3);add('confusion',1.3);add('nervous',1.6);add('confidence',1.4)}
-  else if(concession.decision===1){add('confidence',3);add('determined',2);add('relief',2);add('joy',1.5);add('doubt',1.1)}
- }else if(concession?.state==='offer'){add('cunning',4);add('doubt',3);add('guilt',1.7);add('confusion',1.6)}
- if(w.fight||w.declared&&!w.truce){add('determined',4);add('anger',3.8);add('rage',aggression/100*2);add('fear',hardship?2.5:.9)}else if(w.truce){add('relief',2);add('suspicion',1.4)}
- const last=d.lastReply?.key||d.aid?.last?.reply?.key;
- if(!request&&!concession){if(['help','fair','paid','aidok','tribute'].includes(last)){add('joy',2);add('warm',2)}if(['peace','tribute'].includes(last))add('relief',3);if(['greed','refuse','denied','war','aidwar'].includes(last)){add('anger',2.2);add('annoyance',1)}if(last==='aidreserve'){add('sadness',2.8);add('guilt',.6)}if(last==='aidtrust')add('suspicion',2.4)}
- if(d.aid?.pending){add('doubt',2.1);add('nervous',1.2)}
- if(x.pact&&!w.fight){add('warm',1.6);add('relief',1.6)}
- // Deliberately overlapping noisy clues. Even a promised refusal may look
- // composed; a genuinely frightened neighbour can glance away frequently.
- let sum=0;for(const value of Object.values(scores))sum+=value;let ticket=tribeFaceHash(seed,431)*sum,pose='neutral';
- for(const name of Object.keys(scores)){ticket-=scores[name];if(ticket<=0){pose=name;break}}
- const secret=concession?.state==='waiting'?concession.decision:null,variation=(tribeFaceHash(seed,613)-.5)*.32;
- let gaze=.10+.003*prudence+.002*(100-honesty)+variation+(secret===0?.34:secret===2?.13:0)+(['fear','panic','worry','doubt','deceit','nervous','suspicion','confusion'].includes(pose)?.30:0)+(pose==='cunning'?.12:0);
- if(['determined','confidence'].includes(pose)&&secret!==0)gaze*=.38;if(pose==='deceit')gaze+=.22;
- return {pose,shape:tribeFacePoses[pose],gaze:tribeFaceClamp(gaze,.04,1),seed};
+ if(hardship&&!hardship.assisted){add('fear',.8+hardship.severity*(1.15-.65*courage));add('sadness',1.8);add('worry',2.2+responsibility*1.5);add('nervous',(1-honesty+1-courage)*exposed);if(hardship.severity===3){add('panic',(1-courage)*2.4*exposed);add('grief',.7);add('shock',.6)}}
+ if(secret===0){add('deceit',1.25+4.8*exposed);add('nervous',2.7*exposed);add('suspicion',1.2);add('cunning',greed*1.4);add('confidence',.9+2.7*composure);add('warm',composure*1.15);add('neutral',composure)}
+ else if(secret===2){add('cunning',2.4+greed*1.8);add('doubt',2.5);add('confusion',1.2);add('nervous',1.6*exposed);add('confidence',courage*2)}
+ else if(secret===1){add('confidence',2+courage);add('determined',1+responsibility*2);add('relief',2);add('joy',loyalty*2);add('worry',responsibility*.8)}
+ else if(concession?.state==='offer'){add('cunning',3+greed);add('doubt',3);add('guilt',honesty*2);add('confusion',1.6)}
+ if(goal===0){add('warm',1.25);add('joy',loyalty*.8)}else if(goal===1){add('cunning',.75+greed*.75)}else if(goal===2){add('worry',.85+responsibility*.5);add('suspicion',suspicion*.8)}else if(goal===3){add('determined',courage*.85);add('smug',greed*.8)}
+ const steadyFace=stance.firm||courage>=.67&&composure>=.62
+ if(stance.firm){add('determined',1.8+stance.danger*courage*7.0);add('confidence',1.1+stance.danger*1.2);scores.fear*=.38;scores.panic*=.22;scores.nervous*=.30;scores.worry*=.65}
+ else if(steadyFace&&!falseSmile){add('determined',.8+stance.danger*courage*3.6);scores.nervous*=.50}
+ else if(falseSmile){add('warm',2.5+composure+stance.fawn*2.7);add('smug',.65+greed);add('cunning',1.8);add('nervous',stance.fawn*exposed)}
+ else if(stance.assertive>.28&&honesty<.56){add('smug',stance.assertive*3);add('contempt',stance.assertive*2.4);add('confidence',stance.assertive*2.1)}
+ if(w.fight||w.declared&&!w.truce){add('determined',1.3+courage*4.4);add('anger',2+aggression*2.2);add('rage',aggression*1.6*exposed);add('fear',1+(1-courage)*3.2);add('worry',peace*1.2)}
+ else if(w.truce){add('relief',1.5+peace*2);add('suspicion',suspicion*2)}
+ const last=d.lastReply?.key||d.aid?.last?.reply?.key
+ if(!request&&!concession){if(['help','fair','paid','aidok','tribute'].includes(last)){add('joy',2);add('warm',2+loyalty)}if(['peace','tribute'].includes(last))add('relief',2+peace);if(['greed','refuse','denied','war','aidwar'].includes(last)){add('anger',1.5+vindictive*1.5);add('annoyance',1)}if(last==='aidreserve'){add('sadness',2.8);add('guilt',responsibility)}if(last==='aidtrust')add('suspicion',1.4+suspicion)}
+ if(d.aid?.pending){add('doubt',2.1);add('nervous',1.2*exposed)}
+ if(x.pact&&!w.fight){add('warm',1.6+loyalty*1.5);add('relief',1.6+responsibility*.4)}
+ // Pick among the most plausible overlapping poses rather than jumping to a
+ // completely unrelated expression from a large random catalogue.
+ const ranked=Object.keys(scores).sort((a,b)=>scores[b]-scores[a]),peak=scores[ranked[0]]
+ const choices=ranked.slice(0,5).filter(k=>scores[k]>=peak*.43)
+ let total=0;for(const k of choices)total+=scores[k]**2
+ let ticket=tribeFaceHash(seed,431)*total,pose=choices[0]
+ for(const k of choices){ticket-=scores[k]**2;if(ticket<=0){pose=k;break}}
+ if(falseSmile)pose=tribeFaceHash(seed,522)<(.60+.20*composure+stance.fawn*.20)?'warm':'cunning'
+ const secondary=falseSmile?'cunning':ranked.find(k=>k!==pose)||'neutral',base=tribeFacePoses[pose],other=tribeFacePoses[secondary],neutral=tribeFacePoses.neutral
+ const shape=new Float32Array(base.length),blend=.14+.11*tribeFaceHash(seed,519),mask=composure*.17
+ for(let i=0;i<shape.length;i++)shape[i]=((1-blend)*base[i]+blend*other[i])*(1-mask)+neutral[i]*mask
+ // Give actual hidden intentions occasional leaks, not an infallible tell.
+ const micro=secret===0?'deceit':secret===2?'doubt':falseSmile?(goal===3||stance.assertive>.2?'contempt':'deceit'):secret===1?'warm':secondary
+ const variation=(tribeFaceHash(seed,613)-.5)*.24
+ let gaze=.08+.27*suspicion+.16*(1-honesty)+.14*(1-courage)+variation+(secret===0?.37*exposed:secret===2?.14:0)+(['fear','panic','worry','doubt','deceit','nervous','suspicion','confusion'].includes(pose)?.22:0)+(pose==='cunning'?.10:0)
+ gaze*=.70+.30*exposed
+ if(!stance.firm)gaze+=(1-composure)*.15
+ if(steadyFace&&secret!==0&&!falseSmile)gaze*=.43
+ if(falseSmile)gaze=tribeFaceClamp(gaze+(1-composure)*(.18+.14*stance.fawn)-.08*composure,.04,1)
+ if(['determined','confidence'].includes(pose)&&secret!==0)gaze*=.40
+ if(pose==='deceit')gaze+=.12*exposed
+ return {pose,shape,gaze:tribeFaceClamp(gaze,.04,1),seed,composure,courage,microShape:tribeFacePoses[micro],microStrength:(.16+.25*exposed)*(secret===0?1:falseSmile?.84:.75)}
+}
+// A brief secondary reaction is smoothly superimposed on the steady pose.
+// Seeded timing varies per neighbour and event but never changes outcomes.
+function tribeFaceMicroWeight(target,age){
+ const t=age/1000,period=4.1+tribeFaceHash(target.seed,722)*2.7,beat=Math.floor(t/period),phase=t-beat*period
+ const start=.7+tribeFaceHash(target.seed,beat*29+991)*(period-2.0),duration=.56+.32*tribeFaceHash(target.seed,beat*29+997)
+ const u=tribeFaceClamp((phase-start)/duration)
+ return Math.sin(Math.PI*u)**2*target.microStrength
 }
 const tribeFaceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 const tribeFaceAnim={node:null,refs:null,raf:0,last:0,drawAt:0,lastDraw:0,sampleAt:0,age:0,current:new Float32Array(tribeFacePoses.neutral),motion:new Float32Array([0,0,0,0,1,1]),target:null,owner:null};
@@ -45645,23 +45744,24 @@ function tribeFaceDraw(ms,still=false,dt=0){
  const f=tribeFaceAnim,r=f.refs,p=f.target;if(!r||!p)return;
  const u=f.current,t=still?0:f.age/1000,noise=p.seed;
  // A short, irregular series of glances with smooth acceleration and hold.
- const beat=Math.floor(t/.57),phase=tribeFaceClamp((t/.57-beat)/.35),mix=phase*phase*(3-2*phase);
- const glance=n=>2*tribeFaceHash(noise,n*17+801)-1,glanceY=n=>2*tribeFaceHash(noise,n*17+912)-1;
- const aimX=tribeFaceClamp(u[6]*(1-.65*p.gaze)+(still?0:(glance(beat-1)+(glance(beat)-glance(beat-1))*mix)*p.gaze*6),-6.2,6.2),aimY=tribeFaceClamp(u[7]+(still?0:(glanceY(beat-1)+(glanceY(beat)-glanceY(beat-1))*mix)*p.gaze*2),-4.5,4.5);
- const blinkPeriod=2.7+tribeFaceHash(noise,302)*2.1,blink=(offset)=>{if(still)return 1;const a=(t+offset+tribeFaceHash(noise,305)*2)%blinkPeriod;return a<.22?1-.94*Math.sin(Math.PI*a/.22)**2:1};
- const aimBlinkL=blink(0),aimBlinkR=blink(.023),aimBrowL=still?0:Math.sin(t*2.35+noise%7)*(.34+p.gaze*.36),aimBrowR=still?0:Math.sin(t*1.83+noise%11+1.4)*(.38+p.gaze*.31);
- // A new conversation/secret changes the desired seed immediately, but the
- // actually drawn gaze, brows and eyelids keep their current values and
- // ease towards it. No instantaneous eye jump on a re-render or new offer.
+ const glancePeriod=.67+.75*p.composure+.25*(1-p.gaze),beat=Math.floor(t/glancePeriod),phase=tribeFaceClamp((t/glancePeriod-beat)/(.22+.12*p.composure)),mix=phase*phase*(3-2*phase)
+ const glance=n=>2*tribeFaceHash(noise,n*17+801)-1,glanceY=n=>2*tribeFaceHash(noise,n*17+912)-1
+ const aimX=tribeFaceClamp(u[6]*(1-.40*p.gaze)+(still?0:(glance(beat-1)+(glance(beat)-glance(beat-1))*mix)*p.gaze*6.2),-6.2,6.2),aimY=tribeFaceClamp(u[7]+(still?0:(glanceY(beat-1)+(glanceY(beat)-glanceY(beat-1))*mix)*p.gaze*2.4),-4.5,4.5)
+ const blink=(offset)=>{if(still)return 1;const sec=t+offset,lap=Math.floor(sec/4.7),part=sec-lap*4.7,at=.48+tribeFaceHash(noise,lap*41+305)*3.15,delta=part-at
+  if(delta>=0&&delta<.19)return 1-.97*Math.sin(Math.PI*delta/.19)**2
+  if(p.gaze>.52&&tribeFaceHash(noise,lap*41+306)<.35&&delta>.29&&delta<.45)return 1-.9*Math.sin(Math.PI*(delta-.29)/.16)**2
+  return 1}
+ const jitter=(1-p.composure)*p.gaze*.62,aimBlinkL=blink(0),aimBlinkR=blink(.018),aimBrowL=still?0:Math.sin(t*2.15+noise%7)*(.48+p.gaze*.56)+aimX*.10+jitter*Math.sin(t*8.6),aimBrowR=still?0:Math.sin(t*1.72+noise%11+1.4)*(.45+p.gaze*.48)-aimX*.10+jitter*Math.sin(t*7.3+1.4);
  const motion=f.motion,ease=(i,target,tau)=>{const blend=still?1:1-Math.exp(-Math.max(0,dt)/tau);motion[i]+=(target-motion[i])*blend;return motion[i]};
  const gx=ease(0,aimX,135),gy=ease(1,aimY,135),browL=ease(2,aimBrowL,145),browR=ease(3,aimBrowR,145),blinkL=ease(4,aimBlinkL,25),blinkR=ease(5,aimBlinkR,25);
  const z=n=>Math.round(n*100)/100;
+ if(r.head){const lean=still?0:Math.sin(t*.92+noise%9)*(.55+.35*p.gaze)+gx*.12;tribeFaceAttr(r.head,'transform','translate(60 65) rotate('+z(lean)+')')}
  const ly0=-26+u[1]+browL,ly1=-26+u[0]+browL,ry0=-26+u[2]+browR,ry1=-26+u[3]+browR;
  tribeFaceAttr(r.bL,'d','M-33 '+z(ly0)+'Q-19 '+z((ly0+ly1)/2-3)+' -5 '+z(ly1));
  tribeFaceAttr(r.bR,'d','M5 '+z(ry0)+'Q19 '+z((ry0+ry1)/2-3)+' 33 '+z(ry1));
  const eyL=Math.max(.5,11*u[4]*blinkL),eyR=Math.max(.5,11*u[5]*blinkR);tribeFaceAttr(r.eL,'ry',eyL);tribeFaceAttr(r.eR,'ry',eyR);tribeFaceAttr(r.clipL,'ry',eyL);tribeFaceAttr(r.clipR,'ry',eyR);
  tribeFaceAttr(r.pL,'transform','translate('+z(gx)+' '+z(gy)+')');tribeFaceAttr(r.pR,'transform','translate('+z(gx)+' '+z(gy)+')');
- const smile=u[8],op=Math.max(0,u[9]),asym=u[10],center=23+smile*.60,rounded=tribeFaceClamp((op-12)/8)*tribeFaceClamp((4-Math.abs(smile))/4),x=20+(op*.43-20)*rounded;
+ const breath=still?0:Math.sin(t*1.65+noise%5)*(.35+.35*p.gaze),smile=u[8]+breath*.36,op=Math.max(0,u[9]+breath*.65),asym=u[10]+breath*.32,center=23+smile*.60,rounded=tribeFaceClamp((op-12)/8)*tribeFaceClamp((4-Math.abs(smile))/4),x=20+(op*.43-20)*rounded;
  const left=(23-smile*.48-asym*.65)*(1-rounded)+center*rounded,right=(23-smile*.48+asym*.65)*(1-rounded)+center*rounded,top=center-op*.45,bot=center+op*.55;
  const visible=tribeFaceClamp((op-2)/3);
  tribeFaceAttr(r.line,'d','M'+z(-x)+' '+z(left)+'Q0 '+z(center)+' '+z(x)+' '+z(right));tribeFaceAttr(r.line,'opacity',1-visible);
@@ -45675,7 +45775,7 @@ function tribeFaceFrame(ms){
  const f=tribeFaceAnim;f.raf=0;if(!tribeFaceVisible()||tribeFaceMotion.matches){tribeFaceStop();return}
  const dt=f.last?Math.max(0,Math.min(80,ms-f.last)):0;f.last=ms;f.age+=dt;
  if(!f.target||ms>=f.sampleAt){tribeFaceSample();f.sampleAt=ms+700}
- if(ms>=f.drawAt){const frameDt=f.lastDraw?Math.min(100,ms-f.lastDraw):16;f.lastDraw=ms;const mix=1-Math.exp(-Math.max(1,frameDt)/340);for(let i=0;i<f.current.length;i++)f.current[i]+=(f.target.shape[i]-f.current[i])*mix;tribeFaceDraw(ms,false,frameDt);f.drawAt=ms+1000/30-1}
+ if(ms>=f.drawAt){const frameDt=f.lastDraw?Math.min(100,ms-f.lastDraw):16;f.lastDraw=ms;const mix=1-Math.exp(-Math.max(1,frameDt)/340);const micro=tribeFaceMicroWeight(f.target,f.age);for(let i=0;i<f.current.length;i++){const aim=f.target.shape[i]+(f.target.microShape[i]-f.target.shape[i])*micro;f.current[i]+=(aim-f.current[i])*mix;}tribeFaceDraw(ms,false,frameDt);f.drawAt=ms+1000/30-1}
  f.raf=requestAnimationFrame(tribeFaceFrame)
 }
 function tribeFaceEnsure(){
@@ -45686,7 +45786,7 @@ function tribeFaceEnsure(){
 function tribeFaceMount(){
  const f=tribeFaceAnim;tribeFaceStop();const node=atlasBody.querySelector('[data-tribe-face]');f.node=node;f.refs=null;if(!node)return;
  const ref=(key,side='')=>node.querySelector('[data-face-'+key+(side?'="'+side+'"':'')+']');
- f.refs={bL:ref('brow','l'),bR:ref('brow','r'),eL:ref('eye','l'),eR:ref('eye','r'),pL:ref('pupil','l'),pR:ref('pupil','r'),clipL:ref('clip','l'),clipR:ref('clip','r'),m:ref('mouth'),line:ref('line'),teeth:ref('teeth'),tongue:ref('tongue'),cL:ref('cheek','l'),cR:ref('cheek','r'),red:ref('red'),sweat:ref('sweat'),tear:ref('tear')};
+ f.refs={head:ref('head'),bL:ref('brow','l'),bR:ref('brow','r'),eL:ref('eye','l'),eR:ref('eye','r'),pL:ref('pupil','l'),pR:ref('pupil','r'),clipL:ref('clip','l'),clipR:ref('clip','r'),m:ref('mouth'),line:ref('line'),teeth:ref('teeth'),tongue:ref('tongue'),cL:ref('cheek','l'),cR:ref('cheek','r'),red:ref('red'),sweat:ref('sweat'),tear:ref('tear')};
  tribeFaceSample();if(tribeFaceMotion.matches)f.current.set(f.target.shape);tribeFaceDraw(0,tribeFaceMotion.matches);tribeFaceEnsure()
 }
 
@@ -45695,7 +45795,7 @@ function tribePanel(){
  const d=tribeState(),p=d.pending,t=d.trust,signed=t>0?'+'+t:String(t),friend=life().friend
  const makeCard=(title,body,actions='')=>'<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><div class="tribePortraitHeader">'+tribeFaceMarkup()+'<strong>'+title+'</strong></div><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
  let copy='<b>'+tribeLabel(t)+'</b> · отношения '+signed+' / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')+tribeMailboxCopy(d)
- const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(tribeNeighbourEffectiveEps(d))+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)
+ const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(tribeNeighbourEffectiveEps(d))+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)+tribeGoalStatement(d)
  if(d.lastReply)copy+='<p>'+tribeReplyText(d.lastReply)+'</p>';else if(d.last)copy+='<p>'+d.last+'</p>'
  if(t===100)copy+='<p><b>Помощь союзников:</b> каждые 5 минут активной игры соседи дарят энергию до '+tribeAllianceSeconds(d)+' секунд текущей выработки, если хватает запасов. Следующая помощь через '+Math.ceil(d.extremeWait)+' с.</p>'
  if(epoch<2&&(t<=-60||d.war.declared||d.war.truce||d.war.recovery||d.war.fight))copy+='<p>Военное положение и способы переговоров — ниже.</p>'
