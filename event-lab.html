@@ -5863,10 +5863,10 @@ function appearanceRoadmap(i){
  const current=stage(i),next=appearanceEpoch(i,current+1)
  const items=names[i].map((n,k)=>{
   const e=k===current&&+i===4&&firstSparkEconomy()?0:appearanceEpoch(i,k)
-  if(k!==current&&!eraReached(e))return ''
+  if(k!==current&&!eraVisible(e))return ''
   return (k===current?'✓ ':'')+(k===current?nameOf(i):n)+' · '+discoveredEraName(e)
  }).filter(Boolean)
- const preview=current<4&&eraReached(next)?'<br>Следующий изученный облик: '+names[i][current+1]+' · '+epochs[next]+'.':''
+ const preview=current<4&&eraVisible(next)?'<br>Следующий изученный облик: '+names[i][current+1]+' · '+epochs[next]+'.':''
  return '<p><b>Облик меняется только при смене эпохи.</b> Уровни усиливают источник.'+preview+'</p>'+(items.length>1?'<details><summary>Открытые облики</summary>'+items.join('<br>')+'</details>':'')
 }
 const nameOf=i=>+i===armyArtifactSeat?'Армия':+i===4&&sourceAppearanceEpoch===0&&s.c.world===0?"Хижина дровосека":names[i][stage(i)],base=i=>[0,12,65,320,1600,9000,5e4,3e5,2e6,15e6,1e8,8e8,7e9,6e10,6e11,16,19,21,24,28,420,520,650,800,1000,1.3e8,1.6e8,2e8,2.4e8,3e8][i]
@@ -8016,7 +8016,7 @@ const greatDroughtHeadlines=[
  'Великая засуха: река мелеет, поля сохнут. Мельница теряет мощность.',
  'Великая засуха: вода почти иссякла. Последний шанс накопить запас и наполнить водохранилище.',
  'Великая засуха: запас иссяк. Люди разожгли первый костёр новой цивилизации; наследие сохранено.',
- 'Водохранилище спасло долину. Вернулись дожди, открыт путь в Древний Рим.'
+ 'Водохранилище спасло долину. Вернулись дожди, открыт путь в следующую эпоху.'
 ];
 function greatDroughtSourceIds(){return happinessNeedIds(1)}
 function greatDroughtLevelsReady(era=epoch,levels=s.l){return era===1&&s.c.world===0&&greatDroughtSourceIds().every(i=>levels[i]>=GREAT_DROUGHT_LEVEL)}
@@ -8054,7 +8054,7 @@ function greatDroughtNotices(){
   p.briefSeen=true;greatDroughtClock.brief=p;save();show('Великая засуха','<p>Река и рисовые поля высыхают. За 5 минут активной игры накопите запас энергии, чтобы наполнить водохранилище и спасти поселение.</p><p><b>'+fmt(p.goal,true)+' ϟ</b> — весь баланс при начале события плюс выработка за 15 минут (после престижа делится выработка). В конце засухи запас будет израсходован.</p><p>Развивайте источники и используйте их способности. Событие не движется в закрытой игре.</p>');return
  }
  if(p.outcome==='won'&&p.run===s.c.runs&&epoch===1&&!p.receiptSeen){
-  p.receiptSeen=true;save();show('Долина спасена','<p>Водохранилище наполнено, жара спала. Потрачено <b>'+fmt(p.goal,true)+' ϟ</b>.</p><p>Путь в Древний Рим открыт после выполнения остальных условий перехода. Постройки, остаток энергии и открытия сохранятся.</p>');return
+  p.receiptSeen=true;save();show('Долина спасена','<p>Водохранилище наполнено, жара спала. Потрачено <b>'+fmt(p.goal,true)+' ϟ</b>.</p><p>Путь в следующую эпоху открыт после выполнения остальных условий перехода. Постройки, остаток энергии и открытия сохранятся.</p>');return
  }
  if(p.outcome==='lost'&&p.run===s.c.runs-1&&epoch===0&&!p.receiptSeen){
   p.receiptSeen=true;save();show('Великая засуха','<p>Запаса энергии не хватило, и долина не пережила засуху. Начался новый цикл.</p><p>Накопленные открытия и бонус престижа сохранены.</p>')
@@ -11189,7 +11189,7 @@ function firstJourneyDock(step){
   'Маршрут 2/4 · Соберите Совет',
   (j.wheel?'Колесо открыто. ':'')+(!issue()?'Для первого Совета нужно 5 уровней источников суммарно: '+Math.min(score,5)+'/5.':'Выберите, что люди сделают с рощей.'),
   !issue()?'К источникам':'К Совету',
-  'Для первого Совета нужны эпоха «Древний Китай» и 5 общих уровней источников, а не одного здания. Затем откройте «Цивилизация → Совет» и выберите судьбу рощи. У каждого решения свой бонус.']
+  'Для первого Совета нужны эпоха «Древний Китай» и 5 общих уровней источников, а не одного здания. Затем откройте «Цивилизация → Обзор → К совету» и выберите судьбу рощи. У каждого решения свой бонус.']
  if(step==='journey-cave'&&epoch<1)return introEraDock(1,'Маршрут 3/4 · Откройте следующую эпоху')
  if(step==='journey-cave')return [
   'Маршрут 3/4 · Разведайте пещеру',
@@ -33292,7 +33292,8 @@ const expansion=['Эпоха автономных колоний','Пояс ас
 epochs.push(...expansion)
 // ISKRA_DISCOVERED_EPOCH_NAMES_V1. Reveal an era and its content only after arrival.
 function eraReached(e){return Number.isInteger(e)&&e>=0&&(e<=epoch||Boolean(archive()?.ages?.some(n=>n>=e)))}
-function discoveredEraName(e){return eraReached(e)?epochs[e]:'Неизвестная эпоха'}
+function eraVisible(e){return Number.isInteger(e)&&e>=0&&e<=epoch}
+function discoveredEraName(e){return eraVisible(e)?epochs[e]:'Неизвестная эпоха'}
 paths.forEach(path=>path.push(...expansion.map(v=>path[10]+' · '+v)))
 // The five historical/future skyline sheets are unrelated to the Stone Age.
 const viewFiles=['ancient','modern','orbit','paths','history'],views=viewFiles.map(()=>new Image())
@@ -38508,7 +38509,7 @@ function indexPanel(){
  }).join('')
  if(pageType===1)h+=discoveries.filter(encyclopediaDiscoveryKnown).map(d=>card(d.label,names[d.i][0]+' · '+d.level+' ур. · '+infoEffect(d),button('ⓘ','study',discoveries.indexOf(d)))).join('')
  if(pageType===1)h+=firstEraWeatherOffers().filter(o=>o.owned).map(o=>card(o.title,o.copy)).join('')
- if(pageType===2)h+=epochs.map((v,i)=>eraReached(i)?card(v,eraOutputLabel(eraGoalTarget(i))+' · '+paths.map(row=>row[i]).join(' · ')):'').join('')+pathsHidden.map((v,i)=>s.c.secrets.includes(i)?card(v,hints[i]):'').join('')
+ if(pageType===2)h+=epochs.map((v,i)=>eraVisible(i)?card(v,eraOutputLabel(eraGoalTarget(i))+' · '+paths.map(row=>row[i]).join(' · ')):'').join('')+pathsHidden.map((v,i)=>s.c.secrets.includes(i)?card(v,hints[i]):'').join('')
  if(pageType===3)h+=worlds.map((v,i)=>canVisit(i)||s.c.world===i?card(terrainIcon(i)+v,minerals[i]+' · '+fmt(planetReq(i))+' ϟ/с'):'').join('')
  if(pageType===4)h+=events.map((v,i)=>a.events.includes(i)?card(v[0],i===0&&hanFloodEpoch()?hanFloodEvent[1]:v[1]):'').join('')+hazards.map((v,i)=>heritage().solved.includes(i)?card(v,hazardTech[i]):'').join('')
  if(pageType===5)h+=peaks.map((v,i)=>a.encyclopediaPeaks.includes(i)?card(v,'Открыто'):'').join('')
@@ -45275,7 +45276,7 @@ function inspectWonder(i){
  const state=active?'Построено · бонус действует':a?'Строится · осталось '+(wonderFundingBuild(a)?earlyWonderEtaLabel(wonderFundingStatus(a)?.eta??Infinity):waitTime(a.end-clockNow())):'Выбрано · строительство ещё не завершено'
  const combos=wondersByEra.flat().map(j=>({j,target:wonderCombination(i,j)})).filter(({j,target})=>{
   const selected=wonderSelection(s.c,wonderEra(j))
-  return eraReached(wonderEra(j))&&target&&(selected==null||selected===j)
+  return eraVisible(wonderEra(j))&&target&&(selected==null||selected===j)
  })
  const built=combos.filter(({j})=>activeWonderId(j))
  const possible=combos.filter(({j})=>!activeWonderId(j))
@@ -45568,7 +45569,7 @@ function panel(){
   if(museumTab===2){
    const activeSet=new Set(completedEraWonders()),old=list.filter(i=>!activeSet.has(i))
    html+='<h3>Выбранные чудеса по эпохам</h3>'+wondersByEra.map((_,era)=>{
-    if(!eraReached(era))return ''
+    if(!eraVisible(era))return ''
     const g=eraWonderGate(era),i=g.selected
     return card((era+1)+'. '+epochs[era],g.ready?landmarkIcon(i)+feats[i]+' · '+wonderBonusLabel(i):i==null?'Ещё не выбрано':feats[i]+' · строительство не завершено')
    }).join('')
@@ -48847,7 +48848,7 @@ const eraSignatureName=(e)=>names[eraSignatureSources[e]][stage(eraSignatureSour
 function sourceWait(i){
  if(s.l[i]&&sourceEraOpen(i))return ''
  const era=sourceEraGates[i]??0
- const parts=epoch<era?[eraReached(era)?'Эпоха '+(era+1)+' · '+epochs[era]:'Откроется по мере развития']:[]
+ const parts=epoch<era?[eraVisible(era)?'Эпоха '+(era+1)+' · '+epochs[era]:'Откроется по мере развития']:[]
  if(s.c.world===0)parts.push(...earthSourceGraph[i].filter(([id,n])=>s.l[id]<n).map(([id,n])=>nameOf(id)+' '+s.l[id]+'/'+n+' ур.'))
  return parts.join(' · ')
 }
@@ -49436,7 +49437,7 @@ function paintTimeline(){
  if(timelineMode==='map'){
   h='<p>Рекорд строительства: <b>'+ru.format(m.buildRecord)+'</b> суммарных ур. · Эффективность производства ×'+ru.format(industryGain())+' · Находки: '+m.finds.length+'/7</p><p>Освоение: '+formatStudyAge(m.age)+'. Влияет на выработку, но не ограничивает покупки.</p>'+card('Предел покупок',capHint())+card(['Первый путь','Хранители огня','Ловцы ветра'][m.origin],['Вернитесь на поляну, чтобы выбрать путь','Костёр +60%','Мельница +60%'][m.origin])+
     card('Мастерство','Награды однократно · 1 / 2 / 3 / 5 / 25 хронитов. 100 / 200 / 300 / 400 ур.: +10 / +15 / +25 / +35% к выработке объекта. Уровень 500: полное мастерство ×3, ещё +1,5% всем объектам за каждый источник, достигший 500-го уровня, 25 хронитов и облик площади. На уровнях 550 / 600 / 700 / 800 / 900 / 975 / 1000 растёт мощность отдельного источника, без повторных выплат.')+
-    lateAges.map((v,i)=>eraReached(11+i)?card((epoch>=11+i?'✓ ':'')+v,eraOutputLabel(eraOutputTargets[11+i])+' устойчивой выработки · один путь: экспедиции, инженерные связки или редкие находки'+eraDecision(i)):'').join('')
+    lateAges.map((v,i)=>eraVisible(11+i)?card((epoch>=11+i?'✓ ':'')+v,eraOutputLabel(eraOutputTargets[11+i])+' устойчивой выработки · один путь: экспедиции, инженерные связки или редкие находки'+eraDecision(i)):'').join('')
  }else if(timelineMode==='trip'){
   if(epoch<11&&!m.trip)h=card('Экспедиции во времени','Откроются по мере развития. Торговля с пойманным гостем не заменяет экспедицию.');
   else{
@@ -50888,7 +50889,7 @@ function updateEraChoice(){
  const justCompleted=Boolean(pinned&&pinned===g.next&&transitionReady)
  if(pinned&&(pinned!==g.next||transitionReady||!open)){
   delete s.b.eraGoal;save()
-  if(justCompleted)rememberHudEvent('Цель следующей эпохи выполнена'+(eraReached(g.next)?': '+epochs[g.next]:'')+(safe?'. Можно перейти без сброса.':'. Можно перейти в новую эпоху.'))
+  if(justCompleted)rememberHudEvent('Цель следующей эпохи выполнена'+(eraVisible(g.next)?': '+epochs[g.next]:'')+(safe?'. Можно перейти без сброса.':'. Можно перейти в новую эпоху.'))
  }
  eraStageButton.hidden=false
  const set=(el,text)=>{if(el.textContent!==text)el.textContent=text}
@@ -50900,18 +50901,18 @@ function updateEraChoice(){
  set(eraSteadyHud,ice?'Запас: '+fmt(Math.min(s.e,ice.goal),true)+'/'+fmt(ice.goal,true):nextIce?firstIceLevelCount()+'/'+firstIceSources().length+' ур. 30':!open?'Последняя эпоха':shortRate.length<=17?shortRate:'Выработка: '+Math.floor(clamp01(g.rate/g.target)*100)+'%')
  const steadyTitle=ice?firstIceProgressCopy(ice):open?'Устойчивая выработка: '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target):''
  if(eraSteadyHud.title!==steadyTitle)eraSteadyHud.title=steadyTitle
- const label=active+(open?(transitionReady?(safe?'. Перейти без сброса':'. Перейти в следующую эпоху'):'. Условия следующей эпохи')+(eraReached(g.next)?': '+epochs[g.next]:''):'. Посмотреть прогресс')
+ const label=active+(open?(transitionReady?(safe?'. Перейти без сброса':'. Перейти в следующую эпоху'):'. Условия следующей эпохи')+(eraVisible(g.next)?': '+epochs[g.next]:''):'. Посмотреть прогресс')
  if(eraStageButton.getAttribute('aria-label')!==label){eraStageButton.setAttribute('aria-label',label);eraStageButton.title=label}
  eraPinTile.hidden=!s.b.eraGoal||!open
- if(!eraPinTile.hidden)set(eraPinTile,'Закреплено: '+(eraReached(g.next)?epochs[g.next]:'следующая эпоха')+' · '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target)+(g.wonder.ready?'':' · нужно чудо'))
+ if(!eraPinTile.hidden)set(eraPinTile,'Закреплено: '+(eraVisible(g.next)?epochs[g.next]:'следующая эпоха')+' · '+eraOutputLabel(g.rate)+' / '+eraOutputLabel(g.target)+(g.wonder.ready?'':' · нужно чудо'))
  greatDroughtEraUI(g,set);
  if(!eraReq.open)return
  recapIceButton.hidden=!safe
  set(eraReqCurrent.firstElementChild,position)
  set(eraReqCurrent.lastElementChild,'· '+epochs[epoch])
- set(eraReqTitle,open?'Следующая эпоха'+(eraReached(g.next)?': '+epochs[g.next]:''):'Развитие цивилизации')
+ set(eraReqTitle,open?'Следующая эпоха'+(eraVisible(g.next)?': '+epochs[g.next]:''):'Развитие цивилизации')
  eraReqOutput.hidden=eraReqProgress.hidden=eraReqNote.hidden=!open
- if(open)set(eraReqNote,'Временные бонусы к выработке не считаются. '+'Переход без сброса.'+(eraReached(g.next)?' Новый основной источник: '+eraSignatureName(g.next)+'.':' Новый источник станет известен после перехода.'))
+ if(open)set(eraReqNote,'Временные бонусы к выработке не считаются. '+'Переход без сброса.'+(eraVisible(g.next)?' Новый основной источник: '+eraSignatureName(g.next)+'.':' Новый источник станет известен после перехода.'))
  const iceTry=document.getElementById('eraReqTryIce')
  iceTry.hidden=true
  eraReqPrestige.hidden=!open||(!g.ready&&!cold&&!ice&&!nextIce&&!safe)
