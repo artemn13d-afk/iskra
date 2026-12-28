@@ -4010,54 +4010,86 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const [x,y,w,h] of [[304,224,45,11],[358,225,65,13],[430,225,47,10]]){q.fillStyle='#362f2355';q.fillRect(x-4,y+1,w+9,h+4);q.fillStyle=season===3?'#a9a9a1':'#8c7c61';q.fillRect(x,y,w,h);q.strokeStyle='#b9ac8a';q.lineWidth=2;q.strokeRect(x+1,y+1,w-2,h-2);q.strokeStyle='#5e503c';q.beginPath();q.moveTo(x,y+h);q.lineTo(x+w,y+h);q.stroke()}
   cityStageFoundations.set(season,c);return c}
  function cityStageTile(im,stage){const mask=cityStageMask(stage);if(!mask)return im;const q=im.getContext('2d');q.globalCompositeOperation='destination-in';q.drawImage(mask,0,0);q.globalCompositeOperation='source-over';return im}
-// ISKRA_DISTANT_HAN_CITY_CAST_SHADOW_V1 — one small stable silhouette per
- // construction stage, independent of season, sun angle and lighting variant.
- // Reuse the same seated-shadow geometry and ray used by the near buildings.
- const cityStageShadows=new Map();let cityShadowDraws=0,cityShadowBakes=0;
- function cityShadowGeometry(stage){
-  if(cityStageShadows.has(stage))return cityStageShadows.get(stage);
-  // All eight day/night/season variants have the same registered alpha
-  // silhouette; use one native summer daytime source (foundation is separate).
-  const im=stage===1?cityFoundation(1):source[2];
-  if(stage===1?!im?.width:!im?.naturalWidth)return null;
-  const c=document.createElement('canvas');c.width=192;c.height=64;
-  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,0,0,c.width,c.height);
-  const clip=cityStageMask(stage);
-  if(clip){q.globalCompositeOperation='destination-in';q.drawImage(clip,0,0,c.width,c.height);q.globalCompositeOperation='source-over'}
-  const foot=buildingContact(c),mask=dawnSeatedShadowMask(c);
-  const geo={mask,x:box.x+box.w*foot.x/c.width,y:box.y+box.h*foot.y/c.height,
-   dx:box.w/mask.w,dy:box.h/mask.h,fx:box.w*foot.x/c.width,fy:box.h*foot.y/c.height};
-  cityStageShadows.set(stage,geo);cityShadowBakes++;return geo;
+// ISKRA_DISTANT_HAN_CITY_CAST_SHADOW_V2 — surveyed local roofs, not a
+ // single facade mask. Each roof casts from its own ground depth and height.
+ const cityRoofGroups=[[88,133,221,42],[126,166,227,35],[161,201,229,37],[193,239,234,41],[228,267,236,34],[259,305,240,33],[296,330,242,37],[325,421,242,64],[420,456,242,37],[445,497,241,42],[490,535,239,48],[530,565,238,45],[559,603,232,44],[596,638,230,41],[634,674,229,42],[98,157,200,30],[153,203,203,32],[205,251,196,34],[252,300,196,31],[293,334,193,35],[340,397,190,43],[399,447,194,41],[451,491,193,30],[493,541,190,32],[541,584,190,36],[588,630,185,29],[635,675,192,34],[205,260,169,32],[275,329,164,28],[350,407,151,35],[416,470,156,40],[490,545,167,28],[568,610,166,24],[620,650,169,24]],cityFoundationGroups=[[304,349,235,8],[358,423,238,10],[430,477,235,7]];
+ const cityStageShadows=new Map(),cityCastCache=new Map();let cityShadowDraws=0,cityShadowBakes=0;
+ // 996x364 native survey area including safe margins, rendered at 1/4 scale.
+ // The soft 249x91 tiles preserve distant silhouettes without visible aliasing.
+ const cityShadowDst=[box.x-16,box.y-10/6,166,364/6];
+ function cityStageRoofGroups(stage){
+  if(cityStageShadows.has(stage))return cityStageShadows.get(stage).groups;
+  const min=stage===2?294:86,max=stage===2?484:stage===3?579:680;
+  const groups=(stage===1?cityFoundationGroups:stage===2?cityRoofGroups.slice(0,15):cityRoofGroups).flatMap(([l,r,y,h])=>{
+   const a=Math.max(min,l),b=Math.min(max,r);if(b-a<12)return [];
+   // Stage II's approved silhouette is trimmed around the central lower roofs.
+   if(stage===2){if(y<185)return [];h=Math.min(h,y-170)}
+   if(h<=3)return [];
+   return [[(a+b)*.5,b-a,y,h]];
+  });
+  cityStageShadows.set(stage,{groups,contact:null});return groups;
+ }
+ function cityShadowPrototype(){
+  const c=document.createElement('canvas');c.width=249;c.height=91;
+  const q=c.getContext('2d');q.setTransform(.25,0,0,.25,24,2.5);
+  q.fillStyle='#252830';q.filter='blur(.56px)';return {c,q};
+ }
+ function cityContactPlate(stage){
+  const groups=cityStageRoofGroups(stage),z=cityStageShadows.get(stage);
+  if(z.contact)return z.contact;
+  const {c,q}=cityShadowPrototype();q.beginPath();
+  for(const [x,w,y,h] of groups){
+   // Individual short contact ovals stay under their local walls and do not
+   // connect into a uniform dark ground strip across the city.
+   const rx=w*.29,ry=stage===1?1.8:2.5;
+   q.moveTo(x+rx,y);q.ellipse(x,y,rx,ry,0,0,Math.PI*2);
+  }
+  q.fill();q.filter='none';return z.contact=c;
+ }
+ function cityRoofCastPlate(stage,ray){
+  const rx=Math.round(ray.x*12)/12,ry=Math.round(ray.y*12)/12,key=stage+'/'+rx+'/'+ry;
+  let hit=cityCastCache.get(key);
+  if(hit){cityCastCache.delete(key);cityCastCache.set(key,hit);return hit}
+  const {c,q}=cityShadowPrototype();q.beginPath();
+  for(const [x,w,y,h] of cityStageRoofGroups(stage)){
+   // The ridge and eaves project at different heights, creating the distinct
+   // pitched roof outline. Roof widths and depth vary between near/far rows.
+   const a=h*.59,ex=rx*a,ey=ry*a,tx=rx*h,ty=ry*h,
+    foot=w*.27,eave=w*.39,ridge=w*.20;
+   q.moveTo(x-foot,y);q.lineTo(x+foot,y);
+   q.lineTo(x+eave+ex,y+ey);q.lineTo(x+ridge+tx,y+ty);
+   q.lineTo(x-ridge+tx,y+ty);q.lineTo(x-eave+ex,y+ey);q.closePath();
+  }
+  q.fill();q.filter='none';cityCastCache.set(key,c);cityShadowBakes++;
+  while(cityCastCache.size>8)cityCastCache.delete(cityCastCache.keys().next().value);
+  return c;
  }
  function paintCityShadow(stage,sky){
-  const z=cityShadowGeometry(stage);if(!z)return;
-  const {mask,x,y,dx,dy,fx,fy}=z,lights=valleyKeyLights(),
-   cover=solarCloudCoverAt(x,y),snow=shadowSnowStrength(),opacity=ctx.globalAlpha;
+  if(stage<1||stage>4)return;
+  // Light geometry matches the existing valley but is compressed to the
+  // actual distant scale, never a near-object shadow projected at full depth.
+  const x=box.x+box.w*.5,y=box.y+box.h*.84,lights=valleyKeyLights(),
+    cover=solarCloudCoverAt(x,y),snow=shadowSnowStrength(),opacity=ctx.globalAlpha;
   let peak=0;for(const light of lights)peak=Math.max(peak,light.alpha);
   const direct=seasonEase(clamp01(peak/.28));
-  // Matrix projection of the already tinted, softened alpha silhouette.
-  // No direction cache, new bitmap, filter or pixel read is needed per frame.
+  const draw=(plate,a)=>{if(a<.006)return;ctx.globalAlpha=opacity*a;ctx.drawImage(plate,...cityShadowDst);cityShadowDraws++};
   const cast=(light,a)=>{
    if(a<.006)return;
    const ray=dawnShadowDirection(light,x,y,Math.min(1,aspect),Math.min(1,1/aspect));
-   ctx.save();ctx.globalAlpha=opacity*a;
-   ctx.translate(x,y);
-   ctx.transform(1,0,-ray.x*.78,-ray.y*.72,0,0);
-   ctx.drawImage(mask.c,-fx-mask.pad*dx,-fy-mask.pad*dy,mask.c.width*dx,mask.c.height*dy);
-   ctx.restore();cityShadowDraws++;
+   draw(cityRoofCastPlate(stage,{x:ray.x*.62,y:ray.y*.56}),a);
   };
   if(direct>.004)for(const light of lights){
-   if(light.alpha<=.002)continue;
-   const soft=lightShadowCover(light.soft,cover);
-   cast(light,Math.min(.53,valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))*.91)*direct);
+   if(light.alpha<=.002)continue;const soft=lightShadowCover(light.soft,cover);
+   cast(light,Math.min(.40,valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))*.79)*direct);
   }
-  // Diffuse sky keeps the city seated in shade even on cloudy moonless nights.
-  // The shorter soft lobe still follows the dominant visible sun/moon bearing.
+  // Diffuse sky gives a subtle short cast only; separate wall contacts retain
+  // depth in overcast/moonless scenes without painting a rectangular strip.
   if(1-direct>.006){
    const b=darkness>.52?sky.moon:sky.sun;
-   cast({x:b?.x??W*.5,y:b?.y??H*.06,reach:.23},(.28+.035*snow-.045*darkness)*(1-direct));
+   cast({x:b?.x??W*.5,y:b?.y??H*.06,reach:.19},(.16+.025*snow-.03*darkness)*(1-direct));
   }
-  paintDawnShadowJoin(ctx,mask.contactEdge,{x:box.x,y:box.y,w:box.w,h:box.h},null,.24+.045*snow+.025*darkness);
+  draw(cityContactPlate(stage),.20+.035*snow+.018*darkness);
+  ctx.globalAlpha=opacity;
  }
  const load=()=>{
  if(!source.length)source.push(...data.map(()=>new Image()));
@@ -4105,7 +4137,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(f>.008){ctx.save();ctx.globalAlpha=f*.94;hanStaticPhysical(windowTile(shownStage),[box.x,box.y,box.w,box.h]);ctx.restore()}return r
  };
  if(hanCityConstructionStage()>=2)load();
- window.iskraDistantHanCityStats=()=>({ready,visible:shown,cache:tiles.size,atlas:source.map(a=>[a.naturalWidth,a.naturalHeight]),box,windows:windowPoints.length,shadowStages:cityStageShadows.size,shadowBakes:cityShadowBakes,shadowDraws:cityShadowDraws});
+ window.iskraDistantHanCityStats=()=>({ready,visible:shown,cache:tiles.size,atlas:source.map(a=>[a.naturalWidth,a.naturalHeight]),box,windows:windowPoints.length,shadowStages:cityStageShadows.size,shadowBakes:cityShadowBakes,shadowDraws:cityShadowDraws,shadowCastCache:cityCastCache.size});
 },{once:true});
 
 ;/* ISKRA_HAN_TERRACOTTA_WONDER_PHOTO_V7_GROUNDED: photoreal generated deep excavation of life-size Qin warriors, 
