@@ -5882,17 +5882,18 @@ function historicalGuestPaint(t,add=null){
  if(!loc||loc.visit!==v.visit||loc.plot!==plotKey){loc=historicalGuestSite={visit:v.visit,plot:plotKey,site:chooseGuestSite(v.id)}}
  if(!loc.site)return;
  const [x,y]=loc.site,h=guestSceneHeight(y,v.id);
+ // ISKRA_GUEST_PORTRAIT_IDENTITY_V1: the card and the meadow share
+ // the exact authored same-ID cutout. Never substitute a generic resident.
+ const im=portrait(v.id);if(!im||!(im.foot>0))return;
+ const z=h/im.foot,w=im.width*z,fullH=im.height*z;
  const paint=()=>{
-  // Historical guests are normal people, not mystical glowing figures.
-  // Native resident atlases are used for matching I/II where appropriate;
-  // the existing authored portrait is the fallback during decoder warm-up.
-  if(epoch===0&&v.id===8&&firstPose('pot',19,x,y,h,dawnTick))return;
-  if(epoch===1&&v.id!==3&&window.iskraHanExtraWalker?.({j:1000+v.id,hanExtraAppearance:v.id===8?1:0,moving:false,walk:0,yaw64:32,alpha:1},x,y,h,32))return;
-  const im=portrait(v.id);if(!im)return;
-  ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);const z=h/im.foot,w=im.width*z;oval(0,0,w*.35,h*.05,'rgba(24,13,9,.35)');ctx.drawImage(im,-w/2,-h,w,im.height*z);ctx.restore()
+  // The actual portrait is a static pose, so its native cast mask is
+  // reused when light/softness is unchanged, with the original contact fallback.
+  const shadow=paintMeadowActorShadow(im,0,0,im.width,im.height,x,y,-w*aspect/2,-h,w*aspect,fullH,'human');
+  ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);
+  if(!shadow)oval(0,0,w*.35,h*.05,'rgba(24,13,9,.35)');
+  ctx.drawImage(im,-w/2,-h,w,fullH);ctx.restore()
  };
- // Wait for either portrait/pose asset so no floating invisible target.
- if(!portrait(v.id))return;
  guestPoint=[x,y-h*.52];paintGuestTarget(v.id,x,y,h);if(add)add(y,'historical-guest-'+v.visit,paint,2);else paint()
 }
 function historicalGuestBase(v){
@@ -11486,6 +11487,73 @@ const sparkVfx=new Map(),sparkLevelVfx=new Map(),sparkFirstPayout=new Set()
 // Manual taps keep independent labels, using at most three visible slots.
 const sparkTapLabels=Array.from({length:3},()=>({at:-Infinity,amount:0,critical:false}))
 let sparkTapSlot=0
+
+// ISKRA_CRITICAL_TAP_FEEDBACK_V49. Two independent visual slots. An ordinary
+// tap can never displace a rare doubled reward. This is presentation only.
+const criticalTapSlots=Array.from({length:2},()=>({at:-Infinity,amount:0}));
+const criticalTapLifetime=1250,criticalTapBurstMs=550;
+let criticalTapNext=0;
+const criticalTapRays=Array.from({length:14},(_,j)=>{
+ const a=j*Math.PI*2/14+(j%3-1)*.075;
+ return {x:Math.cos(a),y:Math.sin(a),reach:22+(j%4)*4,len:2.4+(j%3)*1.3}
+});
+function recordCriticalTap(amount,now=performance.now()){
+ const p=criticalTapSlots[criticalTapNext];p.amount=amount;p.at=now;
+ criticalTapNext=(criticalTapNext+1)%criticalTapSlots.length
+}
+function resetCriticalTap(){for(const p of criticalTapSlots){p.at=-Infinity;p.amount=0}criticalTapNext=0}
+function criticalTapActive(ms){return criticalTapSlots.some(p=>ms>=p.at&&ms-p.at<criticalTapLifetime)}
+// Same lanes are used by the drawing and dirty-region calculation. The
+// most recent reward always gets the lower, most readable line.
+function criticalTapLanes(ms,base,visit){
+ const a=criticalTapSlots[0],b=criticalTapSlots[1],first=a.at>=b.at?a:b,second=first===a?b:a;
+ const y=Math.max(29,base-64),other=Math.max(29,y-34);
+ if(ms>=first.at&&ms-first.at<criticalTapLifetime)visit(first,y);
+ if(y-other>=24&&ms>=second.at&&ms-second.at<criticalTapLifetime)visit(second,other)
+}
+function paintCriticalTapBurst(q,x,y,age,alpha){
+ if(age>=criticalTapBurstMs)return;
+ const t=age/criticalTapBurstMs,travel=1-(1-t)**3,fade=(1-t)**1.5;
+ q.globalAlpha=alpha*fade*.76;q.strokeStyle='#ffae48';q.lineWidth=1.1;q.lineCap='round';
+ q.beginPath();
+ for(const r of criticalTapRays){
+  const n=6+r.reach*travel,px=x+r.x*n,py=y+r.y*n*.72-t*7;
+  q.moveTo(px-r.x*r.len*(1-.5*t),py-r.y*r.len*.7);q.lineTo(px,py)
+ }
+ q.stroke();
+ q.globalAlpha=alpha*fade;q.fillStyle='#fff0a3';q.beginPath();
+ for(let j=0;j<criticalTapRays.length;j++){
+  const r=criticalTapRays[j],n=7+r.reach*travel,px=x+r.x*n,py=y+r.y*n*.72-t*7,d=(j%3?.8:1.35)*(1-.55*t);
+  q.moveTo(px,py-d*1.6);q.lineTo(px+d,py);q.lineTo(px,py+d*1.6);q.lineTo(px-d,py);q.closePath()
+ }
+ q.fill();
+ // One brief opening ring, never a full-screen flash or filter.
+ if(t<.43){
+  q.globalAlpha=alpha*(1-t/.43)*.38;q.strokeStyle='#ffd178';q.lineWidth=1.2;
+  q.beginPath();q.ellipse(x,y,9+23*travel,5+15*travel,0,0,Math.PI*2);q.stroke()
+ }
+}
+function paintCriticalTapLabels(ms,x,base,quiet,pen=ctx){
+ if(!criticalTapActive(ms))return;
+ const u=Math.max(42,Math.min(W-42,x));
+ pen.save();pen.textAlign='center';pen.textBaseline='middle';pen.lineJoin='round';
+ criticalTapLanes(ms,base,(paid,lane)=>{
+  const age=ms-paid.at,t=age/criticalTapLifetime,alpha=Math.min(1,(1-t)*3.2);
+  const y=Math.max(29,lane-(quiet?0:12*t));
+  if(!quiet)paintCriticalTapBurst(pen,u,y,age,alpha);
+  // A fast squash-and-stretch response, then a soft readable ascent.
+  const scale=quiet?1:age<160?.76+.43*Math.sin(Math.PI*.5*age/160):1+.19*(1-Math.min(1,(age-160)/250))**2;
+  const font=Math.round(17*scale*2)/2;
+  pen.globalAlpha=alpha;
+  pen.font='800 '+font+'px Arial,sans-serif';pen.lineWidth=3.0;pen.strokeStyle='#45220d';pen.fillStyle='#ffd16a';
+  const text=window.IskraI18n.t('+'+fmt(paid.amount)+'!');
+  pen.strokeText(text,u,y+1);pen.fillText(text,u,y);
+  pen.fillStyle='#fff4c4';pen.globalAlpha=alpha*.92;pen.font='800 10px Arial,sans-serif';
+  pen.lineWidth=2.6;pen.strokeStyle='#5e2e10';pen.strokeText('×2',u,y-14);pen.fillText('×2',u,y-14);
+ });
+ pen.restore()
+}
+
 const firstSparkEconomy=()=>s.c.world===0&&epoch===0
 // Weather research belongs to the current run, like the other early source
 // upgrades. It never advances an era or changes a source prerequisite.
@@ -12887,7 +12955,7 @@ function latePrestigePreview(depth,n=bonus()){
  const later=prestigeMultiplier(depth?1:s.m+n,LATE_PRESTIGE_ERA,points)
  return '<br>С 11-й эпохи постоянный множитель в следующем цикле: <b>×'+ru.format(later)+'</b>.'+(credit?' Опыт развитой цивилизации: +'+ru.format(credit)+'.':'')
 }
-reset.onclick=()=>{tick();advance();if(s.c.world===0&&epoch<2){if(earlyPrestigeEligible())showEarlyPrestigeOffer();else showEraGate();return}let n=bonus();show('Перерождение',prestigeSummary()+'Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Советники, экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Постройки, энергия, обычные открытия и временные бонусы обнулятся. Вы вернётесь в первую эпоху «Первая искра»: на поляне останется только костёр первого уровня. Обычный множитель в новом цикле: <b>×'+ru.format(prestigeMultiplier(s.m+n,0))+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.'+latePrestigePreview(false,n):'Наберите 10 000 энергии за цикл, чтобы поднять обычный множитель до ×'+ru.format(prestigeMultiplier(s.m+1,0))+'.'),!!n);yes.onclick=()=>cycleReset()}
+reset.onclick=()=>{tick();advance();if(s.c.world===0&&epoch<2){if(earlyPrestigeEligible())showEarlyPrestigeOffer();else showEraGate();return}let n=bonus();show('Перерождение',prestigeSummary()+'Получено за цикл <b>'+fmt(s.sum)+'</b> энергии. Память получит '+essence()+' ◎. Экспедиции, чудеса, музей и другие миры сохранятся. Решения этого мира сбросятся.<br><br>'+(n?'Постройки, энергия, обычные открытия и временные бонусы обнулятся. Вы вернётесь в первую эпоху «Первая искра»: на поляне останется только костёр первого уровня. Обычный множитель в новом цикле: <b>×'+ru.format(prestigeMultiplier(s.m+n,0))+'</b>. Следующий бонус при '+fmt(1e4*10**n)+'.'+latePrestigePreview(false,n):'Наберите 10 000 энергии за цикл, чтобы поднять обычный множитель до ×'+ru.format(prestigeMultiplier(s.m+1,0))+'.'),!!n);yes.onclick=()=>cycleReset()}
 const nextUpgradeLot='next',purchaseLots=[1,10,25,100,nextUpgradeLot]
 const purchasePreferenceKey='iskraPurchaseLotV1'
 function purchaseModeFrom(value){return purchaseLots.find(mode=>String(mode)===String(value))??1}
@@ -13325,7 +13393,7 @@ const introGuideContent={
  choose:['5/5 · Выберите путь развития','Усильте либо костёр, либо пассивную работу мельницы.','Хранители огня: костёр +60%. Ловцы ветра: мельница +60%. Выбор сохраняется после перерождения.']
 }
 // ISKRA_FIRST_SESSION_V1 — continue the existing, optional intro dock.
-const firstJourneyLabels=['journey-wind','journey-council','journey-cave','journey-village','journey-finish']
+const firstJourneyLabels=['journey-wind','journey-cave','journey-cave','journey-village','journey-finish']
 function normalizeFirstJourney(v){
  if(!v||v.version!==1||!Number.isInteger(v.stage)||v.stage<0||v.stage>4)return null
  return {version:1,stage:v.stage,closed:v.stage===4&&v.closed===true,wheel:v.wheel===true}
@@ -13345,7 +13413,7 @@ function firstJourneyProgress(){
   }
   j.stage=1
  }
- if(j.stage===1&&s.b.answers.length)j.stage=2
+ if(j.stage===1)j.stage=2
  if(j.stage===2&&(s.c.trip?.id===1||s.c.techs.includes(1)))j.stage=3
  if(j.stage===3&&epoch>=2)j.stage=4
  if(j.stage!==before)save()
@@ -13418,13 +13486,7 @@ function firstJourneyDock(step){
   'Запустить мельницу',
   'Запустите мельницу нажатием на саму постройку или кнопкой в обучении. «Попутный ветер» временно усиливает производство. Первое выполнение маршрута откроет уже существующую технологию «Колесо», если она ещё не изучена. Бонус действует в этом мире.',
   !s.l[1]||story().ends[1]>clockNow()]
- if(step==='journey-council'&&epoch<1)return introEraDock(1,'Маршрут 2/4 · Откройте следующую эпоху')
- if(step==='journey-council'&&epoch<1)return introEraDock(1,'Маршрут 2/4 · Откройте следующую эпоху')
- if(step==='journey-council')return [
-  'Маршрут 2/4 · Соберите Совет',
-  (j.wheel?'Колесо открыто. ':'')+(!issue()?'Для первого Совета нужно 5 уровней источников суммарно: '+Math.min(score,5)+'/5.':'Выберите, что люди сделают с рощей.'),
-  !issue()?'К источникам':'К Совету',
-  'Для первого Совета нужны эпоха «Древний Китай» и 5 общих уровней источников, а не одного здания. Затем откройте «Цивилизация → Обзор → К совету» и выберите судьбу рощи. У каждого решения свой бонус.']
+ if(step==='journey-council')return firstJourneyDock('journey-cave');
  if(step==='journey-cave'&&epoch<1)return introEraDock(1,'Маршрут 3/4 · Откройте следующую эпоху')
  if(step==='journey-cave')return [
   'Маршрут 3/4 · Разведайте пещеру',
@@ -13447,9 +13509,7 @@ function useFirstJourneyButton(step){
  if(step==='journey-wind'){
   if(s.l[1]){const p=targets[1];trigger(1,p?.[0]??W*.45,p?.[1]??H*.63)}
   else switchTab(false)
- }else if(step==='journey-council'){
-  if(epoch<1){if(!eraGate(1).ready&&!activeFirstIce())showIntroMilestone();else openIntroEraStep(1)}else if(!issue()){switchTab(false);showMobileRail(true)}else book(1)
- }else if(step==='journey-cave'){
+ }else if(step==='journey-council'||step==='journey-cave'){
   if(epoch<1){if(!eraGate(1).ready&&!activeFirstIce())showIntroMilestone();else openIntroEraStep(1)}
   else if(score<gates[1]){switchTab(false);showMobileRail(true)}
   else if(s.c.trip)book(2)
@@ -19477,13 +19537,24 @@ const hanEra2=(()=>{
 const sawBake=window.iskraHanSawmillBaked=(()=>{
  // ISKRA_HAN_WOODSHOP_V46 — authored 24-frame open workshop.
  // Static images and a single 6x4 crew sheet, no full-building animation atlases.
- const assets={},folder='han-woodshop/',foot={x:151,y:319,half:121};
- const make=()=>Object.assign(document.createElement('canvas'),{width:320,height:352});
+ const assets={},folder='han-woodshop/',foot={x:175,y:335,half:121*1.13};
+ const originX=24,originY=16,baseZoom=1.13;
+ // Keep the 320x352 reference silhouette scale for world placement. The
+ // additional internal pixels only accommodate the enlarged roof/caster.
+ const bodyXY=(x,y)=>[originX+151+(x-151)*baseZoom,originY+319+(y-319)*baseZoom];
+ function bodyDraw(c,im,x=0,y=138,w=320,h=186){const d=bodyXY(x,y);c.drawImage(im,...d,w*baseZoom,h*baseZoom)}
+ function maskBodyDraw(c,im){
+  for(const [x,y,w,h] of [[0,0,320,96],[0,96,120,90],[190,96,130,90]]){
+   const d=bodyXY(x,138+y);c.drawImage(im,x,y,w,h,...d,w*baseZoom,h*baseZoom);
+  }
+  c.drawImage(im,120,96,70,90,120+originX,234+originY,70,90);
+ }
+ const make=()=>Object.assign(document.createElement('canvas'),{width:368,height:384,cityGeneratorFoot:foot,iskraHanSawmillSized:true});
  const surface=make(),stillCanvas=make(),baseMix=Object.assign(document.createElement('canvas'),{width:320,height:186});
  const q=surface.getContext('2d'),sq=stillCanvas.getContext('2d'),mix=baseMix.getContext('2d');
  let staticTask=null,task=null,staticRetry=0,retry=0,poster=null,caster=null,stageCasters={},staticKey='',mixKey='',renderKey='';
  const statics=['spring','summer','autumn','winter','stage1','stage2','stage3','log','cast','contact','light','drought'];
- const dims={crew:[1248,440],log:[52,82]};
+ const dims={crew:[1248,440],log:[52,82],shadow:[600,416]};
  const api={staticLoaded:false,loaded:false,frame:-1,season:null,draws:0,error:null};
  function decode(names){
   return Promise.all(names.map(async name=>{
@@ -19494,8 +19565,8 @@ const sawBake=window.iskraHanSawmillBaked=(()=>{
   })).then(pairs=>{Object.assign(assets,Object.fromEntries(pairs))})
  }
  function makeBody(name,log=false){
-  const c=make(),c2=c.getContext('2d');c2.drawImage(assets[name],0,138);
-  if(log)c2.drawImage(assets.log,130,237);
+  const c=make(),c2=c.getContext('2d');if(name==='cast')maskBodyDraw(c2,assets[name]);else bodyDraw(c2,assets[name]);
+  if(log)c2.drawImage(assets.log,130+originX,237+originY);
   c.cityGeneratorFoot=foot;return c
  }
  function loadStatic(){
@@ -19506,7 +19577,7 @@ const sawBake=window.iskraHanSawmillBaked=(()=>{
    caster.hanSolidCaster=true;
    for(const name of ['stage1','stage2','stage3']){
     const c=makeBody(name),c2=c.getContext('2d');
-    c2.globalCompositeOperation='source-in';c2.fillStyle='#000';c2.fillRect(0,0,320,352);c2.globalCompositeOperation='source-over';c.hanSolidCaster=true;stageCasters[name]=c
+    c2.globalCompositeOperation='source-in';c2.fillStyle='#000';c2.fillRect(0,0,c.width,c.height);c2.globalCompositeOperation='source-over';c.hanSolidCaster=true;stageCasters[name]=c
    }
    api.staticLoaded=true;api.error=null;
    if(typeof hanShadowWarmSourceV44==='function')hanShadowWarmSourceV44(4);
@@ -19517,6 +19588,7 @@ const sawBake=window.iskraHanSawmillBaked=(()=>{
   if(api.loaded)return Promise.resolve();
   if(task||performance.now()<retry)return task;
   const st=loadStatic();if(!st&&!api.staticLoaded)return null;
+  if(!assets.shadow)decode(['shadow']).catch(()=>{});
   task=Promise.all([st,assets.crew?Promise.resolve():decode(['crew'])]).then(()=>{
    if(!api.staticLoaded||!assets.crew)throw Error('Лесопилка ещё загружается');
    api.loaded=true;api.error=null
@@ -19545,8 +19617,8 @@ const sawBake=window.iskraHanSawmillBaked=(()=>{
  }
  function paintContact(c,stage){
   c.globalAlpha=.52;
-  if(stage){c.drawImage(assets.contact,0,0,110,186,0,138,110,186);c.drawImage(assets.contact,190,0,130,186,190,138,130,186)}
-  else c.drawImage(assets.contact,0,138);
+  if(stage){for(const [x,w] of [[0,110],[190,130]]){const d=bodyXY(x,138);c.drawImage(assets.contact,x,0,w,186,...d,w*baseZoom,186*baseZoom)}}
+  else maskBodyDraw(c,assets.contact);
   c.globalAlpha=1
  }
  function stateKey(season){
@@ -19554,26 +19626,64 @@ const sawBake=window.iskraHanSawmillBaked=(()=>{
  }
  function render(t,season,snow){
   const stage=stageKey(),n=stage?-1:((t%24+24)%24);
-  const key=stateKey(season)+'|'+n;
+  const key=stateKey(season)+'|'+n+'|'+Number(!!assets.crew);
   if(renderKey===key)return surface;
-  renderKey=key;q.clearRect(0,0,320,352);paintContact(q,stage);
-  q.drawImage(body(season,stage),0,138);
-  if(!stage){q.drawImage(assets.log,130,237);q.drawImage(assets.crew,n%6*208,Math.floor(n/6)*110,208,110,52,218,208,110)}
+  renderKey=key;q.clearRect(0,0,surface.width,surface.height);paintContact(q,stage);
+  bodyDraw(q,body(season,stage));
+  if(!stage){q.drawImage(assets.log,130+originX,237+originY);if(assets.crew)q.drawImage(assets.crew,n%6*208,Math.floor(n/6)*110,208,110,52+originX,218+originY,208,110)}
   api.frame=n;api.season=stage||season;api.draws++;return surface
  }
  function still(season,snow){
   if(!api.staticLoaded)return null;
   if(staticKey!=='drought'){
-   sq.clearRect(0,0,320,352);paintContact(sq,'');sq.drawImage(assets.drought,0,138);sq.drawImage(assets.log,130,237);
+   sq.clearRect(0,0,stillCanvas.width,stillCanvas.height);paintContact(sq,'');bodyDraw(sq,assets.drought);sq.drawImage(assets.log,130+originX,237+originY);
    staticKey='drought'
   }
   return stillCanvas
  }
+ // The authored crew never changes its stance. The two masks are
+ // distinct silhouettes from the same 24 actual frames, including gait
+ // variations, in two softness bands. No per-frame Canvas raster bake.
+ function crewShadows(g,abandon=0){
+  if(!api.loaded||stageKey()||api.frame<0||abandon>=60||!assets.crew||!meadowActorLighting)return;
+  const n=api.frame,z=g.z,alpha=ctx.globalAlpha*(1-abandon/60),root=valleyRootStamp();
+  if(alpha<.005)return;
+  if(meadowActorLighting===true)meadowActorLighting={lights:valleyKeyLights().filter(a=>a.alpha>.002),snow:shadowSnowStrength()};
+  const {lights,snow}=meadowActorLighting,rx=Math.min(1,aspect),ry=Math.min(1,1/aspect);
+  const x0=g.x+(52+originX)*z,y0=g.y+(218+originY)*z;
+  ctx.save();
+  for(let actor=0;actor<2;actor++){
+   const off=actor*104,px=actor?61.5:43,py=actor?89:90,x=x0+(off+px)*z,y=y0+py*z;
+   const cover=lights.length?solarCloudCoverAt(x,y):0;let strongest=0;
+   for(const light of lights){
+    const soft=lightShadowCover(light.soft,cover),gain=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));
+    if(gain<.002)continue;
+    const ray=dawnShadowDirection(light,x,y,rx,ry),src=assets.shadow;
+    ctx.save();ctx.globalAlpha=alpha*gain;ctx.transform(1,0,-ray.x*rx,-ray.y*ry,x,y);
+    if(src){
+     const u=(n%6*2+actor)*50,v=(Math.floor(n/6)+(soft>.48?4:0))*52;
+     const kw=104*z/36,kh=110*z/38;ctx.drawImage(src,u,v,50,52,-px*z-7*kw,-py*z-7*kh,50*kw,52*kh);
+    }else{
+     const m=iskraActorMaskForDraw(assets.crew,n%6*208+off,Math.floor(n/6)*110,104,110,soft),kw=104*z/m.w,kh=110*z/m.h;
+     if(m.src)ctx.drawImage(m.c,...m.src,-px*z-m.pad*kw,-py*z-m.pad*kh,m.src[2]*kw,m.src[3]*kh);
+     else ctx.drawImage(m.c,-px*z-m.pad*kw,-py*z-m.pad*kh,m.c.width*kw,m.c.height*kh);
+    }
+    ctx.restore();strongest=Math.max(strongest,gain);
+   }
+   ctx.globalAlpha=alpha*worldShadowDensity*((.44-.11*seasonEase(clamp01(strongest/.18)))+.12*snow)*(1-.32*darkness);
+   // Each widely planted boot gets its own contact instead of an oval
+   // floating between the two spread legs.
+   for(const [fx,fy] of actor?[[35.5,87],[91,89]]:[[15.5,90],[67,85]]){
+    ctx.drawImage(root,x0+(off+fx-14)*z,y0+(fy-5)*z,28*z,10*z);
+   }
+  }
+  ctx.restore();
+ }
  function light(c,g,gain){
   if(api.frame<0||stageKey()||!assets.light)return;
-  c.globalAlpha=gain*.78;c.drawImage(assets.light,g.x,g.y+138*g.z,g.w,186*g.z)
+  c.globalAlpha=gain*.78;const [x,y]=bodyXY(0,138);c.drawImage(assets.light,g.x+x*g.z,g.y+y*g.z,320*baseZoom*g.z,186*baseZoom*g.z)
  }
- Object.assign(api,{load,loadStatic,render,still,light,stateKey,poster:()=>poster,
+ Object.assign(api,{load,loadStatic,render,still,light,crewShadows,stateKey,poster:()=>poster,
   caster:()=>stageCasters[stageKey()]||caster,stillReady:()=>api.staticLoaded&&staticKey==='drought'&&sourceRasterHasBody(stillCanvas,false)});
  return api
 })()
@@ -19679,60 +19789,39 @@ const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',
   }
   return {draw,solid,worker:{cleanBase,tiles,ends,changed,destination,period,l,top:t,w,h}}
  }
- function makeWorkHanRiver(images,atlas,cell,canvas){
-  const size=cell
-  if(atlas.width!==size*16||atlas.height!==size*10||Object.values(images).some(im=>im.width!==281||im.height!==250))throw Error('Invalid Han river art')
-  const out=canvas(320,352),q=out.getContext('2d')
-  const tile=canvas(size,size),g=tile.getContext('2d')
-  const solid=canvas(320,352);solid.getContext('2d').drawImage(images.summer,22,31)
-  g.imageSmoothingEnabled=false;q.imageSmoothingQuality='low'
-  const glow=q.createRadialGradient(233,148,1,233,148,27)
-  glow.addColorStop(0,'rgba(255,157,62,.28)');glow.addColorStop(1,'rgba(255,150,60,0)')
-  let prev=-1
-  function draw(time,opt={}){
-   const index=(Math.floor(time*20+1e-6)%160+160)%160
-   q.clearRect(0,0,320,352);q.drawImage(images[opt.season]??images.summer,22,31)
-   if(index!==prev){
-    g.clearRect(0,0,size,size)
-    g.drawImage(atlas,index%16*size,Math.floor(index/16)*size,size,size,0,0,size,size)
-    prev=index
-   }
-   const dry=clamp01(opt.droughtDry||0);
-   /* ISKRA_GREAT_DROUGHT_WHEEL_MATERIAL_V3: retain the photograph of the oak
-      front rim. The dry paddle geometry is behind the authored cascade only.
-      Fade actual water colors rather than crossfading different wheel shapes. */
-   if(dry===0){q.drawImage(tile,59,113,171,172.5)}
-   else{
-    if(!draw.droughtWheel){draw.droughtWheel=canvas(size,size)}
-    const cut=draw.droughtWheel,dq=cut.getContext('2d',{willReadFrequently:true});
-    if(draw.droughtIndex!==index||draw.droughtMix!==dry){
-     const im=g.getImageData(0,0,size,size),px=im.data;
-     for(let j=0;j<size;j++)for(let i=0;i<size;i++){
-      const n=(j*size+i)*4;if(!px[n+3])continue;
-      const r=px[n],gr=px[n+1],b=px[n+2],x=i/size,y=j/size;
-      const neutral=clamp01((Math.min(gr-r+10,b-r+8)+8)/15);
-      const outside=x>.54&&y>.76?clamp01((y-.76)/.15):0;
-      const top=clamp01((x-.41)/.05)*clamp01((.65-x)/.05)*clamp01((.30-y)/.08);
-      const left=.49+.18*y,right=.72+.19*y;
-      const column=clamp01((x-left)/.055)*clamp01((right-x)/.045)*clamp01((y-.10)/.08);
-      const cascade=x>.39?neutral:0;
-      px[n+3]*=1-dry*Math.max(cascade,outside,top,column);
-     }
-     dq.putImageData(im,0,0);draw.droughtIndex=index;draw.droughtMix=dry;
-    }
-    if(droughtDryRiver){
-     q.save();q.beginPath();q.moveTo(132,106);q.lineTo(232,106);q.lineTo(232,285);q.lineTo(178,285);q.lineTo(154,246);q.lineTo(142,207);q.closePath();q.clip();
-     q.globalAlpha=dry;q.drawImage(droughtDryRiver.drawWheel(time),0,0);q.restore()
-    }
-    q.drawImage(cut,59,113,171,172.5)
-   }
-   const night=opt.night||0
-   if(night>.004){
-    q.save();q.globalCompositeOperation='screen';q.globalAlpha=night;q.fillStyle=glow;q.fillRect(213,126,42,45);q.restore()
-   }
-   return out
+ function hanFlow(q,g,tile,atlas,index,dry){
+ const flow=1-Math.max(0,Math.min(1,dry||0))
+ function part(id,n,w,h,x,y,ww,hh){
+  g.clearRect(0,0,80,80)
+  g.drawImage(atlas[id],n%16*w,Math.floor(n/16)*h,w,h,0,0,w,h)
+  q.drawImage(tile,0,0,w,h,x,y,ww,hh)
+ }
+ q.save()
+ if(flow){q.globalAlpha=flow;part(0,index%20,80,25,0,242,235,65)}
+ q.globalAlpha=1;part(1,index,50,59,56,114,151,156)
+ if(flow){q.globalAlpha=flow;part(2,index,16,31,161.39,189.21,45.61,80.79);part(3,index,59,20,52.85,237.27,176.95,50.84)}
+ q.restore()
+}
+function makeWorkHanRiver(images,atlas,cell,canvas){
+ const size=80
+ if(!Array.isArray(atlas)||atlas.length!==4||atlas.some((im,i)=>im.width!==[1280,800,256,944][i]||im.height!==[50,590,310,200][i])||Object.values(images).some(im=>im.width!==281||im.height!==250))throw Error('Invalid Han flow art')
+ const out=canvas(320,352),q=out.getContext('2d')
+ const tile=canvas(size,size),g=tile.getContext('2d')
+ const solid=canvas(320,352);solid.getContext('2d').drawImage(images.summer,22,31)
+ g.imageSmoothingEnabled=false;q.imageSmoothingQuality='low'
+ const glow=q.createRadialGradient(233,148,1,233,148,27)
+ glow.addColorStop(0,'rgba(255,157,62,.28)');glow.addColorStop(1,'rgba(255,150,60,0)')
+ function draw(time,opt={}){
+  const index=(Math.floor(time*20+1e-6)%160+160)%160
+  q.clearRect(0,0,320,352);q.drawImage(images[opt.season]??images.summer,22,31)
+  hanFlow(q,g,tile,atlas,index,opt.droughtDry)
+  const night=opt.night||0
+  if(night>.004){
+   q.save();q.globalCompositeOperation='screen';q.globalAlpha=night;q.fillStyle=glow;q.fillRect(213,126,42,45);q.restore()
   }
-  return {draw,solid,worker:{images,atlas,size}}
+  return out
+ }
+ return {draw,solid,worker:{images,atlas,size}}
  }
  function queueWorkHanMills(){
   const m='han-mill75-v1-',r='han-river-cascade-v1-'
@@ -19740,7 +19829,7 @@ const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',
   const quality=width<=384?384:width<=768?768:1536,cell=quality===384?25:quality===768?49:98
   const seasons=['spring','summer','autumn','winter']
   const mill=Promise.all(['base','motion'].map(x=>loadWorkMillImage(m+x+'.png'))).catch(()=>null)
-  const water=Promise.all([...seasons.map(x=>loadWorkMillImage(r+x+'.png')),loadWorkMillImage(r+'wheel-'+quality+'.webp')]).catch(()=>null)
+  const water=Promise.all([...seasons.map(x=>loadWorkMillImage(r+x+'.png')),Promise.all(['foam','wheel','drain','splash'].map(k=>loadWorkMillImage('assets/mill-splash-v2/156/'+k+'0.webp?v=2')))]).catch(()=>null)
   return {mill,water,seasons,cell}
  }
  function installWorkHanMill(id,compiled){
@@ -19862,15 +19951,27 @@ function millDraw(t,opt){
  }
  g.clearRect(0,0,320,352);g.drawImage(small,...destination);return result
 }
+function hanFlow(q,g,tile,atlas,index,dry){
+ const flow=1-Math.max(0,Math.min(1,dry||0))
+ function part(id,n,w,h,x,y,ww,hh){
+  g.clearRect(0,0,80,80)
+  g.drawImage(atlas[id],n%16*w,Math.floor(n/16)*h,w,h,0,0,w,h)
+  q.drawImage(tile,0,0,w,h,x,y,ww,hh)
+ }
+ q.save()
+ if(flow){q.globalAlpha=flow;part(0,index%20,80,25,0,242,235,65)}
+ q.globalAlpha=1;part(1,index,50,59,56,114,151,156)
+ if(flow){q.globalAlpha=flow;part(2,index,16,31,161.39,189.21,45.61,80.79);part(3,index,59,20,52.85,237.27,176.95,50.84)}
+ q.restore()
+}
 function riverDraw(time,opt){
  const {size,atlas,images,out,q,tile,g,glow}=river,index=(Math.floor(time*20+1e-6)%160+160)%160;
  q.clearRect(0,0,320,352);q.drawImage(images[opt.season]??images.summer,22,31);
- if(index!==river.prev){g.clearRect(0,0,size,size);g.drawImage(atlas,index%16*size,Math.floor(index/16)*size,size,size,0,0,size,size);river.prev=index}
- q.drawImage(tile,59,113,171,172.5);
+ hanFlow(q,g,tile,atlas,index,opt.droughtDry);
  if(opt.night>.004){q.save();q.globalCompositeOperation='screen';q.globalAlpha=opt.night;q.fillStyle=glow;q.fillRect(213,126,42,45);q.restore()}
  return out
-}
-self.onmessage=e=>{const d=e.data;
+ }
+ self.onmessage=e=>{const d=e.data;
  try{
   if(d.kind==='init'){render=mainCreate(d.images,canvas);farm=farmCreate?farmCreate(d.images,canvas):null;self.postMessage({kind:'ready'});return}
   if(d.kind==='forge'){forge={...d.data,output:canvas(320,352)};self.postMessage({kind:'forgeReady'});
@@ -19966,8 +20067,8 @@ self.onmessage=e=>{const d=e.data;
    if(!hanWorkerRiver)return null
    if(!z.river&&!z.riverLoading){
     z.riverLoading=true;const {images,atlas,size}=hanWorkerRiver
-    Promise.all([Promise.all(Object.entries(images).map(async([k,v])=>[k,await createImageBitmap(v)])),createImageBitmap(atlas)]).then(([entries,atlas])=>{
-     const list=[...entries.map(e=>e[1]),atlas];if(hanWorker!==z){list.forEach(v=>v.close());return}
+    Promise.all([Promise.all(Object.entries(images).map(async([k,v])=>[k,await createImageBitmap(v)])),Promise.all(atlas.map(im=>createImageBitmap(im)))]).then(([entries,atlas])=>{
+     const list=[...entries.map(e=>e[1]),...atlas];if(hanWorker!==z){list.forEach(v=>v.close());return}
      z.worker.postMessage({kind:'river',data:{images:Object.fromEntries(entries),atlas,size}},list)
     }).catch(()=>{z.riverLoading=false})
    }
@@ -20716,7 +20817,7 @@ function forge(t,d,night,snow){
   const tick=calamityReduced()?0:Math.floor(mechanicalMs/50)
   const season=displaySeason()
   const night=clamp01(darkness),snow=season==='winter'?(activeFirstIce()?Math.max(.92,winterBlend()):winterBlend()):0
-  if(part==='ground'&&(!snow||id==='river'||id==='saw'&&sawBake.loaded))return false
+  if(part==='ground'&&(!snow||id==='river'||id==='saw'&&sawBake.staticLoaded))return false
   const rec=sourceSlot(id,d,x,y,side),g=rec.geometry
   const droughtDry=id==='river'&&activeGreatDrought()?Math.round(clamp01((.27-(window.iskraDroughtWaterSpeed?.()??1))/.27)*8)/8:0
   if(id==='saw'&&!sawBake.loaded){if(hanDroughtAbandonBand(id)===60)sawBake.loadStatic();else sawBake.load()}
@@ -20742,10 +20843,10 @@ function forge(t,d,night,snow){
    if(rec.wellExactKey!==key||rec.wellExactImages!==hanWellImages||!rec.frame){
     rec.frame=hanWellFrame(hanWellImages,season,snow,green,pose);rec.wellExactKey=key;rec.wellExactImages=hanWellImages;rec.tick=frameTick;rec.season=season;rec.night=night;rec.poseRevision=(rec.poseRevision||0)+1
    }else hanWellStats.staticHits++;
-  }else if(id==='saw'&&sawBake.loaded){
-   if(rec.tick!==frameTick||rec.season!==season||rec.sawSnow!==snow||rec.sawState!==sawBake.stateKey(season)||!rec.sawBaked){
+  }else if(id==='saw'&&sawBake.staticLoaded){
+   if(rec.tick!==frameTick||rec.season!==season||rec.sawSnow!==snow||rec.sawState!==sawBake.stateKey(season)||rec.sawCrewReady!==sawBake.loaded||!rec.sawBaked){
     rec.frame=sawBake.render(tick+i*19,season,snow)
-    rec.tick=frameTick;rec.season=season;rec.sawSnow=snow;rec.sawState=sawBake.stateKey(season);rec.sawBaked=true;rec.poseRevision=(rec.poseRevision||0)+1
+    rec.tick=frameTick;rec.season=season;rec.sawSnow=snow;rec.sawState=sawBake.stateKey(season);rec.sawBaked=true;rec.sawCrewReady=sawBake.loaded;rec.poseRevision=(rec.poseRevision||0)+1
    }
   }else if(rec.tick!==frameTick||rec.season!==season||Math.abs(rec.night-night)>.05||rec.droughtDry!==droughtDry){
    const sample=tick+i*19,options=rec.options
@@ -20765,7 +20866,8 @@ function forge(t,d,night,snow){
   const revision=wearBand?workerRevision+':dry:'+wearBand:workerRevision
   const frame=part==='ground'?workerFrame:hanRelightBody(weathered,caster,x,y,false,revision)
   if(part!=='ground')rec.bootAbandonedBody=abandonBand===60&&abandonPlate?frame:null
-  if(id==='river'||id==='saw'&&sawBake.loaded||part==='full'||!snow){
+  if(id==='river'||id==='saw'&&sawBake.staticLoaded||part==='full'||!snow){
+   if(id==='saw'&&part!=='ground')sawBake.crewShadows(g,abandonBand);
    ctx.drawImage(frame,g.x,g.y,g.w,g.h)
    if(id==='farm')paintFarmBedSelfShadow(d,g,x,y,true)
    if(id==='camp'&&part!=='ground')drawParticleHearth(ms/1000,g.x+g.w*.50,g.y+g.h*194/352,g.w*.91,g.h*.86,activeFlood(),x,y)
@@ -33155,7 +33257,7 @@ const festiveHeadlines=[
 let festiveBulletin=null
 function festiveNewsRows(live=true){
  const opportunity=ensureExpeditionOpportunityNews(),year=festiveYear()
- const rows=story().news.filter(row=>(folkloreEventsEnabled||row[0]!==18)&&!(row[0]===SHAMAN_OMEN_NEWS&&row[1]===0)&&(holidaySeasonEnabled||row[0]!==20)&&(humorousNewsEnabled||!humorousNewsType(row[0]))&&(row[0]!==21||isTimeGuest(row[1])||HISTORICAL_GUEST_IDS.includes(row[1])))
+ const rows=story().news.filter(row=>row[0]!==22&&(folkloreEventsEnabled||row[0]!==18)&&!(row[0]===SHAMAN_OMEN_NEWS&&row[1]===0)&&(holidaySeasonEnabled||row[0]!==20)&&(humorousNewsEnabled||!humorousNewsType(row[0]))&&(row[0]!==21||isTimeGuest(row[1])||HISTORICAL_GUEST_IDS.includes(row[1])))
  const visible=live&&!FIRST_ICE_ENABLED?rows.filter(row=>!(row[0]===FIRST_ICE_NEWS&&row[1]<3||row[0]===SHAMAN_OMEN_NEWS&&row[1]===0)):rows
  // Keep the first unanswered invitation at the top of the NEWS ARCHIVE,
  // but do not suppress a newer headline or an urgent disaster ticker.
@@ -35003,7 +35105,7 @@ function buildingContact(im){
  buildingContactCache.set(im,foot);return foot
 }
 function seatGeometry(im,x,y,w,h=w){
- const foot=buildingContact(im),z=Math.min(w/im.width,h/im.height)
+ const foot=buildingContact(im),z=im.iskraHanSawmillSized?Math.min(w/320,h/352):Math.min(w/im.width,h/im.height)
  return {x:x-foot.x*z,y:y-foot.y*z,w:im.width*z,h:im.height*z,z,half:foot.half*z}
 }
 function drawSeated(q,im,x,y,w,h=w,kind='normal',seed=1,tone='none'){
@@ -36895,7 +36997,7 @@ function paintHanReservoirGroundShadow(skyLights,opacity=ctx.globalAlpha,snow=sh
  }
  const blend=seasonEase(clamp01(weight/.28)),pad=.85;
  if(weight>.002){dx=dx/weight*blend;dy=dy/weight*blend+(1-blend)*.35}else dy=.35
- const frozen=r.fill>=30000&&hanReservoirFrozen(),alpha=((frozen?.19:.14)+(frozen?.075:.055)*snow)*(1-.18*darkness)+weight*.56*blend;
+ const frozen=r.fill>=30000&&(Number(r.ice)||0)>=1-1e-9,alpha=((frozen?.19:.14)+(frozen?.075:.055)*snow)*(1-.18*darkness)+weight*.56*blend;
  ctx.globalAlpha=opacity*clamp01(alpha);
  // One immutable atlas sample, no surface copy, no context save/restore.
  decorGLShadowDraw(ctx,atlas,0,880,512,220,x+dx-pad,y+dy-pad*.6,w+pad*2,h+pad*1.2);
@@ -36914,23 +37016,32 @@ function hanReservoirContact(base,dst,frozen=false){
 // ISKRA_HAN_RESERVOIR_LIFE_V2 — construction and fill are persisted per cycle.
 // Save progress in the existing archive; do not count offline/hidden time.
 const hanReservoirMotion={owner:null,last:null,reflections:0,skaters:0,skaterFrames:new Set(),ice:false,visibleBuild:0,visibleFill:0};
+function hanReservoirFreezeStep(previous,temp,dt,full,winter){
+ if(!full)return 0;const ice=clamp01(Number(previous)||0),time=Math.max(0,Math.min(2000,Number(dt)||0));
+ if(winter&&temp<=-2)return clamp01(ice+time*(.000018+.000021*clamp01((-temp-2)/18)));
+ // The small hysteresis prevents repeated freeze/thaw from small temperature noise.
+ if(!winter||temp>=-.5)return clamp01(ice-time*(.000021+.000023*clamp01((temp+.5)/18)));
+ return ice;
+}
+
 function hanReservoirProgress(){
- if(!hanReservoirActive()||!(s.l[16]>=75)){hanReservoirMotion.owner=null;hanReservoirMotion.last=null;hanReservoirMotion.ice=false;return {stage:0,build:0,fill:0}}
+ if(!hanReservoirActive()||!(s.l[16]>=75)){hanReservoirMotion.owner=null;hanReservoirMotion.last=null;hanReservoirMotion.ice=false;return{stage:0,build:0,fill:0,ice:0}}
  const root=archive(),m=hanReservoirMotion,now=performance.now();
  const active=booted&&!window.iskraBootPreview&&earlyWonderUiReady&&!offlineTick&&!document.hidden&&!overlayPause;
  let r=root.hanReservoirV2;
- if(!r||r.run!==s.c.runs){if(!active)return {stage:1,build:0,fill:0};r=root.hanReservoirV2={run:s.c.runs,build:0,fill:0};}
+ if(!r||r.run!==s.c.runs){if(!active)return{stage:1,build:0,fill:0,ice:0};r=root.hanReservoirV2={run:s.c.runs,build:0,fill:0,ice:0};}
  if(m.owner!==r){m.owner=r;m.last=null;}
  const dt=active&&m.last!==null?Math.max(0,Math.min(2000,now-m.last)):0;m.last=active?now:null;
  if(active){
-  const oldPhase=Math.floor(r.build/40000),oldFull=r.fill>=30000;
+  const oldPhase=Math.floor(r.build/40000),oldFull=r.fill>=30000,oldIce=Math.floor(clamp01(Number(r.ice)||0)*4);
   if(r.build<120000){r.build=Math.min(120000,r.build+dt)}
   else if(activeGreatDrought())r.fill=0;
   else r.fill=Math.min(30000,r.fill+dt);
-  if(oldPhase!==Math.floor(r.build/40000)||oldFull!==(r.fill>=30000))save();
+  r.ice=hanReservoirFreezeStep(r.ice,weatherHudTemperature(clockNow(),air()),dt,r.fill>=30000,climate()===3);
+ if(oldPhase!==Math.floor(r.build/40000)||oldFull!==(r.fill>=30000)||oldIce!==Math.floor(r.ice*4))save();
  }
  const build=clamp01(r.build/120000),fill=activeGreatDrought()?0:clamp01(r.fill/30000);
- return {stage:build<1||fill<1?1:2,build,fill};
+ return{stage:build<1||fill<1?1:2,build,fill,ice:fill>=.995?clamp01(Number(r.ice)||0):0};
 }
 // Exact inner contour of the supplied 512×220 basin art. Clip reflections,
 // ice, water fill and skaters to water, not stone masonry or surrounding land.
@@ -37008,7 +37119,9 @@ function hanReservoirGrounded(raw,snow=0){
 }
 // ISKRA_HAN_RESERVOIR_INNER_CONTOUR_V4 — traced interior of the actual stone rim; no inset.
 // This path matches the user's marked contour, with a notch preserving the raised sluice.
-const hanReservoirActualInnerPath=new Path2D('M32 94 C32 74 47 49 67 41 C90 33 125 30 157 30 L432 30 Q455 31 469 49 Q486 70 486 105 Q488 119 477 130 Q467 138 441 143 C418 146 397 148 376 148 L300 150 Q277 151 248 150 L158 150 Q135 149 117 144 L114 138 L82 130 L74 129 C50 121 30 112 32 94 Z');
+// ISKRA_HAN_RESERVOIR_GATE_CONTOUR_V5 — exact rounded water contact behind the timber gate/top pole; all stages share this contour.
+// ISKRA_HAN_RESERVOIR_GATE_FILL_V6 — extend the ice to the traced inner stones on the left of the sluice, no green strip.
+const hanReservoirActualInnerPath=new Path2D('M30 94 C30 74 47 49 67 41 C90 33 125 30 157 30 L432 30 Q455 31 469 49 Q486 70 486 105 Q488 119 477 130 Q467 138 441 143 C418 146 397 148 376 148 L300 150 Q277 151 248 150 L158 150 Q135 149 122 143 Q118 140 120 133 Q120 129 115 128 Q106 127 101 126 Q98 125.5 98 121 Q97 118 94 118 Q91.5 118 92 121 Q91.8 124 88 124 Q79 123 73 123 Q70 123 71 126 Q72 130 69 131 Q58 132 51 129 Q39 125 33 120 Q28 115 28 106 Q29 97 30 94 Z');
 let hanReservoirInnerMask=null;
 function hanReservoirInnerCoverage(){
  if(hanReservoirInnerMask)return hanReservoirInnerMask;
@@ -37089,7 +37202,47 @@ function hanReservoirCleanWet(wet,snow){
  o.globalCompositeOperation='destination-in';o.drawImage(mask,0,0);o.globalCompositeOperation='source-over';q.globalAlpha=.92;q.drawImage(overlay,0,0);q.globalAlpha=1;
  hanReservoirAppearanceCache.set(key,c);return c;
 }
-function hanReservoirFrozen(){return climate()===3&&weatherHudTemperature(clockNow(),air())<=-2}
+// ISKRA_HAN_RESERVOIR_FREEZE_STAGES_V1. Freeze from the shore and sluice toward
+// the centre/right; the same nested liquid contours also define the thaw.
+const HAN_RESERVOIR_ICE_STEPS=12,hanReservoirLiquidPaths=[hanReservoirActualInnerPath];
+function hanReservoirLiquidPath(stage){
+ if(stage<=0)return hanReservoirActualInnerPath;if(stage>=HAN_RESERVOIR_ICE_STEPS)return null;
+ if(hanReservoirLiquidPaths[stage])return hanReservoirLiquidPaths[stage];
+ const f=stage/HAN_RESERVOIR_ICE_STEPS,scaleX=Math.pow(1-f,.72),scaleY=Math.pow(1-f,.60),cx=256+78*f,cy=91+2*f;
+ const path=new Path2D();
+ // The water pocket is not a miniature copy of the stone enclosure: the
+ // moving front has softly irregular lobes, strongest at mid-freeze.
+ const contour=[[32,94],[39,73],[53,52],[72,40],[108,33],[157,30],[207,30],[256,30],[305,30],[358,30],[420,31],[450,35],[468,49],[480,71],[485,94],[484,113],[476,130],[445,142],[395,147],[346,149],[298,150],[249,150],[200,150],[158,150],[113,143],[79,130],[49,119],[34,106]];
+ const points=contour.map(([x,y],i)=>{const a=2*Math.PI*i/contour.length,k=1+Math.sin(Math.PI*f)*(.033*Math.sin(a*3+1.6)+.019*Math.sin(a*7-.4));return[cx+(x-256)*scaleX*k,cy+(y-91)*scaleY*k]});
+ const count=points.length,mid=(a,b)=>[(a[0]+b[0])*.5,(a[1]+b[1])*.5];
+ path.moveTo(...mid(points[count-1],points[0]));for(let i=0;i<count;i++)path.quadraticCurveTo(...points[i],...mid(points[i],points[(i+1)%count]));path.closePath();
+ return hanReservoirLiquidPaths[stage]=path;
+}
+function hanReservoirIceStage(share){return clamp01(share)*HAN_RESERVOIR_ICE_STEPS}
+function hanReservoirClipPath(dst,path){
+ const[x,y,w,h]=dst;ctx.translate(x,y);ctx.scale(w/512,h/220);ctx.clip(path);ctx.scale(512/w,220/h);ctx.translate(-x,-y);
+}
+function hanReservoirIceRegion(dst,outer,inner,amount,draw){
+ if(!outer||amount<=.0001)return;
+ ctx.save();const[x,y,w,h]=dst;ctx.translate(x,y);ctx.scale(w/512,h/220);ctx.clip(hanReservoirActualInnerPath);
+ const mask=new Path2D();mask.addPath(outer);if(inner)mask.addPath(inner);ctx.clip(mask,'evenodd');ctx.scale(512/w,220/h);ctx.translate(-x,-y);ctx.globalAlpha*=amount;
+ draw();ctx.restore();
+}
+function hanReservoirPaintIceStages(dst,share,draw){
+ const level=hanReservoirIceStage(share),lo=Math.floor(level),hi=Math.min(HAN_RESERVOIR_ICE_STEPS,lo+1),f=level-lo,thickness=.50+.50*Math.sqrt(clamp01(share));
+ if(lo>0)hanReservoirIceRegion(dst,hanReservoirActualInnerPath,hanReservoirLiquidPath(lo),thickness,draw);
+ if(f>.0001)hanReservoirIceRegion(dst,hanReservoirLiquidPath(lo),hanReservoirLiquidPath(hi),f*thickness,draw);
+}
+function hanReservoirClipLiquid(dst,share){
+ const stage=Math.min(HAN_RESERVOIR_ICE_STEPS-1,Math.ceil(hanReservoirIceStage(share)-.0001));
+ if(stage>0)hanReservoirClipPath(dst,hanReservoirLiquidPath(stage));
+}
+function hanReservoirDrawIceAppearance(ice,snowShare,dst){
+ const dryIce=snowShare<.999?hanReservoirNaturalIce(ice,darkness,0):null,snowIce=snowShare>.001?hanReservoirNaturalIce(ice,darkness,1):null;
+ if(dryIce&&snowIce)seasonalSprite(ctx,wholeSeasonSprite(dryIce),wholeSeasonSprite(snowIce),snowShare,dst);
+ else ctx.drawImage(dryIce||snowIce,...dst);
+}
+
 function hanReservoirIceTile(wet){return hanReservoirTile(3)||wet}
 function hanReservoirReflection(dst,fill,frozen){
  if(fill<.025||!keepMeadowTree(hanReservoirTree))return;
@@ -37213,9 +37366,9 @@ function queueHanReservoir(v,flood,add){
  const {a,b,t}=physicalBuildingBlend(v),snow=a===3||b===3&&t>.5,dst=hanReservoirRect();
  const rawDry=hanReservoirTile(2),wetOriginal=hanReservoirTile(snow?1:0);if(!rawDry||!wetOriginal)return;
  const drySeason=t>.5?b:a,snowShare=clamp01(winterBlend(v)),dry=hanReservoirDrySeason(rawDry,drySeason);
- const full=p.build>=1,freeze=p.fill>=.995&&hanReservoirFrozen(),m=hanReservoirMotion;
+ const full=p.build>=1,iceShare=p.ice,freeze=iceShare>=1-1e-9,m=hanReservoirMotion;
  const wet=full&&p.fill>.001&&!freeze?hanReservoirCleanWet(wetOriginal,snow):wetOriginal;
- m.ice=freeze;m.visibleBuild=p.build;m.visibleFill=p.fill;
+ m.ice=freeze;m.iceShare=iceShare;m.visibleBuild=p.build;m.visibleFill=p.fill;if(!freeze){m.skaterVisible=0;m.skaterPoses=[];}
  add(hanReservoir.y,'han-reservoir',()=>{
   const tint=a===2?'sepia(.075) saturate(.94)':a===0?'saturate(1.055)':'none';
   const resolve=im=>tint==='none'?im:sceneTone(im,tint)||im;
@@ -37223,14 +37376,12 @@ function queueHanReservoir(v,flood,add){
   if(!full){const c=hanReservoirConstructTile(dry,p.build,drySeason);ctx.drawImage(c,...dst)}
   else{
    const base=p.fill>=.995?resolve(wet):dry;hanReservoirContact(p.fill>=.995?wetOriginal:rawDry,dst,freeze);
-   if(freeze){const ice=hanReservoirTile(3);if(ice){
-    const dryIce=snowShare<.999?hanReservoirNaturalIce(ice,darkness,0):null,snowIce=snowShare>.001?hanReservoirNaturalIce(ice,darkness,1):null;
-    if(dryIce&&snowIce)seasonalSprite(ctx,wholeSeasonSprite(dryIce),wholeSeasonSprite(snowIce),snowShare,dst);
-    else ctx.drawImage(dryIce||snowIce,...dst);
-   }else ctx.drawImage(base,...dst)}else ctx.drawImage(base,...dst);
-   if(p.fill>.001&&p.fill<.995){ctx.save();hanReservoirBasinClip(dst,p.fill);ctx.drawImage(resolve(wet),...dst);ctx.restore()}
-   hanReservoirReflection(dst,p.fill,freeze);
-   if(!freeze){const now=performance.now();hanReservoirRipples(dst,p.fill,now);hanReservoirRainRings(dst,p.fill,now)}
+   const ice=iceShare>.001?hanReservoirTile(3):null;
+ if(freeze&&ice)hanReservoirDrawIceAppearance(ice,snowShare,dst);else ctx.drawImage(base,...dst);
+ if(!freeze&&ice)hanReservoirPaintIceStages(dst,iceShare,()=>hanReservoirDrawIceAppearance(ice,snowShare,dst));
+ if(p.fill>.001&&p.fill<.995){ctx.save();hanReservoirBasinClip(dst,p.fill);ctx.drawImage(resolve(wet),...dst);ctx.restore()}
+   if(freeze)hanReservoirReflection(dst,p.fill,true);
+ if(!freeze){ctx.save();if(iceShare>.001)hanReservoirClipLiquid(dst,iceShare);hanReservoirReflection(dst,p.fill,false);const now=performance.now();hanReservoirRipples(dst,p.fill,now);hanReservoirRainRings(dst,p.fill,now);ctx.restore()}
    if(freeze&&!flood)hanReservoirSkaters(dst,performance.now());
   }
   ctx.restore();hanReservoir.draws++;
@@ -37238,8 +37389,9 @@ function queueHanReservoir(v,flood,add){
 }
 window.iskraHanReservoir=Object.freeze({
  info:()=>({ready:!!hanReservoir.image?.naturalWidth,stage:hanReservoirStage(),draws:hanReservoir.draws,contacts:hanReservoir.contacts,castDraws:hanReservoir.castDraws||0,tiles:hanReservoir.tiles.size,rect:hanReservoirRect(),era:epoch,progress:hanReservoirProgress(),treeStage:window.iskraTreeGrowth?.current(hanReservoirTree.id),reflections:hanReservoirMotion.reflections,ice:hanReservoirMotion.ice,skaters:hanReservoirMotion.skaters,skaterFrames:hanReservoirMotion.skaterFrames.size,rippleDraws:hanReservoirMotion.rippleDraws||0,ripplePhase:hanReservoirMotion.ripplePhase??-1,skaterVisible:hanReservoirMotion.skaterVisible??0,skaterPoses:hanReservoirMotion.skaterPoses??[]}),
- setStage:stage=>{if(!window.iskraLabControls)return false;const p=hanReservoirProgress(),r=archive().hanReservoirV2;if(!r)return false;r.build=stage?120000:0;r.fill=stage===2?30000:0;return true},
- testProgress:(build,fill=0)=>{if(!window.iskraLabControls)return false;hanReservoirProgress();const r=archive().hanReservoirV2;if(!r)return false;r.build=clamp01(build)*120000;r.fill=clamp01(fill)*30000;return true},rect:hanReservoirRect
+ setStage:stage=>{if(!window.iskraLabControls)return false;const p=hanReservoirProgress(),r=archive().hanReservoirV2;if(!r)return false;r.build=stage?120000:0;r.fill=stage===2?30000:0;r.ice=0;return true},
+ testProgress:(build,fill=0)=>{if(!window.iskraLabControls)return false;hanReservoirProgress();const r=archive().hanReservoirV2;if(!r)return false;r.build=clamp01(build)*120000;r.fill=clamp01(fill)*30000;r.ice=0;return true},
+ testIce:(share)=>{if(!window.iskraLabControls)return false;const r=archive().hanReservoirV2;if(!r||r.fill<30000)return false;r.ice=clamp01(share);return true},rect:hanReservoirRect
 });
 
 
@@ -38188,7 +38340,7 @@ const milestones=[0,5,25,100,210,355,520,710,920,1160,1500,1950,2500,3200,4100,5
 const eraOutputTargets=Object.freeze([0,firstEraPace.revisitRate,12000,48000,1500000,28000000,450000000,4e9,3e10,2e11,1.4e13,1.3e14,1.7e15,1.6e16,1.5e17,1.2e18,7e18,8e19,9e20,1e22,6e23])
 const eraOutputLabel=n=>fmt(n,true)+' ϟ/с'
 const eraPositionText=(e=epoch)=>'Эпоха '+(e+1)+' из '+eraOutputTargets.length
-let civilOutput=0
+let civilOutput=0,civilOutputOwner=null,civilOutputLocal=null,civilOutputEra=-1
 function levelAgeForMigration(n){return ageNumber(milestones.filter(v=>n>=v).length-1)}
 // From the Cosmodrome onward, one milestone in any of the three routes is enough.
 const eraChoiceStart=8
@@ -38275,7 +38427,7 @@ function advance(){
  score=s.l.reduce((a,b,i)=>a+(sourceEraOpen(i,n)?b:0),0)
  const t=timeline();t.buildRecord=Math.max(t.buildRecord||0,score)
  const production=outputProduction(n)
- s.b.outputEra=n;sourceAppearanceEpoch=n;civilOutput=production.rate;branchScores=production.branches
+ s.b.outputEra=n;sourceAppearanceEpoch=n;civilOutput=production.rate;civilOutputOwner=s.c;civilOutputLocal=s.b;civilOutputEra=n;branchScores=production.branches
  let top=Math.max(...branchScores),g=branchScores[s.specialty]===top?s.specialty:branchScores.indexOf(top)
  if(n!==epoch||leader!==g){
   settlement.dataset.label=""
@@ -38999,7 +39151,11 @@ function worldHudBounds(m,ms,mode){
   }else if(!i){
    for(let k=0;k<sparkTapLabels.length;k++){const v=sparkTapLabels[k];if(v?.critical)label(v,y-h*.80-16-k*17,1250,8)}
   }
-  const paid=doubleIncomeVfx.get(i);if(paid)label(paid,y-h*.80-5,1250,10);
+  if(!i&&criticalTapActive(ms)){
+  const base=mode===1?y-h*.80*z-5:y-h*.80-16;
+  criticalTapLanes(ms,base,(_p,lane)=>{const a=lane-53,b=lane+40;if(mode===1)mark(y+(a-y)/z,y+(b-y)/z);else mark(a,b)})
+ }
+ const paid=doubleIncomeVfx.get(i);if(paid)label(paid,y-h*.80-5,1250,10);
  }
  if(mode===1&&shouldShowFirstHearthArrow()&&targets[0]){const a=firstHearthArrowLayout(ms);mark(a.sweepTop,a.sweepBottom)}
  if(!bands.length)return null;
@@ -39029,7 +39185,11 @@ function worldHudBoundsNative(m,ms,mode){
   }else if(!i&&mode!==1&&sparkTapLabels.some(v=>v.critical&&ms>=v.at&&ms-v.at<1250)){
    const b=y-h*.80-16;mark(Math.max(13,b-34)-12,Math.max(13,b)+12)
   }
-  if(doubleIncomeVfx.has(i)){
+  if(!i&&criticalTapActive(ms)){
+  const base=mode===1?y-h*.80*z-5:y-h*.80-16;
+  criticalTapLanes(ms,base,(_p,lane)=>{const a=lane-53,b=lane+40;if(mode===1)mark(y+(a-y)/z,y+(b-y)/z);else mark(a,b)})
+ }
+ if(doubleIncomeVfx.has(i)){
    const b=y-h*.80-5;mark(Math.max(13,b-10)-12,Math.max(13,b)+12)
   }
  }
@@ -42328,6 +42488,7 @@ function paintSparkSources(ms,pen=ctx){
   if(!doubleIncomeVfx.has(i))paintSparkIncomeLabel(payout,ms,u,base-(manual?48:0),quiet,payout?.first?1500:850,13,pen)
   if(manual)for(let k=0;k<sparkTapLabels.length;k++)
    paintSparkIncomeLabel(sparkTapLabels[k],ms,u,base-k*16,quiet,700,7,pen)
+  if(i===0&&criticalTapActive(ms))paintCriticalTapLabels(ms,x,base,quiet||matchMedia('(prefers-reduced-motion: reduce)').matches,pen);
   if(scoped)pen.restore()
  }
  pen.restore()
@@ -42369,14 +42530,8 @@ function paintLateSourceHud(pen=ctx){
  pen.restore()
 }
 function paintLaterDoubleTaps(ms,pen=ctx){
- const a=targets[0];if(!a)return
- if(!sparkTapLabels.some(p=>p?.critical&&ms>=p.at&&ms-p.at<1250))return
- const [x,y,,h]=a,u=Math.max(22,Math.min(W-22,x))
- pen.save();pen.textAlign='center';pen.textBaseline='middle'
- for(let k=0;k<sparkTapLabels.length;k++){
-  const p=sparkTapLabels[k];if(p?.critical)paintSparkIncomeLabel(p,ms,u,y-h*.80-16-k*17,calamityReduced(),1250,8,pen)
- }
- pen.restore()
+ const a=targets[0];if(!a||!criticalTapActive(ms))return;
+ const [x,y,,h]=a;paintCriticalTapLabels(ms,x,y-h*.80-16,calamityReduced()||matchMedia('(prefers-reduced-motion: reduce)').matches,pen)
 }
 function paintSparkIncomeLabel(paid,ms,x,base,quiet,lifetime,lift,pen=ctx){
  const crit=paid?.critical===true;if(crit)lifetime=1250
@@ -42405,7 +42560,7 @@ function pop(str,x,y,critical=false){let area=document.getElementById('float')
   y=Math.max(12,Math.min(H-10,y))
  }else if(y<190){for(let el of area.children)if(Math.abs(parseFloat(el.style.top)*H/100-y)<17)y+=18}
  const n=freeIncomeNodes.pop()??document.createElement('i')
- n.textContent=window.IskraI18n.t(str);n.style.color=critical?'#ff5252':'';n.style.fontWeight=critical?'800':''
+ n.textContent=window.IskraI18n.t(str);n.style.color=critical?'#ffd16a':'';n.style.fontWeight=critical?'800':'';n.style.textShadow=critical?'0 1px 3px #44210d':'';n.style.fontSize=critical?'1.25em':''
  n.style.left=x/W*100+'%';n.style.top=y/H*100+'%';area.append(n)
  // Reusing a just-detached node can preserve a CSS animation in the same
  // render task. Restart existing animations without forcing a global reflow.
@@ -42505,8 +42660,8 @@ function hit(x,y,fastPocket=false,multiplier=1,manual=false){
  if(firstSparkEconomy()||extra){
   if(firstSparkEconomy()){sparkFlow().tapped=true;if(firstGuideTap)pointToFirstEnergy(v)}
   if(igniting&&firstHearthUnlit()){ /* only sparks on the empty meadow */ }else if(targets[0]){
-   const label=sparkTapLabels[sparkTapSlot];label.at=performance.now();label.amount=v;label.critical=!!extra
-   sparkTapSlot=(sparkTapSlot+1)%sparkTapLabels.length
+   if(extra)recordCriticalTap(v);else{const label=sparkTapLabels[sparkTapSlot];label.at=performance.now();label.amount=v;label.critical=false
+   sparkTapSlot=(sparkTapSlot+1)%sparkTapLabels.length}
   }else pop('+'+clickLabel(v)+(extra?'!':''),x,y,!!extra)
  }else pop('+'+clickLabel(v),x,y)
  if(fastPocket){
@@ -42765,7 +42920,7 @@ function migrate(c,b,raw,local){
  h.weeklyReleasePrestigeM=Number.isSafeInteger(a.weeklyReleasePrestigeM)&&a.weeklyReleasePrestigeM>=1?a.weeklyReleasePrestigeM:h.greatDroughtV1?.releasePrestigeM??null
  h.earlyPrestigeOfferV1=normalizeEarlyPrestigeOffer(a.earlyPrestigeOfferV1,c.runs)
  h.earlyClimateCycles=[0,1].map(i=>Number.isSafeInteger(a.earlyClimateCycles?.[i])?Math.max(0,Math.min(1e9,a.earlyClimateCycles[i])):i===0?Math.max(0,Math.min(1e9,c.runs)):Math.max(0,Math.min(1e9,Number(a.greatDroughtV1?.outcome==='lost'))))
- const hr=a.hanReservoirV2;if(hr?.run===c.runs&&Number.isFinite(hr.build)&&Number.isFinite(hr.fill))h.hanReservoirV2={run:c.runs,build:Math.max(0,Math.min(120000,hr.build)),fill:hr.build>=120000?Math.max(0,Math.min(30000,hr.fill)):0};
+ const hr=a.hanReservoirV2;if(hr?.run===c.runs&&Number.isFinite(hr.build)&&Number.isFinite(hr.fill))h.hanReservoirV2={run:c.runs,build:Math.max(0,Math.min(120000,hr.build)),fill:hr.build>=120000?Math.max(0,Math.min(30000,hr.fill)):0,ice:hr.build>=120000&&hr.fill>=30000?clamp01(Number(hr.ice)||0):0};
  h.mammothRewardDay=mammothRewardStamp(a.mammothRewardDay)
  h.iceResetReceipt=normalizeIceResetRecord(a.iceResetReceipt)
  h.meteorImpact=normalizeMeteorImpact(a.meteorImpact)
@@ -42783,6 +42938,7 @@ function migrate(c,b,raw,local){
  if(a.smokeSignalUnlocked===true||a.smokeSignalAnswered===true)h.smokeSignalUnlocked=true
  if(a.smokeSignalAnswered===true)h.smokeSignalAnswered=true
  if(a.smokeNeighbourReply===true)h.smokeNeighbourReply=true
+ if(a.tribeFaceIntroSeenV1===true)h.tribeFaceIntroSeenV1=true
  if(Number.isFinite(a.millMapIntroStep))h.millMapIntroStep=Math.max(0,Math.min(8,Math.floor(a.millMapIntroStep)))
  h.firstJourney=normalizeFirstJourney(a.firstJourney)
  h.past=table(a.past,9,60)
@@ -43088,6 +43244,7 @@ function scalePanel(){
  card('III · Энергия галактики','Игровая цель 10³⁷ Вт. Освойте 100 миллиардов звёзд. Освоено '+a.stars+' млрд.',button('+1 млрд · 1 квинтиллион ϟ','stars',0,a.stage!==2||a.stars===100||s.e<1e18))
 }
 function report(type,id,extra=0){
+ if(type===22)return;
  if(type===SHAMAN_OMEN_NEWS&&id===0)return; // obsolete prophecy; actual disaster warnings remain.
  if(type===18&&!folkloreEventsEnabled)return;
  if(!humorousNewsEnabled&&humorousNewsType(type))return;
@@ -43615,7 +43772,7 @@ function indexPanel(){
  }).join('')
  if(pageType===1)h+=discoveries.filter(encyclopediaDiscoveryKnown).map(d=>card(d.label,names[d.i][0]+' · '+d.level+' ур. · '+infoEffect(d),button('ⓘ','study',discoveries.indexOf(d)))).join('')
  if(pageType===1)h+=firstEraWeatherOffers().filter(o=>o.owned).map(o=>card(o.title,o.copy)).join('')
- if(pageType===2)h+=epochs.map((v,i)=>eraVisible(i)?card(v,eraOutputLabel(eraGoalTarget(i))+' · '+paths.map(row=>row[i]).join(' · ')):'').join('')+pathsHidden.map((v,i)=>s.c.secrets.includes(i)?card(v,hints[i]):'').join('')
+ if(pageType===2)h+=epochs.map((v,i)=>eraVisible(i)?card(v,eraOutputLabel(eraGoalTarget(i))+' · '+paths.map(row=>row[i]).join(' · ')):'').join('')
  if(pageType===3)h+=worlds.map((v,i)=>canVisit(i)||s.c.world===i?card(terrainIcon(i)+v,minerals[i]+' · '+fmt(planetReq(i))+' ϟ/с'):'').join('')
  if(pageType===4)h+=events.map((v,i)=>a.events.includes(i)?card(v[0],i===0&&hanFloodEpoch()?hanFloodEvent[1]:v[1]):'').join('')+hazards.map((v,i)=>heritage().solved.includes(i)?card(v,hazardTech[i]):'').join('')
  if(pageType===5)h+=peaks.map((v,i)=>a.encyclopediaPeaks.includes(i)?card(v,'Открыто'):'').join('')
@@ -43913,6 +44070,7 @@ function newCommand(act,i){
  }
 }
 function book(tab,expeditionNewsRow=null){
+ if(tab===1)tab=0;
  if(tab===2&&!expeditionNewsRow)tab=13;
  if(residentQuestsPaused&&tab===12||tab===11&&!encyclopediaAvailable()||tab===2&&!expeditionSignalKnown())return
  // Only an explicit news selection can leave the launch form authorized.
@@ -47662,11 +47820,94 @@ const tribeVoicePools=[
 ]
 function tribePendingVoice(d,kind,id){
  const context=window.iskraDroughtActive?.()&&(lastEvent===DROUGHT_EVENT||lastEvent===FOREST_FIRE_EVENT)?1:activeFlood()?2:activeFirstIce()||visibleAir()===freezingRainCode||snowWeatherCodes.includes(visibleAir())&&calendarClimate()===3?3:lastEvent===2||lastEvent===NORDOST?4:0
- return {voice:Math.floor(tribeUnit(d,id,127)*5),tone:tribeTone(d),context,echo:tribeMemoryEcho(d)}
+ return {voice:Math.floor(tribeUnit(d,id,127)*5),tone:tribeTone(d),context,echo:tribeMemoryEcho(d),flair:tribeDiplomatPendingFlair(d,kind,id,tribeTone(d),context)}
 }
 function tribeValidVoice(p,d){
- return {voice:Number.isInteger(p.voice)&&p.voice>=0&&p.voice<5?p.voice:Math.floor(tribeUnit(d,p.id,127)*5),tone:Number.isInteger(p.tone)&&p.tone>=0&&p.tone<5?p.tone:tribeTone(d),context:Number.isInteger(p.context)&&p.context>=0&&p.context<5?p.context:0,echo:Number.isInteger(p.echo)&&p.echo>=0&&p.echo<5?p.echo:tribeMemoryEcho(d)}
+ return {voice:Number.isInteger(p.voice)&&p.voice>=0&&p.voice<5?p.voice:Math.floor(tribeUnit(d,p.id,127)*5),tone:Number.isInteger(p.tone)&&p.tone>=0&&p.tone<5?p.tone:tribeTone(d),context:Number.isInteger(p.context)&&p.context>=0&&p.context<5?p.context:0,echo:Number.isInteger(p.echo)&&p.echo>=0&&p.echo<5?p.echo:tribeMemoryEcho(d),...(typeof p.flair==='string'&&IskraDiplomatLines.text(p.flair,'ru')?{flair:p.flair}:{})}
 }
+/* ISKRA_DIPLOMAT_LINES_V1 — original contextual speech. No economy changes. */
+const IskraDiplomatLines=(()=>{
+const langs=['ru','en','tr','de','fr','zh','it'],tones=['neutral','cautious','warm','firm','bargain'],data={"hello":[[2,"Мир вашему очагу, сосед.","Peace to your hearth, neighbour.","Ocağına huzur, komşu.","Frieden deinem Herd, Nachbar.","Paix à ton foyer, voisin.","愿邻居的炉火常安。","Pace al tuo focolare, vicino."],[0,"Давно пора было познакомиться.","It was time we met.","Tanışmamızın vakti gelmişti.","Es war Zeit, dass wir uns kennenlernen.","Il était temps de faire connaissance.","早就该见上一面了。","Era ora di conoscerci."],[3,"Слово скажу прямо, без украшений.","I speak plainly, without embellishment.","Sözümü süslemeden, açıkça söylerim.","Ich spreche ohne Umschweife.","Je parlerai franchement, sans détour.","我有话直说，不加修饰。","Parlo chiaro, senza ornamenti."],[1,"Сначала поговорим. Потом посмотрим.","Let us talk first, then see.","Önce konuşalım, sonra bakarız.","Reden wir erst, dann sehen wir weiter.","Parlons d’abord, nous verrons ensuite.","先谈谈，再作打算。","Parliamo prima, poi vedremo."],[4,"Соседство может принести пользу обоим.","Being neighbours may benefit us both.","Komşuluk ikimize de yarar sağlayabilir.","Nachbarschaft kann uns beiden nützen.","Le voisinage peut profiter à tous deux.","做邻居，或许对双方都有好处。","Essere vicini può giovare a entrambi."],[2,"Пусть встреча у тропы будет доброй.","May our meeting by the path be a friendly one.","Patikadaki buluşmamız dostça olsun.","Möge unsere Begegnung am Weg freundlich sein.","Que notre rencontre sur le chemin soit amicale.","愿我们在路旁的相会友好。","Che il nostro incontro sul sentiero sia amichevole."]],"trade":[[2,"Хороший торг сближает общины.","A fair trade brings settlements closer.","Adil alışveriş toplulukları yakınlaştırır.","Guter Handel bringt Gemeinschaften zusammen.","Un échange équitable rapproche les communautés.","公平的交易能让部落更加亲近。","Un buon scambio avvicina le comunità."],[0,"Взвесьте условия, прежде чем ответить.","Weigh the terms before you answer.","Yanıtlamadan önce koşulları tart.","Prüft die Bedingungen vor eurer Antwort.","Pesez les conditions avant de répondre.","答复之前，请先权衡条件。","Valuta le condizioni prima di rispondere."],[3,"Каждая сторона должна знать свою долю.","Both sides should know their share.","Her taraf kendi payını bilsin.","Beide Seiten sollten ihren Anteil kennen.","Chaque partie doit connaître sa part.","双方都该清楚自己能得到什么。","Ogni parte deve conoscere la propria quota."],[1,"Посмотрим, сойдутся ли наши расчёты.","Let us see if our reckonings agree.","Hesaplarımızın tutup tutmadığına bakalım.","Sehen wir, ob unsere Rechnungen übereinstimmen.","Voyons si nos comptes concordent.","看看我们能否算得拢。","Vediamo se i nostri conti coincidono."],[4,"Не всякая выгодная цена бывает очевидной.","A good price is not always obvious.","İyi fiyat her zaman hemen anlaşılmaz.","Ein guter Preis ist nicht immer offensichtlich.","Un bon prix n’est pas toujours évident.","好价钱未必一眼就能看出来。","Un buon prezzo non è sempre evidente."],[4,"Пусть каждый унесёт то, за чем пришёл.","Let each side leave with what it came for.","Herkes aradığını alıp dönsün.","Jeder soll mit dem heimkehren, weshalb er kam.","Que chacun reparte avec ce qu’il est venu chercher.","但愿双方都能各取所需。","Che ciascuno riparta con ciò che cercava."]],"request":[[2,"Соседская рука порой важнее богатой кладовой.","A neighbour's hand can mean more than a full storehouse.","Komşunun eli bazen dolu bir depodan değerlidir.","Die Hand eines Nachbarn ist manchmal mehr wert als ein voller Speicher.","La main d'un voisin vaut parfois plus qu'un grenier plein.","邻居伸出的手，有时比满仓粮食更珍贵。","La mano di un vicino vale talvolta più di un magazzino pieno."],[0,"Мы обращаемся к вам с просьбой.","We come to you with a request.","Sana bir ricayla geldik.","Wir wenden uns mit einer Bitte an euch.","Nous venons vous adresser une demande.","我们有一事相求。","Veniamo a rivolgerti una richiesta."],[3,"Нужен ответ, на который можно опереться.","We need an answer we can rely on.","Güvenebileceğimiz bir yanıt gerek.","Wir brauchen eine Antwort, auf die wir bauen können.","Il nous faut une réponse sur laquelle compter.","我们需要一个可靠的答复。","Ci serve una risposta su cui contare."],[1,"Не стану скрывать: просить нелегко.","I won't pretend asking comes easily.","Saklamayacağım: istemek kolay değil.","Ich gebe zu: Bitten fällt nicht leicht.","Je ne le cacherai pas : demander n’est pas facile.","不瞒你说，开口求助并不容易。","Non lo nascondo: chiedere non è facile."],[4,"Выгода сегодня может обернуться доверием завтра.","A benefit today may become trust tomorrow.","Bugünün kazancı yarının güvenine dönüşebilir.","Heutiger Nutzen kann morgen Vertrauen schaffen.","Un avantage aujourd’hui peut devenir confiance demain.","今天的利益，或许能换来明天的信任。","Un vantaggio oggi può diventare fiducia domani."],[2,"Если можете помочь, мы готовы выслушать.","If you can help, we're ready to listen.","Yardım edebilirsen dinlemeye hazırız.","Wenn ihr helfen könnt, hören wir gerne zu.","Si vous pouvez aider, nous sommes prêts à écouter.","如果你愿意相助，我们洗耳恭听。","Se puoi aiutare, siamo pronti ad ascoltare."]],"aid_offer":[[2,"В такие дни соседей не оставляют одних.","Neighbours should not be left alone on days like these.","Böyle günlerde komşular yalnız bırakılmaz.","An solchen Tagen lässt man Nachbarn nicht allein.","En de tels jours, on ne laisse pas ses voisins seuls.","这样的日子，不能让邻居独自支撑。","In giorni simili non si lasciano soli i vicini."],[0,"Посмотрите, пригодится ли вам наша помощь.","See whether our help might be useful.","Yardımımızın işine yarayıp yaramayacağına bak.","Seht, ob unsere Hilfe euch nützt.","Voyez si notre aide peut vous être utile.","看看我们的帮助是否用得上。","Valuta se il nostro aiuto può esserti utile."],[3,"Беда не ждёт долгих разговоров.","Hardship does not wait for long speeches.","Zorluk uzun konuşmaları beklemez.","Not wartet nicht auf lange Reden.","Le malheur n’attend pas les longs discours.","灾难不会等待我们长谈。","La sventura non aspetta lunghi discorsi."],[1,"Надеюсь, это хотя бы немного облегчит дело.","I hope this will ease things a little.","Umarım bu işleri biraz olsun kolaylaştırır.","Ich hoffe, dies erleichtert die Lage ein wenig.","J’espère que cela allégera un peu les choses.","希望这能稍微减轻你们的困难。","Spero che questo allevi almeno un po’ la situazione."],[4,"В трудные времена добрые связи особенно ценны.","Good relations matter most in hard times.","Zor zamanlarda iyi ilişkiler daha değerlidir.","In schweren Zeiten sind gute Beziehungen besonders wertvoll.","Les bonnes relations comptent surtout dans les moments difficiles.","艰难时刻，良好的关系尤为宝贵。","Nei momenti difficili i buoni rapporti valgono di più."],[2,"Пусть мы разные, беду лучше встречать вместе.","We may differ, but hardship is better faced together.","Farklı olabiliriz, ama zorluğu birlikte karşılamak iyidir.","Wir mögen verschieden sein, doch Not begegnet man besser gemeinsam.","Nous pouvons différer, mais mieux vaut affronter l’épreuve ensemble.","虽各不相同，困难还是一起面对更好。","Possiamo essere diversi, ma è meglio affrontare la sventura insieme."]],"opportunistic":[[2,"Давайте найдём выход, прежде чем спор углубится.","Let us find a way out before the dispute deepens.","Anlaşmazlık büyümeden bir çıkış bulalım.","Finden wir eine Lösung, bevor der Streit tiefer wird.","Trouvons une issue avant que le différend ne s’aggrave.","趁争端还没扩大，找个办法解决吧。","Troviamo una via d’uscita prima che il contrasto peggiori."],[0,"Старый спор всё ещё требует решения.","The old dispute still needs to be settled.","Eski anlaşmazlık hâlâ çözüm bekliyor.","Der alte Streit muss noch geklärt werden.","L’ancien différend reste à régler.","旧日争端仍需解决。","La vecchia disputa deve ancora essere risolta."],[3,"Ответ откладывать не стоит.","An answer should not be put off.","Yanıtı ertelememek gerek.","Eine Antwort sollte nicht aufgeschoben werden.","Mieux vaut ne pas remettre la réponse à plus tard.","不宜迟迟不作答复。","Non conviene rimandare la risposta."],[1,"Не хотелось бы, чтобы молчание приняли за согласие.","I would rather silence were not taken as consent.","Sessizlik onay sayılmasın isterim.","Schweigen sollte nicht als Zustimmung gelten.","J’aimerais que le silence ne soit pas pris pour un accord.","别把沉默当成同意。","Preferirei che il silenzio non fosse preso per assenso."],[4,"Хорошие условия избавят нас от лишних разговоров.","Favourable terms would spare us further discussion.","İyi koşullar gereksiz konuşmaları önler.","Günstige Bedingungen ersparen weitere Gespräche.","Des conditions favorables nous épargneraient d’autres discussions.","合适的条件能省去不少口舌。","Condizioni favorevoli ci risparmierebbero altre discussioni."],[4,"Сейчас обе стороны могут избежать лишних потерь.","Both sides can still avoid needless losses.","İki taraf da hâlâ gereksiz kayıpları önleyebilir.","Beide Seiten können noch unnötige Verluste vermeiden.","Les deux parties peuvent encore éviter des pertes inutiles.","双方仍能避免不必要的损失。","Entrambe le parti possono ancora evitare perdite inutili."]],"heat":[[0,"В жару каждый глоток воды на счету.","In the heat, every sip of water counts.","Sıcakta her yudum su değerlidir.","Bei Hitze zählt jeder Schluck Wasser.","Par cette chaleur, chaque gorgée d’eau compte.","酷热之下，每一口水都珍贵。","Con questo caldo ogni sorso d’acqua conta."],[1,"Небо молчит, а тревога растёт.","The sky is silent, and unease grows.","Gökyüzü sessiz, kaygı büyüyor.","Der Himmel schweigt, die Sorge wächst.","Le ciel se tait et l’inquiétude grandit.","天空沉默，忧虑日增。","Il cielo tace e cresce l’inquietudine."],[2,"Будем беречь то, что осталось.","Let us cherish what remains.","Elimizde kalanı koruyalım.","Hüten wir, was uns geblieben ist.","Préservons ce qui reste.","让我们珍惜剩下的一切。","Custodiamo ciò che resta."],[3,"К воде следует относиться бережно.","Water must be used carefully.","Suyu dikkatle kullanmak gerek.","Mit Wasser muss sparsam umgegangen werden.","Il faut ménager l’eau.","必须节约用水。","L’acqua va usata con cura."],[4,"В засушливые дни припасы ценятся иначе.","Supplies are valued differently in dry times.","Kurak günlerde erzağın değeri değişir.","In trockenen Zeiten haben Vorräte einen anderen Wert.","En temps de sécheresse, les réserves prennent une autre valeur.","干旱时，物资的价值也会不同。","Nei giorni di siccità le scorte hanno un altro valore."],[1,"Дождь не придёт по нашему приказу.","Rain will not come at our command.","Yağmur emrimizle gelmez.","Regen kommt nicht auf unseren Befehl.","La pluie ne vient pas sur commande.","雨不会听从我们的命令。","La pioggia non verrà a un nostro ordine."]],"flood":[[0,"С водой спорить трудно.","It is hard to argue with water.","Suyla çekişmek zordur.","Mit dem Wasser lässt sich schwer streiten.","Il est difficile de discuter avec l’eau.","洪水不是能讲道理的。","È difficile discutere con l’acqua."],[2,"Пусть соседи не теряют друг друга из виду.","Let neighbours keep one another in sight.","Komşular birbirini gözden kaybetmesin.","Nachbarn sollten einander nicht aus den Augen verlieren.","Que les voisins ne se perdent pas de vue.","邻居们可别失去彼此的联系。","Che i vicini non si perdano di vista."],[1,"Пути следует выбирать с особой осторожностью.","Paths must be chosen with particular care.","Yolları özellikle dikkatle seçmek gerek.","Die Wege müssen mit besonderer Vorsicht gewählt werden.","Choisissons nos chemins avec une prudence particulière.","选择道路时要格外小心。","I percorsi vanno scelti con particolare cautela."],[3,"Сначала безопасность, потом разговоры.","Safety first, discussion afterwards.","Önce güvenlik, sonra konuşma.","Zuerst die Sicherheit, dann die Gespräche.","La sécurité d’abord, les discussions ensuite.","安全第一，谈话其次。","Prima la sicurezza, poi le discussioni."],[4,"Ценность надёжной переправы теперь понятна всем.","Everyone now sees the value of a reliable crossing.","Güvenilir bir geçidin değeri artık herkesçe bilinir.","Jetzt erkennt jeder den Wert eines sicheren Übergangs.","Chacun voit maintenant la valeur d’un passage sûr.","如今谁都懂得安全渡口的价值。","Ora tutti comprendono il valore di un passaggio sicuro."],[0,"Берегам ещё предстоит успокоиться.","The banks still need time to settle.","Kıyıların durulması için zaman gerek.","Die Ufer brauchen noch Zeit, um sich zu beruhigen.","Les rives doivent encore retrouver leur calme.","水岸还需要时间恢复平静。","Le rive devono ancora ritrovare la calma."]],"cold":[[0,"Холодные дни требуют терпения.","Cold days call for patience.","Soğuk günler sabır ister.","Kalte Tage erfordern Geduld.","Les jours froids exigent de la patience.","寒冷的日子需要耐心。","I giorni freddi richiedono pazienza."],[2,"Пусть ваши очаги не гаснут.","May your hearths stay alight.","Ocaklarınız sönmesin.","Mögen eure Herde nicht erlöschen.","Que vos foyers ne s’éteignent pas.","愿你们的炉火不熄。","Che i vostri focolari non si spengano."],[1,"С морозом лучше не шутить.","It is best not to trifle with frost.","Ayazla şakalaşmaya gelmez.","Mit Frost ist nicht zu spaßen.","Mieux vaut ne pas plaisanter avec le gel.","严寒可开不起玩笑。","Col gelo è meglio non scherzare."],[3,"Сейчас важнее всего сохранить запасы.","Preserving supplies matters most now.","Şimdi en önemlisi erzağı korumak.","Jetzt zählt vor allem, die Vorräte zu bewahren.","Le plus important est de préserver les réserves.","现在最要紧的是保存物资。","Ora è soprattutto importante conservare le scorte."],[4,"Каждую вязанку теперь взвешивают взглядом.","Every bundle is now weighed by eye.","Şimdi her odun demetine değer biçiliyor.","Jedes Bündel wird nun mit den Augen gewogen.","Chaque fagot est désormais évalué du regard.","如今每一捆柴都值得仔细掂量。","Ora ogni fascina viene stimata a occhio."],[2,"Весна придёт, но нужно дотянуть до неё.","Spring will come, but we must make it there.","Bahar gelecek, ama o güne dayanmalıyız.","Der Frühling kommt, doch wir müssen ihn erreichen.","Le printemps viendra, mais il faut tenir jusque-là.","春天终会到来，我们得撑到那时。","La primavera verrà, ma bisogna arrivarci."]],"disaster":[[0,"После беды особенно важен порядок.","Order matters most after a disaster.","Felaketten sonra düzen önemlidir.","Nach einem Unglück ist Ordnung besonders wichtig.","Après un désastre, l’ordre compte plus que jamais.","灾后秩序尤为重要。","Dopo una calamità l’ordine è particolarmente importante."],[2,"Не будем отворачиваться друг от друга.","Let us not turn away from one another.","Birbirimize sırt çevirmeyelim.","Wenden wir uns nicht voneinander ab.","Ne nous détournons pas les uns des autres.","我们不要对彼此冷眼相待。","Non voltiamoci le spalle."],[1,"Сначала надо оценить, что уцелело.","First we must see what survived.","Önce neyin sağlam kaldığını görmeliyiz.","Zuerst müssen wir sehen, was erhalten blieb.","Il faut d’abord voir ce qui a survécu.","先看看还有什么幸存下来。","Prima dobbiamo vedere che cosa è rimasto."],[3,"Паника никому не поможет.","Panic will help no one.","Panik kimseye yardım etmez.","Panik hilft niemandem.","La panique n’aidera personne.","恐慌帮不了任何人。","Il panico non aiuterà nessuno."],[4,"Трудные дни показывают цену договорённостей.","Hard days reveal the value of agreements.","Zor günler anlaşmaların değerini gösterir.","Schwere Tage zeigen den Wert von Vereinbarungen.","Les jours difficiles révèlent la valeur des accords.","艰难的日子最能显出约定的价值。","I giorni difficili mostrano il valore degli accordi."],[2,"Даже малый шаг сейчас имеет значение.","Even a small step matters now.","Şimdi küçük bir adım bile önemlidir.","Jetzt zählt selbst ein kleiner Schritt.","Même un petit pas compte aujourd’hui.","此时哪怕一小步也很重要。","Ora conta anche un piccolo passo."]],"accepted":[[2,"Вот так и следует вести дела между соседями.","That is how neighbours should do business.","Komşular arasındaki işler böyle yürümeli.","So sollten Nachbarn miteinander handeln.","C’est ainsi que les voisins devraient traiter entre eux.","邻居之间就该这样办事。","Così dovrebbero trattare tra loro i vicini."],[0,"На этот раз наши слова совпали с делом.","This time our words matched our deeds.","Bu kez sözümüzle işimiz uyuştu.","Diesmal stimmten Wort und Tat überein.","Cette fois, nos paroles ont rejoint nos actes.","这一次，我们言行一致。","Questa volta parole e fatti hanno coinciso."],[3,"Условия соблюдены. Это главное.","The terms were honoured. That is what matters.","Koşullara uyuldu. Önemli olan bu.","Die Bedingungen wurden eingehalten. Darauf kommt es an.","Les conditions ont été respectées. C’est l’essentiel.","条件已遵守，这才最重要。","Le condizioni sono state rispettate. È ciò che conta."],[1,"Такой исход лучше долгого спора.","This outcome is better than a long dispute.","Bu sonuç uzun bir anlaşmazlıktan iyidir.","Dieser Ausgang ist besser als ein langer Streit.","Cette issue vaut mieux qu’un long différend.","这样的结果胜过无休止的争吵。","Questo esito è meglio di una lunga disputa."],[4,"Сделка состоялась; теперь можно считать итог.","The deal is done; now we can count the result.","Alışveriş tamamlandı; şimdi sonucu hesaplayabiliriz.","Der Handel ist abgeschlossen; nun können wir Bilanz ziehen.","L’échange est conclu ; faisons les comptes.","交易已成，现在可以算算结果了。","L’affare è concluso; ora possiamo fare i conti."],[2,"Приятно, когда договорённость не остаётся словами.","It is good when an agreement becomes more than words.","Anlaşmanın sözde kalmaması güzeldir.","Schön, wenn eine Vereinbarung nicht nur Worte bleibt.","Il est agréable qu’un accord ne reste pas lettre morte.","约定不只是空话，令人欣慰。","Fa piacere quando un accordo non rimane soltanto a parole."]],"refused":[[2,"Жаль, но у каждого свои заботы.","A pity, but everyone has troubles of their own.","Yazık, ama herkesin kendi derdi var.","Schade, aber jeder hat seine eigenen Sorgen.","Dommage, mais chacun a ses soucis.","遗憾，但各家都有自己的难处。","Peccato, ma ognuno ha le proprie preoccupazioni."],[0,"Ответ получен. Не будем делать вид, что нет.","We have your answer. Let us not pretend otherwise.","Yanıt alındı. Yokmuş gibi davranmayalım.","Wir haben eure Antwort. Tun wir nicht so, als sei es anders.","Votre réponse est reçue. N’en faisons pas autrement.","答复已收到，不必假装没有。","Abbiamo la tua risposta. Non fingiamo il contrario."],[3,"Ваш выбор я услышал.","I have heard your choice.","Seçimini duydum.","Ich habe eure Entscheidung gehört.","J’ai entendu votre choix.","你的决定，我听清了。","Ho ascoltato la tua scelta."],[1,"Пожалуй, придётся пересмотреть ожидания.","Perhaps we must revise our expectations.","Sanırım beklentilerimizi değiştirmek gerekecek.","Vielleicht müssen wir unsere Erwartungen ändern.","Nous devrons peut-être revoir nos attentes.","看来我们得重新调整预期了。","Forse dovremo rivedere le nostre aspettative."],[4,"Значит, этот разговор не дал выгоды никому.","Then this discussion brought neither of us a gain.","Demek bu konuşma kimseye kazanç sağlamadı.","Dann hat dieses Gespräch keinem von uns Nutzen gebracht.","Cette discussion n’a donc profité à personne.","那么，这番谈话谁也没得到好处。","Allora questa discussione non ha giovato a nessuno."],[3,"Уговаривать дальше не стану.","I will not argue further.","Daha fazla ikna etmeye çalışmayacağım.","Ich werde nicht länger drängen.","Je n’insisterai pas davantage.","我不会再劝下去了。","Non insisterò oltre."]],"truce":[[2,"Пусть сегодня дети обеих общин спят спокойно.","May the children of both settlements sleep peacefully tonight.","Bu gece iki topluluğun çocukları da huzurla uyusun.","Mögen die Kinder beider Gemeinschaften heute ruhig schlafen.","Que les enfants des deux communautés dorment paisiblement ce soir.","愿今晚两边的孩子都能安睡。","Che questa notte i bambini di entrambe le comunità dormano tranquilli."],[0,"Теперь важно соблюдать оговорённый срок.","Now the agreed period must be respected.","Şimdi belirlenen süreye uymak gerek.","Jetzt gilt es, die vereinbarte Frist einzuhalten.","Il faut désormais respecter la durée convenue.","现在要紧的是遵守约定的期限。","Ora conta rispettare il periodo concordato."],[3,"Слово дано. Будем держать его.","Our word is given. Let us keep it.","Söz verildi. Tutalım.","Unser Wort ist gegeben. Halten wir es.","La parole est donnée. Tenons-la.","既已承诺，就该遵守。","La parola è data. Manteniamola."],[1,"Пауза ещё не означает, что все споры решены.","A pause does not mean every dispute is settled.","Bir ara vermek bütün anlaşmazlıkların bittiği anlamına gelmez.","Eine Pause bedeutet nicht, dass alle Streitigkeiten beigelegt sind.","Une pause ne signifie pas que tous les différends sont réglés.","暂时停息，并不意味着所有争端都解决了。","Una pausa non significa che tutte le dispute siano risolte."],[4,"Спокойные дни полезнее бесконечных потерь.","Peaceful days are worth more than endless losses.","Sakin günler bitmeyen kayıplardan değerlidir.","Ruhige Tage sind mehr wert als endlose Verluste.","Les jours paisibles valent mieux que des pertes sans fin.","平静的日子胜过无尽的损失。","I giorni tranquilli valgono più di perdite senza fine."],[0,"Дадим словам место вместо столкновений.","Let words take the place of clashes.","Çatışmaların yerini söz alsın.","Lassen wir Worte an die Stelle von Zusammenstößen treten.","Laissons les paroles prendre la place des affrontements.","让谈话代替冲突。","Lasciamo che le parole prendano il posto degli scontri."]],"suspicion":[[1,"К словам полезно присматриваться внимательнее.","It pays to listen closely to words.","Sözleri daha dikkatle dinlemek gerekir.","Auf Worte sollte man genauer achten.","Il est utile d’écouter les paroles attentivement.","听话时不妨多留一分心。","Conviene prestare più attenzione alle parole."],[3,"Я предпочитаю поступки заверениям.","I prefer deeds to assurances.","Güvenceler yerine davranışları yeğlerim.","Ich ziehe Taten Versicherungen vor.","Je préfère les actes aux assurances.","比起保证，我更看重行动。","Preferisco i fatti alle rassicurazioni."],[0,"Слишком рано делать выводы.","It is too early to draw conclusions.","Sonuç çıkarmak için erken.","Es ist zu früh für Schlussfolgerungen.","Il est trop tôt pour tirer des conclusions.","现在下结论还太早。","È troppo presto per trarre conclusioni."],[1,"Пока не уверен, что мы одинаково понимаем сказанное.","I am not yet sure we understand the words alike.","Söylenenleri aynı şekilde anladığımızdan henüz emin değilim.","Ich bin noch nicht sicher, ob wir das Gesagte gleich verstehen.","Je ne suis pas encore certain que nous comprenions les choses de la même façon.","我还不确定我们对这些话的理解是否一致。","Non sono ancora certo che intendiamo le parole allo stesso modo."],[4,"За красивыми словами бывает скрыта неудобная цена.","Beautiful words can hide an awkward price.","Güzel sözler rahatsız edici bir bedeli gizleyebilir.","Schöne Worte können einen unangenehmen Preis verbergen.","De belles paroles peuvent cacher un prix gênant.","动听的话背后也可能藏着棘手的代价。","Belle parole possono nascondere un prezzo scomodo."],[3,"Доверие не возникает от одного приветствия.","Trust does not arise from one greeting.","Güven tek bir selamla doğmaz.","Vertrauen entsteht nicht durch einen Gruß allein.","La confiance ne naît pas d’une seule salutation.","信任不是打个招呼就能建立的。","La fiducia non nasce da un solo saluto."]],"annoyance":[[2,"Сосед, давайте вернёмся к разговору.","Neighbour, let us return to our discussion.","Komşu, konuşmamıza dönelim.","Nachbar, kommen wir zum Gespräch zurück.","Voisin, revenons à notre conversation.","邻居，我们还是回到正题吧。","Vicino, torniamo al nostro discorso."],[0,"Мне это не очень по душе.","I do not much like this.","Bu pek hoşuma gitmedi.","Das gefällt mir nicht besonders.","Cela ne me plaît guère.","我不太喜欢这样。","La cosa non mi piace molto."],[3,"Довольно отвлекать меня.","Enough distractions.","Beni oyalamak yeter.","Genug mit den Ablenkungen.","Assez de distractions.","别再打扰我了。","Basta distrazioni."],[1,"Вы чего-то добиваетесь этим?","Are you trying to achieve something by this?","Bununla bir şey mi amaçlıyorsun?","Beabsichtigt ihr damit etwas?","Cherchez-vous à obtenir quelque chose ainsi ?","这样做是有何用意？","Stai cercando di ottenere qualcosa così?"],[4,"Моё время тоже чего-то стоит.","My time is worth something too.","Benim zamanım da değerlidir.","Auch meine Zeit ist etwas wert.","Mon temps a aussi de la valeur.","我的时间也很宝贵。","Anche il mio tempo ha un valore."],[3,"Не вижу пользы в таком поведении.","I see no good in such behaviour.","Bu davranışta bir yarar görmüyorum.","Ich sehe keinen Nutzen in diesem Verhalten.","Je ne vois aucun intérêt à cette conduite.","这种举动，我看不出有什么好处。","Non vedo alcuna utilità in questo comportamento."]],"anger":[[3,"Не принимайте спокойствие за слабость.","Do not mistake calm for weakness.","Sakinliği zayıflık sanma.","Haltet Ruhe nicht für Schwäche.","Ne prenez pas le calme pour de la faiblesse.","别把冷静当作软弱。","Non scambiare la calma per debolezza."],[1,"Вы заставляете меня пожалеть об этом разговоре.","You are making me regret this conversation.","Bu konuşmadan pişman olmama neden oluyorsun.","Ihr lasst mich dieses Gespräch bereuen.","Vous me faites regretter cette conversation.","你让我开始后悔这番谈话了。","Mi stai facendo pentire di questo colloquio."],[3,"Я выслушал достаточно.","I have heard enough.","Yeterince dinledim.","Ich habe genug gehört.","J’en ai assez entendu.","我听得够多了。","Ho sentito abbastanza."],[0,"Так дело не пойдёт.","This will not do.","Böyle olmaz.","So geht das nicht.","Cela ne peut pas continuer ainsi.","这样下去可不行。","Così non va."],[4,"Дальнейший спор дорого обойдётся обеим сторонам.","Further dispute will cost both sides dearly.","Anlaşmazlığın sürmesi iki tarafa da pahalıya mal olur.","Weiterer Streit wird beide Seiten teuer zu stehen kommen.","Prolonger le différend coûtera cher aux deux parties.","争端继续下去，双方都要付出高昂代价。","Prolungare la disputa costerà caro a entrambi."],[3,"Сейчас мне трудно продолжать спокойно.","It is hard for me to continue calmly now.","Şimdi sakin kalıp devam etmek zor.","Jetzt fällt es mir schwer, ruhig weiterzureden.","Il m’est difficile de poursuivre calmement.","现在我很难再心平气和地谈下去。","Ora mi è difficile continuare con calma."]],"gratitude":[[2,"Доброе дело запоминается лучше добрых слов.","A kind deed is remembered longer than kind words.","İyi bir davranış güzel sözlerden daha kalıcıdır.","Eine gute Tat bleibt länger im Gedächtnis als gute Worte.","Un bienfait se retient mieux que de belles paroles.","善举比好话更让人铭记。","Una buona azione si ricorda più delle buone parole."],[0,"Примите нашу благодарность.","Please accept our thanks.","Teşekkürümüzü kabul et.","Nehmt unseren Dank an.","Acceptez nos remerciements.","请接受我们的感谢。","Accetta il nostro ringraziamento."],[3,"Помощь была делом, а не обещанием.","Your help was a deed, not a promise.","Yardımın vaat değil, eylemdi.","Eure Hilfe war Tat und nicht Versprechen.","Votre aide fut un acte, non une promesse.","你们付出的是真正的行动，不是承诺。","Il vostro aiuto è stato un fatto, non una promessa."],[1,"Мы не ожидали такой поддержки.","We did not expect such support.","Böyle bir destek beklemiyorduk.","Mit solcher Unterstützung hatten wir nicht gerechnet.","Nous ne nous attendions pas à un tel soutien.","我们没想到会得到这样的支持。","Non ci aspettavamo un simile sostegno."],[4,"Это полезно и достойно благодарности.","This is valuable and deserves thanks.","Bu yararlı ve teşekkürü hak ediyor.","Das ist wertvoll und verdient Dank.","Cela nous est utile et mérite nos remerciements.","这份帮助很有价值，值得感谢。","È utile e merita riconoscenza."],[2,"Пусть этот день станет доброй памятью.","May this day become a good memory.","Bu gün güzel bir anı olsun.","Möge dieser Tag in guter Erinnerung bleiben.","Que ce jour devienne un bon souvenir.","愿这一天成为美好的回忆。","Che questo giorno diventi un bel ricordo."]],"respect":[[2,"С вами приятно говорить открыто.","It is a pleasure to speak openly with you.","Seninle açıkça konuşmak güzel.","Mit euch spricht man gern offen.","Il est agréable de parler ouvertement avec vous.","与你坦诚交谈令人愉快。","Fa piacere parlare apertamente con te."],[0,"Ваше мнение стоит выслушать.","Your view deserves a hearing.","Görüşün dinlenmeye değer.","Eure Ansicht verdient Gehör.","Votre avis mérite d’être entendu.","你的意见值得一听。","La tua opinione merita ascolto."],[3,"Я уважаю людей, которые отвечают за решения.","I respect people who stand by their decisions.","Kararlarının arkasında duranlara saygı duyarım.","Ich achte Menschen, die zu ihren Entscheidungen stehen.","Je respecte ceux qui assument leurs décisions.","我尊重对自己的决定负责的人。","Rispetto chi si assume la responsabilità delle proprie decisioni."],[1,"Вы умеете произвести впечатление.","You know how to make an impression.","Etkileyici olmayı biliyorsun.","Ihr versteht es, Eindruck zu machen.","Vous savez faire impression.","你确实能给人留下印象。","Sai fare impressione."],[4,"Разумный сосед часто дороже богатого.","A sensible neighbour is often worth more than a rich one.","Akıllı bir komşu çoğu zaman zengin birinden değerlidir.","Ein vernünftiger Nachbar ist oft wertvoller als ein reicher.","Un voisin raisonnable vaut souvent mieux qu’un voisin riche.","明事理的邻居，往往比富有的邻居更珍贵。","Un vicino assennato vale spesso più di uno ricco."],[3,"Я готов считаться с вашим словом.","I am prepared to take your word seriously.","Sözünü ciddiye almaya hazırım.","Ich bin bereit, euer Wort ernst zu nehmen.","Je suis prêt à prendre votre parole au sérieux.","我愿认真对待你的话。","Sono disposto a prendere sul serio la tua parola."]],"neutral":[[2,"Надеюсь, у вас всё складывается благополучно.","I hope things are going well for you.","Umarım işlerin yolunda gidiyordur.","Ich hoffe, bei euch läuft alles gut.","J’espère que tout se passe bien pour vous.","希望你们诸事顺遂。","Spero che per voi tutto vada bene."],[0,"Сегодня вокруг хватает забот.","There is plenty to attend to today.","Bugün yapılacak çok iş var.","Heute gibt es genug zu tun.","Il y a fort à faire aujourd’hui.","今天各处都有不少事情要忙。","Oggi c’è molto a cui pensare."],[3,"Будем говорить о том, что важно.","Let us speak of what matters.","Önemli olanı konuşalım.","Sprechen wir über das, was wichtig ist.","Parlons de ce qui compte.","我们谈点重要的事吧。","Parliamo di ciò che conta."],[1,"Посмотрим, что принесёт следующий день.","Let us see what the next day brings.","Yarının ne getireceğini görelim.","Sehen wir, was der nächste Tag bringt.","Voyons ce qu’apportera le lendemain.","看看明天会带来什么。","Vediamo che cosa porterà il prossimo giorno."],[4,"Всему своё время и своя мера.","Everything has its time and measure.","Her şeyin bir zamanı, bir ölçüsü var.","Alles hat seine Zeit und sein Maß.","Chaque chose a son temps et sa mesure.","万事皆有时、有度。","Ogni cosa ha il proprio tempo e la propria misura."],[0,"Жизнь идёт своим чередом.","Life goes on in its own way.","Hayat kendi yolunda ilerliyor.","Das Leben nimmt seinen Lauf.","La vie suit son cours.","生活仍在向前。","La vita segue il suo corso."]],"deception":[[2,"Давайте не искать скрытых смыслов там, где мы можем договориться.","Let us not seek hidden meanings where we can reach agreement.","Anlaşabileceğimiz yerde gizli anlamlar aramayalım.","Suchen wir keine verborgenen Bedeutungen, wo Einigung möglich ist.","Ne cherchons pas de sens cachés là où nous pouvons nous entendre.","既然可以谈妥，就别过多揣测言外之意。","Non cerchiamo significati nascosti dove possiamo accordarci."],[0,"Мне кажется, сейчас главное — само предложение.","It seems to me the proposal itself is what matters now.","Bence şu anda asıl önemli olan teklifin kendisi.","Mir scheint, jetzt kommt es auf den Vorschlag selbst an.","Il me semble que l’essentiel est la proposition elle-même.","在我看来，现在要紧的是提议本身。","Mi pare che ora conti la proposta in sé."],[4,"Не усложняйте дело лишними вопросами.","Do not complicate matters with needless questions.","Gereksiz sorularla işi karmaşıklaştırma.","Macht die Sache nicht durch unnötige Fragen kompliziert.","Ne compliquez pas les choses par des questions superflues.","别让多余的问题把事情复杂化。","Non complicare le cose con domande inutili."],[1,"Возможно, мы просто по-разному смотрим на одно и то же.","Perhaps we simply see the same thing differently.","Belki aynı şeye farklı bakıyoruzdur.","Vielleicht sehen wir dieselbe Sache einfach verschieden.","Peut-être voyons-nous simplement la même chose différemment.","也许我们只是看待同一件事的角度不同。","Forse vediamo semplicemente la stessa cosa da prospettive diverse."],[4,"Согласитесь, известные нам условия звучат недурно.","Surely the terms we know sound rather good.","Bildiğimiz koşullar hiç de fena görünmüyor, değil mi?","Die uns bekannten Bedingungen klingen doch recht gut.","Convenez que les conditions connues semblent plutôt bonnes.","你也承认吧，已知的条件听起来不错。","Converrai che le condizioni note suonano piuttosto bene."],[2,"Зачем нам спорить, когда можно улыбнуться и продолжить?","Why quarrel when we can smile and carry on?","Gülümseyip devam edebilecekken neden tartışalım?","Warum streiten, wenn wir lächeln und weitermachen können?","Pourquoi nous quereller quand nous pouvons sourire et poursuivre ?","既然能笑着继续，何必争吵呢？","Perché litigare quando possiamo sorridere e proseguire?"]],"warning":[[3,"Скажу заранее: не стоит испытывать терпение.","I will say it plainly: do not test our patience.","Önceden söyleyeyim: sabrımızı sınamamak gerek.","Ich sage es vorab: Prüft unsere Geduld nicht.","Je le dis d’avance : mieux vaut ne pas éprouver notre patience.","我先说清楚：别试探我们的耐心。","Lo dico in anticipo: non mettere alla prova la nostra pazienza."],[1,"Лучше предупредить о споре, чем застать его врасплох.","Better to warn of a dispute than be surprised by it.","Anlaşmazlığı önceden belirtmek, hazırlıksız yakalanmaktan iyidir.","Besser vor einem Streit warnen, als von ihm überrascht werden.","Mieux vaut prévenir d’un différend que d’être pris au dépourvu.","事先提醒总胜过事到临头措手不及。","Meglio avvertire di un contrasto che esserne colti alla sprovvista."],[0,"Не хочу, чтобы моё молчание поняли неверно.","I do not want my silence to be misunderstood.","Sessizliğimin yanlış anlaşılmasını istemem.","Ich möchte nicht, dass mein Schweigen falsch verstanden wird.","Je ne voudrais pas que mon silence soit mal compris.","我不希望我的沉默被误解。","Non voglio che il mio silenzio venga frainteso."],[3,"Ответственность за решение лежит на каждом из нас.","Each of us bears responsibility for this decision.","Bu kararın sorumluluğu hepimize ait.","Jeder von uns trägt Verantwortung für diese Entscheidung.","Chacun porte la responsabilité de sa décision.","我们各自都要为决定负责。","Ognuno di noi porta la responsabilità della propria decisione."],[2,"Мне важнее предупредить вас, чем потом жалеть.","I would rather warn you now than regret it later.","Sonradan pişman olmaktansa seni şimdiden uyarmak isterim.","Ich warne euch lieber jetzt, als es später zu bereuen.","Je préfère vous avertir maintenant plutôt que le regretter ensuite.","与其事后懊悔，不如现在提醒你。","Preferisco avvertirti ora che pentirmene dopo."],[4,"Слишком поспешное решение может дорого стоить.","A hasty decision may prove costly.","Acele bir karar pahalıya mal olabilir.","Eine überstürzte Entscheidung kann teuer werden.","Une décision trop hâtive peut coûter cher.","仓促的决定可能代价不小。","Una decisione affrettata può costare cara."]],"confidence":[[3,"Я не отступаю от того, что считаю верным.","I do not retreat from what I believe is right.","Doğru bildiğimden geri adım atmam.","Ich weiche nicht von dem ab, was ich für richtig halte.","Je ne renonce pas à ce que je crois juste.","我不会轻易放弃自己认为正确的事。","Non rinuncio a ciò che ritengo giusto."],[2,"С трудностями справляются сообща и без лишнего шума.","Difficulties are faced together, without needless noise.","Zorluklar birlikte, gereksiz gürültü olmadan aşılır.","Schwierigkeiten begegnet man gemeinsam und ohne unnötiges Aufheben.","On affronte les difficultés ensemble, sans bruit inutile.","困难需要大家齐心应对，不必过分张扬。","Le difficoltà si affrontano insieme, senza clamore inutile."],[0,"Я внимательно обдумал своё решение.","I have considered my decision carefully.","Kararımı dikkatle düşündüm.","Ich habe meine Entscheidung sorgfältig bedacht.","J’ai mûrement réfléchi à ma décision.","我的决定经过了认真考虑。","Ho riflettuto attentamente sulla mia decisione."],[3,"Не громкостью голоса измеряется твёрдость слова.","A firm word is not measured by the loudness of a voice.","Sözün sağlamlığı sesin yüksekliğiyle ölçülmez.","Die Festigkeit eines Wortes misst sich nicht an der Lautstärke.","La fermeté d’une parole ne se mesure pas au volume de la voix.","话语的坚定不在声音的大小。","La fermezza della parola non si misura dal volume della voce."],[4,"У меня есть основания ждать разумного решения.","I have reason to expect a sensible decision.","Makul bir karar beklemek için nedenlerim var.","Ich habe Grund, eine vernünftige Entscheidung zu erwarten.","J’ai des raisons d’attendre une décision raisonnable.","我有理由期待一个明智的决定。","Ho ragione di attendermi una decisione assennata."],[1,"Осторожность не мешает мне держаться своего.","Caution does not prevent me from standing my ground.","Tedbirli olmak fikrimden vazgeçmemi gerektirmez.","Vorsicht hindert mich nicht daran, bei meiner Haltung zu bleiben.","La prudence ne m’empêche pas de maintenir ma position.","谨慎并不妨碍我坚持自己的立场。","La prudenza non mi impedisce di mantenere la mia posizione."]],"anxiety":[[0,"Задач сегодня больше, чем ответов.","There are more questions than answers today.","Bugün yanıtlardan çok sorun var.","Heute gibt es mehr Fragen als Antworten.","Il y a aujourd’hui plus de questions que de réponses.","今日的问题比答案更多。","Oggi ci sono più domande che risposte."],[1,"Не всё зависит от нашего желания.","Not everything depends on our wishes.","Her şey isteğimize bağlı değil.","Nicht alles hängt von unserem Willen ab.","Tout ne dépend pas de notre volonté.","不是每件事都能遂人愿。","Non tutto dipende dalla nostra volontà."],[2,"Я надеюсь, мы найдём общий язык.","I hope we can find common ground.","Umarım ortak bir dil buluruz.","Ich hoffe, wir finden eine gemeinsame Sprache.","J’espère que nous trouverons un terrain d’entente.","希望我们能找到共同语言。","Spero che troveremo un punto d’intesa."],[1,"Мне не хочется обещать больше, чем мы способны сделать.","I do not wish to promise more than we can do.","Yapabileceğimizden fazlasını vaat etmek istemem.","Ich möchte nicht mehr versprechen, als wir leisten können.","Je ne veux pas promettre plus que ce que nous pouvons faire.","我不想承诺超出能力的事情。","Non voglio promettere più di quanto possiamo fare."],[3,"Даже когда трудно, нельзя терять голову.","Even when things are hard, we must not lose our heads.","Zor zamanlarda bile soğukkanlılığı kaybetmemeliyiz.","Auch in schwierigen Zeiten darf man nicht den Kopf verlieren.","Même dans les moments difficiles, il ne faut pas perdre la tête.","即使艰难，也不能乱了方寸。","Anche nelle difficoltà non bisogna perdere la testa."],[4,"Нельзя строить расчёт на одной надежде.","We cannot base our plans on hope alone.","Hesapları yalnızca umuda dayandıramayız.","Pläne dürfen nicht allein auf Hoffnung beruhen.","On ne peut fonder nos plans sur le seul espoir.","不能只靠希望来打算。","Non possiamo fondare i nostri piani soltanto sulla speranza."]]};
+function language(locale){const code=String(locale||'ru').toLowerCase().split(/[-_]/)[0];return Math.max(0,langs.indexOf(code))}
+function normalizedTone(tone){return Number.isInteger(tone)&&tone>=0&&tone<5?tone:Math.max(0,tones.indexOf(tone))}
+function select({context='neutral',tone=0,serial=0,locale='ru',avoid=[]}={}){
+ context=Object.hasOwn(data,context)?context:'neutral';
+ const group=data[context],t=normalizedTone(tone),n=Number.isFinite(Number(serial))?Math.abs(Math.trunc(Number(serial)))%2147483647:0;
+ const prior=new Set(Array.isArray(avoid)?avoid:[]),lang=language(locale);
+ // Cycle through a stable permutation; three quarters of the time the exact or
+ // adjacent tone is drawn first, without making character mechanically obvious.
+ const preference=[[0,1,2,3,4],[1,0,3,4,2],[2,0,1,4,3],[3,1,0,4,2],[4,0,1,3,2]][t];
+ const sorted=group.map((row,i)=>i).sort((a,b)=>preference.indexOf(group[a][0])-preference.indexOf(group[b][0])||a-b);
+ const primary=sorted.slice(0,Math.min(group.length,Math.max(3,group.filter(row=>row[0]===t).length+1)));
+ const first=n%4===3?sorted[(Math.floor(n/4)+3+t)%group.length]:primary[(n+t)%primary.length];
+ const offset=sorted.indexOf(first);
+ const index=sorted.slice(offset).concat(sorted.slice(0,offset)).find(i=>!prior.has(context+':'+i)&&!prior.has(group[i][lang+1]))??first;
+ return context+':'+index;
+}
+function text(id,locale='ru'){
+ const parts=String(id||'').split(':'),c=parts[0],i=Number(parts[1]);
+ if(parts.length!==2||!Object.hasOwn(data,c)||!Number.isInteger(i)||i<0||i>=data[c].length)return '';
+ return data[c][i][language(locale)+1];
+}
+function pick(options={}){return text(select(options),options.locale)}
+function count(){return Object.values(data).reduce((n,g)=>n+g.length,0)}
+return Object.freeze({select,text,pick,count,contexts:Object.freeze(Object.keys(data))});
+})();
+/* ISKRA_DIPLOMAT_CONTEXT_V1. Factual offers, outcomes, and numeric terms
+   remain in their native strings. These are one additional spoken sentence. */
+const tribeDiplomatLocale=()=>window.IskraI18n?.lang||document.documentElement.lang||'ru';
+const tribeDiplomatReplyContext={
+ help:'gratitude',fair:'accepted',paid:'accepted',refuse:'refused',denied:'refused',
+ greed:'suspicion',aidok:'aid_offer',aidtrust:'suspicion',aidreserve:'anxiety',aidwar:'warning',
+ peace:'truce',tribute:'truce',war:'anger'
+};
+function tribeDiplomatOfferContext(kind,context){return kind===3?'opportunistic':context?[null,'heat','flood','cold','disaster'][context]||'disaster':kind===1?'trade':'request'}
+function tribeDiplomatPendingFlair(d,kind,id,tone,weather){
+ const person=tribePerson(d),situation=tribeCurrentSituation(d,person),roll=tribeUnit(d,id,233);
+ let context=tribeDiplomatOfferContext(kind,weather);
+ // A concealed agenda can produce evasive, plausibly friendly language.
+ // Honest people do not use that selection. Never print the hidden motive
+ // or make a claim about a promised amount, resource, war or benefit.
+ if((kind===1||kind===3)&&person.honesty<45&&!tribeGoalDisclosure(person)&&roll<(.25+.35*situation.fawn))context='deception';
+ else if(kind===3&&person.honesty>=70&&roll<.45)context='warning';
+ return IskraDiplomatLines.select({context,tone,serial:id});
+}
+function tribeDiplomatOfferFlair(p){
+ const context=p.aid===true?'aid_offer':tribeDiplomatOfferContext(p.kind,p.context);
+ // Frozen offer voice/tone/id determine the line. Never mutate the offer here.
+ const allowed=[context,...(p.kind===1||p.kind===3?['deception']:[]),...(p.kind===3?['warning']:[])];
+ const id=p.aid!==true&&typeof p.flair==='string'&&allowed.includes(p.flair.split(':')[0])&&IskraDiplomatLines.text(p.flair,'ru')?p.flair:IskraDiplomatLines.select({context,tone:p.tone??0,serial:(p.id??0)*5+(p.voice??0)});
+ return IskraDiplomatLines.text(id,tribeDiplomatLocale());
+}
+function tribeDiplomatReplyFlair(d,key,id,tone){
+ const context=tribeDiplomatReplyContext[key]||'neutral';
+ return IskraDiplomatLines.select({context,tone,serial:(Number(id)||0)+Math.floor(tribeUnit(d,id,213)*17),avoid:[d.lastReply?.flair]});
+}
+function tribeDiplomatReplyLine(v){
+ if(!v)return '';
+ const context=tribeDiplomatReplyContext[v.key]||'neutral';
+ // Older saves have no flair receipt; stable fallback from previously saved fields.
+ const id=typeof v.flair==='string'&&v.flair.startsWith(context+':')&&IskraDiplomatLines.text(v.flair,'ru')?v.flair:IskraDiplomatLines.select({context,tone:v.tone??0,serial:v.voice??0});
+ return IskraDiplomatLines.text(id,tribeDiplomatLocale());
+}
+function tribeDiplomatIdleFlair(d){
+ let context='neutral';
+ if(!d.lastReply&&!d.last&&!d.pending)context='hello';
+ else if(tribeWarActive(d))context='anger';
+ else if(d.war?.truce)context='truce';
+ else if(d.trust>=65)context='respect';
+ else if(d.trust<=-30)context='suspicion';
+ else if(d.strategy?.hardship||d.trust<-10)context='anxiety';
+ const personality=tribePerson(d);
+ if(context==='neutral'&&personality.courage>=72&&personality.composure>=60)context='confidence';
+ return IskraDiplomatLines.pick({context,tone:tribeTone(d),serial:Math.floor(Number(d.next||0)/300000),locale:tribeDiplomatLocale()})
+}
+
+function tribeDiplomatTapFlair(d){
+ const ft=d.faceTapV1,context=(ft?.streak??0)>=5||d.trust<=-50?'anger':'annoyance';
+ return IskraDiplomatLines.pick({context,tone:tribeTone(d),serial:ft?.serial??0,locale:tribeDiplomatLocale()})
+}
+
 const tribeReplyPools={
  help:['Спасибо. Ваши запасы помогли нашим семьям.','Наши люди благодарны. Мы не забудем этот день.','Запасы приняты. Теперь жить станет немного легче.','Старшие благодарят вас за помощь.'],
  fair:['Обмен прошёл по слову. Будем рады новой встрече.','Товар получен. Хорошая сделка для обеих сторон.','Договор исполнен. Спасибо вашим людям.','Мы убедились, что с вами можно договориться.'],
@@ -47683,16 +47924,16 @@ const tribeReplyPools={
  war:['Слово мира потеряло силу. Наши отряды готовы.','Соседи узнали об объявлении войны.','Переговоры сорвались. Начинается вражда.','Теперь обе стороны ждут столкновения.']
 }
 function tribeReplyVoice(d,key,id,tone=tribeTone(d)){
- return {key,voice:Math.floor(tribeUnit(d,id,219)*4),tone,echo:tribeMemoryEcho(d)}
+ return {key,voice:Math.floor(tribeUnit(d,id,219)*4),tone,echo:tribeMemoryEcho(d),flair:tribeDiplomatReplyFlair(d,key,id,tone)}
 }
 function tribeReplyText(v){
  const pool=tribeReplyPools[v?.key];if(!pool)return ''
  const text=pool[v.voice%pool.length]??pool[0]
- return text+(v.echo&&v.key!=='war'?tribeEchoes[v.echo]??'':'')
+ return text+(v.echo&&v.key!=='war'?tribeEchoes[v.echo]??'':'')+' '+tribeDiplomatReplyLine(v)
 }
 function tribeReadReply(v){
  if(!v||!Object.hasOwn(tribeReplyPools,v.key)||!Number.isInteger(v.voice)||v.voice<0||v.voice>=4)return null
- return {key:v.key,voice:v.voice,tone:Number.isInteger(v.tone)&&v.tone>=0&&v.tone<5?v.tone:0,echo:Number.isInteger(v.echo)&&v.echo>=0&&v.echo<5?v.echo:0}
+ return {key:v.key,voice:v.voice,tone:Number.isInteger(v.tone)&&v.tone>=0&&v.tone<5?v.tone:0,echo:Number.isInteger(v.echo)&&v.echo>=0&&v.echo<5?v.echo:0,...(typeof v.flair==='string'&&v.flair.startsWith((tribeDiplomatReplyContext[v.key]||'neutral')+':')&&IskraDiplomatLines.text(v.flair,'ru')?{flair:v.flair}:{})}
 }
 function tribeRaidSeconds(d){
  const p=tribePerson(d)
@@ -47745,7 +47986,7 @@ function tribeStrategyModifierLabel(d){
 function tribeNeighbourEffectiveEps(d){
  const e=tribeEconomy(d),x=tribeStrategy(d)
  const benefit=tribePactViable(d)?x.pact===2?1.15:1.10:1
- return e.eps*benefit*(1-.08*(x.hardship?.severity??0))*(x.disrupt>0?x.disruptFactor:1)*(tribeCampaignOutcome()>0?.50:tribeCampaignOutcome()<0?1.50:1)
+ return e.eps*e.weather*tribeDecisionYield(d)*benefit*(1-.08*(x.hardship?.severity??0))*(x.disrupt>0?x.disruptFactor:1)*(tribeCampaignOutcome()>0?.50:tribeCampaignOutcome()<0?1.50:1)
 }
 function tribeDisrupt(d,left,factor){
  const x=tribeStrategy(d)
@@ -47959,7 +48200,7 @@ function normalizeTribe(v,identity=1){
   if(rawAid.last&&typeof rawAid.last.ok==='boolean'&&Number.isFinite(rawAid.last.amount)&&rawAid.last.amount>=0&&rawAid.last.amount<=1e85)a.last={ok:rawAid.last.ok,amount:rawAid.last.amount,reason:['trust','reserve','war','ok'].includes(rawAid.last.reason)?rawAid.last.reason:'trust',reply:tribeReadReply(rawAid.last.reply)}
  }
  const rawEcon=v.economy
- if(rawEcon&&Number.isFinite(rawEcon.eps)&&rawEcon.eps>=1&&rawEcon.eps<=1e80&&Number.isFinite(rawEcon.reserve)&&rawEcon.reserve>=0&&rawEcon.reserve<=1e85)d.economy={eps:rawEcon.eps,reserve:rawEcon.reserve,level:Number.isInteger(rawEcon.level)?tribeBound(rawEcon.level,0,1e6):0,era:Number.isInteger(rawEcon.era)?tribeBound(rawEcon.era,0,31):0}
+ if(rawEcon&&Number.isFinite(rawEcon.eps)&&rawEcon.eps>=1&&rawEcon.eps<=1e80&&Number.isFinite(rawEcon.reserve)&&rawEcon.reserve>=0&&rawEcon.reserve<=1e85)d.economy={eps:rawEcon.eps,reserve:rawEcon.reserve,balanceV2:rawEcon.balanceV2===2?2:0,weather:Number.isFinite(rawEcon.weather)?tribeBound(rawEcon.weather,.65,1.18):undefined,crisisKey:typeof rawEcon.crisisKey==='string'?rawEcon.crisisKey.slice(0,100):'',crisisAt:Number.isFinite(rawEcon.crisisAt)?Math.max(0,rawEcon.crisisAt):0,level:Number.isInteger(rawEcon.level)?tribeBound(rawEcon.level,0,1e6):0,era:Number.isInteger(rawEcon.era)?tribeBound(rawEcon.era,0,31):0}
  const w=v.war
  if(w&&typeof w==='object'){
   const z=d.war;z.armyGear=[0,1].map(e=>({attack:tribeBound(Number.isInteger(w.armyGear?.[e]?.attack)?w.armyGear[e].attack:1,1,5),armor:tribeBound(Number.isInteger(w.armyGear?.[e]?.armor)?w.armyGear[e].armor:1,1,5)}));z.declared=w.declared===true;z.defence=Number.isInteger(w.defence)?tribeBound(w.defence,0,tribeTowerLimit):0
@@ -47978,7 +48219,7 @@ function normalizeTribe(v,identity=1){
   const a=w.last;if(a&&typeof a.win==='boolean'&&Number.isFinite(a.amount)&&a.amount>=0&&a.amount<1e86&&[0,1].includes(a.mode))z.last={win:a.win,amount:a.amount,mode:a.mode}
  }
  const p=v.pending
- if(p&&Number.isSafeInteger(p.id)&&p.id===d.serial&&[0,1,2,3].includes(p.kind)&&Number.isFinite(p.cost)&&p.cost>0&&p.cost<1e86&&Number.isFinite(p.reward)&&p.reward>=0&&p.reward<1e86&&Number.isFinite(p.self)&&p.self>=p.reward&&p.self<1e86&&Number.isInteger(p.era)&&p.era>=0&&p.era<32)d.pending={id:p.id,kind:p.kind,cost:p.cost,reward:p.reward,self:p.self,era:p.era,goods:Number.isInteger(p.goods)&&p.goods>=0&&p.goods<15?p.goods:null,season:Number.isInteger(p.season)&&p.season>=0&&p.season<4?p.season:null,...tribeValidVoice(p,d)}
+ if(p&&Number.isSafeInteger(p.id)&&p.id===d.serial&&[0,1,2,3].includes(p.kind)&&Number.isFinite(p.cost)&&(p.cost>0||p.kind===1&&p.aid===true&&p.cost===0)&&p.cost<1e86&&Number.isFinite(p.reward)&&p.reward>=0&&p.reward<1e86&&Number.isFinite(p.self)&&p.self>=p.reward&&p.self<1e86&&Number.isInteger(p.era)&&p.era>=0&&p.era<32)d.pending={id:p.id,kind:p.kind,cost:p.cost,reward:p.reward,self:p.self,era:p.era,aid:p.kind===1&&p.aid===true&&p.cost===0,goods:Number.isInteger(p.goods)&&p.goods>=0&&p.goods<15?p.goods:null,season:Number.isInteger(p.season)&&p.season>=0&&p.season<4?p.season:null,...tribeValidVoice(p,d)}
  d.strategy=normalizeTribeStrategy(v.strategy,d.war.recovery)
  return d
 }
@@ -48037,30 +48278,131 @@ function tribeTradeRepLabel(d){
  return '<p>Торговая репутация: <b>'+number+' / 100</b> · '+(rep>=30?'надёжный партнёр':rep<=-30?'ненадёжный торговец':'обычный торговец')+'. Честные сделки повышают награду за будущие обмены, обман снижает её.</p>'
 }
 function tribeOfferText(p){
+ if(p.aid){const words=tribeCrisisWords();return [words[0],words[1]+' '+tribeDiplomatOfferFlair(p)]}
  const pool=tribeVoicePools[Math.min(2,p.era)][p.kind],line=pool[(p.voice??0)%pool.length]
  let title=line[0],text=line[1]
  if(p.kind===1&&Number.isInteger(p.goods)&&tribeGoods[p.goods]){title+=' · '+tribeGoods[p.goods];text+=' Товар: '+tribeGoods[p.goods]+'.'}
  if(p.kind===3)text+=' Отношения уже ухудшились на 4 пункта при получении требования (до нижней границы).'
- else if(p.context)text+=' '+tribeContexts[p.context]
- text+=' '+tribeToneLines[p.tone??0]+tribeEchoes[p.echo??0]
+ if(p.context)text+=' '+tribeContexts[p.context]
+ text+=' '+tribeDiplomatOfferFlair(p)+tribeEchoes[p.echo??0]
  return [title,text]
 }
 // ISKRA_TRIBE_WAR_V1 — active-play simulation; all outcomes and costs are saved before animation.
 const tribeWarRate=()=>Math.max(1,Math.min(1e80,steady()||0))
 const tribeHanReady=()=>epoch!==1||typeof window.iskraHanDiplomacyStats!=='function'||window.iskraHanDiplomacyStats().ready===true
+
+// ISKRA_TRIBE_ECONOMY_RELATIVE_V2. Sustainable production is the same
+// permanent output published by the era progression, not current boosted EPS.
+// Safely migrate even a long-neglected neighbour without touching its reserve.
+function tribeNeighbourBasis(){
+ const n=civilOutputOwner===s.c&&civilOutputLocal===s.b&&civilOutputEra===epoch?civilOutput:outputProduction(Math.max(0,epoch)).rate;
+ return tribeBound(Number.isFinite(n)?n:1,1,1e80);
+}
+function tribeNeighbourTarget(d,e,basis=tribeNeighbourBasis()){
+ const p=tribePerson(d),level=Math.min(24,Math.max(0,Number(e.level)||0));
+ const trait=k=>tribeBound(Number(p[k]??50)||0,0,100);
+ // Seed is stable for the whole cycle. Conscientiousness, economic ambition
+ // and actual investment influence a modest relative development advantage.
+ const ratio=tribeBound(.79+.23*tribeUnit(d,Math.max(0,epoch)+1,881)+(trait('responsibility')-50)*.0014+(trait('greed')-50)*.0005+(p.goal===1?.035:p.goal===3?-.035:0)+level*.003,.72,1.16);
+ return tribeBound(basis*ratio,1,1e80);
+}
+function tribeNeighbourClamp(e,basis){
+ const lo=tribeBound(basis*.65,1,1e80),hi=tribeBound(basis*1.35,1,1e80);
+ e.eps=tribeBound(Number.isFinite(e.eps)?e.eps:lo,lo,hi);return e.eps;
+}
 function tribeEconomy(d){
- const e=d.economy??={eps:0,reserve:0,level:0,era:epoch}
- if(!(e.eps>=1)){e.eps=Math.max(1,tribeWarRate()*.8);e.reserve=e.eps*120;e.era=epoch}
+ const e=d.economy??={eps:0,reserve:0,level:0,era:epoch},basis=tribeNeighbourBasis();
+ if(!(e.eps>=1)){
+  // New neighbour only: retain the original two minutes of initial supplies.
+  e.eps=tribeNeighbourTarget(d,e,basis);e.reserve=e.eps*120;e.era=epoch;e.balanceV2=2;
+ }else if(e.balanceV2!==2||e.era!==epoch){
+  // Migration or era change: align production at once, but preserve all real
+  // stock, existing trade terms, memory, war funds and queued battle snapshots.
+  e.eps=tribeNeighbourTarget(d,e,basis);e.era=epoch;e.balanceV2=2;
+ }else tribeNeighbourClamp(e,basis);
+ if(!Number.isFinite(e.weather)||e.weather<.65||e.weather>1.18)e.weather=tribeNeighbourWeatherTarget(d);
  return e
 }
 function tribeEconomyTick(d,dt){
  const e=tribeEconomy(d)
  if(!Number.isFinite(dt)||dt<=0||document.hidden||overlayPause)return
- if(e.era!==epoch){e.eps=Math.min(1e80,Math.max(e.eps*1.25,tribeWarRate()*.55));e.era=epoch}
- const c=tribeCampaign(d);if(c?.state==='active'){const floor=tribeWarRate()*(.52+.20*tribeUnit(d,epoch+1,724));if(e.eps<floor)e.eps=Math.min(floor,e.eps+(floor-e.eps)*(1-Math.exp(-dt/60)))}
- const gross=tribeNeighbourEffectiveEps(d)*Math.min(2,dt),charge=c?.state==='active'&&!d.war.truce?gross*c.enemyShare/100:0;if(charge)c.enemyFunded=Math.min(1e85,c.enemyFunded+charge);e.reserve=Math.min(1e85,e.reserve+gross-charge)
+ // Stable output changes after genuine upgrades. Ease normal adjustments;
+ // the relative safety bounds handle major purchases immediately.
+ const time=Math.min(2,dt),basis=tribeNeighbourBasis(),target=tribeNeighbourTarget(d,e,basis);
+ e.eps+=(target-e.eps)*(1-Math.exp(-time/22));tribeNeighbourClamp(e,basis);
+ e.weather+=(tribeNeighbourWeatherTarget(d)-e.weather)*(1-Math.exp(-time/10));
+ const c=tribeCampaign(d);
+ const gross=tribeNeighbourEffectiveEps(d)*time,charge=c?.state==='active'&&!d.war.truce?gross*c.enemyShare/100:0;if(charge)c.enemyFunded=Math.min(1e85,c.enemyFunded+charge);e.reserve=Math.min(1e85,e.reserve+gross-charge)
  const upkeep=e.eps*(180+Math.min(e.level,24)*5)
- const battle=tribeBattleBudget(d);if(e.reserve>=upkeep+(battle?.enemy??0)){e.reserve-=upkeep;e.level++;e.eps=Math.min(1e80,e.eps*1.12)}
+ const battle=tribeBattleBudget(d);if(e.reserve>=upkeep+(battle?.enemy??0)){e.reserve-=upkeep;e.level=Math.min(1e6,e.level+1)}
+}
+
+// ISKRA_TRIBE_CLIMATE_OPPORTUNITY_V1. Independently adapted neighbours:
+// a rainy player may face a heat-favouring rival. The seed never rerolls.
+function tribeCrisisContext(){
+ const drought=activeGreatDrought(),ice=activeFirstIce(),run=s.c.runs;
+ if(drought)return {key:'drought:'+run,severity:Math.max(.15,greatDroughtShare(drought)),kind:'heat',context:1};
+ if(ice)return {key:'ice:'+run,severity:Math.max(.15,firstIceShare(ice)),kind:'cold',context:3};
+ if(activeFlood())return {key:'flood:'+run+':'+s.weatherEnd,severity:.85,kind:'rain',context:2};
+ if(lastEvent>=0&&s.weatherEnd>clockNow()&&[DROUGHT_EVENT,FOREST_FIRE_EVENT,NORDOST,2].includes(lastEvent))return {key:'event:'+run+':'+lastEvent+':'+s.weatherEnd,severity:.75,kind:lastEvent===NORDOST?'cold':lastEvent===DROUGHT_EVENT?'heat':'damage',context:lastEvent===NORDOST?3:lastEvent===DROUGHT_EVENT?1:4};
+ return null;
+}
+function tribeNeighbourWeatherTarget(d){
+ const specialty=Math.min(4,Math.floor(tribeUnit(d,Math.max(0,epoch)+1,885)*5)),code=visibleAir(),crisis=tribeCrisisContext();
+ const rain=[3,4,5].includes(code),heat=code===7,cold=snowWeatherCodes.includes(code)||code===freezingRainCode||code===12,wind=code===6||code===12,clear=code===0;
+ const suit=crisis?.kind==='heat'?1:crisis?.kind==='cold'?2:crisis?.kind==='rain'?0:rain?0:heat?1:cold?2:wind?3:clear?4:-1;
+ let factor=suit===specialty?1.13:suit<0?1:([0,2].includes(suit)&&specialty===1||suit===1&&specialty===0)?.92:.98;
+ if(crisis)factor*=1-crisis.severity*(suit===specialty?.055:.19);
+ return tribeBound(factor,.65,1.18);
+}
+function tribeDecisionYield(d){
+ const bias=tribeMemoryBias(d),rep=tribeTradeRep(d),trust=tribeBound(d.trust,-100,100)/100;
+ // Cooperation improves access to trade; refusals and broken trust mildly
+ // hurt exchange efficiency. Existing pact/hardship/war modifiers are separate.
+ return tribeBound(1+.045*bias+.025*trust+.025*rep/100,.91,1.09);
+}
+const tribeCrisisHelpText={
+ ru:['Помощь соседей','Соседи видят, как стихия испытала ваше поселение, и предлагают часть своих запасов.','Принять помощь','Отказаться'],
+ en:['Aid from the neighbours','The neighbours see how the disaster has affected your settlement and offer some of their supplies.','Accept aid','Decline'],
+ de:['Hilfe der Nachbarn','Die Nachbarn sehen die Folgen der Katastrophe und bieten einen Teil ihrer Vorräte an.','Hilfe annehmen','Ablehnen'],
+ fr:['Aide des voisins','Les voisins constatent les effets de la catastrophe et proposent une partie de leurs réserves.','Accepter l’aide','Refuser'],
+ it:['Aiuto dei vicini','I vicini vedono le conseguenze della calamità e offrono parte delle loro scorte.','Accetta l’aiuto','Rifiuta'],
+ zh:['邻居的援助','邻居看到灾难对你们的影响，愿意提供部分储备。','接受援助','拒绝'],
+ tr:['Komşuların yardımı','Komşular felaketin etkisini görüyor ve stoklarının bir kısmını teklif ediyor.','Yardımı kabul et','Reddet']
+};
+function tribeCrisisWords(){return tribeCrisisHelpText[window.IskraI18n?.lang]||tribeCrisisHelpText.ru}
+function tribeCrisisChoice(d,ctx,id,basis=tribeNeighbourBasis(),current=Math.max(1,steady()||0)){
+ if(!ctx||ctx.severity<.25||d.war.fight||tribeWarActive(d))return null;
+ const p=tribePerson(d),trait=k=>tribeBound(Number(p[k]??50),0,100)/100;
+ const weakness=tribeBound(1-current/Math.max(1,basis),0,1),danger=ctx.severity*(.45+.55*weakness),trust=tribeBound(d.trust,-100,100)/100;
+ const care=.38*trait('honesty')+.37*trait('loyalty')+.25*trait('peacefulness');
+ const cunning=.43*(1-trait('honesty'))+.34*trait('greed')+.23*trait('vindictiveness');
+ const roll=tribeUnit(d,id,886);
+ if(d.trust>=25&&care>.58&&roll<tribeBound((.16+.63*care+.18*Math.max(0,trust))*danger,0,.68))return 'aid';
+ // One extra demand only, not a war command. Never use it to cross the
+ // automatic -100 war threshold, betray a viable pact or break a truce.
+ if(!d.war.truce&&!tribePactViable(d)&&d.trust>-85&&(d.trust<=-15||cunning>.65)&&roll<tribeBound((.10+.47*cunning+.26*Math.max(0,-trust))*danger,0,.48))return 'demand';
+ return null;
+}
+function tribeCrisisOffer(d,now,dt){
+ if(!(dt>0)||modal.open||atlas.open||board.open||d.pending)return false;
+ const ctx=tribeCrisisContext(),e=tribeEconomy(d);
+ if(!ctx||ctx.severity<.25||e.crisisKey===ctx.key||e.crisisAt>0&&now-e.crisisAt<300000)return false;
+ e.crisisKey=ctx.key;e.crisisAt=now;
+ const id=d.serial+1,basis=tribeNeighbourBasis(),choice=tribeCrisisChoice(d,ctx,id,basis);
+ if(choice==='aid'){
+  const reward=Math.floor(Math.min(e.reserve*.16,basis*30));
+  if(reward>=1){
+   d.serial=id;d.pending={id,kind:1,era:epoch,cost:0,reward,self:reward,goods:null,season:null,aid:true,...tribePendingVoice(d,1,id),context:ctx.context};
+   rememberHudEvent(tribeName()+': '+tribeCrisisWords()[0]);return true;
+  }
+ }else if(choice==='demand'){
+  d.serial=id;d.pending={id,kind:3,era:epoch,...tribeTradeTerms(d,3,Math.max(tribeWarRate(),basis*.60)),...tribePendingVoice(d,3,id),context:ctx.context};
+  d.trust=Math.max(-100,d.trust-4);tribeRemember(d,'demand');
+  rememberHudEvent(tribeName()+': '+tribeOfferText(d.pending)[0]);return true;
+ }
+ // Persist the one-shot deliberation even when the neighbour chooses silence.
+ return true;
 }
 function tribeExchangeEnergy(d,change){const e=tribeEconomy(d);e.reserve=tribeBound(e.reserve+change,0,1e85)}
 // ISKRA_TOWER_DEFENSE_V2. Five independent defense sites; level survives
@@ -48436,14 +48778,16 @@ function tribeAidCopy(d){
  let text='<p><b>Просьба о помощи.</b> Задержите тап на костре или золотой кнопке и отпустите, чтобы отправить соседям дымовой сигнал. Ответ зависит от отношений, прежних поступков и их запасов.</p>'
  if(a.pending)text+='<p>Ждём ответ · '+Math.ceil(a.pending.left)+' с активной игры.</p>'
  else if(a.wait>0)text+='<p>Следующая просьба через '+Math.ceil(a.wait)+' с активной игры.</p>'
- if(a.last)text+='<p>Последний ответ: '+(a.last.ok?'помощь +'+fmt(a.last.amount)+' ϟ':a.last.reason==='war'?'отказ из-за конфликта':a.last.reason==='reserve'?'недостаточно запасов':'отказ')+'. '+tribeReplyText(a.last.reply)+'</p>'
+ if(a.last)text+='<p>Последний ответ: '+(a.last.ok?'помощь +'+fmt(a.last.amount)+' ϟ':a.last.reason==='war'?'отказ из-за конфликта':a.last.reason==='reserve'?'недостаточно запасов':'отказ')+'. '+'</p>'
  return text
 }
 function tribeTick(dt=0){
  if(!booted||!tribeKnown()||document.hidden||offlineTick||overlayPause)return false
  const d=tribeState(),now=clockNow();prewarmTribeDawnWar(d);const aid=tribeAidTick(d,dt),extreme=tribeWarTick(d,dt)||aid
  const strategy=tribeStrategyTick(d,dt)
- if(d.pending||now<d.next)return extreme||strategy
+ if(d.pending)return extreme||strategy;
+ if(tribeCrisisOffer(d,now,dt))return true;
+ if(now<d.next)return extreme||strategy
  const id=++d.serial,kind=tribeTradeKind(id,d)
  // Freeze the terms when the message arrives. Production never re-prices
  // an offer, and repeatedly opening the panel cannot create new offers.
@@ -48592,7 +48936,7 @@ function tribeFaceTapWarnVisible(d,now=clockNow()){
 }
 function tribeFaceTapPaintWarning(d){
  const row=atlasBody.querySelector('[data-tribe-face-warning]');if(!row)return;
- const visible=tribeFaceTapWarnVisible(d),label=tribeFaceTapWarningLabel[window.IskraI18n?.lang]||tribeFaceTapWarningLabel.ru;
+ const visible=tribeFaceTapWarnVisible(d),label=tribeFaceTapWarningLabel[window.IskraI18n?.lang]||tribeFaceTapWarningLabel.ru;const quote=atlasBody.querySelector('[data-tribe-face-comment]');if(quote){const line=visible?tribeDiplomatTapFlair(d):'';if(quote.hidden===visible)quote.hidden=!visible;if(quote.textContent!==line)quote.textContent=line;}
  if(row.hidden===visible)row.hidden=!visible;
  if(row.textContent!==label)row.textContent=label;
 }
@@ -48683,10 +49027,35 @@ function tribeFaceFrame(ms){
  f.raf=requestAnimationFrame(tribeFaceFrame)
 }
 function tribeFaceEnsure(){
+ tribeFaceIntroMark();
  const f=tribeFaceAnim;if(!tribeFaceVisible()){tribeFaceStop();return}
  if(tribeFaceMotion.matches){tribeFaceStop();tribeFaceSample();f.current.set(f.target.shape);tribeFaceDraw(0,true);if(f.target.tapActive){const r=tribeFaceTapReaction;f.tapStillTimer=setTimeout(()=>{f.tapStillTimer=0;if(tribeFaceVisible()&&f.owner===r.owner){tribeFaceSample();f.current.set(f.target.shape);tribeFaceDraw(0,true)}},Math.max(1,r.until-performance.now()+20))}return}
  if(!f.raf){f.last=0;f.sampleAt=0;f.drawAt=0;f.lastDraw=0;f.raf=requestAnimationFrame(tribeFaceFrame)}
 }
+
+// ISKRA_TRIBE_FACE_INTRO_V1. The personality is hidden; tell the player
+// once per save how the face works, never list statistics or reveal goals.
+const tribeFaceIntroWords={
+ ru:'В каждом цикле у соседа свой характер. Его черты скрыты: понять намерения можно только по поступкам и эмоциям.',
+ en:'Your neighbour has a different personality in each cycle. Their traits are hidden: read their intentions from their actions and emotions.',
+ de:'Dein Nachbar hat in jedem Zyklus einen anderen Charakter. Seine Eigenschaften bleiben verborgen: Erkenne seine Absichten an Taten und Gefühlen.',
+ fr:'Le voisin a un caractère différent à chaque cycle. Ses traits sont cachés : ses actes et ses émotions révèlent ses intentions.',
+ it:'Il vicino ha un carattere diverso in ogni ciclo. I suoi tratti sono nascosti: puoi intuire le sue intenzioni solo da azioni ed emozioni.',
+ zh:'每个轮回中，邻居都有自己的性格。性格特质是隐藏的，你只能通过他的行为和情绪判断他的意图。',
+ tr:'Komşunun kişiliği her döngüde farklıdır. Karakter özellikleri gizlidir: niyetini yalnızca davranışları ve duygularından anlayabilirsin.'
+};
+let tribeFaceIntroOwner=null;
+function tribeFaceIntroCopy(){
+ if(archive().tribeFaceIntroSeenV1&&tribeFaceIntroOwner!==s.c)return '';
+ const words=tribeFaceIntroWords[window.IskraI18n?.lang]||tribeFaceIntroWords.ru;
+ return '<p data-tribe-face-intro role="note">'+esc(words)+'</p>'
+}
+function tribeFaceIntroMark(){
+ if(!tribeFaceVisible()||archive().tribeFaceIntroSeenV1||!atlasBody.querySelector('[data-tribe-face-intro]'))return;
+ const owner=s.c;archive().tribeFaceIntroSeenV1=true;tribeFaceIntroOwner=owner;
+ setTimeout(()=>{if(s.c===owner&&booted)save()},0)
+}
+
 function tribeFaceMount(){
  const f=tribeFaceAnim;tribeFaceStop();const node=atlasBody.querySelector('[data-tribe-face]');f.node=node;f.refs=null;if(!node)return;
  const ref=(key,side='')=>node.querySelector('[data-face-'+key+(side?'="'+side+'"':'')+']');
@@ -48694,24 +49063,84 @@ function tribeFaceMount(){
  tribeFaceSample();if(tribeFaceMotion.matches)f.current.set(f.target.shape);tribeFaceDraw(0,tribeFaceMotion.matches);tribeFaceEnsure()
 }
 
+/* ISKRA_DIPLOMAT_OVERVIEW_V1 — separate spoken dialogue from gameplay facts. */
+const tribeOverviewOpen=new Set();
+function tribeOverviewCapture(){
+ for(const el of atlasBody.querySelectorAll('details[data-overview-scroll]')){
+  const key=el.dataset.overviewScroll;
+  if(el.open)tribeOverviewOpen.add(key);else tribeOverviewOpen.delete(key);
+ }
+}
+function tribeOverviewScroll(key,title,contents){
+ return '<details class="tribeOverviewScroll" data-overview-scroll="'+key+'"'+(tribeOverviewOpen.has(key)?' open':'')+'><summary><span>'+title+'</span><span class="overviewScrollChevron" aria-hidden="true">⌄</span></summary><div class="tribeOverviewScrollBody">'+contents+'</div></details>';
+}
+function tribeSpeechCaption(){
+ return ({ru:'Слова соседа',en:'Neighbour says',tr:'Komşunun sözleri',de:'Der Nachbar sagt',fr:'Le voisin dit',zh:'邻居的话',it:'Il vicino dice'})[tribeDiplomatLocale().split('-')[0]]||'Слова соседа'
+}
+function tribeOfferSpeech(p){
+ const [title]=tribeOfferText(p);
+ if(p.aid===true){
+  const words=tribeCrisisWords(); return {title,spoken:tribeDiplomatOfferFlair(p),notes:words[1]};
+ }
+ const pool=tribeVoicePools[Math.min(2,p.era)][p.kind],line=pool[(p.voice??0)%pool.length];
+ // The original authored message and contextual character voice are speech,
+ // while all explicit mechanics and weather/transaction facts are separate.
+ let notes='';
+ if(p.kind===1&&Number.isInteger(p.goods)&&tribeGoods[p.goods])notes='Товар: '+tribeGoods[p.goods]+'.';
+ if(p.kind===3)notes+=(notes?' ':'')+'Отношения уже ухудшились на 4 пункта при получении требования (до нижней границы).';
+ if(p.context&&tribeContexts[p.context])notes+=(notes?' ':'')+tribeContexts[p.context];
+ return {title,spoken:line[1]+' '+tribeDiplomatOfferFlair(p)+(tribeEchoes[p.echo??0]||''),notes}
+}
+function tribeSpeechMarkup(speech){
+ return '<div class="tribeSpeechBubble"><div class="tribeSpeechCaption">'+esc(tribeSpeechCaption())+'</div>'+speech+'<p class="tribeSpeechTap" data-tribe-face-comment hidden></p></div>'
+}
+function tribeOverviewStyles(){
+ if(document.getElementById('ISKRA_DIPLOMAT_OVERVIEW_STYLE_V1'))return;
+ const style=document.createElement('style');style.id='ISKRA_DIPLOMAT_OVERVIEW_STYLE_V1';
+ style.textContent=`#atlas #atlasBody article.tribeDiplomacyCard>.tribeDiplomacyCopy>.tribeSpeechRow{display:grid!important;grid-template-columns:minmax(65px,116px) minmax(0,1fr);align-items:start;gap:12px;width:100%;margin-bottom:12px}
+#atlas #atlasBody .tribeSpeechRow .tribePortraitHeader{display:flex!important;flex-direction:column;align-items:center;text-align:center;gap:4px;min-width:0;margin:0!important}
+#atlas #atlasBody .tribeSpeechRow .tribePortraitHeader>strong{font-size:clamp(12px,1.8vw,16px)!important;width:100%;overflow-wrap:anywhere;line-height:1.2}
+#atlas #atlasBody .tribeSpeechBubble{position:relative;min-width:0;box-sizing:border-box;padding:10px 12px;border:1px solid #c9a76b;border-left:3px solid #e7c780;border-radius:8px;background:linear-gradient(145deg,#463a26,#312a20);color:#fff1cf;box-shadow:inset 0 1px 0 #f6d69d24,0 2px 6px #0005;font-size:clamp(15px,2.1vw,18px);line-height:1.4;overflow-wrap:anywhere}
+#atlas #atlasBody .tribeSpeechBubble:before{content:'';position:absolute;left:-9px;top:24px;width:12px;height:12px;transform:rotate(45deg);background:#493c29;border-left:1px solid #e7c780;border-bottom:1px solid #e7c780;pointer-events:none}
+#atlas #atlasBody .tribeSpeechCaption{color:#e6c283;text-transform:none;font-weight:700;font-size:.82em;letter-spacing:.03em;margin:0 0 6px}
+#atlas #atlasBody .tribeSpeechBubble blockquote{margin:0;padding:0;border:0;color:inherit;font-style:normal;line-height:1.42}
+#atlas #atlasBody .tribeSpeechBubble .tribeSpeechTopic{display:block;color:#ffdf9a;font-weight:700;margin-bottom:4px}
+#atlas #atlasBody .tribeSpeechBubble .tribe-stated-intention{font-size:.92em;color:#e3d1a7;padding-top:5px;border-top:1px solid #bc98534a}
+#atlas #atlasBody .tribeSpeechTap{color:#ffc795;font-weight:600;margin-top:8px!important}#atlas #atlasBody .tribeSpeechTap[hidden]{display:none!important}
+#atlas #atlasBody .tribeSpeechFacts{padding:7px 9px;border-left:2px solid #9a8562;background:#28272299;color:#e4dbc6;font-size:clamp(13px,1.9vw,16px);border-radius:4px}
+#atlas #atlasBody details.tribeOverviewScroll{box-sizing:border-box;width:100%;min-width:0;max-width:100%;margin:8px 0;border:1px solid #a68d5c;border-radius:8px;background:linear-gradient(150deg,#423729,#302a22);overflow:hidden}
+#atlas #atlasBody details.tribeOverviewScroll>summary{display:flex;justify-content:space-between;align-items:center;gap:8px;list-style:none;padding:9px 13px;color:#ffe0a2;font-size:clamp(15px,2.3vw,19px);font-weight:700;cursor:pointer;min-height:44px;box-sizing:border-box;touch-action:manipulation;overflow-wrap:anywhere}
+#atlas #atlasBody details.tribeOverviewScroll>summary::-webkit-details-marker{display:none}
+#atlas #atlasBody details.tribeOverviewScroll>summary:focus-visible{outline:2px solid #ffe0a2;outline-offset:-3px}
+#atlas #atlasBody .overviewScrollChevron{color:#e8c17a;font-size:23px;line-height:1;flex:0 0 auto;transition:transform .16s}
+#atlas #atlasBody details.tribeOverviewScroll[open]>summary .overviewScrollChevron{transform:rotate(180deg)}
+#atlas #atlasBody .tribeOverviewScrollBody{padding:2px 7px 7px;border-top:1px solid #8e75484f}
+#atlas #atlasBody details.tribeOverviewScroll:not([open]) .tribeOverviewScrollBody{display:none!important}
+#atlas #atlasBody .tribeOverviewScrollBody article{margin:4px 0;width:100%!important}
+@media(max-width:520px),(max-height:500px){#atlas #atlasBody article.tribeDiplomacyCard>.tribeDiplomacyCopy>.tribeSpeechRow{grid-template-columns:minmax(59px,88px) minmax(0,1fr);gap:8px}#atlas #atlasBody .tribeSpeechBubble{padding:8px;font-size:clamp(14px,2.2vw,17px)}#atlas #atlasBody .tribeSpeechRow .tribePortraitHeader>strong{font-size:12px!important}#atlas #atlasBody details.tribeOverviewScroll>summary{padding:6px 9px;min-height:42px}}
+@media(prefers-reduced-motion:reduce){#atlas #atlasBody .overviewScrollChevron{transition:none}}`;
+ document.head.append(style)
+}
+
 function tribePanel(){
+ tribeOverviewStyles();
  if(!tribeKnown())return ''
  const d=tribeState(),p=d.pending,t=d.trust,signed=t>0?'+'+t:String(t),friend=life().friend
  const tapLabel=tribeFaceTapLabel[window.IskraI18n?.lang]||tribeFaceTapLabel.ru;
- const makeCard=(title,body,actions='')=>'<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><div class="tribePortraitHeader"><button type="button" class="tribeFaceTap" data-tribe-face-tap aria-label="'+esc(tapLabel)+'">'+tribeFaceMarkup()+'</button><strong>'+title+'</strong></div><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
- let copy='<b data-tribe-trust-label>'+tribeLabel(t)+'</b> · отношения <span data-tribe-trust-value aria-live="polite">'+signed+'</span> / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')+tribeMailboxCopy(d)+ '<p class="tribeFaceWarning" data-tribe-face-warning role="status"'+(tribeFaceTapWarnVisible(d)?'':' hidden')+'>'+esc(tribeFaceTapWarningLabel[window.IskraI18n?.lang]||tribeFaceTapWarningLabel.ru)+'</p>'
- const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(tribeNeighbourEffectiveEps(d))+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)+tribeGoalStatement(d)
- if(d.lastReply)copy+='<p>'+tribeReplyText(d.lastReply)+'</p>';else if(d.last)copy+='<p>'+d.last+'</p>'
+ const makeCard=(title,body,actions='',speech='')=>'<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><div class="tribeSpeechRow"><div class="tribePortraitHeader"><button type="button" class="tribeFaceTap" data-tribe-face-tap aria-label="'+esc(tapLabel)+'">'+tribeFaceMarkup()+'</button><strong>'+title+'</strong></div>'+tribeSpeechMarkup(speech)+'</div><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
+ let copy='<b data-tribe-trust-label>'+tribeLabel(t)+'</b> · отношения <span data-tribe-trust-value aria-live="polite">'+signed+'</span> / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')+tribeMailboxCopy(d)+tribeFaceIntroCopy()+ '<p class="tribeFaceWarning" data-tribe-face-warning role="status"'+(tribeFaceTapWarnVisible(d)?'':' hidden')+'>'+esc(tribeFaceTapWarningLabel[window.IskraI18n?.lang]||tribeFaceTapWarningLabel.ru)+'</p>'
+ const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b><span data-tribe-economy="eps">'+fmt(tribeNeighbourEffectiveEps(d))+'</span> ϟ/с</b> · запас <span data-tribe-economy="reserve">'+fmt(e.reserve)+'</span> ϟ · развитие <span data-tribe-economy="level">'+e.level+'</span>.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)
+ let speech=tribeGoalStatement(d);if(!d.lastReply&&d.last)copy+='<p>'+esc(d.last)+'</p>'
  if(t===100)copy+='<p><b>Помощь союзников:</b> каждые 5 минут активной игры соседи дарят энергию до '+tribeAllianceSeconds(d)+' секунд текущей выработки, если хватает запасов. Следующая помощь через '+Math.ceil(d.extremeWait)+' с.</p>'
  if(epoch<2&&(t<=-60||d.war.declared||d.war.truce||d.war.recovery||d.war.fight))copy+='<p>Военное положение и способы переговоров — ниже.</p>'
  if(d.extremeLast)copy+='<p>Последнее особое событие: '+(d.extremeLast.kind===1?'получено +':'потеряно −')+fmt(d.extremeLast.amount)+' ϟ.</p>'
- if(!p)return makeCard(tribeName(),copy+'<p>Пока новых посланий нет.</p>')+tribeStrategyCopy(d)
- const [title,desc]=tribeOfferText(p),trade=p.kind===1,poor=s.e<p.cost||tribeEconomy(d).reserve+p.cost<p.reward
- const fair=p.kind===3?'Выплатить · −'+fmt(p.cost)+' ϟ · отношения +10':trade?'Обменять · −'+fmt(p.cost)+' / +'+fmt(p.reward)+' ϟ · отношения +8 · репутация +12':'Помочь · −'+fmt(p.cost)+' ϟ · отношения +14'
- const selfAllowed=d.trust>-25&&p.self>p.cost
- copy+='<p data-tribe-pending-message="'+p.id+'"><b>'+title+'</b><br>'+desc+'</p><p>Послание не исчезнет, пока вы не ответите. Новые условия не меняются, пока вы выбираете ответ.</p>'
- if(!selfAllowed)copy+='<p>Соседи пока не согласны на невыгодные сделки. Помощь вернёт доверие.</p>'
- return makeCard(tribeName(),copy,button(fair,'tribe-accept',p.id,poor)+button('Отказать · отношения −'+(p.kind===3?16:8),'tribe-refuse',p.id)+ (selfAllowed?button((trade?'Завысить цену':'Потребовать плату')+' · −'+fmt(p.cost)+' / +'+fmt(p.self)+' ϟ · отношения −24'+(trade?' · репутация −22':'')+' · развитие соседей −20% / 90 с'+(tribeStrategy(d).pact?' · разрыв договора':''),'tribe-self',p.id,poor||tribeEconomy(d).reserve+p.cost<p.self):''))+tribeStrategyCopy(d)
+ if(!p){const last=d.lastReply||tribeAidState(d).last?.reply;speech='<blockquote>'+esc(last?tribeReplyText(last):tribeDiplomatIdleFlair(d))+'</blockquote>'+speech;return makeCard(tribeName(),copy+'<p>Пока новых посланий нет.</p>','',speech)+tribeStrategyCopy(d)}
+ const dialogue=tribeOfferSpeech(p),trade=p.kind===1,poor=s.e<p.cost||tribeEconomy(d).reserve+p.cost<p.reward
+ const fair=p.aid?tribeCrisisWords()[2]+' · +'+fmt(p.reward)+' ϟ':p.kind===3?'Выплатить · −'+fmt(p.cost)+' ϟ · отношения +10':trade?'Обменять · −'+fmt(p.cost)+' / +'+fmt(p.reward)+' ϟ · отношения +8 · репутация +12':'Помочь · −'+fmt(p.cost)+' ϟ · отношения +14'
+ const selfAllowed=!p.aid&&d.trust>-25&&p.self>p.cost
+ speech='<blockquote data-tribe-pending-message="'+p.id+'"><span class="tribeSpeechTopic">'+esc(dialogue.title)+'</span>'+esc(dialogue.spoken)+'</blockquote>'+speech;if(dialogue.notes)copy+='<p class="tribeSpeechFacts">'+esc(dialogue.notes)+'</p>';copy+='<p>Послание не исчезнет, пока вы не ответите. Новые условия не меняются, пока вы выбираете ответ.</p>'
+ if(!p.aid&&!selfAllowed)copy+='<p>Соседи пока не согласны на невыгодные сделки. Помощь вернёт доверие.</p>'
+ return makeCard(tribeName(),copy,button(fair,'tribe-accept',p.id,poor)+button(p.aid?tribeCrisisWords()[3]:'Отказать · отношения −'+(p.kind===3?16:8),'tribe-refuse',p.id)+ (selfAllowed?button((trade?'Завысить цену':'Потребовать плату')+' · −'+fmt(p.cost)+' / +'+fmt(p.self)+' ϟ · отношения −24'+(trade?' · репутация −22':'')+' · развитие соседей −20% / 90 с'+(tribeStrategy(d).pact?' · разрыв договора':''),'tribe-self',p.id,poor||tribeEconomy(d).reserve+p.cost<p.self):''),speech)+tribeStrategyCopy(d)
 }
 function tribeTowerRowText(d,i,rate=tribeWarRate()){
  const states=tribeTowerStates(d.war),levels=tribeTowerLevels(d.war),state=states[i],level=levels[i];
@@ -48920,15 +49349,24 @@ function tribeWarPanel(){
    if(tribeWarActive(d)){const c=tribeWarCost('tribe-counter',d);actions+=button('Ответный поход · '+fmt(c)+' ϟ'+(!barracksReady()?' · строятся казармы':!tribeHanReady()?' · подготовка армии':weather.halt?' · стихия':''),'tribe-counter',0,w.cooldown>0||s.e<c||!tribeHanReady()||!barracksReady()||weather.halt)}
   }
  }
- return '<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><strong>Война и защита</strong><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
+ return tribeOverviewScroll('war','Война и защита','<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>')
 }
 
 // ISKRA_TRIBE_PANEL_LIVE_V1 — income and weather keep changing with the
 // chronicle open, while its initial cards persist. Update only control state
 // and price text, never rebuild the panel, reset scroll or steal focus.
+
+function tribePaintEconomy(d){
+ const e=tribeEconomy(d),values={eps:fmt(tribeNeighbourEffectiveEps(d)),reserve:fmt(e.reserve),level:String(e.level)};
+ for(const k of Object.keys(values)){
+  const node=atlasBody.querySelector('[data-tribe-economy="'+k+'"]');
+  if(node&&node.textContent!==values[k])node.textContent=values[k];
+ }
+}
+
 function tribeUpdatePanelButtons(){
  if(pane!==0||!tribeKnown())return;
- tribeFaceEnsure();tribeFaceTapPaintTrust(tribeState());
+ tribeFaceEnsure();tribeFaceTapPaintTrust(tribeState());tribePaintEconomy(tribeState());
  const buttons=atlasBody.querySelectorAll('button[data-action^="tribe-"]');
  if(!buttons.length)return;
  const d=tribeState(),w=d.war,p=d.pending,x=tribeStrategy(d),e=tribeEconomy(d),towers=tribeTowerStates(w);
@@ -48942,7 +49380,7 @@ function tribeUpdatePanelButtons(){
   switch(act){
    case 'tribe-accept': off=!p||id!==p.id||s.e<p.cost||reserve+p.cost<p.reward;break;
    case 'tribe-refuse': off=!p||id!==p.id;break;
-   case 'tribe-self': off=!p||id!==p.id||d.trust<=-25||p.self<=p.cost||s.e<p.cost||reserve+p.cost<p.self;break;
+   case 'tribe-self': off=!p||p.aid||id!==p.id||d.trust<=-25||p.self<=p.cost||s.e<p.cost||reserve+p.cost<p.self;break;
    case 'tribe-pact-coop': off=block||x.pact===1||d.trust<20;break;
    case 'tribe-pact-trade': off=block||x.pact===2||d.trust<45||tribeTradeRep(d)<0;break;
    case 'tribe-pact-end': off=block||!x.pact;break;
@@ -48986,15 +49424,15 @@ function tribeRespond(act,id){
  const d=tribeState(),p=d.pending
  if(!p||id!==p.id)return false
  let delta,msg
- if(act==='tribe-refuse'){delta=p.kind===3?-16:-8;msg='Вы отказали. Соседи недовольны.'}
+ if(act==='tribe-refuse'){delta=p.aid?0:p.kind===3?-16:-8;msg=p.aid?tribeCrisisWords()[3]:'Вы отказали. Соседи недовольны.'}
  else if(act==='tribe-accept'&&s.e>=p.cost&&tribeEconomy(d).reserve+p.cost>=p.reward){s.e-=p.cost;tribeExchangeEnergy(d,p.cost-p.reward);if(p.reward)add(p.reward);delta=p.kind===3?10:p.kind===1?8:14;msg=p.kind===3?'Соседи приняли компенсацию.':p.kind===1?'Соседи довольны обменом.':'Соседи благодарят за помощь.'}
- else if(act==='tribe-self'&&d.trust>-25&&p.self>p.cost&&s.e>=p.cost&&tribeEconomy(d).reserve+p.cost>=p.self){s.e-=p.cost;tribeExchangeEnergy(d,p.cost-p.self);add(p.self);delta=-24;msg='Вы получили выгоду, но соседи считают сделку несправедливой.'}
+ else if(act==='tribe-self'&&!p.aid&&d.trust>-25&&p.self>p.cost&&s.e>=p.cost&&tribeEconomy(d).reserve+p.cost>=p.self){s.e-=p.cost;tribeExchangeEnergy(d,p.cost-p.self);add(p.self);delta=-24;msg='Вы получили выгоду, но соседи считают сделку несправедливой.'}
  else return false
  if(p.kind===1&&act!=='tribe-refuse'&&!d.war.fight)d.war.caravan=35
- if(p.kind===1&&act!=='tribe-refuse')d.tradeRep=tribeBound(tribeTradeRep(d)+(act==='tribe-accept'?12:-22),-100,100)
+ if(p.kind===1&&!p.aid&&act!=='tribe-refuse')d.tradeRep=tribeBound(tribeTradeRep(d)+(act==='tribe-accept'?12:-22),-100,100)
  const answer=act==='tribe-refuse'?(p.kind===3?'denied':'refuse'):act==='tribe-self'?'greed':p.kind===3?'paid':p.kind===1?'fair':'help'
- d.lastReply=tribeReplyVoice(d,answer,p.id,p.tone);const natural=tribeReplyText(d.lastReply)
- d.trust=tribeBound(d.trust+delta,-100,100);tribeRemember(d,answer);if(act==='tribe-self')tribeDisrupt(d,90,.8);d.pending=null
+ d.lastReply=p.aid&&act==='tribe-refuse'?null:tribeReplyVoice(d,p.aid?'aidok':answer,p.id,p.tone);const natural=p.aid&&act==='tribe-refuse'?tribeCrisisWords()[3]:tribeReplyText(d.lastReply)
+ d.trust=tribeBound(d.trust+delta,-100,100);if(!p.aid||act!=='tribe-refuse')tribeRemember(d,p.aid?'receiveAid':answer);if(act==='tribe-self')tribeDisrupt(d,90,.8);d.pending=null
  // A single saved cooldown (5–10 minutes) prevents farming by reopening,
  // refusing, reloading or switching away. Neglect never affects trust.
  d.next=clockNow()+300000+Math.max(0,-d.trust)*3000
@@ -49127,7 +49565,7 @@ function cycleReset(depth=0,cause=''){
   if(waitingPrestige){wonDry.run=c.runs;wonDry.rainUntil=0;wonDry.receiptSeen=true}
   else archive().greatDroughtV1=null;
  }
- wellPaidAt=-Infinity;sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();for(const label of sparkTapLabels){label.at=-Infinity;label.amount=0;label.critical=false}sparkTapSlot=0;clearDoubleIncome();delete c.doubleGuest;clearFirstEnergyGuide()
+ wellPaidAt=-Infinity;sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();for(const label of sparkTapLabels){label.at=-Infinity;label.amount=0;label.critical=false}sparkTapSlot=0;resetCriticalTap();clearDoubleIncome();delete c.doubleGuest;clearFirstEnergyGuide()
  const fixedCarry=archive().weeklyReleasePrestigeM??wonDry?.releasePrestigeM;
  const carriedM=dryWin&&Number.isSafeInteger(fixedCarry)&&fixedCarry>=1?fixedCarry:s.m+n;
  s={...fresh(depth?1:carriedM),c,b}
@@ -50122,7 +50560,7 @@ function civicNormalize(raw){
  return s
 }
 function civicLedger(){return s.b.council??(s.b.council=civicBlank())}
-function civicEnabled(){return !!(epoch>=1&&score>=8&&(s.b.answers.length||s.c.world&&score>=15))}
+function civicEnabled(){return false}
 function civicEligible(v,h,weather=climate(),late=night()){
  if(epoch<v.era)return false
  if(v.era<8&&s.c.world&&v.zone==='Долина')return false
@@ -50200,7 +50638,7 @@ function civicPower(i){
 }
 function civicJoy(){return civicBuff()?.id===8?civicEffects[8][1]:0}
 function civicTick(dt){
- if(!booted||!civicEnabled()||offlineTick||vkHidden||document.hidden||overlayPause||!Number.isFinite(dt)||dt<=0||dt>1.3)return
+ if(!booted||offlineTick||vkHidden||document.hidden||overlayPause||!Number.isFinite(dt)||dt<=0||dt>1.3)return;if(!civicEnabled()){const old=s.b?.council;if(old?.buff){old.play=Math.min(2e12,old.play+Math.round(dt*1000));if(old.buff.until<=old.play)old.buff=null}return}
  const h=civicLedger(),before=h.pending?.serial??-1
  h.play=Math.min(2e12,h.play+Math.round(dt*1000))
  if(h.buff&&h.buff.until<=h.play)h.buff=null
@@ -50410,7 +50848,7 @@ function eraReplayBlockReason(){
 function eraReplayRefreshScene(){
  wellPaidAt=-Infinity;sparkVfx.clear();sparkFirstPayout.clear();sparkLevelVfx.clear();
  for(const label of sparkTapLabels){label.at=-Infinity;label.amount=0;label.critical=false}
- sparkTapSlot=0;clearDoubleIncome();clearFirstEnergyGuide();mountainParty=null;
+ sparkTapSlot=0;resetCriticalTap();clearDoubleIncome();clearFirstEnergyGuide();mountainParty=null;
  epoch=-1;leader=-1;plotKey='';signature='';focusGroup=-1;filterBar.value=-1;lastEvent=-1;
  lastLife=clockNow();nextMobileMeadowFrame=null;
  schedule(s.time);switchTab(false);advance();economy();weatherTick();checkStar();save();render()
@@ -50798,7 +51236,7 @@ function findRelic(feedback=true){
  if(pool.length){let id=pool[Math.floor(Math.random()*pool.length)];c.relic.push(id);if(feedback)explain(relics[id]+' · '+relicEffect(id))}
  else {c.xp++;if(feedback)explain('Коллекция полна · +1 эссенция')}
 }
-const issue=()=>score>=[5,45,370,575][s.b.answers.length]&&epoch>=[1,2,6,7][s.b.answers.length]
+const issue=()=>false
 function record(){
  let c=s.c,b=s.b,l=s.l
  const observedPeak=Math.floor(uiRenderSnapshot().steady())
@@ -50809,19 +51247,9 @@ function record(){
  // semantics while avoiding 300 callbacks and quadratic includes scans.
  const won=new Set(c.wins);for(let i=0;i<l.length;i++)for(let j=0;j<marks.length&&l[i]>=marks[j];j++){const id=i*10+j;if(!won.has(id)){won.add(id);c.wins.push(id)}}
  c.xp+=Math.floor(c.wins.length/10)-Math.floor(count/10)
- let before=c.heroes.length,talent=score+c.trips*20+c.runs*40
  nextHero=10+Math.floor(2.4*c.heroes.length**1.91)
- while(c.heroes.length<100&&talent>=nextHero){
-  const candidate=pioneers.findIndex((_,i)=>!c.heroes.includes(i)&&advisorEra(i)<=epoch)
-  if(candidate<0)break
-  c.heroes.push(candidate)
-
-  nextHero=10+Math.floor(2.4*c.heroes.length**1.91)
- }
- if(c.heroes.length>before)pop(c.heroes.length-before>1?'Новых советников · '+(c.heroes.length-before):'Советник · '+pioneers[c.heroes.at(-1)],130,132)
  if(b.answers[3]===2&&epoch>=7)addUnique(c.techs,7)
- let checks=[leader===1&&l[2]>=25,l[22]>=25&&l[28]>=(advisor(4)?12:25),leader===0&&!l[5]&&!l[7],l[6]>=25&&!l[8],wonderEraDone(wonderEra(1))&&l[8]>=25,l[28]>=50,c.techs.includes(7),c.tree[3]>=5&&c.techs.includes(6)]
- if(score>=125)checks.forEach((ok,i)=>{if(ok&&addUnique(c.secrets,i)){b.path=i;pop(pathsHidden[i],160,145)}})
+ /* secret path unlock retired; historical flags remain */
 }
 function eraWonderGate(era=epoch){
  const ids=eraWonderIds(era),selected=wonderSelection(s.c,era)
@@ -51168,6 +51596,7 @@ function terrainIcon(i){
 const card=(title,body,action='')=>'<article><div><strong>'+title+'</strong><div>'+body+'</div></div>'+action+'</article>'
 const timer=a=>'<small data-end="'+a.end+'">'+(a.end<=clockNow()?'Готово':waitTime(a.end-clockNow()))+'</small>'
 function command(act,i){
+ if(act==='path'||act==='answer'||act==='civic-answer'||act==='hero')return;
  if(act==='wonder-finance-open'||earlyWonderEra()&&act==='wonder-choose'){showEarlyWonderOffer();return}
  if(earlyWonderEra()&&(act==='build'||act==='wonder-confirm')){startEarlyWonder(i);return}
  if(act==='finish'&&s.c.build&&earlyWonderEra(wonderEra(s.c.build.id),s.c.build.world))return
@@ -51281,6 +51710,7 @@ function command(act,i){
  render();save();panel()
 }
 function panel(){
+ tribeOverviewCapture();if(pane===1)pane=0;
  if(EARTH_ONLY&&pane===5)pane=4
  if([0,1,4].includes(sets.findIndex(a=>a.includes(pane)))&&!chronicleGroupKnown(sets.findIndex(a=>a.includes(pane))))pane=encyclopediaAvailable()?11:13
  if(pane===11&&!encyclopediaAvailable())pane=0
@@ -51292,26 +51722,13 @@ function panel(){
  if(!pane){
   html='<h3>'+cityTitle(epoch,cityDevelopmentRoute().group)+' · '+eraOutputLabel(civilOutput)+'</h3>'+card(['Весна','Лето','Осень','Зима'][climate()]+' · '+(night()?'Ночь':'День'),branches[calendarClimate()]+' +10%'+(holidayWinterActive()?' по игровому календарю':'')+' · чем больше счастливых жителей, тем выше выработка')
   html+=tribePanel()+tribeWarPanel()
-  html+=card('Счастье жителей · '+joy+'%', 'Сейчас выработка источников выше на '+ru.format(joy/2)+'%, множитель населения ×'+ru.format(.5+joy/100)+'. Каждые 10 пунктов счастья дают +5% к выработке и +0,1 к множителю населения. Чем больше жителей в городе, тем выше дополнительный бонус к производству. Повышайте уровни источников из списка потребностей и активируйте колодец.'+(epoch>=2?' Можно также построить Колизей.':'')+''+tribeWarMoodCopy()+weatherJoyCopy())
-  html+=card('Что нужно жителям',happinessNeeds().map(x=>esc(x.name)+' '+x.lv+'/'+x.req+' ур. · +'+ru.format(x.points)+' / '+ru.format(x.max)).join('<br>')+happinessMilestoneHtml()+happinessResearchHtml()+happinessWarHtml()+happinessFinalHtml())
+  html+=tribeOverviewScroll('happiness','Счастье жителей · '+joy+'%',card('Выработка', 'Сейчас выработка источников выше на '+ru.format(joy/2)+'%, множитель населения ×'+ru.format(.5+joy/100)+'. Каждые 10 пунктов счастья дают +5% к выработке и +0,1 к множителю населения. Чем больше жителей в городе, тем выше дополнительный бонус к производству. Повышайте уровни источников из списка потребностей и активируйте колодец.'+(epoch>=2?' Можно также построить Колизей.':'')+''+tribeWarMoodCopy()+weatherJoyCopy())+card('Что нужно жителям',happinessNeeds().map(x=>esc(x.name)+' '+x.lv+'/'+x.req+' ур. · +'+ru.format(x.points)+' / '+ru.format(x.max)).join('<br>')+happinessMilestoneHtml()+happinessResearchHtml()+happinessWarHtml()+happinessFinalHtml()))
   if(expeditionSignalKnown()&&!c.trips&&!c.trip)html+=card('Первая экспедиция','Откройте новость о разведке, выберите маршрут и оплатите снаряжение. Минутный поход даёт энергию и ресурсы, но не экипируемые артефакты.',button('К новостям','tab',13))
-  if(issue())html+=card('Люди ждут вашего решения',topics[a][0],button('К совету','tab',1))
-  else if(civicReady())html+=card('Новая повестка Совета',civicCouncilCases[b.council.pending.i].title,button('К совету','tab',1))
   if(c.world)html+=card(localNames[c.world],localChains[c.world].map(i=>!nearby(i)?'?':names[i][0]+' '+s.l[i]+'/5').join(' · '),'×3')
   html+='<h3>Связи производств</h3>Каждые 10 общих уровней тройки усиливают все три объекта.'
   html+=chains.map(([label,m,...ids],j)=>!ids.every(nearby)?'':card(label,ids.map(i=>names[i][0]+' '+s.l[i]).join(' · '),network[j]?'×'+ru.format(m*(1+.04*(network[j]-1))):'от 10 ур. · ×'+m)).join('')
-  html+='<h3>Тайные пути</h3>С 125 суммарных уровней. Открытый путь можно выбрать в любом мире. '+button('Обычный путь','path',-1,b.path<0)
-  html+=hints.map((h,i)=>card(c.secrets.includes(i)?pathsHidden[i]:'Неизвестный путь',c.secrets.includes(i)?h+' · '+branches[[1,2,0,1,3,3,2,4][i]]+' ×2':'Условия станут известны после открытия.',button(b.path===i?'Активен':'Выбрать','path',i,!c.secrets.includes(i)||b.path===i))).join('')
   if(score>=1500){html+='<h3>Финал · '+finalPaths[finale()]+'</h3>С 1 500 уровней можно записать исход и продолжить игру.';
   html+=outcomes.map((v,i)=>card(v,legends[finale()][i],button(c.ends.includes(finale()*3+i)?'Записан':'Выбрать','end',i,c.ends.includes(finale()*3+i)))).join('')}
- }
- if(pane===1){
-  if(issue())html+='<h3>'+topics[a][0]+'</h3>'+topics[a][1].map((v,i)=>button(v,'answer',i)).join(' ')
-  else if(a<4)html='Следующий совет на '+[5,45,370,575][a]+' суммарном уровне.'
-  html+=civicOfferHtml()+b.answers.map((v,i)=>card(topics[i][0],topics[i][1][v])).join('')
-  html+='<h3>Советники · '+c.crew.length+'/3</h3>Новые личности за уровни, экспедиции (+20) и перерождения (+40). '+(c.heroes.length<100?(nextHero>score+c.trips*20+c.runs*40?'До следующего приглашения '+(nextHero-score-c.trips*20-c.runs*40)+' очк.':'Новые советники появятся в следующих эпохах.'):'Коллекция полна.')
-  const roster=pioneers.map((_,i)=>i),soon=roster.filter(i=>!c.heroes.includes(i)&&advisorEra(i)<=epoch).slice(0,3)
-  html+=roster.filter(i=>c.heroes.includes(i)).concat(soon).map(i=>advisorCard(i)).join('')
  }
  if(pane===2){
   const row=newsTripCurrent(),data=row&&newsExpeditionData(row),first=!archive().expeditionLessonSeen&&!c.trips
@@ -51389,7 +51806,7 @@ function panel(){
 }
 atlas.onclick=e=>{if(e.target.closest('[data-tribe-face-tap]')){tribeFaceTap();return}let d=e.target.closest('button')?.dataset;if(d?.action==='comfortTripAd'){void runComfortTrip(Number(d.id),e);return}if(d?.action)command(d.action,Number(d.id));else{let row=e.target.closest('[data-trip-news]');if(row)command('news-trip',Number(row.dataset.tripNews))}}
 atlasBody.addEventListener('input',e=>{if(e.target.matches('[data-wonder-slider=active]')){setEarlyWonderShare(e.target.value);paintEarlyWonderWidgets()}});
-atlas.addEventListener('close',()=>{wonderDraft=null;newsTripSelected=null;tribeFaceStop()});
+atlas.addEventListener('close',()=>{tribeFaceIntroOwner=null;wonderDraft=null;newsTripSelected=null;tribeFaceStop()});
 const tribeFaceObserver=new MutationObserver(tribeFaceEnsure);tribeFaceObserver.observe(atlas,{attributes:true,attributeFilter:['open']});
 document.addEventListener('visibilitychange',tribeFaceEnsure);tribeFaceMotion.addEventListener?.('change',tribeFaceEnsure)
 chronicle.onclick=()=>{newsTripSelected=null;notice='';const next=life().hazard>=0?7:s.c.trip?.end<=clockNow()?13:(earlyWonderActive()||wonderOldReady())?3:issue()?0:(lastPane===1||lastPane===11?0:lastPane);pane=next===2?13:chronicleGroupKnown(sets.findIndex(a=>a.includes(next)))?next:encyclopediaAvailable()?11:13;panel();atlas.showModal();atlasBody.scrollTop=0}
@@ -52402,7 +52819,7 @@ function guestArtHTML(id,large=false){
  return '<span class="guestPbrCard'+(large?' guestPbrLarge':'')+'" data-portrait="'+id+'" aria-hidden="true"><span class="guestPbrFallback">'+fallback+'</span><canvas class="guestPbrPose"></canvas></span>'
 }
 function paintGuestPhoto(id,x,y,h,t){
- if(!epoch&&!s.c.world&&firstPose(['guest','elder','wait'][id%3],13+id%7,x,y,h,dawnTick+id))return true
+ // Use the card's authored traveler identity in every era.
  const im=portrait(id)
  if(!im)return false
  const frozen=guestMotionPreference.matches,phase=frozen?0:t*2+id,shade=clamp01(darkness)
@@ -52435,6 +52852,10 @@ function animateGuest(t,add=null){
  }
  const site=id>=0&&guestEligible(id,epoch,s.c.world)&&!activeFlood()?activeGuestSite(id):null
  if(!site||document.hidden||vkHidden||overlayPause){guestButton.hidden=true;if(id<0)historicalGuestPaint(t,add);return}
+ if(isTimeGuest(id)){
+  const profile=timeTravelers[timeTravelerState().active?.profile],ids=profile?.duo??[id];
+  if(!ids.every(k=>!!portrait(k))){guestButton.hidden=true;return}
+ }
  const [x,y]=site,h=guestSceneHeight(y,id)
  guestPoint=[x,y-h*.52];paintGuestTarget(id,x,y,h)
  const paint=()=>{
@@ -56167,7 +56588,7 @@ function paintTemporaryBonuses(now){
   [starLabel,s.until-now],['Дар исполина: выработка ×1,5',ridgeBonusFactor(now)>1?ridgeBonusEnd()-now:0],
   ['Сила костра ×2',t.hearth-now],['Офлайн-выработка ×2',t.adBoost-now],
   ['Офлайн-автоактивация построек',auto?t.adAutoUntil-now:0],
-  ['Совет: '+(civicEffects[councilBuff?.id]?.[0]??''),councilBuff?councilBuff.until-council.play:0],
+  ['Бонус: '+(civicEffects[councilBuff?.id]?.[0]??''),councilBuff?councilBuff.until-council.play:0],
   ['Восстановление после глобального кризиса: выработка −25%',loss*1000],
   ['Хронополиция: офлайн-выработка −'+Math.round(penaltyRate*100)+'%',penaltyRate>0?penaltyUntil-now:0],
   ['Дар гостя: +8% к шансу двойной выплаты',doubleGuestRemaining(now)],['Дар тайны: +20% к энергии',mysticBoostRemaining(now)]
