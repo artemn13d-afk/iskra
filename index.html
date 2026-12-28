@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V75"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V76"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -5173,7 +5173,7 @@ body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-fi
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-i18n-v1.js?v=1"></script>
-<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=72"></script>
+<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=76"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -40801,6 +40801,19 @@ function paintHeatMeadowFilter(ms){
  ctx.save();ctx.globalAlpha*=h.level*(1-.55*clamp01(darkness));
  ctx.globalCompositeOperation='source-over';ctx.drawImage(heatMeadowTile(),0,0,W,H);ctx.restore();
 }
+// ISKRA_TWILIGHT_VALLEY_GRADE_V1 — one inexpensive translucent canvas pass.
+function paintTwilightValleyGrade(){
+ if(s.c.world!==0||epoch>1)return;
+ const at=clockNow(),f=solar(at),d=seasonalSolarDay(at),dawn=f-d.rise,duskTime=d.set-f;
+ const evening=duskTime<dawn,dt=evening?duskTime:dawn;
+ if(dt<=-.047||dt>=.20)return;
+ const power=seasonEase(clamp01((dt+.047)/.047))*seasonEase(clamp01((.20-dt)/.20));
+ const veil=skyWeatherVisibility();
+ const alpha=power*(.35+.65*clamp01(veil))*(evening?.135:.105);
+ if(alpha<.003)return;
+ ctx.save();ctx.globalAlpha*=alpha;ctx.globalCompositeOperation='source-over';
+ ctx.fillStyle=evening?'#e98b65':'#fbd08d';ctx.fillRect(-W,-H,3*W,3*H);ctx.restore();
+}
 function drawWorldFrame(ms,animate){
 if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!==s.c||window.iskraHanSeasonalStableOptOut))hanSeasonalStableClear();
  if(foregroundMoonOwner&&(foregroundMoonOwner!==s.c||epoch!==0||s.c.world!==0))resetForegroundMoonBanks()
@@ -40905,7 +40918,7 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  // Tap feedback is flame and sparks only; no expanding ring on the ground.
  snowTrailBatchBegin();
  paintGroundDepth(t,ms,flood,historic)
- if(historic)paintHeatMeadowFilter(ms);
+ if(historic){paintHeatMeadowFilter(ms);paintTwilightValleyGrade();}
  renderOccasion(t);weatherArt(t,true);lighting(t,flood);forgeStoreNight(flood);paintHanSilkNight(flood);paintUfoNightEmission(t);window.iskraQuakeGlowAfterLight?.();paintDawnResidentialWindows(flood);paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintBarracksApertureNight(flood);paintParticleHearthNight();paintFoundingSparks(ms,flood);paintHearthSignalEffect(ms,flood);paintFuelStockPointer(ms);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);if(historic)paintVolcanoNight(true);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();paintTribeBattleResult();ctx.restore();return true
  }finally{try{snowTrailBatchFlush()}finally{scenePackRead=priorPacks}}
 }
@@ -41358,9 +41371,12 @@ function hanHighlightedHutGlow(im){
   const a=p[j+3];if(!a)continue;
   // Peripheral low-alpha light remains unchanged; only the lamp cores and
   // immediately lit timber gain warmth. The existing silhouette is preserved.
+  // ISKRA_HAN_MARKED_HOME_AMBER_V76: keep real amber chroma after the
+  // nocturnal multiply. Boost alpha gently; never clip all three channels
+  // to white in the two pre-light passes before the scene is cooled.
   const k=seasonEase(clamp01((a-12)/64));
-  p[j]=Math.min(255,p[j]+Math.round(38*k));p[j+1]=Math.min(255,p[j+1]+Math.round(68*k));p[j+2]=Math.min(255,p[j+2]+Math.round(42*k));
-  p[j+3]=Math.min(255,Math.round(a*(1+2.7*k)))
+  p[j]=Math.min(255,Math.round(p[j]+30*k));p[j+1]=Math.min(p[j+1],Math.round(100+65*k));p[j+2]=Math.min(p[j+2],Math.round(18+24*k));
+  p[j+3]=Math.min(255,Math.round(a*(1+.45*k)))
  }
  q.putImageData(frame,0,0);hanHighlightedHutLights.set(im,c);return c
 }
@@ -41732,12 +41748,19 @@ function nativeDawnHutDepth(id,x,y,w,h){
  let depth=y,rearTreeDepth=-Infinity
   for(const p of sceneryQueue){
    if(!p.leaf){
+    // The marked house's real rear objects are painted behind it, not in
+    // front of its apertures. Preserve every genuinely foreground object.
+    if(epoch===1&&hanHutIsHighlighted(id,x,y)&&p.y<y)continue;
     if(!p.valley&&Number.isFinite(p.x)&&Math.abs(p.x-x)<w/2+8&&Math.abs(p.y-y)<h+9)depth=Math.min(depth,p.y-2)
     continue
    }
    const [tx,ty]=uxy(p.leaf.foot)
    if(!p.leaf.source)continue
    if(epoch===1&&id===4&&p.leaf.id===hanHutBirch.id&&ty<y)continue // actual rear trunk: house occludes it
+   // The tree visible over the marked ID11 roof has its foot behind the
+   // building. It cannot cover the lamps: allow the existing post-night
+   // emission for this lot just as for every other unobscured cottage.
+   if(epoch===1&&hanHutIsHighlighted(id,x,y)&&ty<y)continue;
    // ISKRA_DAWN_HUT13_REAR_TREE_V1: the main-junction tree is behind
    // the copied cottage, so its root and lower branches must stay behind
    // the matte roof in every growth, season and construction phase.
@@ -47984,17 +48007,17 @@ function paintTwilightHorizon(at,sun,veil){
  // Day length follows the actual seasonal ephemeris. A short pre-sunrise
  // (post-sunset) twilight is visible even if the disc is below the ridge.
  const evening=dusk<dawn,dt=evening?dusk:dawn;
- if(dt<=-.047||dt>=.145)return;
- const power=seasonEase(clamp01((dt+.047)/.047))*seasonEase(clamp01((.145-dt)/.145));
+ if(dt<=-.047||dt>=.20)return;
+ const power=seasonEase(clamp01((dt+.047)/.047))*seasonEase(clamp01((.20-dt)/.20));
  if(power<.004)return;
- const strength=power*Math.pow(clamp01(veil),1.45)*(evening?.76:.72);
+ const strength=power*Math.pow(clamp01(veil),1.45)*(evening?.98:.90);
  if(strength<.004)return;
- const w=260,h=104,alpha=ctx.globalAlpha;
+ const w=300,h=115,alpha=ctx.globalAlpha;
  // Keep the lobe horizontally anchored to the real sun track, including its
  // clamped horizon position while the disc is hidden. Existing sky cutline
  // is already active; subsequent weather/cloud layers naturally veil it.
  ctx.globalAlpha=alpha*strength;
- ctx.drawImage(twilightHorizonSprite(evening),sun.x-w*.5,sun.y-8-h*.5,w,h);
+ ctx.drawImage(twilightHorizonSprite(evening),sun.x-w*.5,sun.y-14-h*.5,w,h);
  ctx.globalAlpha=alpha;
 }
 function paintCelestialSky(){
