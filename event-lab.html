@@ -27892,16 +27892,23 @@ function* riverSourceWork(art,preparedGround=null){
  * crossfade, wave clock, source alpha and terrain remain independent.
  * Flood, calamity and larger displays keep the original exact renderer. */
 const hanRiverPocketLittle=new Uint8Array(new Uint32Array([1]).buffer)[0]===1;
+/* ISKRA_HAN_RIVER_MEDIUM_V2 */
+function hanRiverPocketTier(width=map.width,height=map.height){
+ if(width>0&&height>0&&width<=820&&height<=560)return 'half';
+ if(width>0&&height>0&&width<=1360&&height<=870)return 'medium';
+ return '';
+}
 function hanRiverPocketAllowed(city,shore){
  return !city&&shore===Infinity&&s.c.world===0&&epoch===1&&riverPhaseBankMode==='auto'&&
   window.iskraRiverPocketOptOut!==true&&window.iskraRiverGPUOptOut!==false&&
   !activeGreatDrought()&&!(window.iskraDroughtAmount?.()>0)&&s.weather!==DROUGHT_EVENT&&s.weather!==FOREST_FIRE_EVENT&&
-  map.width>0&&map.height>0&&map.width<=820&&map.height<=560&&
-  hanRiverPocketLittle;
+  !!hanRiverPocketTier()&&hanRiverPocketLittle;
 }
 const hanRiverPocketStats={builds:0,draws:0,last:0,ms:0};
-function* hanRiverPocketBuild(src,warm=false){
- if(src.hanPocket)return src.hanPocket;
+function* hanRiverPocketBuild(src,warm=false,tier=hanRiverPocketTier()||'half'){
+ if(src.hanPocket?.tier===tier)return src.hanPocket;
+ if(tier==='medium')return yield* hanRiverMediumBuild(src,warm);
+
  const {w,h}=riverTile,pw=w>>1,ph=Math.ceil(h/2),c=document.createElement('canvas');c.width=pw;c.height=ph;
  const q=c.getContext('2d',{willReadFrequently:true}),frame=q.createImageData(pw,ph);
  const lookup=new Int32Array(w*h);lookup.fill(-1);
@@ -27929,12 +27936,52 @@ function* hanRiverPocketBuild(src,warm=false){
   coords[j+1]=px/sum;coords[j+2]=py/sum;points[j]=dx/sum;points[j+1]=dy/sum;points[j+2]=phase/sum;
   ripple[u]=rs/sum;ripple[u+1]=rc/sum;weights[u]=ws/sum;weights[u+1]=wc/sum;alphas[at]=Math.round(sum/count);at++;
  }
- const out={c,q,frame,target,origins,coords,points,ripple,weights,alphas};
+ const out={c,q,frame,target,origins,coords,points,ripple,weights,alphas,tier:"half"};
  hanRiverPocketStats.builds++;src.hanPocket=out;return out
 }
-function hanRiverPocketGet(src){if(src.hanPocket)return src.hanPocket;const job=hanRiverPocketBuild(src);let p;do{p=job.next()}while(!p.done);return p.value}
-function hanRiverPocketSample(src,season,phase,night,warm){
- const {w,h}=riverTile,z=hanRiverPocketGet(src),
+// Fractional box sampling retains the shoreline coverage rather than
+// dropping every fourth source pixel. Geometry is precomputed once;
+// the animation still evaluates the old two-pass continuous flow kernel.
+function* hanRiverMediumBuild(src,warm=false){
+ const {w,h}=riverTile,pw=Math.round(w*.75),ph=Math.round(h*.75),c=document.createElement('canvas');
+ c.width=pw;c.height=ph;const q=c.getContext('2d',{willReadFrequently:true}),frame=q.createImageData(pw,ph);
+ const lookup=new Int32Array(w*h),used=new Uint8Array(pw*ph);lookup.fill(-1);let size=0;
+ const scaleX=pw/w,scaleY=ph/h,invX=w/pw,invY=h/ph;
+ for(let j=0;j<src.coords.length;j+=3){
+  if(warm&&j&&j%6144===0)yield;
+  const k=src.coords[j]>>>2,x=k%w,y=Math.floor(k/w);lookup[k]=j;
+  const a=Math.floor(x*scaleX),b=Math.min(pw-1,Math.ceil((x+1)*scaleX)-1),t=Math.floor(y*scaleY),d=Math.min(ph-1,Math.ceil((y+1)*scaleY)-1);
+  for(let yy=t;yy<=d;yy++)for(let xx=a;xx<=b;xx++){const block=yy*pw+xx;if(!used[block]){used[block]=1;size++}}
+ }
+ const target=new Uint32Array(size),origins=new Uint32Array(size),coords=new Float32Array(size*3),
+  alphas=new Uint8ClampedArray(size),points=new Float32Array(size*3),ripple=new Float64Array(size*2),weights=new Float64Array(size*2);
+ let at=0;
+ const area=invX*invY;
+ for(let block=0;block<used.length;block++){
+  if(warm&&block&&block%1024===0)yield;if(!used[block])continue;
+  const col=block%pw,row=Math.floor(block/pw),x0=col*invX,x1=Math.min(w,(col+1)*invX),y0=row*invY,y1=Math.min(h,(row+1)*invY);
+  let sum=0,pick=-1,high=-1,px=0,py=0,dx=0,dy=0,phase=0,rs=0,rc=0,ws=0,wc=0;
+  for(let yy=Math.floor(y0);yy<Math.ceil(y1);yy++)for(let xx=Math.floor(x0);xx<Math.ceil(x1);xx++){
+   if(xx<0||xx>=w||yy<0||yy>=h)continue;
+   const j=lookup[yy*w+xx];if(j<0)continue;
+   const overlapX=Math.max(0,Math.min(x1,xx+1)-Math.max(x0,xx)),overlapY=Math.max(0,Math.min(y1,yy+1)-Math.max(y0,yy));
+   const i=j/3,aa=src.alphas[i]*overlapX*overlapY,u=i*2;if(!(aa>0))continue;
+   sum+=aa;px+=xx*aa;py+=yy*aa;dx+=src.points[j]*aa;dy+=src.points[j+1]*aa;phase+=src.points[j+2]*aa;
+   rs+=src.ripple[u]*aa;rc+=src.ripple[u+1]*aa;ws+=src.weights[u]*aa;wc+=src.weights[u+1]*aa;
+   if(aa>high){high=aa;pick=j}
+  }
+  if(!(sum>=.5))continue;
+  const j=at*3,u=at*2;target[at]=block*4;origins[at]=src.coords[pick]>>>2;
+  coords[j+1]=px/sum;coords[j+2]=py/sum;points[j]=dx/sum;points[j+1]=dy/sum;points[j+2]=phase/sum;
+  ripple[u]=rs/sum;ripple[u+1]=rc/sum;weights[u]=ws/sum;weights[u+1]=wc/sum;alphas[at]=Math.round(sum/area);at++;
+ }
+ const out={c,q,frame,target:target.subarray(0,at),origins:origins.subarray(0,at),coords:coords.subarray(0,at*3),points:points.subarray(0,at*3),ripple:ripple.subarray(0,at*2),weights:weights.subarray(0,at*2),alphas:alphas.subarray(0,at),tier:'medium'};
+ hanRiverPocketStats.builds++;src.hanPocket=out;return out;
+}
+function hanRiverPocketGet(src,tier=hanRiverPocketTier()||'half'){if(src.hanPocket?.tier===tier)return src.hanPocket;const job=hanRiverPocketBuild(src,false,tier);let p;do{p=job.next()}while(!p.done);return p.value}
+
+function hanRiverPocketSample(src,season,phase,night,warm,tier=hanRiverPocketTier()||'half'){
+ const {w,h}=riverTile,z=hanRiverPocketGet(src,tier),
   {c,q,frame,target,origins,coords,points,ripple,weights,alphas}=z,p=frame.data,
   {cells,tex}=src,end=coords.length;
  if(z.season===season&&z.phase===phase&&z.night===night&&z.warm===warm){src.directRepeated=true;return c}
@@ -27995,8 +28042,23 @@ function hanRiverPocketSample(src,season,phase,night,warm){
  q.putImageData(frame,0,0);
  return c
 }
+/* ISKRA_HAN_RIVER_MEDIUM_COLD_SLICE_V1: avoid the one-time 15–32 ms
+ * desktop preparation when a season first becomes visible. Existing
+ * mobile ground jobs already complete geometry before source activation.
+ * Exact water remains flowing until this small optional raster is ready. */
+function hanRiverMediumWarm(src){
+ if(src.hanPocket?.tier==='medium'){src.hanMediumJob=null;return true}
+ const job=src.hanMediumJob??(src.hanMediumJob=hanRiverMediumBuild(src,true));
+ const budget=performance.now()+1.4;let p;
+ do{p=job.next()}while(!p.done&&performance.now()<budget);
+ if(p.done){src.hanMediumJob=null;return true}
+ return false
+}
 function hanRiverPocketRoute(src,season,phase,night,warm){
- const at=performance.now(),out=hanRiverPocketSample(src,season,phase,night,warm);
+ const tier=hanRiverPocketTier()||'half';
+ if(tier==='medium'&&!hanRiverMediumWarm(src)){riverPhaseBank.routeMode='auto-medium-II-warm';return riverDirectSample(src,season,phase,night,Infinity,warm)}
+ if(tier!=='medium')src.hanMediumJob=null;
+ const at=performance.now(),out=hanRiverPocketSample(src,season,phase,night,warm,tier);
  if(src.directRepeated)riverBake.repeated++;else{riverBake.direct++;hanRiverPocketStats.draws++;const dt=performance.now()-at;hanRiverPocketStats.last=dt;hanRiverPocketStats.ms=hanRiverPocketStats.draws===1?dt:hanRiverPocketStats.ms*.9+dt*.1}
  return out
 }
@@ -28743,7 +28805,7 @@ if(typeof window!=='undefined')window.iskraRiverBankStats=()=>({
 function riverRouteFrame(art,phase,night,shore,cycle,city=false,bankAllowed=true,secondary=false){
  const b=riverPhaseBank,requested=riverPhaseBankMode,earlyEarth=s.c.world===0&&epoch<2;
  const exact=()=>{const src=riverSource(art);if(!src)return null;const warm=cycle.evening+.48*cycle.morning;
-  if(hanRiverPocketAllowed(city,shore)){b.routeMode='auto-pocket-II';return hanRiverPocketRoute(src,art.key,phase,night,warm)}
+  if(hanRiverPocketAllowed(city,shore)){b.routeMode=hanRiverPocketTier()==='medium'?'auto-medium-II':'auto-pocket-II';return hanRiverPocketRoute(src,art.key,phase,night,warm)}
   return riverDirectSample(src,art.key,phase,night,shore,warm)};
  if(requested==='auto'){
   // Keep the explicit GPU laboratory switch functional; never start the 
@@ -28825,14 +28887,22 @@ function paintRiverCurrent(t,art,v=null,city=false){
  const blend=!ice&&v&&isEarthBlend(v),dominantMode=riverPhaseBankMode==='dominant'&&!!blend,primaryDominant=!dominantMode||v.t<.5;
  if(window.iskraLabTimerTrace?.enabled)window.iskraLabTimerTrace.noteRiver(art.key,blend?v.b.key:art.key,blend?v.t:0,rows)
  if(riverPhaseBankMode!=='legacy')riverPhaseBank.lastBlend={a:art.key,b:blend?v.b.key:art.key,t:blend?v.t:0,dominant:dominantMode&&!primaryDominant?v.b.key:art.key};
- const water=riverRouteFrame(art,phase,night,shore,cycle,city,!blend||dominantMode&&primaryDominant,dominantMode&&!primaryDominant);
- const other=blend?riverRouteFrame(v.b,phase,night,shore,cycle,city,dominantMode&&!primaryDominant,dominantMode&&primaryDominant):null
+ const tinyBlend=blend&&!city&&shore===Infinity&&s.c.world===0&&epoch===1&&riverPhaseBankMode==='auto'&&
+  window.iskraRiverPocketOptOut!==true&&window.iskraRiverGPUOptOut!==false&&!activeGreatDrought()&&!(window.iskraDroughtAmount?.()>0)&&
+  s.weather!==DROUGHT_EVENT&&s.weather!==FOREST_FIRE_EVENT;
+ const tail=tinyBlend&&v.t>=1-1/255,head=tinyBlend&&v.t<=1/255;
+ let water=tail?null:riverRouteFrame(art,phase,night,shore,cycle,city,!blend||dominantMode&&primaryDominant,dominantMode&&!primaryDominant);
+ let other=blend&&!head?riverRouteFrame(v.b,phase,night,shore,cycle,city,dominantMode&&!primaryDominant,dominantMode&&primaryDominant):null;
+ // A seasonal source can still be warming after its plate is visible. Keep
+ // the other source as the existing cold fallback rather than flash no river.
+ if(head&&!water)other=riverRouteFrame(v.b,phase,night,shore,cycle,city,false,false);
+ if(tail&&!other)water=riverRouteFrame(art,phase,night,shore,cycle,city,false,false)
  if(!water&&!other)return
  const mix=other?(water?v.t:1):0,mask=city?riverCityMask(mix?[art,v.b]:[art]):null
  let result=water??other
  if(other&&water||mask||rows<h){
-  const pocket=water?.width===w/2&&other?.width===w/2&&!mask&&rows===h;
-  const cw=pocket?w/2:w,ch=pocket?Math.ceil(h/2):h;
+  const pocket=water&&other&&water.width===other.width&&water.height===other.height&&water.width<w&&!mask&&rows===h;
+  const cw=pocket?water.width:w,ch=pocket?water.height:h;
   if(!riverLayer)riverLayer=document.createElement('canvas');
   if(riverLayer.width!==cw||riverLayer.height!==ch){riverLayer.width=cw;riverLayer.height=ch}
   const q=riverLayer.getContext('2d')
@@ -38309,6 +38379,9 @@ function hanRearSurface(body,x,y,w,h,authored,lane=0){
  hanRearPool.set(key,item);hanRearPoolBytes+=bytes;return item
 }
 function hanRearMask(body){
+ // ISKRA_HAN_REAR_MASK_SINGLE_PASS_V40: eight exact authored masks share
+ // the same alpha/height/luminance and six edge-neighbour samples. No
+ // changes to native dimensions, edge thresholds or byte-rounding order.
  const hit=hanRearMasks.get(body);if(hit)return hit
  const w=104,h=Math.round(w*body.height/body.width),read=detachedTreeCanvas(w,h)
  const q=read.getContext('2d',{willReadFrequently:true});q.drawImage(body,0,0,w,h)
@@ -38316,34 +38389,35 @@ function hanRearMask(body){
  const opacity=(x,y)=>x<0||y<0||x>=w||y>=h?0:pix[4*(y*w+x)+3]/255
  let top=h,bottom=0
  for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(opacity(x,y)>.68){top=Math.min(top,y);bottom=y}
- function mask(color,coverage){
-  const c=detachedTreeCanvas(w,h),p=c.getContext('2d'),im=p.createImageData(w,h),d=im.data
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-   const k=4*(y*w+x),a=opacity(x,y),z=clamp01((y-top)/Math.max(1,bottom-top))
-   if(a<.14)continue
-   const glow=pix[k]>168&&pix[k]-pix[k+2]>65&&pix[k+1]-pix[k+2]>28
-   const material=(body.hanForgeCaster||body.hanRiverCaster||body.hanWellCaster||body.hanMineCaster)&&color[0]===255&&color[1]===214&&color[2]===155
-   if(material){for(let j=0;j<3;j++)d[k+j]=pix[k+j]+(color[j]-pix[k+j])*.35}
-   else{d[k]=color[0];d[k+1]=color[1];d[k+2]=color[2]}
-   d[k+3]=255*a*coverage(x,y,z,a)*(glow?.18:1)
+ const make=()=>{const c=detachedTreeCanvas(w,h),p=c.getContext('2d'),im=p.createImageData(w,h);return {c,p,im,d:im.data}}
+ const face=make(),fill=make(),solar=[make(),make(),make()],moon=[make(),make(),make()]
+ const fd=face.d,ld=fill.d,sd=solar.map(v=>v.d),md=moon.map(v=>v.d)
+ const material=body.hanForgeCaster||body.hanRiverCaster||body.hanWellCaster||body.hanMineCaster
+ const span=Math.max(1,bottom-top),barracks=body.hanBarracksCaster
+ for(let y=0;y<h;y++){
+  const z=clamp01((y-top)/span)
+  const faceCov=seasonEase(clamp01((z-.14)/.55))*(1-.38*seasonEase(clamp01((z-.85)/.15)))
+  const upper=(1-seasonEase(clamp01((z-.54)/.45)))*(barracks?1-seasonEase(clamp01((y/h-.38)/.26)):1)
+  for(let x=0;x<w;x++){
+   const k=4*(y*w+x),a=pix[k+3]/255;if(a<.14)continue
+   const glow=pix[k]>168&&pix[k]-pix[k+2]>65&&pix[k+1]-pix[k+2]>28,mult=glow?.18:1,base=255*a
+   fd[k]=23;fd[k+1]=31;fd[k+2]=43;fd[k+3]=base*faceCov*mult
+   const l=.25*pix[k]+.61*pix[k+1]+.14*pix[k+2]
+   const fillCov=seasonEase(clamp01((l-18)/42))*(1-seasonEase(clamp01((l-105)/88)))*(.70+.30*z)
+   ld[k]=192;ld[k+1]=182;ld[k+2]=151;ld[k+3]=base*fillCov*mult
+   const red=material?pix[k]+(255-pix[k])*.35:255
+   const green=material?pix[k+1]+(214-pix[k+1])*.35:214
+   const blue=material?pix[k+2]+(155-pix[k+2])*.35:155
+   for(let j=0;j<3;j++){
+    const side=j-1,a1=opacity(x+side,y-1),a2=opacity(x+2*side,y-2),a3=opacity(x+3*side,y-4)
+    const edge=clamp01(.55*(a-a1)+.30*(a-a2)+.15*(a-a3)),cov=upper*clamp01((edge-.045)/.82),alpha=base*cov*mult
+    const s=sd[j],m=md[j];s[k]=red;s[k+1]=green;s[k+2]=blue;s[k+3]=alpha;m[k]=156;m[k+1]=191;m[k+2]=238;m[k+3]=alpha
+   }
   }
-  p.putImageData(im,0,0);return c
  }
- const face=mask([23,31,43],(x,y,z)=>seasonEase(clamp01((z-.14)/.55))*(1-.38*seasonEase(clamp01((z-.85)/.15))))
- const rims=[false,true].map(moon=>[-1,0,1].map(side=>mask(moon?[156,191,238]:[255,214,155],(x,y,z,a)=>{
-  const d=side===0?0:side
-  // Sample inward from the light-facing edge. No exterior blur or white matte.
-  const a1=opacity(x+d,y-1),a2=opacity(x+2*d,y-2),a3=opacity(x+3*d,y-4)
-  const edge=clamp01(.55*(a-a1)+.30*(a-a2)+.15*(a-a3))
-  const upper=(1-seasonEase(clamp01((z-.54)/.45)))*(body.hanBarracksCaster?1-seasonEase(clamp01((y/h-.38)/.26)):1)
-  return upper*clamp01((edge-.045)/.82)
- })))
- // Lift dark material without bleaching highlights, snow or warm emitters.
- const fill=mask([192,182,151],(x,y,z,a)=>{
-  const k=4*(y*w+x),l=.25*pix[k]+.61*pix[k+1]+.14*pix[k+2]
-  return seasonEase(clamp01((l-18)/42))*(1-seasonEase(clamp01((l-105)/88)))*(.70+.30*z)
- })
- const out={face,rims,fill};hanRearMasks.set(body,out);return out
+ for(const a of [face,fill,...solar,...moon])a.p.putImageData(a.im,0,0)
+ hanSourceRelightStats.maskBuilds=(hanSourceRelightStats.maskBuilds||0)+1
+ const out={face:face.c,rims:[solar.map(v=>v.c),moon.map(v=>v.c)],fill:fill.c};hanRearMasks.set(body,out);return out
 }
 function hanMeadowDayFill(y,cottage){
  const reflected=1-seasonEase(clamp01((darkness-.08)/.69))
@@ -38381,20 +38455,28 @@ function hanSourceRelightPlate(body,x,w,h,face,bounce,lights,cover){
   if(gain*f>.005)amounts[j+a+1]=1-(1-amounts[j+a+1])*(1-gain*f)
  }
  const quanta=amounts.map(a=>a>.005?Math.round(a*256):0),key=id+'/'+w+'/'+h+'/'+quanta.join('/')
- let hit=body.hanBarracksCaster?hanBarracksLightPlates.get(key):hanSourceRelightPlates.get(key);
- if(hit){const bank=body.hanBarracksCaster?hanBarracksLightPlates:hanSourceRelightPlates;bank.delete(key);bank.set(key,hit);hanSourceRelightStats.hits++;if(body.hanBarracksCaster)hanBarracksLightStats.hits++;return hit.c}
- const m=hanRearMask(body),list=[m.face,m.fill,...m.rims[0],...m.rims[1]],c=detachedTreeCanvas(w,h),q=c.getContext('2d'),bytes=w*h*4
+ const isBarracks=!!body.hanBarracksCaster,bank=isBarracks?hanBarracksLightPlates:hanSourceRelightPlates;
+ let hit=bank.get(key);
+ if(hit){bank.delete(key);bank.set(key,hit);hanSourceRelightStats.hits++;if(isBarracks)hanBarracksLightStats.hits++;return hit}
+ const m=hanRearMask(body),list=[m.face,m.fill,...m.rims[0],...m.rims[1]],bytes=w*h*4;
+ let recycled=null;
+ // A previously evicted surface is recyclable only at exactly the same
+ // dimensions. Its new *record* gets a fresh identity, preserving ready
+ // output cache correctness even if the underlying canvas is the same.
+ while(bank.size&&(isBarracks?bank.size>=2:hanSourceRelightStats.bytes+bytes>8*1024*1024||bank.size>=24)){
+  const [k,v]=bank.entries().next().value;bank.delete(k);
+  if(isBarracks)hanBarracksLightStats.bytes-=v.bytes;else hanSourceRelightStats.bytes-=v.bytes;
+  if(!recycled&&v.c.width===w&&v.c.height===h)recycled=v.c;
+ }
+ const c=recycled||detachedTreeCanvas(w,h),q=c.getContext('2d');
+ if(recycled){q.clearRect(0,0,w,h);hanSourceRelightStats.recycled=(hanSourceRelightStats.recycled||0)+1}
+ else hanSourceRelightStats.allocated=(hanSourceRelightStats.allocated||0)+1;
+ // The native mask sequence, alpha quanta and source-over order are unchanged.
  for(let i=0;i<list.length;i++)if(quanta[i]){q.globalAlpha=quanta[i]/256;q.drawImage(list[i],0,0,w,h)}
- q.globalAlpha=1
- if(body.hanBarracksCaster){
-  while(hanBarracksLightPlates.size>=2){const [old,v]=hanBarracksLightPlates.entries().next().value;hanBarracksLightPlates.delete(old);hanBarracksLightStats.bytes-=v.bytes}
-  hanBarracksLightPlates.set(key,{c,bytes});hanBarracksLightStats.bytes+=bytes;hanBarracksLightStats.builds++;hanSourceRelightStats.builds++;return c
- }
- while(hanSourceRelightPlates.size&&(hanSourceRelightStats.bytes+bytes>8*1024*1024||hanSourceRelightPlates.size>=24)){
-  const [k,v]=hanSourceRelightPlates.entries().next().value;hanSourceRelightPlates.delete(k);hanSourceRelightStats.bytes-=v.bytes
- }
- hanSourceRelightPlates.set(key,{c,bytes});hanSourceRelightStats.bytes+=bytes;hanSourceRelightStats.builds++
- return c
+ q.globalAlpha=1;
+ const row={c,bytes,key};bank.set(key,row);
+ if(isBarracks){hanBarracksLightStats.bytes+=bytes;hanBarracksLightStats.builds++}else hanSourceRelightStats.bytes+=bytes;
+ hanSourceRelightStats.builds++;return row
 }
 function hanRelightBody(frame,body,x,y,authoredRim=false,poseRevision=null){
  if(!frame||!body)return frame
@@ -38418,7 +38500,7 @@ function hanRelightBody(frame,body,x,y,authoredRim=false,poseRevision=null){
   const lane=(hanSourceRelightLanes.get(body)??0)^1;hanSourceRelightLanes.set(body,lane)
   const {c,q}=hanRearSurface(body,x,y,w,h,false,1+lane)
   // ISKRA_SOURCE_COPY_V22: one full-surface replacement instead of clear + draw.
-  if(window.iskraSourceCopyOptOut!==true&&darkness<.18){q.globalCompositeOperation='copy';q.drawImage(frame,0,0,w,h)}else{q.clearRect(0,0,w,h);q.drawImage(frame,0,0,w,h)}q.globalCompositeOperation='source-atop';q.drawImage(plate,0,0);q.globalCompositeOperation='source-over'
+  if(window.iskraSourceCopyOptOut!==true&&darkness<.18){q.globalCompositeOperation='copy';q.drawImage(frame,0,0,w,h)}else{q.clearRect(0,0,w,h);q.drawImage(frame,0,0,w,h)}q.globalCompositeOperation='source-atop';q.drawImage(plate.c,0,0);q.globalCompositeOperation='source-over'
   if(use)hanSourceRelightReady.set(body,{frame,plate,x,y,rev,out:c});else hanSourceRelightReady.delete(body)
   hanSourceRelightReadyStats.draws++;hanSourceRelightStats.draws++;return c
  }
@@ -39794,7 +39876,7 @@ function tribeTowerRelit(frame,body,x,y){
  const bank=tribeTowerReadyRelight,key=hanRearIds.get(body)+':'+x+':'+y,old=bank.get(key);
  if(old&&old.frame===frame&&old.plate===plate){bank.delete(key);bank.set(key,old);tribeTowerRelightStats.hits++;return old.c}
  const c=old?.c??detachedTreeCanvas(w,h),q=c.getContext('2d');
- q.globalCompositeOperation='copy';q.drawImage(frame,0,0,w,h);q.globalCompositeOperation='source-atop';q.drawImage(plate,0,0);q.globalCompositeOperation='source-over';
+ q.globalCompositeOperation='copy';q.drawImage(frame,0,0,w,h);q.globalCompositeOperation='source-atop';q.drawImage(plate.c,0,0);q.globalCompositeOperation='source-over';
  bank.delete(key);bank.set(key,{c,frame,plate});while(bank.size>12)bank.delete(bank.keys().next().value);tribeTowerRelightStats.bakes++;return c
 }
 window.iskraTowerRelightStats=()=>({...tribeTowerRelightStats,entries:tribeTowerReadyRelight.size});
