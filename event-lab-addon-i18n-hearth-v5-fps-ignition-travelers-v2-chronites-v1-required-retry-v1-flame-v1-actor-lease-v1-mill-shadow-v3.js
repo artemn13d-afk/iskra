@@ -1107,7 +1107,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   // These are registered permanent authored decoration positions. Include
   // their approach lots and the small foreground/cropped trees as well.
   add([74,214,65,57],2);add(hanTempleRect(),4);add([238,132,22,12],3);add(hanReservoirRect(),3);add(hanBarracksRect(),3);
-  add([hanBambooGrove.x-hanBambooGrove.w*.5,hanBambooGrove.y-hanBambooGrove.h,hanBambooGrove.w,hanBambooGrove.h],3);
+  add([338,278,61,58],3);
   for(const r of [[35,313,66,30],[99,316,68,24],[326,313,68,27]])add(r,2);
   // Great Wall, distant city and terraced hillside are not gift ground.
   // Conservative left river bank exclusion for low foreground meanders.
@@ -1775,154 +1775,99 @@ document.addEventListener('DOMContentLoaded',()=>{
  window.paintHistoricForegroundTrees=function(v,flood,slot=-1){return hp.call(this,ready()?nonblend(v):v,flood,slot)};
 },{once:true});
 /* ISKRA_INCOME_EXPLANATION_V1 — read-only breakdown of the production snapshot. */
-(()=>{
- if(window.iskraIncomeDetails)return;
- const totalEl=document.getElementById('total');
- if(!totalEl)return;
- const label='Подробный доход';
- const n=v=>ru.format(v),amount=v=>fmt(v,true),esc=v=>String(v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
- const pct=f=>'<b class="'+(f>=1?'incomeUp':'incomeDown')+'">'+(f>=1?'+':'−')+n(Math.abs((f-1)*100))+'%</b>';
- const changed=f=>Number.isFinite(f)&&Math.abs(f-1)>1e-8;
- function sourceBreakdown(i,at,actual){
-  const level=s.l[i],early=epoch===0&&s.c.world===0,cap=earlyEarthYieldCap(epoch),finite=Number.isFinite(cap),g=sector[i],rows=[];
-  const add=(name,f,notes='')=>{if(changed(f))rows.push({name,f,notes})};
-  const nominal=level*(!i?1:early&&i===1?10/firstSparkBasePeriod(i):base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2));
-  add('Уровневые ступени',2.25**sourceLevelStage(i)*1.22**Math.max(0,tier(i)-4));
-  if(i)add('Ускорение циклов',early?firstSparkBasePeriod(i)/firstSparkPeriod(i):firstSparkBasePeriod(i)/artInterval(i));
-  const w=firstEraWeatherImpact(i,at,epoch,true,true);
-  if(finite&&early&&firstEraWeatherSources.includes(i)&&i!==3){
-   const full=firstEraWeatherImpact(i,at,epoch,true);
-   add('Погода и сезон',w.factor,w.notes.join(' · '));
-   add('Артефакты и погодные свойства',full.factor/w.factor);
-  }else add('Артефакты и погодные свойства',1+artWeatherEffect(i,at,'yield')/100);
-  add('Наводнение и орошение',hanFloodFarmFactor(i,at,epoch,false));
-  const dry=window.iskraDroughtFactor?.(i,at,false)??1;
-  add(i===4&&dry===0?'Лесной пожар':'Засуха',dry);
-  const hydro=window.iskraRiverHydroFactor?.(i,at,false)??1;
-  if(changed(hydro)){
-   const h=window.iskraRiverHydro?.(at);
-   add(h?.frozen?'Замерзание реки':h?.spring&&h?.rain?'Таяние снега и подъём реки от дождей':h?.spring?'Весеннее таяние снега':h?.rain?'Подъём реки от дождей':'Уровень и течение реки',hydro);
-  }
-  add('Гололёд / наледь',typeof localGlazeFactor==='function'?localGlazeFactor(i,at,false,epoch):1);
-  if(i)add('Рисовые террасы',hanLongjiFactor(epoch));
-  const winter=sector[i]===1&&s.c.world===0&&archive()?.firstIce?.cold&&Math.floor(seasonTime(at))%4===3;
-  add('Зимнее усиление',winter?1.20:1);
-  add('Обледенение',firstIcePowerFactor(epoch,false));
-  if(i)add('Ночной отдых',nightRestFactor(at));
-  add('Находки и временные эффекты коллекции',mysticProductionFactor(i,at));
-  add('Связь источников',boost(i,epoch));
-  add('Открытия и исследования',techFactor(i));
-  add('Эпические улучшения',epicPowerFactor(i));
-  add('Решение совета',civicPower(i));
-  // The actual source-power path already includes this exact modifier.
-  // Show it explicitly, never count it as a second independent global bonus.
-  if(i&&typeof tribeWarFactor==='function'&&typeof tribeStrategyModifierLabel==='function'&&tribeKnown()){
-   const f=tribeWarFactor(i,false);
-   add(tribeStrategyModifierLabel(tribeState()),f,'Активное соглашение либо результат войны; не суммируются.');
-  }
-  add('Активная способность',skillFactor(i,at));
-  // Extract direct happiness multiplier from the city factor, after applying
-  // the same early-epoch inheritance ceiling; omit it if the ceiling absorbs it.
-  const inherited=industryGain()*prestigeMultiplier(s.m,epoch)*(s.c.runs?heirYield(i)*factors[i]:1);
-  const cityJoy=i&&!(early&&i===1&&!s.c.runs)?1+joy/200:1;let capExtracted=1;
-  const happiness=finite&&s.c.runs?Math.min(inherited,cap)/Math.min(inherited/cityJoy,cap):cityJoy;
-  if(finite&&s.c.runs)capExtracted*=happiness;
-  add('Счастье жителей',happiness,'Прямой бонус; влияние населения входит в развитие.');
-  // Later-era season-specific modifiers occur inside factors[i]; separate
-  // only when they are not absorbed in the early inheritance ceiling.
-  if(!early&&i){
-   const c=calendarClimate(),airCode=air(skyCycle(at),at,false,false);
-   const seasonFactor=(i&&g===c?1.1:1)*([[2,16],[15,9],[1,4],[6,27]][c].includes(i)?1.2:1);
-   const airFactor=(i===1&&airCode===6||i===2&&[3,4,5].includes(airCode))?1.25:i===9&&[4,5,9].includes(airCode)?.75:1;
-   let combined=seasonFactor*airFactor;
-   // factors updates from the main simulation; preserve the exact output.
-   if(finite&&s.c.runs){
-    const noJoy=inherited/cityJoy,withBoth=Math.min(noJoy,cap),withoutBoth=Math.min(noJoy/combined,cap);
-    combined=withoutBoth>0?withBoth/withoutBoth:1;
-    capExtracted*=combined;add('Погода и сезон',combined);
-   }else{add('Сезон',seasonFactor);add('Погода',airFactor)}
-  }
-  add('Мастерство и развитие времени',timeFactor(i,at,false,epoch,finite?1:industryGain()));
-  add('Наследие и престиж',finite?Math.min(inherited,cap)/capExtracted:prestigeMultiplier(s.m,epoch)*heirYield(i),finite&&inherited>cap?'Действует ограничение ранней эпохи.':'');
-  const product=rows.reduce((v,r)=>v*r.f,1);
-  // The remaining group closes exactly to the actual live source snapshot.
-  const residual=nominal&&product>0?actual/(nominal*product):1;
-  add('Население и прочее развитие',residual,'Оставшиеся действующие свойства цивилизации и наследия, включая ограничения.');
-  return {i,name:nameOf(i),level,nominal,power:actual,rows};
+;(()=>{
+// ISKRA_INCOME_SHARE_PANEL_V53 — income shares from the authoritative current UI snapshot.
+if(window.iskraIncomeDetails)return;
+const totalEl=document.getElementById('total');if(!totalEl)return;
+const words={
+ ru:['Выработка энергии','Источник','В секунду','Доля','Всего автоматически','За нажатие','Вклад источников в нажатие','Показана текущая устойчивая выработка до расходов, без разовых и случайных наград. Ручной сбор не входит в доли.','Костёр','Ветряная мельница','Водяная мельница','Кузница','Дровосек','Лесопилка','Шахта','Ферма','Колодец','Открыть выработку по источникам'],
+ en:['Energy production','Source','Per second','Share','Total automatic','Per tap','Source contribution to tap','Current sustainable production before spending, excluding one-off and random rewards. Manual collection is excluded from shares.','Campfire','Windmill','Watermill','Forge','Woodcutter','Sawmill','Mine','Farm','Well','Open source income breakdown'],
+ tr:['Enerji üretimi','Kaynak','Saniyede','Pay','Toplam otomatik','Dokunuş başına','Kaynakların dokunuşa katkısı','Harcamadan önceki sürdürülebilir üretim gösterilir. Tek seferlik ve rastgele ödüller hariçtir. Elle toplama paylara dahil değildir.','Kamp ateşi','Yel değirmeni','Su değirmeni','Demirhane','Oduncu','Kereste fabrikası','Maden','Çiftlik','Kuyu','Kaynak gelirlerini aç'],
+ de:['Energieproduktion','Quelle','Pro Sekunde','Anteil','Automatisch gesamt','Pro Tipp','Quellenbeitrag pro Tipp','Aktuelle nachhaltige Produktion vor Ausgaben, ohne einmalige oder zufällige Belohnungen. Manuelles Sammeln ist nicht in den Anteilen enthalten.','Lagerfeuer','Windmühle','Wassermühle','Schmiede','Holzfäller','Sägewerk','Mine','Hof','Brunnen','Quelleneinkommen öffnen'],
+ fr:['Production d’énergie','Source','Par seconde','Part','Total automatique','Par appui','Part des sources par appui','Production durable actuelle avant dépenses, hors gains ponctuels ou aléatoires. La collecte manuelle est exclue des parts.','Feu de camp','Moulin à vent','Moulin à eau','Forge','Bûcheron','Scierie','Mine','Ferme','Puits','Ouvrir les revenus par source'],
+ it:['Produzione di energia','Fonte','Al secondo','Quota','Totale automatico','Per tocco','Contributo delle fonti per tocco','Produzione sostenibile attuale prima delle spese, esclusi premi occasionali o casuali. La raccolta manuale è esclusa dalle quote.','Falò','Mulino a vento','Mulino ad acqua','Forgia','Boscaiolo','Segheria','Miniera','Fattoria','Pozzo','Apri i ricavi per fonte'],
+ zh:['能源产出','能源设施','每秒','占比','自动产出总计','每次点击','设施对点击的贡献','显示扣除支出前的当前稳定产出，不包含一次性或随机奖励。手动收集不计入占比。','篝火','风车','水车','铁匠铺','伐木工','锯木厂','矿山','农场','水井','打开设施收入详情']
+};
+const labels=()=>words[window.IskraI18n?.lang||'ru']||words.ru;
+const positive=v=>Number.isFinite(v)&&v>0?v:0;
+const esc=v=>String(v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const short=(i,l)=>s.c.world===0&&epoch<2?l[({0:8,1:9,2:10,3:11,4:epoch===0?12:13,5:14,15:15,16:16}[i])]||window.IskraI18n.t(nameOf(i)):window.IskraI18n.t(nameOf(i));
+const amount=v=>window.IskraI18n.t(fmt(positive(v),true))+' ϟ';
+let percentLocale='',percentFormat=null;
+function share(v,total){
+ if(!(total>0&&v>0))return '0%';
+ const rate=Math.max(0,Math.min(100,v/total*100)),lang=window.IskraI18n?.lang||'ru';
+ if(percentLocale!==lang){percentLocale=lang;percentFormat=new Intl.NumberFormat(lang,{maximumFractionDigits:1})}
+ return rate<.1?'<'+percentFormat.format(.1)+'%':percentFormat.format(rate)+'%'
+}
+const glyphs={
+ 0:'<path d="M5 26l22-5M6 22l20 5m-13-7q-6-5 0-13l3 5q0-6 4-9 0 7 3 10t-3 6"/>',
+ 1:'<path d="M9 27l2-13m10 0 2 13M7 27h18m-11 0v-5h4v5M16 12 9 5l-3 3 7 7m3-3 7-7 3 3-7 7m-3-3 7 7-3 3-7-7m3-3-7 7-3-3 7-7"/>',
+ 2:'<path d="M4 23V12l7-6 7 6v4M3 13l8-8 9 8m-11 9v-6h5v4m-11 5q3-3 6 0t6 0m3-4a6 6 0 1 0 12 0 6 6 0 1 0-12 0m6-6v12m-6-6h12m-10-4 8 8m0-8-8 8"/>',
+ 3:'<path d="M4 14h24l-4 4h-7v4l4 4H9l4-4v-4H8zM13 11l5-6 3 2-4 4"/>',
+ 4:'<path d="M4 22h23v5H4zm2-6 16-9 3 5-2 2-2-1-2 3-2-1-2 3-2-1-3 3zM6 16l-3-3 5-3 2 3"/>',
+ 5:'<path d="M3 25 6 15l9-10 11 8 3 12zM12 25v-7l5-5 6 5v7m-17-1h5m12-8 2-2"/>',
+ 15:'<path d="M4 15 13 7l9 8M6 13v13h14V13m-11 13v-7h6v7m9-14v15m0-9 4-3m-4 7 4-3m-4-1-2-2m-19 9h26"/>',
+ 16:'<path d="M5 11 16 5l11 6zm3 1v12m16-12v12m-8-12v7m-4 0h8l-1 4h-6zM5 24q11-4 22 0v4H5zm2 2h2m4 0h2m4 0h2"/>'
+};
+function icon(i){return '<svg class="income-glyph" viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(glyphs[i]||'<path d="M5 25h22M8 25V12l8-6 8 6v13m-11 0v-6h6v6"/>')+'</svg>'}
+function snapshot(){
+ const at=clockNow(),read=uiRenderSnapshot(at),rest=nightRestFactor(at),comfort=comfortProductionFactor(at),ridge=ridgeBonusFactor(at),
+  global=comfort*ridge*starFactor(2,at)*(eventAt(at)?.[2]??1);
+ const rows=[];
+ for(let i=0;i<s.l.length;i++)if(sourceOnField(i)){
+  const rate=i?positive(read.power(i)*global):positive(comfort*(firstHearthBaseRate()+ridge*(firstSparkEconomy()?read.click()*fireAuto()*rest:read.power(0)*rest*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0)))));
+  rows.push({i,rate});
  }
- function snapshot(){
-  const at=clockNow(),read=uiRenderSnapshot(at),global=[],rows=[];
-  const addGlobal=(name,f)=>{if(changed(f))global.push({name,f})};
-  const ridge=ridgeBonusFactor(at),star=starFactor(2,at),event=eventAt(at),eventPower=event?.[2]??1;
-  addGlobal('Бонус выработки',star);addGlobal(event?.[0]??'Текущее событие',eventPower);addGlobal('Подарок долины',ridge);
-  for(let i=1;i<s.l.length;i++)if(s.l[i]&&sourceEraOpen(i,epoch)){
-   const value=read.power(i),r=sourceBreakdown(i,at,value);
-   r.final=value*star*eventPower*ridge;rows.push(r);
-  }
-  const passive=read.steady()*star*eventPower*ridge,totalValue=read.income();
-  const auto=Math.max(0,totalValue-passive),clickValue=read.click();
-  const tapBreak=clickBreakdown(at,at,read),tapRows=[],hearth=sourceBreakdown(0,at,read.power(0));
-  const tutorialOverride=Math.abs(tapBreak.hearth-read.power(0)*epicClickFactor()*starFactor(1,at)*(event?.[3]??1))>1e-8;
-  if(changed(epicClickFactor()))tapRows.push({name:'Эпические улучшения нажатий',f:epicClickFactor()});
-  if(changed(starFactor(1,at)))tapRows.push({name:'Бонус нажатий',f:starFactor(1,at)});
-  if(changed(event?.[3]??1))tapRows.push({name:event?.[0]??'Текущее событие',f:event[3]});
-  return {at,balance:s.e,total:totalValue,click:clickValue,passive,auto,global,rows,tapRows,tapBreak,hearth,tutorialOverride,night:nightRestFactor(at)};
- }
- const effect=r=>'<div class="iskraIncomeEffect"><span>'+esc(r.name)+(r.notes?'<small>'+esc(r.notes)+'</small>':'')+'</span><b class="'+(r.f>=1?'incomeUp':'incomeDown')+'">'+(r.f>=1?'+':'−')+n(Math.abs((r.f-1)*100))+'%</b></div>';
- const val=(name,v)=>'<div class="iskraIncomeEffect"><span>'+esc(name)+'</span><b>'+amount(v)+' ϟ</b></div>';
- function html(d,open){
-  return '<div id="iskraIncomePanel"><div class="incomeSummary"><div><small>НАКОПЛЕНО</small><b>'+amount(d.balance)+' ϟ</b></div><div><small>ДОХОД / СЕК</small><b>+'+amount(d.total)+' ϟ</b></div><div><small>ЗА НАЖАТИЕ</small><b>+'+amount(d.click)+' ϟ</b></div></div>'+
-  (d.global.length||changed(d.night)?'<h3>Общие эффекты выработки</h3>'+d.global.map(effect).join('')+(changed(d.night)?effect({name:'Ночной отдых · пассивный сбор',f:d.night}):''):'')+
-  '<h3>Источники / сек</h3>'+(d.rows.length?d.rows.map(r=>'<details data-income-key="'+r.i+'"'+(open.has(String(r.i))?' open':'')+'><summary><span>'+esc(r.name)+' <small>ур. '+r.level+'</small></span><span class="incomeResult">'+(r.nominal>0?pct(r.final/r.nominal):'')+' <b>+'+amount(r.final)+' ϟ</b></span></summary>'+val('Базовая выработка / сек',r.nominal)+r.rows.map(effect).join('')+(r.rows.length?'':'<p>Нет действующих усилений и штрафов.</p>')+'</details>').join(''):'<p>Пассивные источники пока не построены.</p>')+
-  (d.auto>0?val('Костёр · автоматический сбор / сек',d.auto):'')+
-  '<h3>Ручной сбор</h3><details data-income-key="hearth"'+(open.has('hearth')?' open':'')+'><summary><span>Костёр</span><b>+'+amount(d.click)+' ϟ</b></summary>'+
-  (d.tutorialOverride?'<p>Во время первых шагов обучения начисляется фиксированная энергия.</p>':val('Базовая энергия костра',d.hearth.nominal)+d.hearth.rows.map(effect).join('')+d.tapRows.map(effect).join('')+(d.tapBreak.linked>0?val('Доплата от выработки источников',d.tapBreak.linked):''))+'</details>'+
-  '<p class="incomeNote">Проценты перемножаются, а не складываются. Показан стабильный доход, без разовых наград и случайного двойного дохода.</p></div>';
- }
- const css=document.createElement('style');css.textContent=window.IskraI18n.t(`
- #total[role="button"]{pointer-events:auto!important;cursor:pointer;touch-action:manipulation;outline-offset:2px}
- #total[role="button"]:focus-visible{outline:2px solid #e8b451}
- #iskraIncomePanel{font-size:12px;line-height:1.28}
- #iskraIncomePanel h3{margin:8px 0 3px;color:#ffe0a2;font-size:13px}
- #iskraIncomePanel .incomeSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding-bottom:5px;border-bottom:1px solid #a68a554f}
- #iskraIncomePanel .incomeSummary>div{min-width:0;padding:4px 2px;text-align:center;border-radius:4px;background:#b8a47a12}
- #iskraIncomePanel .incomeSummary small{font-size:9px;letter-spacing:0;display:block;color:#b9b29f;line-height:1.2}
- #iskraIncomePanel .incomeSummary b{font-size:13px;color:#ffe0a2;display:block;overflow-wrap:anywhere;line-height:1.2}
- #iskraIncomePanel details{border-bottom:1px solid #a68a553d;margin:0;padding:2px 0}
- #iskraIncomePanel details>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:24px;padding:2px 0;color:#e3ddcf}
- #iskraIncomePanel details>summary span{font-size:12px;line-height:1.2;color:inherit}
- #iskraIncomePanel details>summary span:before{content:'▸ ';color:#d8aa58}
- #iskraIncomePanel details>summary .incomeResult:before{content:none!important}
- #iskraIncomePanel details>summary .incomeResult{display:flex;gap:8px;align-items:center;justify-content:flex-end;white-space:nowrap}
- #iskraIncomePanel details[open]>summary span:before{content:'▾ '}
- #iskraIncomePanel details>summary small{font-size:10px;letter-spacing:0;font-weight:normal}
- #iskraIncomePanel details>summary b,#iskraIncomePanel .iskraIncomeEffect b{white-space:nowrap;font-size:12px}
- #iskraIncomePanel .iskraIncomeEffect{display:flex;justify-content:space-between;align-items:flex-start;gap:7px;padding:2px 2px 2px 5px}
- #iskraIncomePanel .iskraIncomeEffect span{font-size:11px;line-height:1.2;flex:1}
- #iskraIncomePanel .iskraIncomeEffect small{display:block;color:#bab1a2;font-size:10px;line-height:1.2;letter-spacing:0;font-weight:normal;margin-top:1px}
- #iskraIncomePanel .incomeUp{color:#a7d298}#iskraIncomePanel .incomeDown{color:#f3a5a0}
- #iskraIncomePanel .incomeNote,#iskraIncomePanel p{font-size:10px;line-height:1.25;margin:6px 0 2px}
- `);document.head.append(css);
- let cache='',timer=0;
- function refresh(){
-  if(!modal.open||title.textContent!==window.IskraI18n.t(label)){if(timer){clearInterval(timer);timer=0}return}
-  if(window.iskraPortraitBlocked?.())return
-  const keys=new Set(Array.from(info.querySelectorAll('details[open]')).map(v=>v.dataset.incomeKey));
-  const next=html(snapshot(),keys);
-  if(next!==cache){const scroll=info.scrollTop;info.innerHTML=window.IskraI18n.html(next);info.scrollTop=scroll;cache=next}
- }
- function open(){
-  if(modal.open)return;
-  cache=html(snapshot(),new Set());
-  show(label,cache);
-  timer=setInterval(refresh,600);
- }
- totalEl.setAttribute('role','button');totalEl.tabIndex=0;
- totalEl.setAttribute('aria-label',window.IskraI18n.t('Накопленная энергия. Открыть подробный доход'));
- totalEl.addEventListener('click',e=>{e.stopPropagation();open()});
- totalEl.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();open()}});
- window.iskraIncomeDetails={snapshot,open};
+ const total=rows.reduce((a,r)=>a+r.rate,0),manual=positive(read.click()),linked=positive(clickBreakdown(at,at,read).linked);
+ return {at,total,manual,linked,rows,balance:s.e}
+}
+function html(d){
+ const l=labels();
+ return '<div id="iskraIncomePanel" class="income-share-v53"><div class="incomeSummary"><div><small>'+esc(l[4])+'</small><b data-income-total>'+esc(amount(d.total))+'</b></div><div><small>'+esc(l[5])+'</small><b data-income-manual>'+esc(amount(d.manual))+'</b></div></div><p class="income-linked" data-income-linked'+(d.linked?'':' hidden')+'>'+esc(l[6])+': <b>'+esc(amount(d.linked))+'</b></p><table class="income-table"><thead><tr><th>'+esc(l[1])+'</th><th>'+esc(l[2])+'</th><th>'+esc(l[3])+'</th></tr></thead><tbody>'+d.rows.map(r=>'<tr data-income-id="'+r.i+'"><th scope="row"><span class="income-source">'+icon(r.i)+'<span>'+esc(short(r.i,l))+'</span></span></th><td data-income-rate>'+esc(amount(r.rate))+'</td><td data-income-share>'+esc(share(r.rate,d.total))+'</td></tr>').join('')+'<tr class="income-total-row"><th scope="row">'+esc(l[4])+'</th><td data-income-total>'+esc(amount(d.total))+'</td><td data-income-total-share>'+esc(d.total>0?'100%':'0%')+'</td></tr></tbody></table><p class="incomeNote">'+esc(l[7])+'</p></div>'
+}
+const css=document.createElement('style');css.id='ISKRA_INCOME_SHARE_STYLE_V53';
+css.textContent='#total[role="button"]{pointer-events:auto!important;cursor:pointer;touch-action:manipulation;outline-offset:2px}#total[role="button"]:focus-visible{outline:2px solid #e8b451}#modal[open]:has(.income-share-v53){width:min(650px,96vw)!important;max-height:94dvh!important;overflow:auto}#iskraIncomePanel{font-size:clamp(12px,1.3vw,16px);line-height:1.3;min-width:0}#iskraIncomePanel .incomeSummary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:4px 0 7px}#iskraIncomePanel .incomeSummary>div{background:#b8a47a12;border-radius:6px;border:1px solid #ac925633;padding:7px;min-width:0;text-align:center}#iskraIncomePanel .incomeSummary small{display:block;color:#b9c9d8;overflow-wrap:anywhere}#iskraIncomePanel .incomeSummary b{display:block;color:#ffe0a2;font-size:clamp(15px,2vw,20px);overflow-wrap:anywhere}#iskraIncomePanel .income-table{width:100%;border-collapse:collapse;table-layout:fixed}#iskraIncomePanel .income-table :is(th,td){text-align:end;padding:4px 5px;border-bottom:1px solid #ac925633;overflow-wrap:anywhere;font-weight:600;line-height:1.24}#iskraIncomePanel .income-table th:first-child{text-align:start;width:50%}#iskraIncomePanel .income-table :is(td:nth-child(2),th:nth-child(2)){width:31%;color:#ffe0a2}#iskraIncomePanel .income-table :is(td:last-child,th:last-child){width:19%;color:#bde4ce}#iskraIncomePanel .income-source{display:flex;align-items:center;gap:6px;min-width:0}#iskraIncomePanel .income-glyph{display:block;width:28px;height:28px;flex:0 0 28px;color:#edca89;border:1px solid #b68b4977;border-radius:5px;background:#312719;padding:2px;box-sizing:border-box}#iskraIncomePanel .income-total-row{background:#b68b491f}#iskraIncomePanel .incomeNote,#iskraIncomePanel .income-linked{margin:5px 0;font-size:.92em;color:#bed0e1}#iskraIncomePanel .income-linked[hidden]{display:none!important}@media(max-height:500px){#modal[open]:has(.income-share-v53){width:min(690px,98vw)!important;max-height:98dvh!important;padding:6px 9px!important}#iskraIncomePanel .income-glyph{width:24px;height:24px;flex-basis:24px}#iskraIncomePanel .incomeSummary>div{padding:3px}#iskraIncomePanel .income-table :is(th,td){padding:2px 3px}}';
+document.head.append(css);
+let timer=0,signature='';
+function stop(){if(timer){clearInterval(timer);timer=0}}
+function structure(d){return epoch+'|'+s.c.world+'|'+(window.IskraI18n?.lang||'ru')+'|'+d.rows.map(r=>r.i).join(',')}
+const put=(el,text)=>{if(el&&el.textContent!==text)el.textContent=text};
+function refresh(){
+ const panel=info.querySelector('#iskraIncomePanel');if(!modal.open||!panel){stop();return}
+ if(document.hidden||window.iskraPortraitBlocked?.())return;
+ const d=snapshot(),key=structure(d);
+ if(key!==signature){signature=key;const scroll=info.scrollTop;info.innerHTML=window.IskraI18n.html(html(d));info.scrollTop=scroll;title.textContent=labels()[0];return}
+ panel.querySelectorAll('[data-income-total]').forEach(n=>put(n,amount(d.total)));put(panel.querySelector('[data-income-total-share]'),d.total>0?'100%':'0%');put(panel.querySelector('[data-income-manual]'),amount(d.manual));
+ const linked=panel.querySelector('[data-income-linked]');if(linked){linked.hidden=!d.linked;put(linked.querySelector('b'),amount(d.linked))}
+ for(const r of d.rows){const row=panel.querySelector('[data-income-id="'+r.i+'"]');if(row){put(row.querySelector('[data-income-rate]'),amount(r.rate));put(row.querySelector('[data-income-share]'),share(r.rate,d.total))}}
+}
+function open(){
+ if(!booted||modal.open||window.iskraPortraitBlocked?.())return false;
+ const d=snapshot();signature=structure(d);stop();show(labels()[0],html(d));timer=setInterval(refresh,1000);return true
+}
+totalEl.setAttribute('role','button');totalEl.tabIndex=0;
+totalEl.setAttribute('aria-label',labels()[17]);
+modal.addEventListener('close',stop);
+let pointer=null,lastPointer=-Infinity;
+function inTotal(target){return target instanceof Element&&totalEl.contains(target)}
+// The amount's child spans are replaced as income changes. Native click may
+// disappear between down/up; match the stable total element rather than span.
+window.addEventListener('pointerdown',e=>{
+ if(!e.isTrusted||e.button!==0||e.isPrimary===false||!inTotal(e.target))return;
+ pointer={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()};
+},{capture:true,passive:true});
+window.addEventListener('pointercancel',e=>{if(pointer?.id===e.pointerId)pointer=null},{capture:true,passive:true});
+window.addEventListener('pointerup',e=>{
+ const p=pointer;if(!p||p.id!==e.pointerId)return;pointer=null;
+ if(!e.isTrusted||e.isPrimary===false||performance.now()-p.t>1200||Math.hypot(e.clientX-p.x,e.clientY-p.y)>16||!inTotal(document.elementFromPoint(e.clientX,e.clientY)))return;
+ lastPointer=performance.now();e.stopPropagation();open();
+},{capture:true});
+totalEl.addEventListener('click',e=>{if(!e.isTrusted)return;e.stopPropagation();if(performance.now()-lastPointer>400)open()});
+totalEl.addEventListener('keydown',e=>{if(e.isTrusted&&(e.key==='Enter'||e.key===' ')){e.preventDefault();e.stopPropagation();open()}});
+window.iskraIncomeDetails={snapshot,open};
 })();
+
 // ISKRA_FREE_ARTIFACT_SLOT_MENU_V1 — separate the owned collection from the available pick list.
 ;window.addEventListener('DOMContentLoaded',()=>{
  function slotMenu(i,slot){
