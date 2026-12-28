@@ -4015,14 +4015,55 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const [x,y,w,h] of [[304,224,45,11],[358,225,65,13],[430,225,47,10]]){q.fillStyle='#362f2355';q.fillRect(x-4,y+1,w+9,h+4);q.fillStyle=season===3?'#a9a9a1':'#8c7c61';q.fillRect(x,y,w,h);q.strokeStyle='#b9ac8a';q.lineWidth=2;q.strokeRect(x+1,y+1,w-2,h-2);q.strokeStyle='#5e503c';q.beginPath();q.moveTo(x,y+h);q.lineTo(x+w,y+h);q.stroke()}
   cityStageFoundations.set(season,c);return c}
  function cityStageTile(im,stage){const mask=cityStageMask(stage);if(!mask)return im;const q=im.getContext('2d');q.globalCompositeOperation='destination-in';q.drawImage(mask,0,0);q.globalCompositeOperation='source-over';return im}
-const cityContactRims=new Map();
- function cityContactRim(season,stage){const key=season+":"+stage;
- if(cityContactRims.has(key))return cityContactRims.get(key);
-  const im=source[season*2];if(!im?.naturalWidth)return null;
-  const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;c.getContext('2d').drawImage(im,0,0);
-  cityStageTile(c,stage);const edge=dawnSeatedShadowMask(c).contactEdge;cityContactRims.set(key,edge);return edge;
+// ISKRA_DISTANT_HAN_CITY_CAST_SHADOW_V1 — one small stable silhouette per
+ // construction stage, independent of season, sun angle and lighting variant.
+ // Reuse the same seated-shadow geometry and ray used by the near buildings.
+ const cityStageShadows=new Map();let cityShadowDraws=0,cityShadowBakes=0;
+ function cityShadowGeometry(stage){
+  if(cityStageShadows.has(stage))return cityStageShadows.get(stage);
+  // All eight day/night/season variants have the same registered alpha
+  // silhouette; use one native summer daytime source (foundation is separate).
+  const im=stage===1?cityFoundation(1):source[2];
+  if(stage===1?!im?.width:!im?.naturalWidth)return null;
+  const c=document.createElement('canvas');c.width=192;c.height=64;
+  const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,0,0,c.width,c.height);
+  const clip=cityStageMask(stage);
+  if(clip){q.globalCompositeOperation='destination-in';q.drawImage(clip,0,0,c.width,c.height);q.globalCompositeOperation='source-over'}
+  const foot=buildingContact(c),mask=dawnSeatedShadowMask(c);
+  const geo={mask,x:box.x+box.w*foot.x/c.width,y:box.y+box.h*foot.y/c.height,
+   dx:box.w/mask.w,dy:box.h/mask.h,fx:box.w*foot.x/c.width,fy:box.h*foot.y/c.height};
+  cityStageShadows.set(stage,geo);cityShadowBakes++;return geo;
  }
-
+ function paintCityShadow(stage,sky){
+  const z=cityShadowGeometry(stage);if(!z)return;
+  const {mask,x,y,dx,dy,fx,fy}=z,lights=valleyKeyLights(),
+   cover=solarCloudCoverAt(x,y),snow=shadowSnowStrength(),opacity=ctx.globalAlpha;
+  let peak=0;for(const light of lights)peak=Math.max(peak,light.alpha);
+  const direct=seasonEase(clamp01(peak/.28));
+  // Matrix projection of the already tinted, softened alpha silhouette.
+  // No direction cache, new bitmap, filter or pixel read is needed per frame.
+  const cast=(light,a)=>{
+   if(a<.006)return;
+   const ray=dawnShadowDirection(light,x,y,Math.min(1,aspect),Math.min(1,1/aspect));
+   ctx.save();ctx.globalAlpha=opacity*a;
+   ctx.translate(x,y);
+   ctx.transform(1,0,-ray.x*.78,-ray.y*.72,0,0);
+   ctx.drawImage(mask.c,-fx-mask.pad*dx,-fy-mask.pad*dy,mask.c.width*dx,mask.c.height*dy);
+   ctx.restore();cityShadowDraws++;
+  };
+  if(direct>.004)for(const light of lights){
+   if(light.alpha<=.002)continue;
+   const soft=lightShadowCover(light.soft,cover);
+   cast(light,Math.min(.53,valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))*.91)*direct);
+  }
+  // Diffuse sky keeps the city seated in shade even on cloudy moonless nights.
+  // The shorter soft lobe still follows the dominant visible sun/moon bearing.
+  if(1-direct>.006){
+   const b=darkness>.52?sky.moon:sky.sun;
+   cast({x:b?.x??W*.5,y:b?.y??H*.06,reach:.23},(.28+.035*snow-.045*darkness)*(1-direct));
+  }
+  paintDawnShadowJoin(ctx,mask.contactEdge,{x:box.x,y:box.y,w:box.w,h:box.h},null,.24+.045*snow+.025*darkness);
+ }
  const load=()=>{
  if(!source.length)source.push(...data.map(()=>new Image()));
  if(!ready){source.forEach((im,i)=>requestRetriableArtImage(im,data[i],804,264,()=>epoch===1&&s.c.world===0&&hanCityConstructionStage()>=2&&source[i]===im,()=>{ready=source.every(a=>retriableArtReady(a))}));ready=source.every(a=>retriableArtReady(a))}
@@ -4054,14 +4095,13 @@ const cityContactRims=new Map();
   // Native China placeholder is intentionally never drawn. Preserve the
   // original route/spine and fade exactly as the other era backdrops do.
   shown=false;shownStage=hanCityConstructionStage(n);if(opacity<=0||!shownStage)return;
- if(shownStage===1){const a=Math.max(0,seasons.indexOf(v?.a?.key));ctx.save();ctx.globalAlpha*=opacity;hanStaticPhysical(cityFoundation(a),[box.x,box.y,box.w,box.h]);ctx.restore();shown=true;return}
+ if(shownStage===1){const a=Math.max(0,seasons.indexOf(v?.a?.key));ctx.save();ctx.globalAlpha*=opacity;paintCityShadow(1,skyObjectPose(clockNow()));hanStaticPhysical(cityFoundation(a),[box.x,box.y,box.w,box.h]);ctx.restore();shown=true;return}
  load();if(!ready)return;
   const now=clockNow(),sky=skyObjectPose(now),night=clamp01(darkness),cloud=Math.round(clamp01(skyWeatherVisibility())*3),sun=night>.53?sky.moon:sky.sun,side=Math.round(clamp01((sun?.x??200)/W)*3),nb=Math.round(night*6);
   const a=Math.max(0,seasons.indexOf(v?.a?.key)),b=Math.max(0,seasons.indexOf(v?.b?.key)),mix=clamp01(v?.t??0);
   const A=tile(a,side,cloud,nb,shownStage),B=a===b?A:tile(b,side,cloud,nb,shownStage);
   if(A&&B){ctx.save();ctx.globalAlpha*=opacity*.98;
-   const edge=cityContactRim(1,shownStage);
-   if(edge?.length>=2)paintDawnShadowJoin(ctx,edge,{x:box.x,y:box.y,w:box.w,h:box.h},null,.145+.035*shadowSnowStrength()+.015*darkness);
+   paintCityShadow(shownStage,sky);
    hanStaticPair(A,B,mix,[box.x,box.y,box.w,box.h]);ctx.restore();shown=true}
  };
  paintHanGreatWallLights=function(t){
@@ -4070,7 +4110,7 @@ const cityContactRims=new Map();
   if(f>.008){ctx.save();ctx.globalAlpha=f*.94;hanStaticPhysical(windowTile(shownStage),[box.x,box.y,box.w,box.h]);ctx.restore()}return r
  };
  if(hanCityConstructionStage()>=2)load();
- window.iskraDistantHanCityStats=()=>({ready,visible:shown,cache:tiles.size,atlas:source.map(a=>[a.naturalWidth,a.naturalHeight]),box,windows:windowPoints.length});
+ window.iskraDistantHanCityStats=()=>({ready,visible:shown,cache:tiles.size,atlas:source.map(a=>[a.naturalWidth,a.naturalHeight]),box,windows:windowPoints.length,shadowStages:cityStageShadows.size,shadowBakes:cityShadowBakes,shadowDraws:cityShadowDraws});
 },{once:true});
 
 ;/* ISKRA_HAN_TERRACOTTA_WONDER_PHOTO_V7_GROUNDED: photoreal generated deep excavation of life-size Qin warriors, 
