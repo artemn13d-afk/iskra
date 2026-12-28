@@ -1789,6 +1789,7 @@ const words={
  zh:['能源产出','能源设施','每秒','占比','自动产出总计','每次点击','设施对点击的贡献','显示扣除支出前的当前稳定产出，不包含一次性或随机奖励。手动收集不计入占比。','篝火','风车','水车','铁匠铺','伐木工','锯木厂','矿山','农场','水井','打开设施收入详情']
 };
 const labels=()=>words[window.IskraI18n?.lang||'ru']||words.ru;
+const expenseLabels=()=>({ru:['Война','Чудо света','Чистый доход'],en:['War','Wonder','Net income'],tr:['Savaş','Dünya harikası','Net gelir'],de:['Krieg','Weltwunder','Nettoeinkommen'],fr:['Guerre','Merveille','Revenu net'],it:['Guerra','Meraviglia','Reddito netto'],zh:['战争','奇观','净收入']}[window.IskraI18n?.lang||'ru']||['War','Wonder','Net income']);
 const positive=v=>Number.isFinite(v)&&v>0?v:0;
 const esc=v=>String(v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const short=(i,l)=>s.c.world===0&&epoch<2?l[({0:8,1:9,2:10,3:11,4:epoch===0?12:13,5:14,15:15,16:16}[i])]||window.IskraI18n.t(nameOf(i)):window.IskraI18n.t(nameOf(i));
@@ -1820,11 +1821,16 @@ function snapshot(){
   rows.push({i,rate});
  }
  const total=rows.reduce((a,r)=>a+r.rate,0),manual=positive(read.click()),linked=positive(clickBreakdown(at,at,read).linked);
- return {at,total,manual,linked,rows,balance:s.e}
+ return {at,total,manual,linked,rows,balance:s.e,expenses:iskraIncomeExpenseSplit(total)}
+}
+function expensesHtml(d){
+ const e=d.expenses,l=expenseLabels();
+ const row=(id,label,v)=>'<tr data-expense-row="'+id+'" style="color:#ff7373"'+(v>0?'':' hidden')+'><th scope="row">'+esc(label)+'</th><td style="color:#ff7373" data-expense-value>−'+esc(amount(v))+'</td><td style="color:#ff7373" data-expense-share>'+esc(iskraIncomeExpensePct(d.total>0?v/d.total*100:0))+'</td></tr>';
+ return row('war',l[0],e.war)+row('wonder',l[1],e.wonder)+'<tr class="income-total-row"'+(e.pct?'':' hidden')+' data-expense-net><th scope="row">'+esc(l[2])+'</th><td data-net-value>'+esc(amount(e.net))+'</td><td data-net-share>'+esc(share(e.net,d.total))+'</td></tr>'
 }
 function html(d){
  const l=labels();
- return '<div id="iskraIncomePanel" class="income-share-v53"><div class="incomeSummary"><div><small>'+esc(l[4])+'</small><b data-income-total>'+esc(amount(d.total))+'</b></div><div><small>'+esc(l[5])+'</small><b data-income-manual>'+esc(amount(d.manual))+'</b></div></div><p class="income-linked" data-income-linked'+(d.linked?'':' hidden')+'>'+esc(l[6])+': <b>'+esc(amount(d.linked))+'</b></p><table class="income-table"><thead><tr><th>'+esc(l[1])+'</th><th>'+esc(l[2])+'</th><th>'+esc(l[3])+'</th></tr></thead><tbody>'+d.rows.map(r=>'<tr data-income-id="'+r.i+'"><th scope="row"><span class="income-source">'+icon(r.i)+'<span>'+esc(short(r.i,l))+'</span></span></th><td data-income-rate>'+esc(amount(r.rate))+'</td><td data-income-share>'+esc(share(r.rate,d.total))+'</td></tr>').join('')+'<tr class="income-total-row"><th scope="row">'+esc(l[4])+'</th><td data-income-total>'+esc(amount(d.total))+'</td><td data-income-total-share>'+esc(d.total>0?'100%':'0%')+'</td></tr></tbody></table><p class="incomeNote">'+esc(l[7])+'</p></div>'
+ return '<div id="iskraIncomePanel" class="income-share-v53"><div class="incomeSummary"><div><small>'+esc(l[4])+'</small><b data-income-total>'+esc(amount(d.total))+'</b></div><div><small>'+esc(l[5])+'</small><b data-income-manual>'+esc(amount(d.manual))+'</b></div></div><p class="income-linked" data-income-linked'+(d.linked?'':' hidden')+'>'+esc(l[6])+': <b>'+esc(amount(d.linked))+'</b></p><table class="income-table"><thead><tr><th>'+esc(l[1])+'</th><th>'+esc(l[2])+'</th><th>'+esc(l[3])+'</th></tr></thead><tbody>'+d.rows.map(r=>'<tr data-income-id="'+r.i+'"><th scope="row"><span class="income-source">'+icon(r.i)+'<span>'+esc(short(r.i,l))+'</span></span></th><td data-income-rate>'+esc(amount(r.rate))+'</td><td data-income-share>'+esc(share(r.rate,d.total))+'</td></tr>').join('')+'<tr class="income-total-row"><th scope="row">'+esc(l[4])+'</th><td data-income-total>'+esc(amount(d.total))+'</td><td data-income-total-share>'+esc(d.total>0?'100%':'0%')+'</td></tr>'+expensesHtml(d)+'</tbody></table><p class="incomeNote">'+esc(l[7])+'</p></div>'
 }
 const css=document.createElement('style');css.id='ISKRA_INCOME_SHARE_STYLE_V53';
 css.textContent='#total[role="button"]{pointer-events:auto!important;cursor:pointer;touch-action:manipulation;outline-offset:2px}#total[role="button"]:focus-visible{outline:2px solid #e8b451}#modal[open]:has(.income-share-v53){width:min(650px,96vw)!important;max-height:94dvh!important;overflow:auto}#iskraIncomePanel{font-size:clamp(12px,1.3vw,16px);line-height:1.3;min-width:0}#iskraIncomePanel .incomeSummary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:4px 0 7px}#iskraIncomePanel .incomeSummary>div{background:#b8a47a12;border-radius:6px;border:1px solid #ac925633;padding:7px;min-width:0;text-align:center}#iskraIncomePanel .incomeSummary small{display:block;color:#b9c9d8;overflow-wrap:anywhere}#iskraIncomePanel .incomeSummary b{display:block;color:#ffe0a2;font-size:clamp(15px,2vw,20px);overflow-wrap:anywhere}#iskraIncomePanel .income-table{width:100%;border-collapse:collapse;table-layout:fixed}#iskraIncomePanel .income-table :is(th,td){text-align:end;padding:4px 5px;border-bottom:1px solid #ac925633;overflow-wrap:anywhere;font-weight:600;line-height:1.24}#iskraIncomePanel .income-table th:first-child{text-align:start;width:50%}#iskraIncomePanel .income-table :is(td:nth-child(2),th:nth-child(2)){width:31%;color:#ffe0a2}#iskraIncomePanel .income-table :is(td:last-child,th:last-child){width:19%;color:#bde4ce}#iskraIncomePanel .income-source{display:flex;align-items:center;gap:6px;min-width:0}#iskraIncomePanel .income-glyph{display:block;width:28px;height:28px;flex:0 0 28px;color:#edca89;border:1px solid #b68b4977;border-radius:5px;background:#312719;padding:2px;box-sizing:border-box}#iskraIncomePanel .income-total-row{background:#b68b491f}#iskraIncomePanel .incomeNote,#iskraIncomePanel .income-linked{margin:5px 0;font-size:.92em;color:#bed0e1}#iskraIncomePanel .income-linked[hidden]{display:none!important}@media(max-height:500px){#modal[open]:has(.income-share-v53){width:min(690px,98vw)!important;max-height:98dvh!important;padding:6px 9px!important}#iskraIncomePanel .income-glyph{width:24px;height:24px;flex-basis:24px}#iskraIncomePanel .incomeSummary>div{padding:3px}#iskraIncomePanel .income-table :is(th,td){padding:2px 3px}}';
@@ -1839,6 +1845,8 @@ function refresh(){
  const d=snapshot(),key=structure(d);
  if(key!==signature){signature=key;const scroll=info.scrollTop;info.innerHTML=window.IskraI18n.html(html(d));info.scrollTop=scroll;title.textContent=labels()[0];return}
  panel.querySelectorAll('[data-income-total]').forEach(n=>put(n,amount(d.total)));put(panel.querySelector('[data-income-total-share]'),d.total>0?'100%':'0%');put(panel.querySelector('[data-income-manual]'),amount(d.manual));
+ const e=d.expenses;for(const k of ['war','wonder']){const row=panel.querySelector('[data-expense-row="'+k+'"]');if(row){row.hidden=!(e[k]>0);put(row.querySelector('[data-expense-value]'),'−'+amount(e[k]));put(row.querySelector('[data-expense-share]'),iskraIncomeExpensePct(d.total>0?e[k]/d.total*100:0))}}
+ const nr=panel.querySelector('[data-expense-net]');if(nr){nr.hidden=!e.pct;put(nr.querySelector('[data-net-value]'),amount(e.net));put(nr.querySelector('[data-net-share]'),share(e.net,d.total))}
  const linked=panel.querySelector('[data-income-linked]');if(linked){linked.hidden=!d.linked;put(linked.querySelector('b'),amount(d.linked))}
  for(const r of d.rows){const row=panel.querySelector('[data-income-id="'+r.i+'"]');if(row){put(row.querySelector('[data-income-rate]'),amount(r.rate));put(row.querySelector('[data-income-share]'),share(r.rate,d.total))}}
 }
@@ -2577,9 +2585,9 @@ document.addEventListener('DOMContentLoaded',()=>{
  // This replaces the earlier narrow one-line presentation only, and writes
  // DOM exclusively when the actual displayed values change.
  window.paintEnergyReadout=function paintEnergyReadout(rateValue,clickValue){
-  const balanceText=fmt(s.e),rateText=fmt(rateValue,true),clickText=clickLabel(clickValue);
+  const expenses=iskraIncomeExpenseSplit(rateValue),balanceText=fmt(s.e),rateText=fmt(expenses.net,true),clickText=clickLabel(clickValue),expenseMark=expenses.pct?' <span style="color:#ff7373;font-weight:700">'+iskraIncomeExpensePct(expenses.pct)+'</span>':'';
   const totalMarkup='<em>ϟ</em> <span class="energyFull">'+balanceText+'</span><span class="energyShort">'+balanceText+'</span>';
-  const rateMarkup='<span class="iskra-rate-line"><b>+'+rateText+'</b> / сек</span><span class="iskra-rate-line"><b>+'+clickText+iskraInputText('</b> / клик')+'</span>';
+  const rateMarkup='<span class="iskra-rate-line"><b>+'+rateText+'</b> / сек'+expenseMark+'</span><span class="iskra-rate-line"><b>+'+clickText+iskraInputText('</b> / клик')+'</span>';
   if(balanceEl.energyMarkup!==totalMarkup){balanceEl.innerHTML=window.IskraI18n.html(totalMarkup);balanceEl.energyMarkup=totalMarkup}
   if(rateEl.energyMarkup!==rateMarkup){rateEl.innerHTML=window.IskraI18n.html(rateMarkup);rateEl.energyMarkup=rateMarkup}
   const balanceTitle='Энергия: '+balanceText,rateTitle=(firstSparkEconomy()?'Средний доход: ':'Выработка: ')+'+'+rateText+' / сек · +'+clickText+iskraInputText(' / клик')+(nightRestFactor()!==1?iskraInputText(' · Ночью выработка −25%; ручные клики без штрафа'):'');
@@ -3649,8 +3657,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(p?.failed&&at<p.retry)return null;
   if(!p||p.failed||(!p.im.complete&&at-p.started>16000)){
    const old=p,im=new Image();p={im,sw,sh,started:at,failed:false,decoded:false};packs.set(role,p);im.decoding='async';
-   im.onerror=()=>{p.failed=true;p.retry=performance.now()+4000};
-   im.onload=()=>{im.decode().then(()=>{if(im.complete&&im.naturalWidth===sw*20&&im.naturalHeight===sh*64)p.decoded=true;else throw Error('Han64 atlas dimensions')}).catch(()=>{p.failed=true;p.retry=performance.now()+4000})};
+   window.iskraHanLegacyShadowPrepare?.();
+im.onerror=()=>{p.failed=true;p.retry=performance.now()+4000};
+im.onload=()=>{im.decode().then(()=>{if(im.complete&&im.naturalWidth===sw*20&&im.naturalHeight===sh*64)p.decoded=true;else throw Error('Han64 atlas dimensions')}).catch(()=>{p.failed=true;p.retry=performance.now()+4000})};
    im.src='han-legacy64-'+role+'-'+quality+'-v1.webp'+(old?'?retry='+Math.floor(Date.now()/1000):'');
   }
   return p.decoded&&p.im.complete&&p.im.naturalWidth===sw*20&&p.im.naturalHeight===sh*64?p:null
@@ -5880,7 +5889,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  function hanExtraSoftSheet(k,urgent=true){
   if(k<0||k>4)return null;
   let p=hanSoftSheets.get(k);
-  if(p){if(p.im){hanSoftSheets.delete(k);hanSoftSheets.set(k,p);return p.im}return null}
+  if(p){if(p.im){p.lastUse=performance.now();hanSoftSheets.delete(k);hanSoftSheets.set(k,p);return p.im}return null}
   if(!urgent&&hanSoftInFlight>=2)return null;
   if(performance.now()<hanSoftRetry)return null;
   const token=generation,range=hanExtraSoftRanges[k];p={im:null,bytes:0};hanSoftSheets.set(k,p);hanSoftInFlight++;stats.extraSheetRequests++;
@@ -5894,7 +5903,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    let rows;
    try{const parts=await Promise.allSettled(Array.from({length:8},(_,row)=>createImageBitmap(im,0,row*56,1736,56)));rows=parts.filter(p=>p.status==='fulfilled').map(p=>p.value);if(rows.length!==8){for(const row of rows)row.close();throw Error('Han shadow row crop')}}finally{im.close()}
    if(token!==generation||hanSoftSheets.get(k)!==p){for(const row of rows)row.close();return}
-   p.im=rows;p.bytes=rows.reduce((n,row)=>n+row.width*row.height*4,0);hanSoftBytes+=p.bytes;stats.extraSheetReady++;stats.packReady++;trimHanSoftSheets(k);trimStrips(null);
+   p.im=rows;p.lastUse=performance.now();p.bytes=rows.reduce((n,row)=>n+row.width*row.height*4,0);hanSoftBytes+=p.bytes;stats.extraSheetReady++;stats.packReady++;trimHanSoftSheets(k);trimStrips(null);
   }).catch(()=>{if(hanSoftSheets.get(k)===p)hanSoftSheets.delete(k);if(token===generation)hanSoftRetry=performance.now()+4000}).finally(()=>{if(token===generation)hanSoftInFlight=Math.max(0,hanSoftInFlight-1)});
   return null;
  }
@@ -5974,7 +5983,17 @@ document.addEventListener('DOMContentLoaded',()=>{
  function retirePage(key,rec){pages.delete(key);if(rec.im){stats.packBytes-=rec.bytes;rec.im.close?.();stats.packEvict++}}
  function trimPages(protectedKey){while(stats.packBytes>pageBudget()&&pages.size>1){let found=false;for(const [k,r] of pages){if(k===protectedKey||!r.im)continue;retirePage(k,r);found=true;break}if(!found)break}}
  function trimSprites(protectedKey){while(stats.frameBytes>spriteBudget()&&spriteLRU.size>1){const it=[...spriteLRU].find(([k,r])=>k!==protectedKey&&r.im);if(!it)break;const [k,r]=it;spriteLRU.delete(k);r.bank.delete(k);stats.frameBytes-=r.bytes;r.im.close?.();stats.frameEvict++}}
- function trimStrips(protectedKey){
+  function trimStrips(protectedKey){
+  // If the extra actor's other softness is unused for 8s and legacy rows
+  // need space, discard only that stale sheet. No change to active masks.
+  if(epoch===1&&s.c.world===0&&!window.iskraHanSheetPressureOptOut&&stripBytes>Math.max(3*1048576,stripBudget()-hanSoftBytes)&&hanSoftSheets.size>1){
+   const now=performance.now();
+   for(const [k,p] of hanSoftSheets){if(!p.im||!(now-(p.lastUse??now)>8000))continue;
+    const ready=[...hanSoftSheets.values()].filter(r=>r.im).length;if(ready<=1)break;
+    hanSoftSheets.delete(k);hanSoftBytes-=p.bytes;for(const row of p.im)row.close?.();stats.extraSheetEvict++;stats.extraSheetBytes=hanSoftBytes;stats.extraSheetPressureEvict=(stats.extraSheetPressureEvict||0)+1;
+    if(stripBytes<=Math.max(3*1048576,stripBudget()-hanSoftBytes))break
+   }
+  }
   const limit=Math.max(3*1048576,stripBudget()-hanSoftBytes);
   while(stripBytes>limit&&strips.size>1){
    let candidate=null;
@@ -6006,15 +6025,8 @@ document.addEventListener('DOMContentLoaded',()=>{
    // On a spacious device with a fast connection, load the immutable
    // compressed direction pack once. A slow or failed fetch must not block
    // urgent Range requests. Every returned strip is still the exact bytes.
-   const connection=navigator.connection,bulkEligible=(roomyHan()||hanDesktopStripTier()>0)&&/^han-actor-shadow-strips-(desktop|mobile)-v3\.bin$/.test(name)&&!connection?.saveData&&!['2g','slow-2g'].includes(connection?.effectiveType)&&!(connection?.downlink>0&&connection.downlink<2);
-   if(bulkEligible&&!f.full&&!f.bulkStarted){
-    f.bulkStarted=true;const controller=f.bulkController=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
-    f.bulk=fetch(name,{signal:controller.signal}).then(r=>{if(!r.ok||Number(r.headers.get('content-length'))>8*1048576)throw Error('shadow pack');return r.blob()}).then(b=>{if(b.size!==(name.includes('-mobile-')?6971344:6623084))throw Error('shadow pack size');if(!f.full){f.full=b;stats.hanWholePack=(stats.hanWholePack||0)+1;stats.rangeBytes+=b.size}return f.full}).catch(()=>null).finally(()=>{clearTimeout(timeout);f.bulk=null;f.bulkController=null});
-   }
-   // ISKRA_ACTOR_URGENT_RANGE_V1: the currently visible pose is urgent.
-   // Bulk remains useful for future bearings, but never holds twelve visible
-   // row requests for 1.2s. A 100ms grace allows a near-ready bulk to win.
-   if(bulkEligible&&f.bulk&&!f.full){let timer;await Promise.race([f.bulk,new Promise(resolve=>timer=setTimeout(resolve,window.iskraUrgentRangeOptOut?1200:100))]);clearTimeout(timer);if(f.full)return f.full.slice(info[0],info[1],mime)}
+   const bulkEligible=hanWholePackAllowed(name);if(bulkEligible)hanWholePackStart(name,f);
+if(bulkEligible&&f.bulk&&!f.full){let timer;await Promise.race([f.bulk,new Promise(resolve=>timer=setTimeout(resolve,window.iskraUrgentRangeOptOut?1200:100))]);clearTimeout(timer);if(f.full)return f.full.slice(info[0],info[1],mime)}
    // All eight citizen directions' already authored exact shadow caches are
    // just 539 KiB compressed. Fetch once, then slice locally, not 40 requests.
    if(!window.iskraAheadBakeOptOut&&name==='han-actor-shadow-strips-extra-v3.bin'){
@@ -6031,10 +6043,10 @@ document.addEventListener('DOMContentLoaded',()=>{
    if(f.first){await f.first;if(f.full)return f.full.slice(info[0],info[1],mime);if(f.retry&&performance.now()<f.retry)return null}
    const load=async()=>{try{const rangeUrl=bulkEligible&&!window.iskraUrgentRangeOptOut?name+'?iskra-range-v1=1':name,a=await fetch(rangeUrl,{headers:{Range:'bytes='+info[0]+'-'+(info[1]-1)}});
     if(!a.ok)throw Error('actor mask pack '+a.status);
-    if(name.includes('shadow-strips-')&&a.status!==206&&Number(a.headers.get('content-length')||0)>1048576){a.body?.cancel().catch(()=>{});throw Error('strip range unsupported; keep original page fallback')}
+    if(name.includes('shadow-strips-')&&a.status!==206&&Number(a.headers.get('content-length')||0)>hanWholePackSize(name)){a.body?.cancel().catch(()=>{});throw Error('invalid whole actor shadow size')}
     const blob=await a.blob();
-    if(a.status===206){stats.packRange=(stats.packRange||0)+1;stats.rangeBytes+=blob.size;if(name.includes('shadow-strips-')){stats.directRangeRequests++;stats.directRangeBytes+=blob.size}const part=blob.slice(0,blob.size,mime);compressedPut(cacheKey,part);return part}
-    f.full=blob;stats.packFull=(stats.packFull||0)+1;return f.full.slice(info[0],info[1],mime)
+    if(a.status===206){if(blob.size!==info[1]-info[0])throw Error('Short actor mask range');stats.packRange=(stats.packRange||0)+1;stats.rangeBytes+=blob.size;if(name.includes('shadow-strips-')){stats.directRangeRequests++;stats.directRangeBytes+=blob.size}const part=blob.slice(0,blob.size,mime);compressedPut(cacheKey,part);return part}
+    if(name.includes('shadow-strips-')&&blob.size!==hanWholePackSize(name))throw Error('Invalid complete actor mask pack');f.full=blob;stats.packFull=(stats.packFull||0)+1;return f.full.slice(info[0],info[1],mime)
    }catch{f.retry=performance.now()+4000;return null}};
    if(f.tested)return load();
    f.first=load();const out=await f.first;f.first=null;f.tested=true;return out
@@ -6051,6 +6063,29 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(urgent)go();else enqueue('page:'+key,go);
   return null
  }
+ // ISKRA_HAN_SHADOW_PRELOAD_V54 — compressed mobile pack is 3.62MB;
+ // no decoded memory increase. Do not fetch it for save-data/slow connections.
+ const hanWholePackSize=name=>name.includes('-mobile-')?3616604:name.includes('-desktop-')?6623084:325766;
+ function hanWholePackAllowed(name){
+  if(window.iskraHanShadowPCBudgetOptOut||window.iskraAheadBakeOptOut||!/^han-actor-shadow-strips-(desktop|mobile)-v3\.bin$/.test(name))return false;
+  const c=navigator.connection;
+  if(c?.saveData||['2g','slow-2g'].includes(c?.effectiveType)||c?.downlink>0&&c.downlink<2)return false;
+  // Known fast Wi-Fi / desktop is allowed. A resource-constrained/mobile
+  // connection of unknown speed keeps the prior bounded range path.
+  return roomyHan()||hanDesktopStripTier()>0||name.includes('-mobile-')&&c?.type!=='cellular'&&c?.effectiveType==='4g'&&Number(c.downlink)>=4;
+ }
+ function hanWholePackStart(name,f){
+  if(f.full||f.bulkStarted||!hanWholePackAllowed(name))return;
+  f.bulkStarted=true;const controller=f.bulkController=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
+  f.bulk=fetch(name,{signal:controller.signal}).then(r=>{if(!r.ok||Number(r.headers.get('content-length'))>8*1048576)throw Error('shadow pack');return r.blob()}).then(b=>{if(b.size!==hanWholePackSize(name))throw Error('shadow pack size');if(!f.full){f.full=b;stats.hanWholePack=(stats.hanWholePack||0)+1;stats.rangeBytes+=b.size}return f.full}).catch(()=>null).finally(()=>{clearTimeout(timeout);f.bulk=null;f.bulkController=null});
+ }
+ window.iskraHanLegacyShadowPrepare=()=>{
+  const name='han-actor-shadow-strips-mobile-v3.bin';
+  if(epoch!==1||s.c.world!==0||!useDirectStrips()||!hanWholePackAllowed(name))return;
+  if(era!==epoch||world!==s.c.world){era=epoch;world=s.c.world;clear()}
+  let f=files.get(name);if(!f){f={full:null,first:null,retry:0};files.set(name,f)}
+  if(!f.full&&!f.bulkStarted){stats.legacyEarlyPack=(stats.legacyEarlyPack||0)+1;hanWholePackStart(name,f)}
+ };
  function shadowStripKey(r,y,k){return r.pack.file+':'+y+':'+k}
  function shadowStripGet(key){const p=strips.get(key);if(p)p.speculative=false;if(!p?.im)return null;strips.delete(key);strips.set(key,p);stats.stripHit++;if(p.direct)stats.directStripHit++;return p.im}
  // A new strip is already a complete image: one Range fetch and one
@@ -6097,7 +6132,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     }
     const stripKey=shadowStripKey(r,y,k),strip=useStrips()?shadowStripGet(stripKey):null;
     if(strip){warmLegacyShadowNeighbors(r,im,y,k);stats.packHit++;const hit=exactMaskDescriptor(strip,f,0,pad,w,h,unit,true);if(armed){armed=false;sample={im,sx,sy,sw,sh,soft,hit}}return hit}
-    const direct=shadowStripDirect(stripKey,r,y,k);
+    const direct=shadowStripDirect(stripKey,r,y,k);warmLegacyShadowNeighbors(r,im,y,k);
     const existing=!window.iskraUrgentRangeOptOut&&pages.get(r.pack.file+':'+group)?.im,sheet=existing||(direct?null:requestPage(r,group,true));if(sheet){if(useStrips()){shadowStripWarm(stripKey,r,y,k,sheet);warmLegacyShadowNeighbors(r,im,y,k)}
      // Exact lossless pre-baked raster, one current authored pose. The
      // original geometric anchor, softness, light and compositing are live.

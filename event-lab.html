@@ -7086,10 +7086,33 @@ function artUniversalSlotMenu(uid,i){
   const item=all.find(x=>x.uid===other);return '<button class="ark-slot" type="button" data-ark="universal-place" data-uid="'+uid+'" data-i="'+i+'" data-j="'+j+'"'+(other!=null?' disabled':'')+'>'+artIcon(item?.def,item?.upgrade)+'<span>'+(item?artShownName(item.def)+(other===uid?' · текущий':' · занят'):'Слот '+(j+1))+'</span></button>'
  }).join('')+'</div><p>Занятые слоты недоступны. При переносе прежний слот освободится; другие предметы останутся на месте.</p></div>');modal.scrollTop=0
 }
+function artUniversalConflict(o){return o&&artOwned().find(x=>x.uid!==o.uid&&x.id===o.id&&x.source!==null)}
+function artUniversalFailure(uid,i,j){
+ const o=artUniversalItem(uid),duplicate=artUniversalConflict(o);
+ if(!o||!s.l[i]||!sourceEraOpen(i))return 'Предмет или источник недоступен.';
+ if(artUniversalSlots(i)[j]!==null)return 'Слот уже занят.';
+ if(!armyArtifactCanUse(o))return 'Сначала активируйте артефакт из будущего.';
+ if(duplicate)return 'Такой артефакт уже установлен: '+nameOf(duplicate.source)+'. Можно перенести установленный экземпляр.';
+ return 'Не удалось установить артефакт. Попробуйте снова.';
+}
 function artUniversalPlace(uid,i,j){
  const o=artUniversalItem(uid);if(!o||!s.l[i]||!sourceEraOpen(i)||!Number.isInteger(j)||j<0||j>=5||artUniversalSlots(i)[j]!==null)return false;
  tick();if(!artUniversalItem(uid)||artUniversalSlots(i)[j]!==null||!artEquip(i,j,uid))return false;
  if(artState().guided===1)artState().guided=2;save();render();artMenu('collection',uid);return true
+}
+function artUniversalPlaceFeedback(uid,i,j){
+ if(artUniversalPlace(uid,i,j))return true;
+ artUniversalSlotMenu(uid,i);
+ const o=artUniversalItem(uid),duplicate=artUniversalConflict(o),panel=info.querySelector('.ark-panel');
+ if(panel){
+  const status=document.createElement('p');status.setAttribute('role','status');status.className='ark-tip';status.textContent=window.IskraI18n.t(artUniversalFailure(uid,i,j));
+  panel.append(status);
+  if(duplicate&&duplicate.type==='economic'&&duplicate.def.source===null){
+   const b=document.createElement('button');b.type='button';b.dataset.ark='universal-slots';b.dataset.uid=String(duplicate.uid);b.dataset.i=String(i);b.textContent=window.IskraI18n.t('Перенести установленный экземпляр');panel.append(b)
+  }
+  status.scrollIntoView({block:'nearest'});
+ }
+ return false
 }
 function artSourceBack(){
  const origin=artSourceOrigin;artSourceOrigin=null;
@@ -7116,7 +7139,7 @@ function artBind(){
   if(k==='compare-open')return artCompareOpen(i,uid,b.dataset.from,b.dataset.page===undefined?-1:Number(b.dataset.page))
 if(k==='universal-source')return artUniversalSource(uid)
   if(k==='universal-slots')return artUniversalSlotMenu(uid,i)
-  if(k==='universal-place'){if(!artUniversalPlace(uid,i,j))artUniversalSlotMenu(uid,i);return}
+  if(k==='universal-place')return artUniversalPlaceFeedback(uid,i,j)
   if(k==='collection-remove'){
    const o=artOwned().find(x=>x.uid===uid&&x.type==='economic'&&x.source!==null);
    if(o){tick();if(artState().equipped[o.source]?.[o.slot]===uid&&artEquip(o.source,o.slot,null)){save();render()}}
@@ -13147,7 +13170,7 @@ const hanSilkUI={
 };
 const hanSilkText=i=>(hanSilkUI[window.IskraI18n?.lang]||hanSilkUI.ru)[i];
 const hanSilkArt={im:null,retry:0,tiles:new Map(),draws:0};
-const hanSilkSites=Object.freeze([[1188,570,25],[361,600,19],[510,570,23]]);
+const hanSilkSites=Object.freeze([[874,717,22],[1017,864,26],[1205,820,25]]); // V57: screenshot-marked placement and perspective
 const hanSilkMotion={owner:null,generation:-1,stamp:null,frame:-1,routes:[],routeKey:'',visible:[false,false,false],actors:[{j:63},{j:64},{j:65}],caravan:[{j:66},{j:67},{j:68}],rate:0,rateAt:-Infinity};
 function hanSilkTarget(){return typeof earlyPrestigeEarnedTarget==='function'?earlyPrestigeEarnedTarget(1):10_000_000_000_000}
 function hanSilkAllowed(){return epoch===1&&s.c.world===0}
@@ -13316,96 +13339,34 @@ function hanSilkPointerAccept(press,up,button,now){
   Math.hypot(up.clientX-press.x,up.clientY-press.y)<=8&&!button.disabled;
 }
 function hanSilkInstallPointer(d,o){
- const diag=!!window.iskraLabControls&&new URLSearchParams(location.search).get('silktrace')==='1';
- const logs=[];let press=null, consumed=null, gestureSerial=0;
- const name=node=>node instanceof Element?node.tagName+(node.id?'#'+node.id:'')+(node.dataset?.silkAction?'[silk='+node.dataset.silkAction+':'+(node.dataset.i??'')+']':''):String(node?.nodeName??'null');
- const eventButton=e=>{
-  const direct=e.target instanceof Element?e.target.closest('button[data-silk-action]'):null;
-  // Hit-test independently: a top-layer backdrop or an intervening overlay
-  // is never treated as a specific button just from its rectangle.
-  const node=document.elementFromPoint(e.clientX,e.clientY);
-  const hit=node instanceof Element?node.closest('button[data-silk-action]'):null;
-  if(hit&&d.contains(hit)&&!hit.disabled&&(!direct||direct===hit))return hit;
-  return null;
- };
- function trace(e,reason=''){
-  if(!diag)return;
-  const hit=Number.isFinite(e.clientX)?document.elementFromPoint(e.clientX,e.clientY):null;
-  const path=e.composedPath?.().slice(0,6).map(name).join('>');
-  logs.push(e.type+' '+(e.isTrusted?'T':'U')+' '+(e.pointerType||'')+' '+Math.round(e.clientX||0)+','+Math.round(e.clientY||0)+' '+name(e.target)+' hit='+name(hit)+' '+reason+' path='+path);
-  if(logs.length>10)logs.shift();renderTrace();
- }
- function renderTrace(){
-  if(!diag||!d.open)return;
-  let p=d.querySelector('#hanSilkTrace');if(!p){p=document.createElement('pre');p.id='hanSilkTrace';p.setAttribute('aria-hidden','true');p.style.cssText='position:fixed;left:2px;right:2px;bottom:2px;z-index:9999;margin:0;max-height:95px;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;background:#19140f;color:#ffdca1;padding:3px;font:10px/1.1 monospace';d.append(p)}
-  p.textContent=logs.join('\n');
- }
- if(diag)window.iskraSilkPointerTrace=()=>logs.slice();
- const current=()=>d.open&&document.querySelectorAll('dialog[open]').length>0&&[...document.querySelectorAll('dialog[open]')].at(-1)===d;
+ // V57: native button activation; no transformed-coordinate hit test or pointerup dispatch.
+ let locked=false;
  function unlock(){clearTimeout(o.pressRelease);o.pressed=false}
- function cancel(){press=null;unlock()}
- function invoke(button,e){
-  if(!e.isTrusted||button.disabled||!d.open||!d.contains(button))return false;
-  const action=button.dataset.silkAction,p=hanSilkState();if(action==='close'){d.close();return true}if(!p||hanSilkBlocked())return false;
-  const i=+button.dataset.i;
-  if(action==='fill'){o.confirm={i,owner:s.c,run:s.c.runs,state:p};hanSilkRenderPanel(p,true);return true}
-  if(action==='cancel'){o.confirm=null;hanSilkRenderPanel(p,true);return true}
-  if(action==='confirm'){
-   const q=o.confirm;o.confirm=null;
-   if(!q||q.i!==i||q.owner!==s.c||q.run!==s.c.runs||q.state!==p||!hanSilkBoost(p,i))rememberHudEvent(hanSilkText(19));
-   hanSilkRenderPanel(p,true);return true;
-  }
-  if(action==='send'){hanSilkDispatch(p);hanSilkRenderPanel(p,true);return true}
-  return false
- }
- // Document capture is necessary even when a host retargets a native
- // modal event to the dialog. Hit tests must still resolve the SAME visible
- // enabled button at both ends of a genuine primary press.
- document.addEventListener('pointerdown',e=>{
-  if(e.isTrusted&&e.button===0&&e.isPrimary!==false)consumed=null;
-  if(!current())return;trace(e);
-  if(!e.isTrusted||e.button!==0||e.isPrimary===false)return;
-  // A fresh physical press has discarded any previous click token.
-  clearTimeout(o.pressRelease);o.pressed=true;
-  const b=eventButton(e);
-  press=b?{id:e.pointerId,x:e.clientX,y:e.clientY,button:b,action:b.dataset.silkAction,i:b.dataset.i,at:performance.now(),serial:++gestureSerial}:null;
-  if(!b)o.pressRelease=setTimeout(unlock,1200);
- },{capture:true,passive:true});
- document.addEventListener('pointerup',e=>{
-  if(!d.open)return;
-  const old=press;if(!old||e.pointerId!==old.id){trace(e,'no matching press');if(!old)unlock();return}
-  press=null;const b=eventButton(e),now=performance.now();
-  const valid=current()&&hanSilkPointerAccept(old,e,b,now);
-  trace(e,valid?'accepted':'rejected');unlock();
-  if(!valid)return;
-  // Save before invoking, because a successful action may remove its own
-  // button or close the modal. Never dispatch a second action from click.
-  consumed={at:now,id:e.pointerId,x:e.clientX,y:e.clientY,serial:old.serial};
-  e.preventDefault();e.stopImmediatePropagation();
-  invoke(b,e);renderTrace();
- },{capture:true,passive:false});
- document.addEventListener('pointermove',e=>{if(press?.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>8)press.moved=true},{capture:true,passive:true});
- document.addEventListener('pointercancel',e=>{if(press?.id===e.pointerId){trace(e,'cancelled');cancel()}},{capture:true,passive:true});
- document.addEventListener('click',e=>{
-  const now=performance.now(),inside=d.open&&(d.contains(e.target)||e.target===d);
-  // Release may remove clicked button or close dialog, with native click
-  // retargeted to page. Suppress only the exact corresponding trusted mouse/
-  // touch click, not a keyboard click nor a separate new press.
-  const duplicate=consumed&&e.isTrusted&&e.detail>0&&now-consumed.at<=1000&&
-    (!Number.isFinite(e.pointerId)||e.pointerId<0||e.pointerId===consumed.id)&&Math.hypot(e.clientX-consumed.x,e.clientY-consumed.y)<=8;
-  if(duplicate){consumed=null;trace(e,'duplicate suppressed');e.preventDefault();e.stopImmediatePropagation();return}
-  if(!inside)return;trace(e);
-  const b=e.target instanceof Element?e.target.closest('button[data-silk-action]'):null;
-  if(!b||!d.contains(b)||b.disabled)return;
-  // Keyboard/accessible activation retains the browser's real trusted
-  // click. Pointer clicks lacking a validated release are not fallback
-  // spending actions. No untrusted invocation for paid actions.
-  if(!e.isTrusted||e.detail!==0){trace(e,'pointer click ignored');e.preventDefault();e.stopImmediatePropagation();return}
-  unlock();e.preventDefault();e.stopImmediatePropagation();invoke(b,e);renderTrace();
+ function hold(){clearTimeout(o.pressRelease);o.pressed=true;o.pressRelease=setTimeout(unlock,15000)}
+ d.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.button===0&&e.isPrimary!==false&&e.target.closest?.('button[data-silk-action]'))hold()},{capture:true,passive:true});
+ d.addEventListener('pointerup',e=>{if(e.isTrusted&&o.pressed){clearTimeout(o.pressRelease);o.pressRelease=setTimeout(unlock,800)}},{capture:true,passive:true});
+ d.addEventListener('pointercancel',unlock,{passive:true});
+ d.addEventListener('click',e=>{
+  const button=e.target.closest?.('button[data-silk-action]');
+  if(!button||!d.contains(button)||button.disabled||!d.open||!e.isTrusted||locked)return;
+  e.preventDefault();e.stopPropagation();unlock();locked=true;
+  try{
+   const action=button.dataset.silkAction;
+   if(action==='close'){d.close();return}
+   const p=hanSilkState();if(!p||hanSilkBlocked())return;
+   const i=+button.dataset.i;
+   if(action==='fill'){o.confirm={i,owner:s.c,run:s.c.runs,state:p};hanSilkRenderPanel(p,true);return}
+   if(action==='cancel'){o.confirm=null;hanSilkRenderPanel(p,true);return}
+   if(action==='confirm'){
+    const q=o.confirm;o.confirm=null;
+    if(!q||q.i!==i||q.owner!==s.c||q.run!==s.c.runs||q.state!==p||!hanSilkBoost(p,i))rememberHudEvent(hanSilkText(19));
+    hanSilkRenderPanel(p,true);return
+   }
+   if(action==='send'){if(!hanSilkDispatch(p))rememberHudEvent(hanSilkText(19));hanSilkRenderPanel(p,true)}
+  } finally {locked=false}
  },true);
- d.addEventListener('close',cancel);
- d.addEventListener('cancel',cancel);
- window.addEventListener('blur',cancel,{passive:true});
+ d.addEventListener('close',unlock);d.addEventListener('cancel',unlock);
+ window.addEventListener('blur',unlock,{passive:true});
 }
 
 function hanSilkEnsureUI(){
@@ -14714,10 +14675,19 @@ nextGoalHud.onclick=()=>{
  else if(nextGoalRoute==='epics'){switchTab(true);selectMode('epic')}
 }
 
+// ISKRA_NET_INCOME_V55 — mirror real allocation without mutating state.
+function iskraIncomeExpenseSplit(gross){
+ gross=Math.max(0,Number(gross)||0);const warPct=Math.max(0,Math.min(100,wonderWarPercent()||0));
+ const war=gross*warPct/100,b=s.c.build;
+ const wonder=!window.iskraBootPreview&&earlyWonderActive(b)&&wonderFundingBuild(b)?Math.min(Math.max(0,gross-war),Math.max(0,b.goal-b.funded),gross*Math.max(0,Math.min(100,b.share))/100):0;
+ return {gross,war,wonder,net:Math.max(0,gross-war-wonder),pct:gross>0?Math.min(100,(war+wonder)/gross*100):0};
+}
+let iskraExpenseLocale='',iskraExpenseFormatter=null;
+function iskraIncomeExpensePct(p){const lang=window.IskraI18n?.lang||'ru';if(lang!==iskraExpenseLocale){iskraExpenseLocale=lang;iskraExpenseFormatter=new Intl.NumberFormat(lang,{maximumFractionDigits:1})}return '−'+iskraExpenseFormatter.format(p)+'%'}
 function paintEnergyReadout(rateValue,clickValue){
- const balanceText=fmt(s.e),rateText=fmt(rateValue,true),clickText=clickLabel(clickValue)
+ const expenses=iskraIncomeExpenseSplit(rateValue),balanceText=fmt(s.e),rateText=fmt(expenses.net,true),clickText=clickLabel(clickValue),expenseMark=expenses.pct?' <span style="color:#ff7373;font-weight:700">'+iskraIncomeExpensePct(expenses.pct)+'</span>':''
  const totalMarkup='<em>ϟ</em> <span class="energyFull">'+balanceText+'</span><span class="energyShort">'+balanceText+'</span>'
- const r='<b>+'+rateText+'</b> / сек · <b>+'+clickText+iskraInputText('</b> / клик')
+ const r='<b>+'+rateText+'</b> / сек'+expenseMark+' · <b>+'+clickText+iskraInputText('</b> / клик')
  const rateMarkup='<span class="energyFull">'+r+'</span><span class="energyShort">'+r+'</span>'
  if(total.energyMarkup!==totalMarkup){total.innerHTML=window.IskraI18n.html(totalMarkup);total.energyMarkup=totalMarkup}
  if(rate.energyMarkup!==rateMarkup){rate.innerHTML=window.IskraI18n.html(rateMarkup);rate.energyMarkup=rateMarkup}
@@ -19428,7 +19398,9 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
  // into the existing cast transform, so the complete contact/cast pass
  // uses one saved context rather than a nested save per light.
  if(!window.iskraActorShadowMatrixOptOut&&epoch===1&&s.c.world===0&&kind==='human'){
-  const matrix=ctx.getTransform(),oldFilter=ctx.filter,manual=window.iskraHanWarStateOptOut!==true&&mobileMeadow.matches;
+  // ISKRA_HAN_SHADOW_MANUAL_STATE_V54 — identical draw calls and matrix
+ // multiplication; restore the three changed properties, not the whole stack.
+ const matrix=ctx.getTransform(),oldFilter=ctx.filter,manual=window.iskraHanWarStateOptOut!==true;
   if(!manual)ctx.save();if(oldFilter!=='none')ctx.filter='none';let cast=0,transformed=false
   try{
    for(const light of lights){
@@ -49186,7 +49158,9 @@ function tribePostMail(d,text){
  if(m.items.length>12)m.items.splice(0,m.items.length-12);
  return true
 }
-function tribePendingUnread(d){return !!d.pending}
+function tribeDialogPending(d){return tribeWarActive(d)&&d.pending?.kind!==3?null:d.pending}
+function tribeCancelPeaceRequests(d){if(!d.pending||!tribeWarActive(d)||d.pending.kind===3)return false;d.pending=null;return true}
+function tribePendingUnread(d){return !!tribeDialogPending(d)||!!(tribeCampaign(d)?.state==='active'&&tribeCampaign(d)?.offer)}
 function tribeIncomingUnread(d){const m=tribeMailbox(d);return tribePendingUnread(d)||m.items.some(r=>r.id>m.read)}
 const tribeMailText={
  ru:['Новое послание от соседей. Открыть','Послания от соседей'],
@@ -49226,6 +49200,7 @@ function normalizeTribe(v,identity=1){
  d.trust=Number.isFinite(v.trust)?Math.round(tribeBound(v.trust,-100,100)):0
  const ft=v.faceTapV1;if(ft&&Number.isFinite(ft.last)&&ft.last>=0&&Number.isSafeInteger(ft.serial)){d.faceTapV1={last:Math.min(ft.last,clockNow()),streak:Math.round(tribeBound(Number(ft.streak)||0,0,6)),serial:tribeBound(ft.serial,0,1e9),warned:ft.warned===true}}
  d.faceSpeechV2=tribeTapSpeechRestore(v.faceSpeechV2);
+ d.dialogV56=tribeDialogRestore(v.dialogV56);
  d.serial=Number.isSafeInteger(v.serial)?tribeBound(v.serial,0,1e9):0
  d.tradeRep=Number.isFinite(v.tradeRep)?Math.round(tribeBound(v.tradeRep,-100,100)):0
  d.readSerial=Number.isSafeInteger(v.readSerial)?tribeBound(v.readSerial,0,d.serial):0;d.mailV1=normalizeTribeMail(v.mailV1)
@@ -49239,13 +49214,8 @@ function normalizeTribe(v,identity=1){
  d.extremeCount=Number.isSafeInteger(v.extremeCount)?tribeBound(v.extremeCount,0,1e9):0
  const ex=v.extremeLast
  if(ex&&[1,-1].includes(ex.kind)&&Number.isFinite(ex.amount)&&ex.amount>=0&&ex.amount<1e86)d.extremeLast={kind:ex.kind,amount:ex.amount}
- const rawAid=v.aid
- if(rawAid&&typeof rawAid==='object'){
-  const a=d.aid;a.wait=Number.isFinite(rawAid.wait)?tribeBound(rawAid.wait,0,300):0
-  if(rawAid.pending&&Number.isFinite(rawAid.pending.left)&&rawAid.pending.left>=0&&rawAid.pending.left<=8&&Number.isFinite(rawAid.pending.roll)&&rawAid.pending.roll>=0&&rawAid.pending.roll<=1)a.pending={left:rawAid.pending.left,roll:rawAid.pending.roll}
-  if(rawAid.last&&typeof rawAid.last.ok==='boolean'&&Number.isFinite(rawAid.last.amount)&&rawAid.last.amount>=0&&rawAid.last.amount<=1e85)a.last={ok:rawAid.last.ok,amount:rawAid.last.amount,reason:['trust','reserve','war','ok'].includes(rawAid.last.reason)?rawAid.last.reason:'trust',reply:tribeReadReply(rawAid.last.reply)}
- }
- const rawEcon=v.economy
+ // Legacy outgoing smoke aid retired; completed transfers are already accounted for.
+const rawEcon=v.economy
  if(rawEcon&&Number.isFinite(rawEcon.eps)&&rawEcon.eps>=1&&rawEcon.eps<=1e80&&Number.isFinite(rawEcon.reserve)&&rawEcon.reserve>=0&&rawEcon.reserve<=1e85)d.economy={eps:rawEcon.eps,reserve:rawEcon.reserve,balanceV2:rawEcon.balanceV2===2?2:0,weather:Number.isFinite(rawEcon.weather)?tribeBound(rawEcon.weather,.65,1.18):undefined,crisisKey:typeof rawEcon.crisisKey==='string'?rawEcon.crisisKey.slice(0,100):'',crisisAt:Number.isFinite(rawEcon.crisisAt)?Math.max(0,rawEcon.crisisAt):0,level:Number.isInteger(rawEcon.level)?tribeBound(rawEcon.level,0,1e6):0,era:Number.isInteger(rawEcon.era)?tribeBound(rawEcon.era,0,31):0}
  const w=v.war
  if(w&&typeof w==='object'){
@@ -49386,6 +49356,7 @@ function tribeResourceRespond(d,p,act){
 }
 function tribeResourceTick(d,dt){
  const p=d.pending;
+ if(tribeCancelPeaceRequests(d))return true;
  if(!p?.resource||!Number.isFinite(p.left)||!(dt>0))return false;
  p.left=Math.max(0,p.left-Math.min(dt,2));
  if(p.left>0)return false;
@@ -49605,7 +49576,7 @@ function normalizeTribeCampaign(raw,run){
  for(let i=0;i<2;i++){
   out.budgets[i]=Math.round(n(raw.budgets?.[i],0,100,25));const scout=raw.scouts?.[i];if(scout){out.scouts[i]={serial:Math.floor(n(scout.serial,0,1e9)),cooldown:n(scout.cooldown,0,60),left:n(scout.left,0,15),caught:scout.caught===true,cost:n(scout.cost,0,1e85),known:n(scout.known,0,1e85),fresh:n(scout.fresh,0,90),last:['success','caught'].includes(scout.last)?scout.last:''}}const c=raw.eras?.[i];if(!c||!['active','finished','peace'].includes(c.state))continue;
   const wins=Math.floor(n(c.wins,0,5)),losses=Math.floor(n(c.losses,0,5-wins)),state=wins+losses>=5?'finished':c.state==='finished'?'active':c.state;
-  out.eras[i]={state,wins,losses,ownFunded:n(c.ownFunded,0,1e85),enemyFunded:n(c.enemyFunded,0,1e85),quote:n(c.quote,1,1e85,1),offer:state==='active'?n(c.offer,0,1e85):0,offerWait:n(c.offerWait,0,45,20),enemyShare:n(c.enemyShare,12,88,30),signal:n(c.signal,0,100,25),battleOwn:n(c.battleOwn,0,1e85),battleEnemy:n(c.battleEnemy,0,1e85),battleNumber:Math.floor(n(c.battleNumber,0,5)),paidOwn:n(c.paidOwn,0,1e85),paidEnemy:n(c.paidEnemy,0,1e85)};
+  out.eras[i]={state,wins,losses,ownFunded:n(c.ownFunded,0,1e85),enemyFunded:n(c.enemyFunded,0,1e85),quote:n(c.quote,1,1e85,1),offer:state==='active'?n(c.offer,0,1e85):0,offerMode:c.offerMode==='ask'?'ask':'pay',offerWait:n(c.offerWait,0,120,20),enemyShare:n(c.enemyShare,12,88,30),signal:n(c.signal,0,100,25),battleOwn:n(c.battleOwn,0,1e85),battleEnemy:n(c.battleEnemy,0,1e85),battleNumber:Math.floor(n(c.battleNumber,0,5)),paidOwn:n(c.paidOwn,0,1e85),paidEnemy:n(c.paidEnemy,0,1e85)};
  }
  return out
 }
@@ -49620,7 +49591,7 @@ function tribeCampaign(d,create=false){
  const c=tribeCampaignCycle(create);if(!c)return null;
  let w=c.eras[epoch];if(!w&&create){
   const cash=Math.max(1,Math.ceil(tribeWarRate()*90));
-  w=c.eras[epoch]={state:'active',wins:0,losses:0,ownFunded:0,enemyFunded:0,quote:cash,offer:0,offerWait:20,enemyShare:Math.round(20+25*tribeUnit(d,epoch+1,720)),signal:25,battleOwn:0,battleEnemy:0,battleNumber:0,paidOwn:0,paidEnemy:0};
+  w=c.eras[epoch]={state:'active',wins:0,losses:0,ownFunded:0,enemyFunded:0,quote:cash,offer:0,offerMode:'pay',offerWait:30,enemyShare:Math.round(20+25*tribeUnit(d,epoch+1,720)),signal:25,battleOwn:0,battleEnemy:0,battleNumber:0,paidOwn:0,paidEnemy:0};
  }
  return w
 }
@@ -49718,25 +49689,139 @@ function tribeCampaignClose(d,c,result,peace=false){
  w.notice=Math.min(1e9,w.notice+1);economy();
  rememberHudEvent(peace?'Война завершена миром.':('Война завершена: '+c.wins+':'+c.losses+' · выработка '+(result>0?'+50%':'−50%')+' до следующего цикла.'));
 }
+// ISKRA_DIPLOMAT_ACTIONS_V56 — proposals never transfer resources until accepted.
+const tribeDialogWords={
+ ru:['Переговоры','Предложить мир','Мир с контрибуцией','Объявить войну','Принести дар','Предложить торговлю','Сосед отверг предложение мира.','Сосед отверг мир с контрибуцией. Энергия сохранена.','Мир принят.','Сосед принял контрибуцию и согласился на мир.','Сосед принял дар.','Сосед отказался от дара. Энергия сохранена.','Сосед готов обсудить торговлю.','Сосед сейчас не желает торговать.','Сосед предлагает заплатить за мир:','Сосед требует за мир:','Принять условия','Отказать','Следующая попытка через','с','Во время сражения переговоры недоступны.','Ответ зависит от отношений, характера и положения сторон. Платёж списывается только при принятии предложения.'],
+ en:['Diplomacy','Offer peace','Peace with indemnity','Declare war','Bring a gift','Propose trade','The neighbour rejected the peace offer.','The neighbour rejected the indemnity. Energy retained.','Peace accepted.','The neighbour accepted the indemnity and agreed to peace.','The neighbour accepted the gift.','The neighbour refused the gift. Energy retained.','The neighbour is willing to discuss trade.','The neighbour does not wish to trade now.','The neighbour offers to pay for peace:','The neighbour demands for peace:','Accept terms','Decline','Next attempt in','s','No negotiations during a battle.','The answer depends on relations, personality and both sides’ situation. Payment is deducted only when the offer is accepted.'],
+ tr:['Diplomasi','Barış teklif et','Tazminatla barış','Savaş ilan et','Hediye getir','Ticaret teklif et','Komşu barış teklifini reddetti.','Komşu tazminatı reddetti. Enerji korundu.','Barış kabul edildi.','Komşu tazminatı kabul etti ve barışa razı oldu.','Komşu hediyeyi kabul etti.','Komşu hediyeyi reddetti. Enerji korundu.','Komşu ticareti görüşmeye hazır.','Komşu şu anda ticaret istemiyor.','Komşu barış için ödeme teklif ediyor:','Komşunun barış için istediği:','Koşulları kabul et','Reddet','Sonraki deneme','sn','Savaş sırasında görüşme yapılamaz.','Yanıt ilişkilere, karaktere ve iki tarafın durumuna bağlıdır. Ödeme yalnız teklif kabul edilirse alınır.'],
+ de:['Verhandlungen','Frieden anbieten','Frieden mit Entschädigung','Krieg erklären','Geschenk bringen','Handel anbieten','Der Nachbar hat das Friedensangebot abgelehnt.','Der Nachbar hat die Entschädigung abgelehnt. Energie bleibt erhalten.','Frieden angenommen.','Der Nachbar hat die Entschädigung angenommen und dem Frieden zugestimmt.','Der Nachbar hat das Geschenk angenommen.','Der Nachbar hat das Geschenk abgelehnt. Energie bleibt erhalten.','Der Nachbar ist zu Handelsgesprächen bereit.','Der Nachbar will derzeit nicht handeln.','Der Nachbar bietet Zahlung für Frieden an:','Der Nachbar verlangt für Frieden:','Bedingungen annehmen','Ablehnen','Nächster Versuch in','s','Keine Verhandlungen während einer Schlacht.','Die Antwort hängt von Beziehungen, Charakter und Lage beider Seiten ab. Nur bei Annahme wird die Zahlung abgezogen.'],
+ fr:['Négociations','Proposer la paix','Paix avec indemnité','Déclarer la guerre','Apporter un cadeau','Proposer un échange','Le voisin a refusé la paix.','Le voisin a refusé l’indemnité. Énergie conservée.','Paix acceptée.','Le voisin a accepté l’indemnité et la paix.','Le voisin a accepté le cadeau.','Le voisin a refusé le cadeau. Énergie conservée.','Le voisin est prêt à discuter du commerce.','Le voisin ne souhaite pas commercer pour le moment.','Le voisin propose de payer pour la paix :','Le voisin exige pour la paix :','Accepter les conditions','Refuser','Nouvelle tentative dans','s','Pas de négociation pendant une bataille.','La réponse dépend des relations, du caractère et de la situation des deux parties. Le paiement n’est prélevé qu’en cas d’acceptation.'],
+ zh:['外交谈判','提出和平','赔款求和','宣战','赠送礼物','提议贸易','邻居拒绝了和平提议。','邻居拒绝赔款，能量未扣除。','和平已达成。','邻居接受赔款并同意和平。','邻居接受了礼物。','邻居拒绝礼物，能量未扣除。','邻居愿意商谈贸易。','邻居目前不愿贸易。','邻居愿为和平支付：','邻居要求支付和平代价：','接受条件','拒绝','下次尝试还需','秒','战斗期间无法谈判。','答复取决于关系、性格与双方形势。只有提议获接受才扣除能量。'],
+ it:['Trattative','Proporre la pace','Pace con indennità','Dichiarare guerra','Portare un dono','Proporre uno scambio','Il vicino ha rifiutato la pace.','Il vicino ha rifiutato l’indennità. Energia conservata.','Pace accettata.','Il vicino ha accettato l’indennità e la pace.','Il vicino ha accettato il dono.','Il vicino ha rifiutato il dono. Energia conservata.','Il vicino è disposto a discutere di commercio.','Il vicino per ora non vuole commerciare.','Il vicino offre un pagamento per la pace:','Il vicino richiede per la pace:','Accetta condizioni','Rifiuta','Prossimo tentativo tra','s','Niente trattative durante una battaglia.','La risposta dipende dai rapporti, dal carattere e dalla situazione di entrambe le parti. Il pagamento avviene solo se l’offerta è accettata.']
+};
+const tribeDialogWord=i=>(tribeDialogWords[window.IskraI18n?.lang]||tribeDialogWords.ru)[i];
+function tribeDialogRestore(v){
+ const n=k=>Number.isFinite(v?.[k])?Math.max(0,Math.min(v[k],clockNow()+600000)):0;
+ return {serial:Number.isSafeInteger(v?.serial)?Math.max(0,Math.min(1e9,v.serial)):0,peaceAt:n('peaceAt'),giftAt:n('giftAt'),tradeAt:n('tradeAt'),last:Number.isInteger(v?.last)&&v.last>=6&&v.last<=13?v.last:null}
+}
+const tribeDialogState=d=>d.dialogV56??=tribeDialogRestore(null);
+function tribeDialogResult(d,key){tribeDialogState(d).last=key;rememberHudEvent(tribeName()+': '+tribeDialogWord(key));return true}
+const tribeDialogTrait=(p,k)=>tribeBound(Number(p[k]??50),0,100)/100;
+function tribeDialogAcceptance(d,action,paid=false,serial=0){
+ const p=tribePerson(d),v=k=>tribeDialogTrait(p,k),t=tribeBound(d.trust,-100,100)/100;
+ const c=tribeCampaign(d),advantage=c?tribeBound((c.wins-c.losses)/3,-1,1):0,crisis=tribeCrisisContext(),bias=tribeMemoryBias(d);
+ let chance;
+ if(action==='peace'){
+  if(v('peacefulness')<.25&&v('vindictiveness')>.72&&v('courage')>.6&&advantage<=0&&t<-.35)return false;
+  chance=tribeBound(.31+.32*v('peacefulness')+.12*v('honesty')-.21*v('vindictiveness')-.13*v('aggression')+.18*t+.29*advantage+.09*bias+(paid?.18+.14*v('greed'):0)+.08*(crisis?.severity??0),.04,.95);
+ }else if(action==='gift')chance=tribeBound(.56+.23*v('greed')+.12*v('loyalty')-.19*v('vindictiveness')+.23*t+.06*bias,.08,.97);
+ else chance=tribeBound(.50+.19*v('greed')+.13*v('honesty')+.24*t+.13*tribeTradeRep(d)/100,.04,.94);
+ return tribeUnit(d,serial,14211+(action==='peace'?0:action==='gift'?1:2))<chance
+}
+function tribeDialogCost(d,action){
+ if(action==='gift')return Math.max(1,Math.ceil(tribeWarRate()*25));
+ const c=tribeCampaign(d);return c?.state==='active'?c.quote:tribeWarCost('tribe-peace',d);
+}
+function tribeDialogPeace(d,paid){
+ const z=tribeDialogState(d),w=d.war,c=tribeCampaign(d),now=clockNow(),cost=paid?tribeDialogCost(d,'peace'):0;
+ if(w.fight||w.truce||now<z.peaceAt||c&&c.state!=='active'||!c&&d.trust>-60||s.e<cost||c?.offer)return false;
+ z.peaceAt=now+90000;const id=++z.serial;
+ if(!tribeDialogAcceptance(d,'peace',paid,id))return tribeDialogResult(d,paid?7:6);
+ if(cost){s.e-=cost;tribeExchangeEnergy(d,cost)}
+ tribeRemember(d,'peace');d.trust=tribeBound(d.trust+30,-20,100);
+ if(c)tribeCampaignClose(d,c,0,true);else{w.truce=tribeTruceSeconds(d,true);w.declared=false;d.extremeWait=Math.max(d.extremeWait,45)}
+ return tribeDialogResult(d,paid?9:8)
+}
+function tribeDialogGift(d){
+ const z=tribeDialogState(d),now=clockNow(),cost=tribeDialogCost(d,'gift');
+ if(d.war.fight||now<z.giftAt||s.e<cost)return false;
+ z.giftAt=now+180000;const id=++z.serial;
+ if(!tribeDialogAcceptance(d,'gift',false,id))return tribeDialogResult(d,11);
+ s.e-=cost;tribeExchangeEnergy(d,cost);d.trust=tribeBound(d.trust+7,-100,100);tribeRemember(d,'help');
+ return tribeDialogResult(d,10)
+}
+function tribeDialogTrade(d){
+ const z=tribeDialogState(d),now=clockNow();
+ if(d.pending||d.war.fight||tribeWarActive(d)||now<z.tradeAt)return false;
+ z.tradeAt=now+120000;const id=++z.serial;
+ if(!tribeDialogAcceptance(d,'trade',false,id))return tribeDialogResult(d,13);
+ const terms=tribeTradeTerms(d,1,tribeWarRate());
+ if(tribeEconomy(d).reserve+terms.cost<terms.reward)return tribeDialogResult(d,13);
+ const offer=++d.serial;d.pending={id:offer,kind:1,era:epoch,...terms,...tribePendingVoice(d,1,offer)};
+ return tribeDialogResult(d,12)
+}
+function tribeDialogCommand(act){
+ if(!tribeKnown()||epoch>=2)return false;
+ const d=tribeState();
+ if(act==='tribe-dialog-peace')return tribeDialogPeace(d,false);
+ if(act==='tribe-dialog-contribution')return tribeDialogPeace(d,true);
+ if(act==='tribe-dialog-gift')return tribeDialogGift(d);
+ if(act==='tribe-dialog-trade')return tribeDialogTrade(d);
+ return false
+}
+function tribeDialogOfferIncoming(d,c,dt){
+ if(d.war.fight||c.offer)return false;
+ c.offerWait=Math.max(0,c.offerWait-dt);if(c.offerWait>0)return false;
+ c.offerWait=120;const z=tribeDialogState(d),id=++z.serial;
+ if(!tribeDialogAcceptance(d,'peace',c.wins<c.losses,id))return true;
+ const p=tribePerson(d),pay=c.wins>c.losses||c.wins===c.losses&&tribeDialogTrait(p,'peacefulness')>.65&&tribeUnit(d,id,14219)<.5;
+ const raw=Math.max(1,Math.ceil(tribeWarRate()*(30+Math.round(tribeUnit(d,id,14220)*60))));
+ const amount=pay?Math.floor(Math.min(tribeEconomy(d).reserve*.20,raw)):raw;
+ if(!(amount>0))return true;
+ c.offer=amount;c.offerMode=pay?'pay':'ask';d.war.notice=Math.min(1e9,d.war.notice+1);
+ const text=tribeDialogWord(pay?14:15)+' '+fmt(amount)+' ϟ';
+ rememberHudEvent(tribeName()+': '+text);tribePostMail(d,text);return true
+}
+function tribeDialogOfferReply(d,c,accept){
+ if(!c||c.state!=='active'||d.war.fight||!(c.offer>0))return false;
+ if(!accept){c.offer=0;c.offerWait=120;d.war.notice=Math.min(1e9,d.war.notice+1);return true}
+ const amount=c.offer,pay=c.offerMode!=='ask';
+ if(pay?tribeEconomy(d).reserve<amount:s.e<amount)return false;
+ if(pay){tribeExchangeEnergy(d,-amount);add(amount)}else{s.e-=amount;tribeExchangeEnergy(d,amount)}
+ tribeRemember(d,'peace');d.trust=tribeBound(d.trust+30,-20,100);tribeCampaignClose(d,c,0,true);
+ return tribeDialogResult(d,8)
+}
+function tribeDialogButtonState(d,act){
+ const z=tribeDialogState(d),w=d.war,c=tribeCampaign(d),now=clockNow();
+ let n=0,cost=0,wait=0,off=false;
+ if(act==='tribe-dialog-peace'||act==='tribe-dialog-contribution'){
+  n=act==='tribe-dialog-peace'?1:2;cost=n===2?tribeDialogCost(d,'peace'):0;wait=z.peaceAt-now;
+  off=!!w.fight||!!w.truce||!!c?.offer||c&&c.state!=='active'||!c&&d.trust>-60||s.e<cost
+ }else if(act==='tribe-dialog-gift'){n=4;cost=tribeDialogCost(d,'gift');wait=z.giftAt-now;off=!!w.fight||s.e<cost}
+ else if(act==='tribe-dialog-trade'){n=5;wait=z.tradeAt-now;off=!!w.fight||!!d.pending||tribeWarActive(d)}
+ else if(act==='tribe-declare'){n=3;off=!!w.fight||!!w.truce||!!w.declared||!!c}
+ else if(act==='tribe-peace-accept'||act==='tribe-peace-refuse'){
+  n=act==='tribe-peace-accept'?16:17;off=!!w.fight||!(c?.offer>0);
+  if(n===16&&!off){cost=c.offer;off=c.offerMode==='ask'?s.e<cost:tribeEconomy(d).reserve<cost}
+ }else return null
+ let text=tribeDialogWord(n)+(cost?' · '+(n===16&&c.offerMode!=='ask'?'+':'−')+fmt(cost)+' ϟ':'');
+ if(wait>0){off=true;text+=' · '+Math.ceil(wait/1000)+' '+tribeDialogWord(19)}
+ return{off:!!off,text}
+}
+function tribeDialogPanel(d){
+ if(epoch>=2)return '';
+ const z=tribeDialogState(d),c=tribeCampaign(d),w=d.war,acts=[];
+ const add=act=>{const b=tribeDialogButtonState(d,act);acts.push(button(b.text,act,0,b.off))};
+ let notes='<p>'+esc(tribeDialogWord(21))+'</p>';
+ if(w.fight)notes+='<p>'+esc(tribeDialogWord(20))+'</p>';
+ if(z.last!==null)notes+='<p data-tribe-dialog-result>'+esc(tribeDialogWord(z.last))+'</p>';
+ if(c?.state==='active'&&c.offer){
+  notes+='<p><b>'+esc(tribeDialogWord(c.offerMode==='ask'?15:14))+' '+fmt(c.offer)+' ϟ</b></p>';add('tribe-peace-accept');add('tribe-peace-refuse');
+ }else if(c?.state==='active'||!c&&d.trust<=-60){add('tribe-dialog-peace');add('tribe-dialog-contribution')}
+ if(!c&&!w.declared)add('tribe-declare');
+ add('tribe-dialog-gift');
+ if(!tribeWarActive(d))add('tribe-dialog-trade');
+ return '<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><strong>'+esc(tribeDialogWord(0))+'</strong><div>'+notes+'</div></div><div class="tribeDiplomacyActions">'+acts.join('')+'</div></article>'
+}
+
 function tribeCampaignPeace(d,act){
- const c=tribeCampaign(d),w=d.war;if(!c||c.state!=='active'||w.fight)return false;
- if(act==='tribe-peace-refuse'){if(!c.offer)return false;c.offer=0;c.offerWait=45;w.notice++;return true}
- const enemy=act==='tribe-peace-accept',cost=enemy?c.offer:c.quote;
- if(!(cost>0)||(enemy?tribeEconomy(d).reserve<cost:s.e<cost))return false;
- if(enemy){tribeExchangeEnergy(d,-cost);add(cost)}else{s.e-=cost;tribeExchangeEnergy(d,cost)}
- tribeRemember(d,'peace');d.trust=Math.max(-20,d.trust+30);tribeCampaignClose(d,c,0,true);
- rememberHudEvent('Мирный договор · '+(enemy?'+':'−')+fmt(cost)+' ϟ');return true
+ const c=tribeCampaign(d);
+ if(act==='tribe-peace-refuse'||act==='tribe-peace-accept')return tribeDialogOfferReply(d,c,act==='tribe-peace-accept');
+ return tribeDialogPeace(d,true)
 }
 function tribeCampaignTick(d,dt){
- const a=tribeCampaign(d),w=d.war;if(!a||a.state!=='active'||w.truce)return false;
- if(!w.fight&&!a.offer&&a.wins+a.losses>0){
-  a.offerWait=Math.max(0,a.offerWait-dt);
-  if(a.offerWait===0&&a.wins>a.losses){
-   a.offer=Math.floor(Math.min(tribeEconomy(d).reserve,Math.max(1,tribeWarRate()*60)));
-   if(a.offer>0){w.notice++;const text='Предложен мир · '+fmt(a.offer)+' ϟ вам.';rememberHudEvent(tribeName()+': '+text);tribePostMail(d,text);return true}
-  }
- }
- return false
+ const c=tribeCampaign(d);if(!c||c.state!=='active'||d.war.truce)return false;
+ return tribeDialogOfferIncoming(d,c,dt)
 }
 function tribeCampaignCopy(d){
  const c=tribeCampaign(d),o=tribeCampaignOutcome();
@@ -49840,10 +49925,11 @@ function tribeWarCommand(act,i=-1,fromTap=false){
  if(epoch>=2||!tribeKnown())return false
  const d=tribeState(),w=d.war??=tribeWarBlank(),cost=tribeWarCost(act,d);const campaign=tribeCampaign(d);
  if(['tribe-peace-accept','tribe-peace-refuse'].includes(act)||act==='tribe-peace'&&campaign?.state==='active')return tribeCampaignPeace(d,act);
- if(act==='tribe-tribute'&&campaign?.state==='active')return false;
+ if(act==='tribe-tribute')return tribeDialogGift(d);
+if(act==='tribe-peace')return tribeDialogPeace(d,true);
  if(act==='tribe-declare'){
-  if(d.trust>-80||w.declared||w.truce||w.fight||campaign)return false
-  tribeCampaign(d,true);w.declared=true;if(!fromTap)d.trust=Math.max(-100,d.trust-10);tribeStrategy(d).pact=0;tribeStrategy(d).pactWait=180;tribeRemember(d,'war');d.extremeWait=Math.min(d.extremeWait,45)
+  if(fromTap&&d.trust>-80||w.declared||w.truce||w.fight||campaign)return false
+  tribeCampaign(d,true);w.declared=true;if(!fromTap)d.trust=Math.max(-100,Math.min(-80,d.trust-10));tribeCancelPeaceRequests(d);tribeStrategy(d).pact=0;tribeStrategy(d).pactWait=180;tribeRemember(d,'war');d.extremeWait=Math.min(d.extremeWait,45)
   if(!fromTap)rememberHudEvent(tribeName()+': '+tribeReplyText(tribeReplyVoice(d,'war',d.memory.war||1)));return true
  }
  if(act==='tribe-fortify'||act==='tribe-tower-repair'||act==='tribe-tower-upgrade'){
@@ -49858,69 +49944,25 @@ function tribeWarCommand(act,i=-1,fromTap=false){
   const verb=action==='repair'?'отремонтирована':action==='upgrade'?'улучшена':'построена';
   rememberHudEvent('Дозорная вышка №'+(slot+1)+' · '+tribeTowerRoman[levels[slot]]+': '+verb+' · '+fmt(price)+' ϟ');return true;
  }
- if(act==='tribe-tribute'||act==='tribe-peace'){
-  if(d.trust>-60||w.fight||w.truce>0||s.e<cost)return false
-  s.e-=cost;tribeExchangeEnergy(d,cost);const peace=act==='tribe-peace';d.trust=Math.min(100,d.trust+(peace?30:20));w.truce=tribeTruceSeconds(d,peace);w.declared=false;tribeRemember(d,peace?'peace':'tribute');d.extremeWait=Math.max(d.extremeWait,45)
-  rememberHudEvent(tribeName()+': '+tribeReplyText(tribeReplyVoice(d,peace?'peace':'tribute',d.memory[peace?'peace':'tribute']||1))+' '+(peace?'Перемирие':'Передышка')+' · '+Math.ceil(w.truce)+' с.');return true
- }
- if(act==='tribe-counter'){
+ 
+if(act==='tribe-counter'){
   if(!tribeWarActive(d)||w.fight||w.truce||w.cooldown||!tribeHanReady()||!barracksReady()||tribeBattleWeather(d).halt)return false
   if(!tribeStartBattle(d,1))return false;w.declared=true;tribeRemember(d,'counter');return true
  }
  return false
 }
 // A held hearth sends one request, without modifying charged-tap energy.
-const tribeAidState=d=>d.aid??={wait:0,pending:null,last:null}
-function tribeRequestAid(){
- if(!booted||!tribeKnown()||epoch>=2)return false
- const d=tribeState(),a=tribeAidState(d)
- if(a.pending||a.wait>0)return false
- a.pending={left:8,roll:tribeUnit(d,(d.memory?.askAid||0)+1,201)};a.wait=300;tribeRemember(d,'askAid')
- rememberHudEvent(tribeName()+': просьба о помощи отправлена дымовым кольцом.')
- return true
-}
-function tribeAidTick(d,dt){
- const a=tribeAidState(d)
- if(!Number.isFinite(dt)||dt<=0||document.hidden||overlayPause||modal.open||atlas.open||board.open||epoch>=2)return false
- dt=Math.min(2,dt);a.wait=Math.max(0,a.wait-dt)
- if(!a.pending)return false
- a.pending.left=Math.max(0,a.pending.left-dt);if(a.pending.left>0)return false
- const roll=a.pending.roll,t=d.trust,e=tribeEconomy(d),rate=tribeWarRate(),hostile=tribeWarActive(d)&&!d.war.truce
- const p=tribePerson(d),bias=tribeMemoryBias(d),chance=t===100?1:tribeBound(.45+t*.006+(p.generosity-50)*.0035+(p.honesty-50)*.0015+(p.loyalty-50)*.0015-(p.suspicion-50)*.0010+bias*.13+(p.goal===0?.045:p.goal===3?-.05:p.goal===2?-.02:0)+tribeSituation(d,p,rate).fawn*.075,.06,.98)
- let amount=0,reason=hostile?'war':t<=-25||roll>=chance?'trust':'reserve'
- if(!hostile&&t>-25&&roll<chance){
-  const share=tribeBound(.25+(p.generosity-50)*.002-(p.prudence-50)*.001,.15,.34)
-  const gain=tribeBound(1+(p.generosity-50)*.005+bias*.12,.72,1.28)
-  amount=Math.floor(Math.min(e.reserve*share,rate*(20+Math.max(0,t)*.4)*gain));if(amount>=1)reason='ok'
- }
- const ok=reason==='ok'
- a.pending=null;a.last={ok,amount,reason,reply:tribeReplyVoice(d,ok?'aidok':reason==='war'?'aidwar':reason==='reserve'?'aidreserve':'aidtrust',d.memory?.askAid||1)}
- if(ok){
-  tribeExchangeEnergy(d,-amount);add(amount);d.war.caravan=35;tribeRemember(d,'receiveAid')
-  rememberHudEvent(tribeName()+': '+tribeReplyText(a.last.reply)+' · +'+fmt(amount)+' ϟ')
- }else{tribeRemember(d,'denyAid');rememberHudEvent(tribeName()+': '+tribeReplyText(a.last.reply))}
- d.war.notice=Math.min(1e9,d.war.notice+1)
- tribePostMail(d,tribeReplyText(a.last.reply)+(ok?' · +'+fmt(amount)+' ϟ':''));paintNeighbourBadge()
- return true
-}
-function tribeAidCopy(d){
- if(epoch>=2)return ''
- const a=tribeAidState(d)
- let text='<p><b>Просьба о помощи.</b> Задержите тап на костре или золотой кнопке и отпустите, чтобы отправить соседям дымовой сигнал. Ответ зависит от отношений, прежних поступков и их запасов.</p>'
- if(a.pending)text+='<p>Ждём ответ · '+Math.ceil(a.pending.left)+' с активной игры.</p>'
- else if(a.wait>0)text+='<p>Следующая просьба через '+Math.ceil(a.wait)+' с активной игры.</p>'
- if(a.last)text+='<p>Последний ответ: '+(a.last.ok?'помощь +'+fmt(a.last.amount)+' ϟ':a.last.reason==='war'?'отказ из-за конфликта':a.last.reason==='reserve'?'недостаточно запасов':'отказ')+'. '+'</p>'
- return text
-}
+
 function tribeTick(dt=0){
  if(!booted||!tribeKnown()||document.hidden||offlineTick||overlayPause)return false
- const d=tribeState(),now=clockNow();prewarmTribeDawnWar(d);const aid=tribeAidTick(d,dt),extreme=tribeWarTick(d,dt)||aid
+ const d=tribeState(),now=clockNow();prewarmTribeDawnWar(d);const extreme=tribeWarTick(d,dt),canceled=tribeCancelPeaceRequests(d);
  const strategy=tribeStrategyTick(d,dt)
- if(d.pending)return extreme||strategy;
+ if(d.pending)return extreme||strategy||canceled;
  if(tribeCrisisOffer(d,now,dt))return true;
- if(now<d.next)return extreme||strategy
+ if(now<d.next)return extreme||strategy||canceled
  if(tribeResourceOffer(d,now,d.serial+1))return true;
 const id=++d.serial,kind=tribeTradeKind(id,d)
+if(tribeWarActive(d)&&kind!==3){d.next=now+120000;return true}
  // Freeze the terms when the message arrives. Production never re-prices
  // an offer, and repeatedly opening the panel cannot create new offers.
  const rate=Math.max(1,Math.min(1e80,steady()||0))
@@ -50345,30 +50387,30 @@ function tribeOverviewStyles(){
 function tribePanel(){
  tribeOverviewStyles();
  if(!tribeKnown())return ''
- const d=tribeState(),p=d.pending,t=d.trust,signed=t>0?'+'+t:String(t),friend=life().friend
+ const d=tribeState(),p=tribeDialogPending(d),t=d.trust,signed=t>0?'+'+t:String(t),friend=life().friend
  const tapLabel=tribeFaceTapLabel[window.IskraI18n?.lang]||tribeFaceTapLabel.ru;
  const makeCard=(title,body,actions='',speech='')=>'<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><div class="tribeSpeechRow"><div class="tribePortraitHeader"><button type="button" class="tribeFaceTap" data-tribe-face-tap aria-label="'+esc(tapLabel)+'">'+tribeFaceMarkup()+'</button><strong>'+title+'</strong></div>'+tribeSpeechMarkup(speech)+'</div><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
  let copy='<b data-tribe-trust-label>'+tribeLabel(t)+'</b> · отношения <span data-tribe-trust-value aria-live="polite">'+signed+'</span> / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')+tribeMailboxCopy(d)+tribeFaceIntroCopy()+ '<p class="tribeFaceWarning" data-tribe-face-warning role="status"'+(tribeFaceTapWarnVisible(d)?'':' hidden')+'>'+esc(tribeFaceTapWarningLabel[window.IskraI18n?.lang]||tribeFaceTapWarningLabel.ru)+'</p>'
  copy+=tribeResourceLastCopy(d);
- const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b><span data-tribe-economy="eps">'+fmt(tribeNeighbourEffectiveEps(d))+'</span> ϟ/с</b> · запас <span data-tribe-economy="reserve">'+fmt(e.reserve)+'</span> ϟ · развитие <span data-tribe-economy="level">'+e.level+'</span>.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)
+ const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b><span data-tribe-economy="eps">'+fmt(tribeNeighbourEffectiveEps(d))+'</span> ϟ/с</b> · запас <span data-tribe-economy="reserve">'+fmt(e.reserve)+'</span> ϟ · развитие <span data-tribe-economy="level">'+e.level+'</span>.</p>'+tribeTradeRepLabel(d)+tribeMemoryCopy(d)
  let speech=tribeGoalStatement(d);if(!d.lastReply&&d.last)copy+='<p>'+esc(d.last)+'</p>'
  if(t===100)copy+='<p><b>Помощь союзников:</b> каждые 5 минут активной игры соседи дарят энергию до '+tribeAllianceSeconds(d)+' секунд текущей выработки, если хватает запасов. Следующая помощь через '+Math.ceil(d.extremeWait)+' с.</p>'
  if(epoch<2&&(t<=-60||d.war.declared||d.war.truce||d.war.recovery||d.war.fight))copy+='<p>Военное положение и способы переговоров — ниже.</p>'
  if(d.extremeLast)copy+='<p>Последнее особое событие: '+(d.extremeLast.kind===1?'получено +':'потеряно −')+fmt(d.extremeLast.amount)+' ϟ.</p>'
- if(!p){const last=d.lastReply||tribeAidState(d).last?.reply;speech='<blockquote>'+esc(last?tribeReplyText(last):tribeDiplomatIdleFlair(d))+'</blockquote>'+speech;return makeCard(tribeName(),copy+'<p>Пока новых посланий нет.</p>','',speech)+tribeStrategyCopy(d)}
+ if(!p){const last=d.lastReply;speech='<blockquote>'+esc(last?tribeReplyText(last):tribeDiplomatIdleFlair(d))+'</blockquote>'+speech;return makeCard(tribeName(),copy+'<p>Пока новых посланий нет.</p>','',speech)+tribeDialogPanel(d)+tribeStrategyCopy(d)}
  if(p.resource){
   const dialogue=tribeResourceSpeech(p),plus=tribeResourceDelta(d,p,'accept'),minus=tribeResourceDelta(d,p,'refuse');
   speech='<blockquote data-tribe-pending-message="'+p.id+'"><span class="tribeSpeechTopic">'+esc(dialogue.title)+'</span>'+esc(dialogue.spoken)+'</blockquote>'+speech;
   copy+=tribeResourceFacts(p);
   const a=tribeResourceWord(6)+' · '+tribeResourceWord(13)+' +'+plus,b=tribeResourceWord(7)+' · '+tribeResourceWord(13)+' '+minus;
-  return makeCard(tribeName(),copy,button(a,'tribe-accept',p.id,forgeMaterialCount(p.resource)<p.amount)+button(b,'tribe-refuse',p.id),speech)+tribeStrategyCopy(d)
+  return makeCard(tribeName(),copy,button(a,'tribe-accept',p.id,forgeMaterialCount(p.resource)<p.amount)+button(b,'tribe-refuse',p.id),speech)+tribeDialogPanel(d)+tribeStrategyCopy(d)
  }
 const dialogue=tribeOfferSpeech(p),trade=p.kind===1,poor=s.e<p.cost||tribeEconomy(d).reserve+p.cost<p.reward
  const fair=p.aid?tribeCrisisWords()[2]+' · +'+fmt(p.reward)+' ϟ':p.kind===3?'Выплатить · −'+fmt(p.cost)+' ϟ · отношения +10':trade?'Обменять · −'+fmt(p.cost)+' / +'+fmt(p.reward)+' ϟ · отношения +8 · репутация +12':'Помочь · −'+fmt(p.cost)+' ϟ · отношения +14'
  const selfAllowed=!p.aid&&d.trust>-25&&p.self>p.cost
  speech='<blockquote data-tribe-pending-message="'+p.id+'"><span class="tribeSpeechTopic">'+esc(dialogue.title)+'</span>'+esc(dialogue.spoken)+'</blockquote>'+speech;if(dialogue.notes)copy+='<p class="tribeSpeechFacts">'+esc(dialogue.notes)+'</p>';copy+='<p>Послание не исчезнет, пока вы не ответите. Новые условия не меняются, пока вы выбираете ответ.</p>'
  if(!p.aid&&!selfAllowed)copy+='<p>Соседи пока не согласны на невыгодные сделки. Помощь вернёт доверие.</p>'
- return makeCard(tribeName(),copy,button(fair,'tribe-accept',p.id,poor)+button(p.aid?tribeCrisisWords()[3]:'Отказать · отношения −'+(p.kind===3?16:8),'tribe-refuse',p.id)+ (selfAllowed?button((trade?'Завысить цену':'Потребовать плату')+' · −'+fmt(p.cost)+' / +'+fmt(p.self)+' ϟ · отношения −24'+(trade?' · репутация −22':'')+' · развитие соседей −20% / 90 с'+(tribeStrategy(d).pact?' · разрыв договора':''),'tribe-self',p.id,poor||tribeEconomy(d).reserve+p.cost<p.self):''),speech)+tribeStrategyCopy(d)
+ return makeCard(tribeName(),copy,button(fair,'tribe-accept',p.id,poor)+button(p.aid?tribeCrisisWords()[3]:'Отказать · отношения −'+(p.kind===3?16:8),'tribe-refuse',p.id)+ (selfAllowed?button((trade?'Завысить цену':'Потребовать плату')+' · −'+fmt(p.cost)+' / +'+fmt(p.self)+' ϟ · отношения −24'+(trade?' · репутация −22':'')+' · развитие соседей −20% / 90 с'+(tribeStrategy(d).pact?' · разрыв договора':''),'tribe-self',p.id,poor||tribeEconomy(d).reserve+p.cost<p.self):''),speech)+tribeDialogPanel(d)+tribeStrategyCopy(d)
 }
 function tribeTowerRowText(d,i,rate=tribeWarRate()){
  const states=tribeTowerStates(d.war),levels=tribeTowerLevels(d.war),state=states[i],level=levels[i];
@@ -50465,7 +50507,7 @@ function defenseArmySummary(d){
  const w=d.war,f=w.fight,p=tribeArmyPower(d,f?.mode??0),weather=tribeBattleWeather(d,visibleAir(),lastEvent,f?.mode??0);
  const count=tribeWarActors.length/2,melee=epoch===0?count:count/2,shooters=count-melee;
  let text='<p><b>Армия:</b> '+count+' воинов · '+(epoch===0?melee+' с дубинами':melee+' копейщиков / '+shooters+' лучников')+'</p><p><b>Сила:</b> '+fmt(p.own*100)+' · соседи '+fmt(p.foe*100)+'</p><p>Счастье '+p.support+'% · погода ×'+ru.format(weather.own)+' / ×'+ru.format(weather.foe)+(weather.halt?' · бой невозможен':'')+'</p>';
- if(!barracksReady()&&defenseSelection!==-1)text+='<p>Казармы: '+barracksConstructionCopy()+'</p>';
+ if(!barracksReady()&&defenseSelection!==-1&&defenseSelection!==-2)text+='<p>Казармы: '+barracksConstructionCopy()+'</p>';
  if(f)text='<p class="defense-war"><b>'+tribeBattlePhaseLabel(f.elapsed)+'</b> · '+Math.ceil(tribeBattleSecondsLeft(f.elapsed,tribeMarchPlan(w,f)))+' с'+(!f.mode?' · попаданий '+(f.towerHits||0)+' · вклад +'+Math.round((f.towerDamage||0)*100)+'%':'')+'</p>'+text;
  else if(w.truce>0)text+='<p>Перемирие · '+Math.ceil(w.truce)+' с.</p>';
  else if(tribeWarActive(d)){const bill=tribeBattleBudget(d);text+='<p class="defense-war">'+(bill&&s.e<bill.own?'Ожидание бюджета вашей армии.':bill&&tribeEconomy(d).reserve<bill.enemy?'Враг готовит бюджет.':'Следующий набег через '+Math.ceil(Math.max(w.cooldown,d.extremeWait))+' с.')+'</p>'}
@@ -50482,21 +50524,36 @@ function defenseClose(restoreFocus=false){
  defensePanel.hidden=true;defenseHud.setAttribute('aria-expanded','false');
  if(restoreFocus&&!defenseHud.hidden)defenseHud.focus({preventScroll:true})
 }
+// ISKRA_ARMY_SUMMARY_V56 — a third independent tab, same underlying controls.
+const defenseSummaryWords={ru:'Сводка',en:'Summary',tr:'Özet',de:'Übersicht',fr:'Résumé',zh:'总览',it:'Riepilogo'};
+function defenseSummaryInstall(){
+ const tabs=defensePanel.querySelector('.defense-tabs');if(!tabs)return;
+ let tab=tabs.querySelector('[data-defense-tab="summary"]');
+ if(!tab){tab=document.createElement('button');tab.type='button';tab.dataset.defenseTab='summary';tab.setAttribute('aria-pressed','false');tabs.appendChild(tab)}
+ const label=defenseSummaryWords[window.IskraI18n?.lang]||defenseSummaryWords.ru;
+ if(tab.textContent!==label)tab.textContent=label;
+ if(!document.getElementById('ISKRA_ARMY_SUMMARY_STYLE_V56')){
+  const style=document.createElement('style');style.id='ISKRA_ARMY_SUMMARY_STYLE_V56';
+  style.textContent='#defensePanel .defense-tabs{grid-template-columns:repeat(3,minmax(0,1fr))!important}#defensePanel .defense-tabs button{white-space:normal!important;overflow-wrap:anywhere;letter-spacing:0!important}#defensePanel[data-defense-view="summary"] .defense-army{margin-top:4px;padding-top:3px}';
+  document.head.appendChild(style)
+ }
+}
 function defenseRefresh(){
  if(!defenseAvailable()){defenseClose();defenseHud.hidden=true;return}
  defenseHud.hidden=false;
  if(defensePanel.hidden)return;
  const d=tribeState(),w=d.war,states=tribeTowerStates(w),levels=tribeTowerLevels(w);
  if(defenseOwner!==s.c||defenseEra!==epoch){defenseClose();defenseOwner=s.c;defenseEra=epoch;return}
- const barracks=defenseSelection===-1,view=barracks?'barracks':'towers',schematic=defenseBody.querySelector('.defense-schematic'),count=defenseBody.querySelector('.defense-count');
+ defenseSummaryInstall();const barracks=defenseSelection===-1,summary=defenseSelection===-2,view=summary?'summary':barracks?'barracks':'towers',schematic=defenseBody.querySelector('.defense-schematic'),count=defenseBody.querySelector('.defense-count');
  if(defensePanel.dataset.defenseView!==view){
   defensePanel.dataset.defenseView=view;
   for(const tab of defensePanel.querySelectorAll('[data-defense-tab]'))tab.setAttribute('aria-pressed',String(tab.dataset.defenseTab===view));
  }
- if(schematic.hidden!==barracks)schematic.hidden=barracks;if(count.hidden!==barracks)count.hidden=barracks;
- const budget=defenseBody.querySelector('.defense-budget');if(budget){budget.hidden=!barracks;if(barracks){const slider=budget.querySelector('input'),pct=tribeBudgetPercent(),rates=tribeBudgetRates(d),c=tribeCampaign(d);if(defenseBudgetDraft!==null)slider.value=defenseBudgetDraft;else if(!slider.matches(':active')&&document.activeElement!==slider)slider.value=pct;budget.querySelector('[data-budget-pct]').textContent=window.IskraI18n.t(slider.value);budget.querySelector('[data-budget-own]').textContent=window.IskraI18n.t('Ваш вклад ≈ '+fmt(rates.gross*Number(slider.value)/100)+' ϟ/с; в казну ≈ '+fmt(rates.gross*(1-Number(slider.value)/100))+' ϟ/с');budget.querySelector('[data-budget-enemy]').textContent=window.IskraI18n.t('Расход врага ≈ '+tribeEnemyEstimate(d,rates)+' ϟ/с');budget.querySelector('[data-budget-status]').textContent=window.IskraI18n.t(c?.state==='active'?'Битвы '+(c.wins+c.losses)+'/5 · счёт '+c.wins+':'+c.losses+' · выделено '+fmt(c.ownFunded)+' ϟ':'Отчисления действуют только во время войны.');const bill=tribeBattleBudget(d),scout=tribeScoutState(),cost=tribeScoutCost(d,rates.gross),sb=budget.querySelector('[data-send-scout]');budget.querySelector('[data-battle-budget]').textContent=window.IskraI18n.t(bill?'Бюджет битвы '+bill.number+'/5: '+fmt(bill.own)+' ϟ · '+(s.e>=bill.own?'Накоплен':'Не хватает '+fmt(bill.own-s.e)+' ϟ')+(pct===100?' · 100%: казна не пополняется':''):d.war.fight?'Бюджет текущей битвы оплачен.':'Отдельный бюджет оплачивается перед каждой битвой.');budget.querySelector('[data-scout-status]').textContent=window.IskraI18n.t(tribeScoutCopy(d));sb.textContent=window.IskraI18n.t('Послать разведку · '+fmt(cost)+' ϟ'+(scout?.cooldown>0?' · '+Math.ceil(scout.cooldown)+' с':''));sb.disabled=!!(scout?.left||scout?.cooldown)||s.e<cost;}}
- const shape=epoch+':'+states.join('')+':'+levels.join('')+':'+defenseSelection,detail=defenseTowerDetail(d,defenseSelection),army=barracks?defenseArmySummary(d):defenseTowerStatus(d);
- if(!barracks&&shape!==defenseDiagramKey){schematic.innerHTML=window.IskraI18n.html(defenseMapGeometry(w));defenseDiagramKey=shape}
+ const towerHidden=barracks||summary;if(schematic.hidden!==towerHidden)schematic.hidden=towerHidden;if(count.hidden!==towerHidden)count.hidden=towerHidden;
+ const selected=defenseBody.querySelector('.defense-selected'),armyNode=defenseBody.querySelector('.defense-army');selected.hidden=summary;armyNode.hidden=barracks;
+ const budget=defenseBody.querySelector('.defense-budget');if(budget){budget.hidden=!summary;if(summary){const slider=budget.querySelector('input'),pct=tribeBudgetPercent(),rates=tribeBudgetRates(d),c=tribeCampaign(d);if(defenseBudgetDraft!==null)slider.value=defenseBudgetDraft;else if(!slider.matches(':active')&&document.activeElement!==slider)slider.value=pct;budget.querySelector('[data-budget-pct]').textContent=window.IskraI18n.t(slider.value);budget.querySelector('[data-budget-own]').textContent=window.IskraI18n.t('Ваш вклад ≈ '+fmt(rates.gross*Number(slider.value)/100)+' ϟ/с; в казну ≈ '+fmt(rates.gross*(1-Number(slider.value)/100))+' ϟ/с');budget.querySelector('[data-budget-enemy]').textContent=window.IskraI18n.t('Расход врага ≈ '+tribeEnemyEstimate(d,rates)+' ϟ/с');budget.querySelector('[data-budget-status]').textContent=window.IskraI18n.t(c?.state==='active'?'Битвы '+(c.wins+c.losses)+'/5 · счёт '+c.wins+':'+c.losses+' · выделено '+fmt(c.ownFunded)+' ϟ':'Отчисления действуют только во время войны.');const bill=tribeBattleBudget(d),scout=tribeScoutState(),cost=tribeScoutCost(d,rates.gross),sb=budget.querySelector('[data-send-scout]');budget.querySelector('[data-battle-budget]').textContent=window.IskraI18n.t(bill?'Бюджет битвы '+bill.number+'/5: '+fmt(bill.own)+' ϟ · '+(s.e>=bill.own?'Накоплен':'Не хватает '+fmt(bill.own-s.e)+' ϟ')+(pct===100?' · 100%: казна не пополняется':''):d.war.fight?'Бюджет текущей битвы оплачен.':'Отдельный бюджет оплачивается перед каждой битвой.');budget.querySelector('[data-scout-status]').textContent=window.IskraI18n.t(tribeScoutCopy(d));sb.textContent=window.IskraI18n.t('Послать разведку · '+fmt(cost)+' ϟ'+(scout?.cooldown>0?' · '+Math.ceil(scout.cooldown)+' с':''));sb.disabled=!!(scout?.left||scout?.cooldown)||s.e<cost;}}
+ const shape=epoch+':'+states.join('')+':'+levels.join('')+':'+defenseSelection,detail=summary?'':defenseTowerDetail(d,defenseSelection),army=summary?defenseArmySummary(d):barracks?'':defenseTowerStatus(d);
+ if(!barracks&&!summary&&shape!==defenseDiagramKey){schematic.innerHTML=window.IskraI18n.html(defenseMapGeometry(w));defenseDiagramKey=shape}
  if(detail!==defenseDetailKey){
   const el=defenseBody.querySelector('.defense-selected'),focus=el.contains(document.activeElement);
   // A changing EPS updates the quote in-place. Keep pointer/focus and
@@ -50519,7 +50576,7 @@ function defenseOpen(i=null){
  const w=tribeState().war,states=tribeTowerStates(w),next=states.indexOf(0);
  const preferred=states.findIndex(v=>v===2)>=0?states.findIndex(v=>v===2):next>=0?next:0;
  if(defenseOwner!==s.c||defenseEra!==epoch)defenseLastTower=preferred;
- defenseSelection=Number.isInteger(i)&&i>=-1&&i<tribeTowerLimit?i:preferred;
+ defenseSelection=Number.isInteger(i)&&i>=-2&&i<tribeTowerLimit?i:preferred;
  if(defenseSelection>=0)defenseLastTower=defenseSelection;
  defenseOwner=s.c;defenseEra=epoch;defenseDiagramKey=defenseDetailKey=defenseArmyKey='';
  defenseBody.innerHTML=window.IskraI18n.html('<div class="defense-count"></div><div class="defense-schematic"></div><section class="defense-budget" hidden><label for="tribeWarBudget">Военный бюджет: <b data-budget-pct></b>%</label><input id="tribeWarBudget" type="range" min="0" max="100" step="1" aria-label="Доля дохода на войну"><p data-budget-own></p><p data-budget-enemy></p><p data-budget-status></p><p data-battle-budget></p><p data-scout-status></p><button type="button" data-send-scout>Послать разведку</button></section><div class="defense-selected"></div><div class="defense-army"></div>');
@@ -50535,8 +50592,8 @@ defensePanel.addEventListener('click',e=>{
  if(b.hasAttribute('data-send-scout')){if(!b.disabled&&defenseAvailable()){tick();if(tribeSendScout(tribeState())){save();render()}defenseRefresh()}return}
  if(b.classList.contains('defense-close')){defenseClose(true);return}
  if(b.hasAttribute('data-defense-tab')){
-  const selection=b.dataset.defenseTab==='barracks'?-1:defenseLastTower;
-  if(selection===defenseSelection||selection<0&&defenseSelection===-1)return;
+  const selection=b.dataset.defenseTab==='summary'?-2:b.dataset.defenseTab==='barracks'?-1:defenseLastTower;
+if(selection===defenseSelection)return;
   if(defenseSelection>=0)defenseLastTower=defenseSelection;
   defenseSelection=selection;defenseDetailKey=defenseArmyKey='';defensePanel.scrollTop=0;defenseRefresh();b.focus({preventScroll:true});return
  }
@@ -50568,12 +50625,9 @@ function tribeWarPanel(){
   if(action)actions+=button(tribeTowerButtonText(d,i,action),action==='repair'?'tribe-tower-repair':action==='upgrade'?'tribe-tower-upgrade':'tribe-fortify',i,!!f||s.e<tribeTowerCost(d,i,action))
  }
  const campaign=tribeCampaign(d);
- if(campaign?.state==='active'&&!f){actions+=button('Предложить мир · −'+fmt(campaign.quote)+' ϟ','tribe-peace',0,s.e<campaign.quote);if(campaign.offer){actions+=button('Принять мир · +'+fmt(campaign.offer)+' ϟ','tribe-peace-accept',0,tribeEconomy(d).reserve<campaign.offer)+button('Отказать','tribe-peace-refuse',0)}const bill=tribeBattleBudget(d),price=bill?.own??Infinity;actions+=button('Ответный поход · '+fmt(price)+' ϟ','tribe-counter',0,!bill||w.cooldown>0||s.e<price||tribeEconomy(d).reserve<bill.enemy||!barracksReady()||!tribeHanReady()||weather.halt)}
+ if(campaign?.state==='active'&&!f){const bill=tribeBattleBudget(d),price=bill?.own??Infinity;actions+=button('Ответный поход · '+fmt(price)+' ϟ','tribe-counter',0,!bill||w.cooldown>0||s.e<price||tribeEconomy(d).reserve<bill.enemy||!barracksReady()||!tribeHanReady()||weather.halt)}
  if(d.trust<=-60&&!f&&!campaign){
   if(!w.truce){
-   const tribute=tribeWarCost('tribe-tribute',d),peace=tribeWarCost('tribe-peace',d)
-   actions+=button('Дань · '+fmt(tribute)+' ϟ · +20 · '+tribeTruceSeconds(d,false)+' с','tribe-tribute',0,s.e<tribute)+button('Перемирие · '+fmt(peace)+' ϟ · +30 · '+tribeTruceSeconds(d,true)+' с','tribe-peace',0,s.e<peace)
-   if(d.trust<=-80&&!w.declared)actions+=button('Объявить войну','tribe-declare',0)
    if(tribeWarActive(d)){const c=tribeWarCost('tribe-counter',d);actions+=button('Ответный поход · '+fmt(c)+' ϟ'+(!barracksReady()?' · строятся казармы':!tribeHanReady()?' · подготовка армии':weather.halt?' · стихия':''),'tribe-counter',0,w.cooldown>0||s.e<c||!tribeHanReady()||!barracksReady()||weather.halt)}
   }
  }
@@ -50614,7 +50668,7 @@ function tribeUpdatePanelButtons(){
  tribeFaceEnsure();tribeFaceTapPaintTrust(tribeState());tribePaintEconomy(tribeState());
  const buttons=atlasBody.querySelectorAll('button[data-action^="tribe-"]');
  if(!buttons.length)return;
- const d=tribeState(),w=d.war,p=d.pending,x=tribeStrategy(d),e=tribeEconomy(d),towers=tribeTowerStates(w);
+ const d=tribeState(),w=d.war,p=tribeDialogPending(d),x=tribeStrategy(d),e=tribeEconomy(d),towers=tribeTowerStates(w);
  const reserve=e.reserve,war=tribeWarActive(d),f=w.fight,block=!!(x.pactWait||f||war);
 if(p?.resource){
  const deadline=atlasBody.querySelector('[data-tribe-material-deadline]'),stock=atlasBody.querySelector('[data-tribe-material-stock]'),label=tribeResourceTimerText(p),count=String(forgeMaterialCount(p.resource));
@@ -50627,7 +50681,8 @@ if(p?.resource){
  const currentHanReady=()=>hanReady??(hanReady=tribeHanReady());
  for(const b of buttons){
   const act=b.dataset.action,id=Number(b.dataset.id);let off,text=null;
-  switch(act){
+const dialogue=tribeDialogButtonState(d,act);if(dialogue){if(b.disabled!==dialogue.off)b.disabled=dialogue.off;if(b.textContent!==dialogue.text)b.textContent=dialogue.text;continue}
+switch(act){
    case'tribe-accept':off=!p||id!==p.id||(p.resource?forgeMaterialCount(p.resource)<p.amount:s.e<p.cost||reserve+p.cost<p.reward);break;
    case 'tribe-refuse': off=!p||id!==p.id;break;
    case 'tribe-self': off=!p||p.resource||p.aid||id!==p.id||d.trust<=-25||p.self<=p.cost||s.e<p.cost||reserve+p.cost<p.self;break;
@@ -50672,7 +50727,7 @@ if(p?.resource){
 function tribeRespond(act,id){
  if(!tribeKnown())return false
  const d=tribeState(),p=d.pending
- if(!p||id!==p.id)return false
+ if(!p||id!==p.id||tribeWarActive(d)&&p.kind!==3)return false
 if(p.resource)return tribeResourceRespond(d,p,act);
 let delta,msg
  if(act==='tribe-refuse'){delta=p.aid?0:p.kind===3?-16:-8;msg=p.aid?tribeCrisisWords()[3]:'Вы отказали. Соседи недовольны.'}
@@ -51527,8 +51582,8 @@ function happinessContextRequest(kind,era,tier,run){
   }
  }
  if(kind==='neighbor'&&tribeKnown()){
-  const d=tribeState(),p=d.pending;
-  if(p&&!p.resource&&s.e>=p.cost&&tribeEconomy(d).reserve+p.cost>=p.reward)return {...base,offer:p.id,baseline:happinessActionCount(d,happinessHelpActions)}
+  const d=tribeState(),p=tribeDialogPending(d);
+if(p&&!p.resource&&s.e>=p.cost&&tribeEconomy(d).reserve+p.cost>=p.reward)return {...base,offer:p.id,baseline:happinessActionCount(d,happinessHelpActions)}
  }
  if(kind==='reserve'){
   const rate=steady(),target=Math.ceil(Math.max(0,rate)*150)
@@ -51600,7 +51655,7 @@ function happinessRequestValid(r,era){
  if(r.done||r.kind==='none')return true
  if(r.kind==='discovery')return happinessResearchRelevant(happinessResearchById.get(r.id),era)
  if(r.kind==='ability')return happinessAbilityRelevant(r.source,era)
- if(r.kind==='neighbor')return tribeKnown()&&tribeState().pending?.id===r.offer
+ if(r.kind==='neighbor')return tribeKnown()&&tribeDialogPending(tribeState())?.id===r.offer
  if(r.kind==='defense')return era<2&&tribeKnown()&&tribeTowerStates(tribeState().war).some(x=>x!==1)
  if(r.kind==='expedition')return happinessExpeditionOpportunity()
  if(r.kind==='artifact')return expeditionSignalKnown()
@@ -52868,7 +52923,8 @@ function command(act,i){
  if(act==='wonder-finance-open'||earlyWonderEra()&&act==='wonder-choose'){showEarlyWonderOffer();return}
  if(earlyWonderEra()&&(act==='build'||act==='wonder-confirm')){startEarlyWonder(i);return}
  if(act==='finish'&&s.c.build&&earlyWonderEra(wonderEra(s.c.build.id),s.c.build.world))return
- if(['tribe-declare','tribe-fortify','tribe-tower-repair','tribe-tower-upgrade','tribe-tribute','tribe-peace','tribe-peace-accept','tribe-peace-refuse','tribe-counter'].includes(act)){tick();if(tribeWarCommand(act,i)){save();render()}panel();return}
+ if(['tribe-dialog-peace','tribe-dialog-contribution','tribe-dialog-gift','tribe-dialog-trade'].includes(act)){tick();if(tribeDialogCommand(act)){save();render()}panel();return}
+if(['tribe-declare','tribe-fortify','tribe-tower-repair','tribe-tower-upgrade','tribe-tribute','tribe-peace','tribe-peace-accept','tribe-peace-refuse','tribe-counter'].includes(act)){tick();if(tribeWarCommand(act,i)){save();render()}panel();return}
  if(['tribe-pact-coop','tribe-pact-trade','tribe-pact-end','tribe-hardship-help','tribe-promise-accept','tribe-promise-refuse'].includes(act)){tick();if(tribeStrategyCommand(act,i)){save();render()}panel();return}
  if(['tribe-accept','tribe-refuse','tribe-self'].includes(act)){tick();if(tribeRespond(act,i)){save();render()}panel();return}
  if(act==='news-trip'){const row=atlas.open&&pane===13?newsTripRows[i]:null;if(row)openNewsExpedition(row);return}
@@ -54125,12 +54181,10 @@ function showPortrait(w,id){
 function hydrateGuestPortraits(root){
  for(const w of root.querySelectorAll('[data-portrait]'))showPortrait(w,Number(w.dataset.portrait))
 }
+// ISKRA_GUEST_STATIC_CARD_V55 — exact same atlas cutout as game sprite, never canvas hydration.
 function guestArtHTML(id,large=false){
- const fallback='⁕';
- if(![0,4,12].includes(id)&&!HISTORICAL_GUEST_IDS.includes(id))return fallback;
- loadPortraitBook(id>>4);
- queueMicrotask(()=>document.querySelectorAll('[data-portrait="'+id+'"]').forEach(p=>showPortrait(p,id)));
- return '<span class="guestPbrCard'+(large?' guestPbrLarge':'')+'" data-portrait="'+id+'" aria-hidden="true"><span class="guestPbrFallback">'+fallback+'</span><canvas class="guestPbrPose"></canvas></span>'
+ if(![0,3,4,5,8,9,12].includes(id))return '⁕';
+ return '<span class="guestPbrCard'+(large?' guestPbrLarge':'')+'" aria-hidden="true"><img src="guest-art/card-'+id+'-v55.webp" alt="" decoding="async" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;max-width:100%;max-height:100%;pointer-events:none"></span>'
 }
 function timeTravelerCardArt(p,fallbackId){
  const ids=p?.duo??[p?.id??fallbackId];
@@ -59528,7 +59582,7 @@ function finishHearthCharge(e){
  hearthChargeConsumed={x:e.clientX,y:e.clientY,at:performance.now()}
  const multiplier=hearthChargeMultiplier(elapsed);hearthTapWave();spawnHearthSmokeRing(multiplier)
  hit(q[0],q[1],pocketLayout.matches||mobileRailLayout.matches,multiplier,!!e.isTrusted)
- if(tribeKnown())tribeRequestAid()
+ // Long-tap energy/smoke effects remain; diplomacy is handled in the neighbour menu.
  if(!archive().smokeSignalAnswered){
   archive().smokeSignalAnswered=true;archive().airFlybys.wait=6000;airFlybyLive=null
   if(signalGuideNode)signalGuideNode.hidden=true
