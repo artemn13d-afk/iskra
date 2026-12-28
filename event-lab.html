@@ -4580,6 +4580,9 @@ body:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-
 /* ISKRA_TRIBE_FACE_TAPS_V1 */
 #atlas #atlasBody button.tribeFaceTap{display:block;flex:0 0 auto;padding:0!important;margin:0!important;min-width:0!important;min-height:0!important;width:auto!important;height:auto!important;border:0!important;background:transparent!important;box-shadow:none!important;border-radius:20%;cursor:pointer;touch-action:manipulation}
 #atlas #atlasBody button.tribeFaceTap:focus-visible{outline:2px solid #dcbf84;outline-offset:2px}
+#atlas #atlasBody button.tribeFaceTap #iskraUiSweep{display:none!important}
+#atlas #atlasBody .tribeFaceWarning{color:#ffd29b;border-left:2px solid #d99a58;padding:4px 8px;margin:6px 0;font-weight:600;line-height:1.28}
+#atlas #atlasBody .tribeFaceWarning[hidden]{display:none!important}
 </style>
 
 <style id="ISKRA_TRIBE_CARD_LAYOUT_V2">
@@ -4932,7 +4935,7 @@ html body #mobileDevelopment #eventTray :is(h3,p,li){font-size:var(--read-body)!
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-rotor-bitmap-lab-v1.js?v=1"></script>
-<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=32"></script>
+<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=33"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -46114,7 +46117,7 @@ function normalizeTribe(v,identity=1){
  const saved=Number.isSafeInteger(v?.personality?.seed)&&v.personality.seed>0&&v.personality.seed<=4294967295?v.personality.seed:identity
  const d=tribeBlank(saved);if(!v||typeof v!=='object')return d
  d.trust=Number.isFinite(v.trust)?Math.round(tribeBound(v.trust,-100,100)):0
- const ft=v.faceTapV1;if(ft&&Number.isFinite(ft.last)&&ft.last>=0&&Number.isSafeInteger(ft.serial)){d.faceTapV1={last:Math.min(ft.last,clockNow()),streak:Math.round(tribeBound(Number(ft.streak)||0,0,6)),serial:tribeBound(ft.serial,0,1e9)}}
+ const ft=v.faceTapV1;if(ft&&Number.isFinite(ft.last)&&ft.last>=0&&Number.isSafeInteger(ft.serial)){d.faceTapV1={last:Math.min(ft.last,clockNow()),streak:Math.round(tribeBound(Number(ft.streak)||0,0,6)),serial:tribeBound(ft.serial,0,1e9),warned:ft.warned===true}}
  d.serial=Number.isSafeInteger(v.serial)?tribeBound(v.serial,0,1e9):0
  d.tradeRep=Number.isFinite(v.tradeRep)?Math.round(tribeBound(v.tradeRep,-100,100)):0
  d.readSerial=Number.isSafeInteger(v.readSerial)?tribeBound(v.readSerial,0,d.serial):0;d.mailV1=normalizeTribeMail(v.mailV1)
@@ -46720,9 +46723,9 @@ function tribeFaceMicroWeight(target,age){
  return Math.sin(Math.PI*u)**2*target.microStrength
 }
 const tribeFaceMotion=matchMedia('(prefers-reduced-motion: reduce)');
-const tribeFaceAnim={node:null,refs:null,raf:0,last:0,drawAt:0,lastDraw:0,sampleAt:0,age:0,current:new Float32Array(tribeFacePoses.neutral),motion:new Float32Array([0,0,0,0,1,1]),target:null,owner:null};
+const tribeFaceAnim={node:null,refs:null,raf:0,last:0,drawAt:0,lastDraw:0,sampleAt:0,age:0,current:new Float32Array(tribeFacePoses.neutral),motion:new Float32Array([0,0,0,0,1,1]),target:null,baseTarget:null,tapStillTimer:0,owner:null};
 function tribeFaceVisible(){return booted&&atlas.open&&pane===0&&!!tribeFaceAnim.node?.isConnected&&!document.hidden&&!vkHidden&&!overlayPause&&!window.iskraPortraitBlocked?.()}
-function tribeFaceStop(){const f=tribeFaceAnim;if(f.raf)cancelAnimationFrame(f.raf);f.raf=0;f.last=0;}
+function tribeFaceStop(){const f=tribeFaceAnim;if(f.raf)cancelAnimationFrame(f.raf);if(f.tapStillTimer)clearTimeout(f.tapStillTimer);f.tapStillTimer=0;f.raf=0;f.last=0;}
 function tribeFaceAttr(node,key,value){const s=typeof value==='number'?String(Math.round(value*100)/100):value;if(node.getAttribute(key)!==s)node.setAttribute(key,s)}
 function tribeFaceDraw(ms,still=false,dt=0){
  const f=tribeFaceAnim,r=f.refs,p=f.target;if(!r||!p)return;
@@ -46735,11 +46738,11 @@ function tribeFaceDraw(ms,still=false,dt=0){
   if(delta>=0&&delta<.19)return 1-.97*Math.sin(Math.PI*delta/.19)**2
   if(p.gaze>.52&&tribeFaceHash(noise,lap*41+306)<.35&&delta>.29&&delta<.45)return 1-.9*Math.sin(Math.PI*(delta-.29)/.16)**2
   return 1}
- const jitter=(1-p.composure)*p.gaze*.62,aimBlinkL=blink(0),aimBlinkR=blink(.018),aimBrowL=still?0:Math.sin(t*2.15+noise%7)*(.48+p.gaze*.56)+aimX*.10+jitter*Math.sin(t*8.6),aimBrowR=still?0:Math.sin(t*1.72+noise%11+1.4)*(.45+p.gaze*.48)-aimX*.10+jitter*Math.sin(t*7.3+1.4);
+ const jitter=(1-p.composure)*p.gaze*.62,aimBlinkL=p.tapActive?1:blink(0),aimBlinkR=p.tapActive?1:blink(.018),aimBrowL=still?0:Math.sin(t*2.15+noise%7)*(.48+p.gaze*.56)+aimX*.10+jitter*Math.sin(t*8.6),aimBrowR=still?0:Math.sin(t*1.72+noise%11+1.4)*(.45+p.gaze*.48)-aimX*.10+jitter*Math.sin(t*7.3+1.4);
  const motion=f.motion,ease=(i,target,tau)=>{const blend=still?1:1-Math.exp(-Math.max(0,dt)/tau);motion[i]+=(target-motion[i])*blend;return motion[i]};
  const gx=ease(0,aimX,135),gy=ease(1,aimY,135),browL=ease(2,aimBrowL,145),browR=ease(3,aimBrowR,145),blinkL=ease(4,aimBlinkL,25),blinkR=ease(5,aimBlinkR,25);
  const z=n=>Math.round(n*100)/100;
- if(r.head){const lean=still?0:Math.sin(t*.92+noise%9)*(.55+.35*p.gaze)+gx*.12;tribeFaceAttr(r.head,'transform','translate(60 65) rotate('+z(lean)+')')}
+ if(r.head){const lean=still?0:Math.sin(t*.92+noise%9)*(.55+.35*p.gaze)+gx*.12+(p.tapLean||0),tx=60+(still?0:p.tapX||0),ty=65+(still?0:p.tapY||0),sx=still?1:p.tapSquash||1,sy=still?1:p.tapStretch||1;tribeFaceAttr(r.head,'transform','translate('+z(tx)+' '+z(ty)+') rotate('+z(lean)+') scale('+z(sx)+' '+z(sy)+')')}
  const ly0=-26+u[1]+browL,ly1=-26+u[0]+browL,ry0=-26+u[2]+browR,ry1=-26+u[3]+browR;
  tribeFaceAttr(r.bL,'d','M-33 '+z(ly0)+'Q-19 '+z((ly0+ly1)/2-3)+' -5 '+z(ly1));
  tribeFaceAttr(r.bR,'d','M5 '+z(ry0)+'Q19 '+z((ry0+ry1)/2-3)+' 33 '+z(ry1));
@@ -46750,7 +46753,9 @@ function tribeFaceDraw(ms,still=false,dt=0){
  const visible=tribeFaceClamp((op-2)/3);
  tribeFaceAttr(r.line,'d','M'+z(-x)+' '+z(left)+'Q0 '+z(center)+' '+z(x)+' '+z(right));tribeFaceAttr(r.line,'opacity',1-visible);
  tribeFaceAttr(r.m,'d','M'+z(-x)+' '+z(left)+'C'+z(-x*.30)+' '+z(top)+' '+z(x*.30)+' '+z(top)+' '+z(x)+' '+z(right)+'C'+z(x*.83)+' '+z(bot)+' '+z(-x*.83)+' '+z(bot)+' '+z(-x)+' '+z(left)+'Z');tribeFaceAttr(r.m,'opacity',visible);
- tribeFaceAttr(r.teeth,'d','M'+z(-x+3)+' '+z(left+2)+'Q0 '+z(top+8)+' '+z(x-3)+' '+z(right+2)+'Q0 '+z(top+13)+' '+z(-x+3)+' '+z(left+2)+'Z');tribeFaceAttr(r.teeth,'opacity',visible*tribeFaceClamp((smile-7)/3));
+ const gritted=p.tapActive?tribeFaceClamp((u[0]+u[2]-16)/10)*tribeFaceClamp((op-5)/4)*tribeFaceClamp(-smile/5):0;
+ if(gritted>.004){tribeFaceAttr(r.teeth,'d','M'+z(-x*.64)+' '+z(center-op*.18)+'Q0 '+z(top+2)+' '+z(x*.64)+' '+z(center-op*.18)+'L'+z(x*.53)+' '+z(center+op*.04)+'Q0 '+z(center-op*.08)+' '+z(-x*.53)+' '+z(center+op*.04)+'Z');tribeFaceAttr(r.teeth,'opacity',visible*gritted*.91)}
+ else {tribeFaceAttr(r.teeth,'d','M'+z(-x+3)+' '+z(left+2)+'Q0 '+z(top+8)+' '+z(x-3)+' '+z(right+2)+'Q0 '+z(top+13)+' '+z(-x+3)+' '+z(left+2)+'Z');tribeFaceAttr(r.teeth,'opacity',visible*tribeFaceClamp((smile-7)/3))}
  tribeFaceAttr(r.tongue,'cy',bot-3);tribeFaceAttr(r.tongue,'rx',Math.min(10,op*.29));tribeFaceAttr(r.tongue,'ry',Math.min(4,op*.18));tribeFaceAttr(r.tongue,'opacity',0);
  tribeFaceAttr(r.cL,'opacity',0);tribeFaceAttr(r.cR,'opacity',0);tribeFaceAttr(r.red,'opacity',0);tribeFaceAttr(r.sweat,'opacity',u[13]);tribeFaceAttr(r.tear,'opacity',u[14]);
 }
@@ -46760,19 +46765,30 @@ function tribeFaceDraw(ms,still=false,dt=0){
 const tribeFaceTapLabel={ru:'Коснуться соседа',en:'Tap the neighbour',de:'Nachbarn antippen',fr:'Toucher le voisin',it:'Tocca il vicino',zh:'轻触邻居',tr:'Komşuya dokun'};
 const tribeFaceTapWarLabel={ru:'Соседи объявили войну.',en:'The neighbours declared war.',de:'Die Nachbarn haben den Krieg erklärt.',fr:'Les voisins ont déclaré la guerre.',it:'I vicini hanno dichiarato guerra.',zh:'邻居宣战了。',tr:'Komşular savaş ilan etti.'};
 let tribeFaceTapReaction=null;
+const tribeFaceTapWarningLabel={ru:'Сосед раздражён. Если продолжите, он может объявить войну.',en:'The neighbour is irritated. If you continue, they may declare war.',de:'Der Nachbar ist gereizt. Wenn du weitermachst, könnte er Krieg erklären.',fr:'Le voisin est irrité. Si vous continuez, il pourrait déclarer la guerre.',it:'Il vicino è irritato. Se continui, potrebbe dichiarare guerra.',zh:'邻居已经被激怒。继续这样做，可能引发战争。',tr:'Komşu sinirlendi. Devam edersen savaş ilan edebilir.'};
+function tribeFaceTapWarnVisible(d,now=clockNow()){
+ const ft=d.faceTapV1,age=now-(ft?.last??0);return !!ft?.warned&&ft.streak>=3&&age>=0&&age<8500&&!tribeWarActive(d);
+}
+function tribeFaceTapPaintWarning(d){
+ const row=atlasBody.querySelector('[data-tribe-face-warning]');if(!row)return;
+ const visible=tribeFaceTapWarnVisible(d),label=tribeFaceTapWarningLabel[window.IskraI18n?.lang]||tribeFaceTapWarningLabel.ru;
+ if(row.hidden===visible)row.hidden=!visible;
+ if(row.textContent!==label)row.textContent=label;
+}
+
 function tribeFaceTapPlan(d,p,now){
  const old=d.faceTapV1||{},last=Number(old.last)||0,serial=tribeFaceClamp(Number(old.serial)||0,0,1e9-1);
- const age=now-last,streak=(age>=0&&age<8500)?Math.min(6,(Number(old.streak)||0)+1):1;
+ const age=now-last,continuous=last>0&&age>=0&&age<8500,streak=continuous?Math.min(6,(Number(old.streak)||0)+1):1;
  if(last&&age>=0&&(age<950||((old.streak||0)>=6&&age<12000)))return null;
  const trait=k=>tribeFaceClamp(Number(p[k]??50),0,100)/100;
  const composure=trait('composure'),honesty=trait('honesty'),courage=trait('courage'),peace=trait('peacefulness'),grudge=trait('vindictiveness'),susp=trait('suspicion'),loyalty=trait('loyalty'),responsibility=trait('responsibility'),greed=trait('greed');
  const irritation=tribeFaceClamp(.15+.30*grudge+.28*(1-composure)+.13*susp+.11*(1-peace)+.10*courage+.07*(1-loyalty)+.06*greed+.09*streak-.09*responsibility-.08*honesty+Math.max(0,-d.trust)*.003);
  const roll=tribeFaceHash(p.seed||1,17381+serial*19),pose=streak===1?(irritation>.69?'anger':irritation>.49?'annoyance':'surprise'):irritation>.77&&streak>=3?'rage':irritation>.58?'anger':'annoyance';
- const loss=streak>=2&&irritation>.65?2:1,trust=Math.min(d.trust,Math.max(-99,d.trust-loss));
+ const loss=streak===1?1:Math.min(8,streak+(irritation>.72?1:0)),trust=Math.min(d.trust,Math.max(-99,d.trust-loss));
  // First accidental touch never starts a conflict. Only the normal low-trust
  // declaration gate may open; even then repeated provocation is probabilistic.
  const risk=tribeFaceClamp((.045+(1-peace)*.13+grudge*.10+courage*.06+(1-composure)*.10+susp*.035+Math.max(0,-trust-80)*.005+Math.max(0,streak-3)*.035-responsibility*.035-loyalty*.035)*(.75+.25*irritation),.025,.42);
- return {state:{last:now,streak,serial:serial+1},pose,trust,war:streak>=3&&trust<=-80&&roll<risk};
+ return {state:{last:now,streak,serial:serial+1,warned:streak>=3},pose,trust,loss,war:continuous&&old.warned===true&&streak>=4&&trust<=-80&&roll<risk};
 }
 function tribeFaceTapPaintTrust(d){
  const label=atlasBody.querySelector('[data-tribe-trust-label]'),value=atlasBody.querySelector('[data-tribe-trust-value]');
@@ -46783,7 +46799,7 @@ function tribeFaceTap(){
  if(!tribeFaceVisible()||!tribeKnown())return false;
  const d=tribeState(),p=tribePerson(d),plan=tribeFaceTapPlan(d,p,clockNow());if(!plan)return false;
  d.faceTapV1=plan.state;d.trust=plan.trust;
- tribeFaceTapReaction={owner:d,pose:plan.pose,until:performance.now()+2100};
+ tribeFaceTapReaction=tribeTapReactionFor(d,p,plan,performance.now(),tribeFaceAnim.current);
  // Use the ordinary campaign gate and state transitions with a different initiator.
  const attacked=plan.war&&!tribeWarActive(d)&&tribeWarCommand('tribe-declare',-1,true);
  if(attacked){
@@ -46792,28 +46808,62 @@ function tribeFaceTap(){
  }
  save();render();
  if(attacked){panel();atlasBody.querySelector('[data-tribe-face-tap]')?.focus({preventScroll:true})}
- else {tribeFaceTapPaintTrust(d);tribeUpdatePanelButtons()}
+ else {tribeFaceTapPaintTrust(d);tribeFaceTapPaintWarning(d);tribeUpdatePanelButtons()}
  tribeFaceSample();tribeFaceAnim.sampleAt=performance.now()+700;tribeFaceEnsure();
  return true;
 }
-function tribeFaceTapTarget(d,base){
- const r=tribeFaceTapReaction;if(!r||r.owner!==d||performance.now()>=r.until)return base;
- const shape=new Float32Array(tribeFacePoses[r.pose]),mix=.12+.16*base.composure;
- for(let i=0;i<shape.length;i++)shape[i]=shape[i]*(1-mix)+base.shape[i]*mix;
- return {...base,shape,pose:r.pose,microShape:shape,microStrength:0};
+
+// ISKRA_TRIBE_FACE_LIVE_TAPS_V2 — intentional, interrupted, eased pose keyframes.
+// A tap is a short acted reaction, not another slowly blended background mood.
+const tribeTapPeaks=Object.freeze({
+ surprise:[-13,-11,-13,-11,1.43,1.43,0,-1,0,26,0,0,0,0,0],
+ annoyance:[10,-5,9,-4,.52,.57,1,0,-9,4,2,0,0,0,0],
+ anger:[15,-8,15,-8,.73,.73,0,-1,-10,12,0,0,0,0,0],
+ rage:[17,-9,17,-9,.92,.92,0,-2,-12,22,0,0,0,0,0]
+});
+function tribeTapEase(u){u=tribeFaceClamp(u);return u*u*(3-2*u)}
+function tribeTapMix(out,a,b,t){for(let i=0;i<out.length;i++)out[i]=a[i]+(b[i]-a[i])*t;return out}
+function tribeTapReactionFor(d,p,plan,now,from){
+ const first=plan.state.streak===1,pose=first?'surprise':plan.pose;
+ const peak=tribeTapPeaks[pose]||tribeTapPeaks.annoyance;
+ const settle=first?(plan.pose==='surprise'?tribeFacePoses.curiosity:tribeTapPeaks[plan.pose]||tribeTapPeaks.annoyance):pose==='rage'?tribeTapPeaks.anger:tribeTapPeaks.annoyance;
+ return {owner:d,pose,started:now,until:now+2050,from:new Float32Array(from),shape:new Float32Array(peak.length),peak,settle,first,streak:plan.state.streak,direction:tribeFaceHash(p.seed||1,plan.state.serial*61)>.5?1:-1};
+}
+function tribeFaceTapTarget(d,base,now=performance.now()){
+ const r=tribeFaceTapReaction;if(!r||r.owner!==d||now>=r.until)return base;
+ const age=Math.max(0,now-r.started),still=tribeFaceMotion.matches;
+ // A firm / irritable neighbor may harden after surprise; calm ones turn
+ // curious. Repeated taps directly reach a stern, angry or furious pose.
+ // Exact peak (no melancholy base leak), then settle, then blend home.
+ const peakEnd=r.first?410:540,settleEnd=r.first?820:1000,release=1340;
+ let breath=0;
+ if(still)tribeTapMix(r.shape,r.peak,r.peak,0);
+ else if(age<190)tribeTapMix(r.shape,r.from,r.peak,tribeTapEase(age/190));
+ else if(age<=peakEnd)tribeTapMix(r.shape,r.peak,r.peak,0);
+ else if(age<settleEnd)tribeTapMix(r.shape,r.peak,r.settle,tribeTapEase((age-peakEnd)/(settleEnd-peakEnd)));
+ else if(age<release)tribeTapMix(r.shape,r.settle,r.settle,0);
+ else {breath=tribeTapEase((age-release)/(r.until-r.started-release));tribeTapMix(r.shape,r.settle,base.shape,breath)}
+ // Quick comic recoil, controlled overshoot, never a jump in layout.
+ // Strong self-control gives less head motion; repeated provocation gives more.
+ const kick=Math.sin(Math.PI*tribeFaceClamp(age/255)),rebound=Math.sin(Math.PI*tribeFaceClamp((age-255)/245));
+ const vigor=(.82+.25*(1-base.composure)+.045*Math.min(6,r.streak));
+ const recoil=still?0:(kick-.27*rebound)*vigor;
+ return {...base,shape:r.shape,pose:r.pose,microShape:r.shape,microStrength:0,tapActive:true,
+  gaze:(r.first?.035:.09)*(1-breath)+base.gaze*breath,
+  tapX:r.direction*4.8*recoil,tapY:-5.5*recoil,tapLean:r.direction*8.2*recoil,tapSquash:1-.055*recoil,tapStretch:1+.065*recoil};
 }
 
-function tribeFaceSample(){const f=tribeFaceAnim,d=tribeState();if(f.owner!==d){f.owner=d;f.age=0;f.current.set(tribeFacePoses.neutral);f.motion.set([0,0,0,0,1,1])}f.target=tribeFaceTapTarget(d,tribeFaceRead(d))}
+function tribeFaceSample(){const f=tribeFaceAnim,d=tribeState();if(f.owner!==d){f.owner=d;f.age=0;f.current.set(tribeFacePoses.neutral);f.motion.set([0,0,0,0,1,1])}f.baseTarget=tribeFaceRead(d);f.target=tribeFaceTapTarget(d,f.baseTarget);tribeFaceTapPaintWarning(d)}
 function tribeFaceFrame(ms){
  const f=tribeFaceAnim;f.raf=0;if(!tribeFaceVisible()||tribeFaceMotion.matches){tribeFaceStop();return}
  const dt=f.last?Math.max(0,Math.min(80,ms-f.last)):0;f.last=ms;f.age+=dt;
  if(!f.target||ms>=f.sampleAt){tribeFaceSample();f.sampleAt=ms+700}
- if(ms>=f.drawAt){const frameDt=f.lastDraw?Math.min(100,ms-f.lastDraw):16;f.lastDraw=ms;const mix=1-Math.exp(-Math.max(1,frameDt)/340);const micro=tribeFaceMicroWeight(f.target,f.age);for(let i=0;i<f.current.length;i++){const aim=f.target.shape[i]+(f.target.microShape[i]-f.target.shape[i])*micro;f.current[i]+=(aim-f.current[i])*mix;}tribeFaceDraw(ms,false,frameDt);f.drawAt=ms+1000/30-1}
+ if(ms>=f.drawAt){const frameDt=f.lastDraw?Math.min(100,ms-f.lastDraw):16;f.lastDraw=ms;f.target=tribeFaceTapTarget(f.owner,f.baseTarget,ms);const mix=f.target.tapActive?1:1-Math.exp(-Math.max(1,frameDt)/340);const micro=tribeFaceMicroWeight(f.target,f.age);for(let i=0;i<f.current.length;i++){const aim=f.target.shape[i]+(f.target.microShape[i]-f.target.shape[i])*micro;f.current[i]+=(aim-f.current[i])*mix;}tribeFaceDraw(ms,false,frameDt);f.drawAt=ms+1000/30-1}
  f.raf=requestAnimationFrame(tribeFaceFrame)
 }
 function tribeFaceEnsure(){
  const f=tribeFaceAnim;if(!tribeFaceVisible()){tribeFaceStop();return}
- if(tribeFaceMotion.matches){tribeFaceStop();tribeFaceSample();f.current.set(f.target.shape);tribeFaceDraw(0,true);return}
+ if(tribeFaceMotion.matches){tribeFaceStop();tribeFaceSample();f.current.set(f.target.shape);tribeFaceDraw(0,true);if(f.target.tapActive){const r=tribeFaceTapReaction;f.tapStillTimer=setTimeout(()=>{f.tapStillTimer=0;if(tribeFaceVisible()&&f.owner===r.owner){tribeFaceSample();f.current.set(f.target.shape);tribeFaceDraw(0,true)}},Math.max(1,r.until-performance.now()+20))}return}
  if(!f.raf){f.last=0;f.sampleAt=0;f.drawAt=0;f.lastDraw=0;f.raf=requestAnimationFrame(tribeFaceFrame)}
 }
 function tribeFaceMount(){
@@ -46828,7 +46878,7 @@ function tribePanel(){
  const d=tribeState(),p=d.pending,t=d.trust,signed=t>0?'+'+t:String(t),friend=life().friend
  const tapLabel=tribeFaceTapLabel[window.IskraI18n?.lang]||tribeFaceTapLabel.ru;
  const makeCard=(title,body,actions='')=>'<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><div class="tribePortraitHeader"><button type="button" class="tribeFaceTap" data-tribe-face-tap aria-label="'+esc(tapLabel)+'">'+tribeFaceMarkup()+'</button><strong>'+title+'</strong></div><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
- let copy='<b data-tribe-trust-label>'+tribeLabel(t)+'</b> · отношения <span data-tribe-trust-value aria-live="polite">'+signed+'</span> / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')+tribeMailboxCopy(d)
+ let copy='<b data-tribe-trust-label>'+tribeLabel(t)+'</b> · отношения <span data-tribe-trust-value aria-live="polite">'+signed+'</span> / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')+tribeMailboxCopy(d)+ '<p class="tribeFaceWarning" data-tribe-face-warning role="status"'+(tribeFaceTapWarnVisible(d)?'':' hidden')+'>'+esc(tribeFaceTapWarningLabel[window.IskraI18n?.lang]||tribeFaceTapWarningLabel.ru)+'</p>'
  const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b>'+fmt(tribeNeighbourEffectiveEps(d))+' ϟ/с</b> · запас '+fmt(e.reserve)+' ϟ · развитие '+e.level+'.</p>'+tribeTradeRepLabel(d)+tribeAidCopy(d)+tribeMemoryCopy(d)+tribeGoalStatement(d)
  if(d.lastReply)copy+='<p>'+tribeReplyText(d.lastReply)+'</p>';else if(d.last)copy+='<p>'+d.last+'</p>'
  if(t===100)copy+='<p><b>Помощь союзников:</b> каждые 5 минут активной игры соседи дарят энергию до '+tribeAllianceSeconds(d)+' секунд текущей выработки, если хватает запасов. Следующая помощь через '+Math.ceil(d.extremeWait)+' с.</p>'
@@ -56038,7 +56088,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
  function flash(event){
   if(reduced.matches||event.button>0||event.isPrimary===false)return
   const origin=event.target instanceof Element?event.target:null
-  if(!origin||origin.closest('#map,#iskraUiSweep'))return
+  if(!origin||origin.closest('#map,#iskraUiSweep,[data-tribe-face-tap]'))return
   const target=origin.closest('button:not(:disabled),.source-card:not([hidden]),#calendar,#hud,#firstGuide,#pocketOverview')
   if(!target||target.closest('#iskraLoading')||pending.has(target))return
   const panel=panelFor(target)
@@ -56811,4 +56861,110 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
 
 </script>
 <script>if(window.iskraSharedLabVariant==='gpu')document.write('<script src="iskra-webgl-lab-v1.js?v=war-pose-clock-v2"><\/script>');</script>
-</html>
+</html><style id="iskra-short-landscape-v1">
+/* ISKRA_SHORT_LANDSCAPE_V1 — one explicit height budget; the complete 3:2
+ * scene occupies all free height below the compact HUD in the left column;
+ * the right column independently scrolls its cards. Pointer-independent at short viewport sizes so
+ * both real Android and event lab with fine-pointer emulation use it. */
+@media (orientation:landscape) and (min-width:600px) and (max-width:1250px) and (max-height:500px){
+ html{height:100%;overflow:hidden!important;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+ html body.landscape-one:not(.iskra-map-focus){
+  --iskra-screen-h:min(100vh,var(--meadow-visual-h,100vh));
+  --iskra-safe-top:env(safe-area-inset-top,0px);--iskra-safe-right:env(safe-area-inset-right,0px);
+  --iskra-safe-bottom:env(safe-area-inset-bottom,0px);--iskra-safe-left:env(safe-area-inset-left,0px);
+  --short-h:calc(var(--iskra-screen-h) - var(--iskra-safe-top) - var(--iskra-safe-bottom));
+  --short-w:calc(100vw - var(--iskra-safe-left) - var(--iskra-safe-right));
+  --short-head:58px;--short-news:20px;
+  --landscape-width:min(calc((var(--short-h) - var(--short-head) - var(--short-news))*1.5),calc(var(--short-w) - 260px));
+  --iskra-rail-w:calc(var(--short-w) - var(--landscape-width));
+  width:100%!important;height:var(--iskra-screen-h)!important;max-height:var(--iskra-screen-h)!important;min-height:0!important;
+  padding:var(--iskra-safe-top) var(--iskra-safe-right) var(--iskra-safe-bottom) var(--iskra-safe-left)!important;
+  box-sizing:border-box!important;display:grid!important;grid-template-columns:minmax(0,var(--landscape-width)) minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important;
+  gap:0!important;overflow:hidden!important;overscroll-behavior:none;
+ }
+ @supports (height:100dvh){html body.landscape-one:not(.iskra-map-focus){--iskra-screen-h:min(100dvh,var(--meadow-visual-h,100dvh))}}
+ html body.landscape-one:not(.iskra-map-focus)>:is(main,main.introVisible){
+  grid-area:1/1!important;position:relative!important;display:grid!important;grid-template-rows:var(--short-head) minmax(0,1fr) var(--short-news)!important;grid-template-columns:minmax(0,1fr)!important;
+  min-height:0!important;min-width:0!important;width:100%!important;height:100%!important;max-height:100%!important;max-width:none!important;margin:0!important;padding:0!important;
+  overflow:visible!important;container-type:normal!important;isolation:auto!important;z-index:auto!important;gap:0!important
+ }
+ html body.landscape-one:not(.iskra-map-focus) :is(main,main.introVisible)>#sceneViewport{
+  grid-area:2/1!important;display:grid!important;place-items:center!important;position:relative!important;container-type:size!important;
+  width:100%!important;height:100%!important;min-height:0!important;min-width:0!important;max-height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important
+ }
+ html body.landscape-one:not(.iskra-map-focus) main #scene{
+  width:min(100%,150cqh)!important;aspect-ratio:3/2!important;height:auto!important;min-height:0!important;max-height:100%!important;max-width:100%!important;
+  margin:0!important;align-self:center!important;justify-self:center!important;
+ }
+ html body.landscape-one:not(.iskra-map-focus) :is(main,main.introVisible)>#readouts{
+  position:relative!important;grid-area:1/1!important;inset:auto!important;width:100%!important;max-width:100%!important;
+  height:var(--short-head)!important;min-height:var(--short-head)!important;max-height:var(--short-head)!important;min-width:0!important;
+  z-index:9!important;box-sizing:border-box!important;display:grid!important;grid-template-rows:32px 24px!important;grid-template-columns:minmax(0,1fr) auto!important;gap:0 2px!important;margin:0!important;padding:1px 3px!important;overflow:hidden!important;
+ }
+ html body.landscape-one:not(.iskra-map-focus) #readouts #calendar{
+  grid-area:1/1/2/-1!important;display:flex!important;flex-wrap:nowrap!important;gap:0 2px!important;align-content:center!important;align-items:center!important;justify-content:center!important;
+  height:32px!important;min-height:32px!important;max-height:32px!important;width:100%!important;min-width:0!important;max-width:none!important;padding:0!important;margin:0!important;overflow:hidden!important;
+ }
+ html body.landscape-one:not(.iskra-map-focus) #readouts #calendar :is(#pocketSettings,#hudSeason,#hudDayPart){
+  height:30px!important;min-height:30px!important;max-height:30px!important;width:auto!important;min-width:0!important;max-width:none!important;
+  font-size:12px!important;line-height:1!important;box-sizing:border-box!important;white-space:nowrap!important;padding:0 2px!important;margin:0!important;flex:0 0 auto!important;
+ }
+ html body.landscape-one:not(.iskra-map-focus) #readouts #calendar :is(#hudSeason,#hudDayPart)>span{height:auto!important;min-height:0!important;max-height:none!important;line-height:1!important;letter-spacing:0!important}
+ html body.landscape-one:not(.iskra-map-focus) #readouts #calendar #pocketSettings{width:26px!important;flex-basis:26px!important}
+ html body.landscape-one:not(.iskra-map-focus) #readouts #calendar #pocketSettings svg{width:17px!important;height:17px!important}
+ html body.landscape-one:not(.iskra-map-focus) #readouts #calendar #hudWeather{
+  flex:1 1 0%!important;width:auto!important;max-width:100%!important;min-width:0!important;
+  height:30px!important;min-height:30px!important;max-height:30px!important;box-sizing:border-box!important;
+  padding:0 1px!important;margin:0!important;overflow:hidden!important;
+ }
+ html body.landscape-one:not(.iskra-map-focus) #readouts #calendar #hudWeather>b{height:auto!important;min-height:0!important;line-height:1.04!important;padding:0!important;gap:0!important;min-width:0!important;flex-direction:column!important}
+ html body.landscape-one:not(.iskra-map-focus) #readouts #calendar #hudWeather>b>svg{width:14px!important;height:14px!important}
+ html body.landscape-one:not(.iskra-map-focus) #readouts #calendar #hudWeather>b>span{font-size:11px!important;line-height:1.04!important;letter-spacing:0!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important}
+ html body.landscape-one:not(.iskra-map-focus) #readouts #hud{
+  grid-area:2/1!important;display:flex!important;flex-flow:row nowrap!important;align-items:center!important;justify-content:center!important;
+  width:100%!important;min-width:0!important;max-width:100%!important;height:24px!important;min-height:24px!important;max-height:24px!important;
+  gap:5px!important;padding:0 2px!important;margin:0!important;overflow:hidden!important;box-sizing:border-box!important;
+ }
+ html body.landscape-one:not(.iskra-map-focus) #readouts #hud #total{font:800 17px/1 Arial,sans-serif!important;visibility:visible!important;flex:0 1 auto!important;min-width:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;white-space:nowrap!important}
+ html body.landscape-one:not(.iskra-map-focus) #readouts #hud #rate{display:block!important;position:static!important;font:650 11px/1 Arial,sans-serif!important;visibility:visible!important;flex:0 1 auto!important;max-width:none!important;min-width:0!important;max-height:none!important;height:auto!important;padding:0!important;margin:0!important;white-space:nowrap!important}
+ html body.landscape-one:not(.iskra-map-focus) #readouts #eventHudControls{grid-area:2/2!important;align-self:stretch!important;min-width:0!important;max-width:76px!important;width:auto!important;height:24px!important;max-height:24px!important;min-height:24px!important;gap:1px!important;margin:0!important;padding:0!important;overflow:hidden!important}
+ html body.landscape-one:not(.iskra-map-focus) #readouts #eventHudControls button{height:23px!important;min-height:23px!important;max-height:23px!important;min-width:22px!important;font-size:10px!important;padding:0 2px!important}
+ html body.landscape-one:not(.iskra-map-focus) :is(main,main.introVisible)>#ticker{
+  position:relative!important;grid-area:3/1!important;inset:auto!important;width:100%!important;max-width:100%!important;
+  height:var(--short-news)!important;min-height:var(--short-news)!important;max-height:var(--short-news)!important;
+  z-index:9!important;box-sizing:border-box!important;overflow:hidden!important;padding:0 3px!important;margin:0!important;gap:2px!important
+ }
+ html body.landscape-one:not(.iskra-map-focus) #ticker :is(#bulletin,#press,#tasks,#meteorUrgent){height:18px!important;min-height:18px!important;max-height:18px!important;font-size:11px!important;padding:0 2px!important}
+ html body.landscape-one:not(.iskra-map-focus) #ticker #newsText{font-size:11px!important;line-height:1!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important}
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment{
+  position:relative!important;grid-area:1/2!important;display:flex!important;flex-direction:column!important;width:100%!important;max-width:100%!important;height:100%!important;min-height:0!important;min-width:0!important;max-height:100%!important;gap:2px!important;
+  padding:2px 3px 2px!important;
+  margin:0!important;box-sizing:border-box!important;overflow:hidden!important;
+ }
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment :is(#progressNav,#sourceTools,#modes):not([hidden]){flex:0 0 auto!important;gap:3px!important;min-width:0!important;padding:0!important;margin:0!important}
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment #progressNav :is(#bulk,#encyclopedia,#sidebarInfoToggle),
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment #sourceTools :is(#filterBar,#openBoard,#timeline),
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment #modes #researchView{
+  height:27px!important;min-height:27px!important;max-height:27px!important;font-size:12px!important;line-height:1!important;padding:1px 3px!important
+ }
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment :is(#list,#lab,#sidebarInfo):not([hidden]){
+  flex:1 1 0%!important;min-height:0!important;min-width:0!important;max-height:none!important;overflow:auto!important;
+  padding:0!important;margin:0!important;width:100%!important;overscroll-behavior:contain
+ }
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment #list{grid-auto-rows:max-content!important;align-content:start!important;scrollbar-gutter:auto!important;gap:3px!important}
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment>#collect:not([hidden]):not([data-progress-locked]){
+  order:3!important;flex:0 0 30px!important;height:30px!important;min-height:30px!important;max-height:30px!important;
+  font-size:13px!important;line-height:1!important;margin:0!important;padding:1px 3px!important
+ }
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment #landscapeFooter{
+  order:4!important;position:relative!important;display:flex!important;inset:auto!important;flex:0 0 34px!important;height:34px!important;min-height:34px!important;max-height:34px!important;
+  min-width:0!important;width:100%!important;margin:0!important;padding:1px 0!important;gap:3px!important;box-sizing:border-box!important
+ }
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment #landscapeFooter :is(#pocketSources,#pocketLab,#pocketMore,#collect){
+  height:32px!important;min-height:32px!important;max-height:32px!important;font-size:12px!important;padding:1px 3px!important;line-height:1!important
+ }
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment #landscapeFooter svg{width:18px!important;height:18px!important}
+ html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment #firstGuide:not([hidden]){min-height:0!important;max-height:62px!important;overflow:auto!important;padding:3px 4px!important;flex:0 1 auto!important;font-size:12px!important}
+}
+
+</style>
