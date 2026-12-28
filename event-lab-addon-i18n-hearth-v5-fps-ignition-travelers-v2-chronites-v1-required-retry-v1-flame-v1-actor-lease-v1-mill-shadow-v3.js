@@ -859,7 +859,7 @@ function paintBetterTreeDecorShadows(){
  }
  const market=typeof hanMarketNewVisible==='function'&&hanMarketNewVisible()?null:hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
- paintHanTempleGroundShadow(v,skyLights,opacity,snow)
+ paintHanTempleGroundShadow(v,skyLights,opacity,snow);paintHanBambooShadow(v,skyLights,opacity)
  paintHanReservoirGroundShadow(skyLights,opacity,snow)
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue

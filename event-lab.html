@@ -4932,7 +4932,7 @@ html body #mobileDevelopment #eventTray :is(h3,p,li){font-size:var(--read-body)!
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-rotor-bitmap-lab-v1.js?v=1"></script>
-<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=31"></script>
+<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=32"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -27418,8 +27418,123 @@ function* riverSourceWork(art,preparedGround=null){
  for(let row=1;row<=h;row++)rowStarts[row]+=rowStarts[row-1]
  const out={c,q,frame,tex,cells,rowStarts,alphas,minX,maxX,minY,maxY,oldEnd:0,oldRow:0,cacheDirectFrame:true,
   points:pixels,coords,ripple,weights}
+ if(mobileGroundAsync()&&hanRiverPocketAllowed(false,Infinity))yield* hanRiverPocketBuild(out,true);
  riverSources.set(image,out);if(typeof WeakRef==='function')riverFlowPrevious=new WeakRef(out);return out
 }
+/* ISKRA_HAN_RIVER_POCKET_V1 — sample the same continuous water into the
+ * actual small-screen footprint, not both 270x443 originals. Seasonal
+ * crossfade, wave clock, source alpha and terrain remain independent.
+ * Flood, calamity and larger displays keep the original exact renderer. */
+const hanRiverPocketLittle=new Uint8Array(new Uint32Array([1]).buffer)[0]===1;
+function hanRiverPocketAllowed(city,shore){
+ return !city&&shore===Infinity&&s.c.world===0&&epoch===1&&riverPhaseBankMode==='auto'&&
+  window.iskraRiverPocketOptOut!==true&&window.iskraRiverGPUOptOut!==false&&
+  !activeGreatDrought()&&!(window.iskraDroughtAmount?.()>0)&&s.weather!==DROUGHT_EVENT&&s.weather!==FOREST_FIRE_EVENT&&
+  map.width>0&&map.height>0&&map.width<=820&&map.height<=560&&
+  hanRiverPocketLittle;
+}
+const hanRiverPocketStats={builds:0,draws:0,last:0,ms:0};
+function* hanRiverPocketBuild(src,warm=false){
+ if(src.hanPocket)return src.hanPocket;
+ const {w,h}=riverTile,pw=w>>1,ph=Math.ceil(h/2),c=document.createElement('canvas');c.width=pw;c.height=ph;
+ const q=c.getContext('2d',{willReadFrequently:true}),frame=q.createImageData(pw,ph);
+ const lookup=new Int32Array(w*h);lookup.fill(-1);
+ const used=new Uint8Array(pw*ph);let size=0;
+ for(let j=0;j<src.coords.length;j+=3){if(warm&&j&&j%24576===0)yield;const k=src.coords[j]>>>2;lookup[k]=j;
+  const block=((Math.floor(k/w)>>1)*pw)+(k%w>>1);if(!used[block]){used[block]=1;size++}}
+ const target=new Uint32Array(size),origins=new Uint32Array(size),coords=new Float32Array(size*3),
+  alphas=new Uint8ClampedArray(size),points=new Float32Array(size*3),ripple=new Float64Array(size*2),weights=new Float64Array(size*2);
+ let at=0;
+ for(let block=0;block<used.length;block++){
+  if(warm&&block&&block%2048===0)yield;
+  if(!used[block])continue;
+  const col=block%pw,row=Math.floor(block/pw),x=col*2,y=row*2;let sum=0,count=0,pick=-1,high=-1,px=0,py=0;
+  let dx=0,dy=0,phase=0,rs=0,rc=0,ws=0,wc=0;
+  for(let yy=y;yy<Math.min(y+2,h);yy++)for(let xx=x;xx<x+2;xx++){
+   count++;const j=lookup[yy*w+xx];if(j<0)continue;
+   const i=j/3,aa=src.alphas[i],u=i*2;
+   sum+=aa;px+=xx*aa;py+=yy*aa;
+   dx+=src.points[j]*aa;dy+=src.points[j+1]*aa;phase+=src.points[j+2]*aa;
+   rs+=src.ripple[u]*aa;rc+=src.ripple[u+1]*aa;ws+=src.weights[u]*aa;wc+=src.weights[u+1]*aa;
+   if(aa>high){high=aa;pick=j}
+  }
+  if(!sum)continue;
+  const j=at*3,u=at*2;target[at]=block*4;origins[at]=src.coords[pick]>>>2;
+  coords[j+1]=px/sum;coords[j+2]=py/sum;points[j]=dx/sum;points[j+1]=dy/sum;points[j+2]=phase/sum;
+  ripple[u]=rs/sum;ripple[u+1]=rc/sum;weights[u]=ws/sum;weights[u+1]=wc/sum;alphas[at]=Math.round(sum/count);at++;
+ }
+ const out={c,q,frame,target,origins,coords,points,ripple,weights,alphas};
+ hanRiverPocketStats.builds++;src.hanPocket=out;return out
+}
+function hanRiverPocketGet(src){if(src.hanPocket)return src.hanPocket;const job=hanRiverPocketBuild(src);let p;do{p=job.next()}while(!p.done);return p.value}
+function hanRiverPocketSample(src,season,phase,night,warm){
+ const {w,h}=riverTile,z=hanRiverPocketGet(src),
+  {c,q,frame,target,origins,coords,points,ripple,weights,alphas}=z,p=frame.data,
+  {cells,tex}=src,end=coords.length;
+ if(z.season===season&&z.phase===phase&&z.night===night&&z.warm===warm){src.directRepeated=true;return c}
+ z.season=season;z.phase=phase;z.night=night;z.warm=warm;src.directRepeated=false;
+ const pace={spring:10,summer:8,autumn:7,winter:8}[season]||8;
+ const drift=season==='winter'?16:11,omega=phase*Math.PI*2,flow=phase*pace;
+ const waveSin=Math.sin(omega*3),waveCos=Math.cos(omega*3);
+ const flowSin=Math.sin(flow*2*Math.PI),flowCos=Math.cos(flow*2*Math.PI);
+ const tintR=1+warm*.095-night*.78,tintG=1+warm*.025-night*.72,tintB=1-warm*.095-night*.63;
+ const nightR=night*9,nightG=night*12,nightB=night*20,maxCol=w-1.001,maxRow=h-1.001;
+ const packed=src.packedRGB??(src.packedRGB=new Uint32Array(tex.buffer,tex.byteOffset,tex.byteLength>>>2));
+ 
+ for(let j=0,u=0,i=0;j<end;j+=3,u+=2,i++){
+  const b=target[i],origin=origins[i],col=coords[j+1],row=coords[j+2]
+  const dx=points[j],dy=points[j+1],z=flow+points[j+2]+1
+  const a=z-Math.floor(z),b2=a<.5?a+.5:a-.5
+  const m=.5-.5*(flowCos*weights[u+1]-flowSin*weights[u])
+  const wave=ripple[u]*waveCos-ripple[u+1]*waveSin
+  const wx=dy*wave*.65,wy=dx*wave*.65
+  let r=0,g=0,blue=0
+{
+   const d=((a)-.5)*drift
+   const sx=Math.max(0,Math.min(maxCol,col-d*dx+wx))
+   const sy=Math.max(0,Math.min(maxRow,row-d*dy-wy))
+   const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,k=x0+w*y0,base=k*4,cell=cells[k]
+   const topLeft=cell&1?k:origin,topRight=cell&2?k+1:origin
+   const bottom=k+w,bottomLeft=cell&4?bottom:origin,bottomRight=cell&8?bottom+1:origin
+   const weight=m,left=weight*(1-fx),right=weight*fx
+   const tl=left*(1-fy),tr=right*(1-fy),bl=left*fy,br=right*fy
+{
+    const l=packed[topLeft],rr=packed[topRight],b=packed[bottomLeft],d=packed[bottomRight]
+    r+=(l&255)*tl;r+=(rr&255)*tr;r+=(b&255)*bl;r+=(d&255)*br
+    g+=((l>>>8)&255)*tl;g+=((rr>>>8)&255)*tr;g+=((b>>>8)&255)*bl;g+=((d>>>8)&255)*br
+    blue+=((l>>>16)&255)*tl;blue+=((rr>>>16)&255)*tr;blue+=((b>>>16)&255)*bl;blue+=((d>>>16)&255)*br
+}
+}
+{
+   const d=((b2)-.5)*drift
+   const sx=Math.max(0,Math.min(maxCol,col-d*dx+wx))
+   const sy=Math.max(0,Math.min(maxRow,row-d*dy-wy))
+   const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,k=x0+w*y0,base=k*4,cell=cells[k]
+   const topLeft=cell&1?k:origin,topRight=cell&2?k+1:origin
+   const bottom=k+w,bottomLeft=cell&4?bottom:origin,bottomRight=cell&8?bottom+1:origin
+   const weight=1-m,left=weight*(1-fx),right=weight*fx
+   const tl=left*(1-fy),tr=right*(1-fy),bl=left*fy,br=right*fy
+{
+    const l=packed[topLeft],rr=packed[topRight],b=packed[bottomLeft],d=packed[bottomRight]
+    r+=(l&255)*tl;r+=(rr&255)*tr;r+=(b&255)*bl;r+=(d&255)*br
+    g+=((l>>>8)&255)*tl;g+=((rr>>>8)&255)*tr;g+=((b>>>8)&255)*bl;g+=((d>>>8)&255)*br
+    blue+=((l>>>16)&255)*tl;blue+=((rr>>>16)&255)*tr;blue+=((b>>>16)&255)*bl;blue+=((d>>>16)&255)*br
+}
+}
+  const cap=clamp01((g-105)/110)*Math.max(0,wave)*17
+  p[b]=(r+cap)*tintR+nightR;p[b+1]=(g+cap)*tintG+nightG;p[b+2]=(blue+cap)*tintB+nightB
+  p[b+3]=alphas[i]
+ }
+ 
+ q.putImageData(frame,0,0);
+ return c
+}
+function hanRiverPocketRoute(src,season,phase,night,warm){
+ const at=performance.now(),out=hanRiverPocketSample(src,season,phase,night,warm);
+ if(src.directRepeated)riverBake.repeated++;else{riverBake.direct++;hanRiverPocketStats.draws++;const dt=performance.now()-at;hanRiverPocketStats.last=dt;hanRiverPocketStats.ms=hanRiverPocketStats.draws===1?dt:hanRiverPocketStats.ms*.9+dt*.1}
+ return out
+}
+window.iskraHanRiverPocketStats=()=>({...hanRiverPocketStats,enabled:hanRiverPocketAllowed(false,Infinity)});
 function renderRiverSample(src,season,phase,night,shore,warm){
  const {w,h,y}=riverTile
  const {c,q,frame,tex,cells,rowStarts,alphas,minX,maxX,minY,maxY,points,coords,ripple,weights}=src,p=frame.data
@@ -28161,7 +28276,9 @@ if(typeof window!=='undefined')window.iskraRiverBankStats=()=>({
 // opts into the experimental palette-independent bank for physical A/B.
 function riverRouteFrame(art,phase,night,shore,cycle,city=false,bankAllowed=true,secondary=false){
  const b=riverPhaseBank,requested=riverPhaseBankMode,earlyEarth=s.c.world===0&&epoch<2;
- const exact=()=>{const src=riverSource(art);return src?riverDirectSample(src,art.key,phase,night,shore,cycle.evening+.48*cycle.morning):null};
+ const exact=()=>{const src=riverSource(art);if(!src)return null;const warm=cycle.evening+.48*cycle.morning;
+  if(hanRiverPocketAllowed(city,shore)){b.routeMode='auto-pocket-II';return hanRiverPocketRoute(src,art.key,phase,night,warm)}
+  return riverDirectSample(src,art.key,phase,night,shore,warm)};
  if(requested==='auto'){
   // Keep the explicit GPU laboratory switch functional; never start the 
   // phase bank concurrently with the old predictive worker / WebGL mode.
@@ -28224,9 +28341,11 @@ function riverCityMask(sets){
  riverCityMasks.set(key,c);return c
 }
 function drawRiverSample(q,sample,weight,rows){
- const {w}=riverTile
+ const {w,h}=riverTile
  if(!sample||weight<=0)return
- q.globalAlpha=weight;q.drawImage(sample,0,0,w,rows,0,0,w,rows)
+ q.globalAlpha=weight;
+ if(sample.width!==w||q.canvas.width!==w){const cw=q.canvas.width,ch=q.canvas.height;q.drawImage(sample,0,0,sample.width,sample.height,0,0,cw,ch)}
+ else q.drawImage(sample,0,0,w,rows,0,0,w,rows)
 }
 function paintRiverCurrent(t,art,v=null,city=false){
  const ice=activeFirstIce(),freeze=ice?firstIceRiverFreezeMix(ice):0
@@ -28246,9 +28365,12 @@ function paintRiverCurrent(t,art,v=null,city=false){
  const mix=other?(water?v.t:1):0,mask=city?riverCityMask(mix?[art,v.b]:[art]):null
  let result=water??other
  if(other&&water||mask||rows<h){
-  if(!riverLayer){riverLayer=document.createElement('canvas');riverLayer.width=w;riverLayer.height=h}
+  const pocket=water?.width===w/2&&other?.width===w/2&&!mask&&rows===h;
+  const cw=pocket?w/2:w,ch=pocket?Math.ceil(h/2):h;
+  if(!riverLayer)riverLayer=document.createElement('canvas');
+  if(riverLayer.width!==cw||riverLayer.height!==ch){riverLayer.width=cw;riverLayer.height=ch}
   const q=riverLayer.getContext('2d')
-  q.clearRect(0,0,w,h);q.save();q.globalCompositeOperation='lighter'
+  q.clearRect(0,0,cw,ch);q.save();q.globalCompositeOperation='lighter'
   drawRiverSample(q,water,1-mix,rows);drawRiverSample(q,other,mix,rows)
   if(mask){q.globalAlpha=1;q.globalCompositeOperation='destination-out';q.drawImage(mask,0,0)}
   q.restore();result=riverLayer
@@ -32732,7 +32854,16 @@ function arrange(){
  }
 }
 const pocketRoad={family:null,epoch:null,tiles:new Map(),last:null,job:null,timer:0}
-function pocketRoadEnabled(){return mobileMeadow.matches&&s.c.world===0&&epoch<2&&historicalEarth()}
+// ISKRA_HAN_ROAD_RASTER_BUDGET_V1: render road art above actual map raster,
+// not above the original photo size on small displays. Progressive jobs also
+// cover small landscape test/desktop canvases rather than just CSS phones.
+function hanRoadSmallRaster(){return epoch===1&&s.c.world===0&&map.width>0&&map.height>0&&map.width<=960&&map.height<=650&&window.iskraHanRoadBudgetOptOut!==true}
+function valleyRoadRasterSize(v){
+ const w=Math.min(1920,Math.max(v?1200:0,map.width)),h=Math.min(1440,Math.max(v?1020:0,map.height));
+ if(v&&hanRoadSmallRaster())return [Math.min(w,Math.max(640,Math.ceil(map.width*1.5))),Math.min(h,Math.max(420,Math.ceil(map.height*1.5)))];
+ return [w,h]
+}
+function pocketRoadEnabled(){return (mobileMeadow.matches||hanRoadSmallRaster())&&s.c.world===0&&epoch<2&&historicalEarth()}
 function resetPocketRoad(){
  const z=pocketRoad;clearTimeout(z.timer);z.timer=0;z.family=null;z.epoch=null;z.tiles.clear();z.job=null;z.last=null
 }
@@ -32764,7 +32895,7 @@ function* paintPocketRoad(c,visual,paths){
  yield* drawEarthRoadNetworkWork(q,visual,paths)
 }
 function requestPocketRoad(v,key){
- const z=pocketRoad,w=Math.min(1920,Math.max(1200,map.width)),h=Math.min(1440,Math.max(1020,map.height))
+ const z=pocketRoad,[w,h]=valleyRoadRasterSize(v)
  const family=[s.c.world,epoch,plotKey,w,h,aspect,firstSoil.naturalWidth,Number(barracksStage()>0),Number(dawnExpeditionTrailAvailable())].join('/')
  if(z.family!==family){
   // Old season is fine while loading. An old layout or another era is not.
@@ -32792,7 +32923,7 @@ function road(t){
   if(pocketRoad.family!==null)resetPocketRoad()
   if(key!==roadKey){
    roadKey=key;pavement=document.createElement('canvas')
-   pavement.width=Math.min(1920,Math.max(v?1200:0,map.width));pavement.height=Math.min(1440,Math.max(v?1020:0,map.height))
+   const [pw,ph]=valleyRoadRasterSize(v);pavement.width=pw;pavement.height=ph
    paintStreetNetwork(pavement.getContext('2d'))
   }
   if(s.c.world===0)paintSnowPath(ctx,'earth-roads',null,pavement)
@@ -33405,13 +33536,15 @@ function visibleDawnHutTrails(){
 function paintHanHutPaths(){
  const v=earthVisual(),{paths,geometry}=visibleDawnHutTrails()
  if(!paths.length)return
- const snow=winterBlend(v),w=pavement?.width??Math.max(1200,map.width),h=pavement?.height??Math.max(1020,map.height)
+ const snow=winterBlend(v),[w,h]=valleyRoadRasterSize(v)
  const key=[plotKey,aspect,w,h,v.a.key,Math.round(snow*16),firstSoil.naturalWidth,v.a.materials.naturalWidth,Number(!!earthRoadMaterials.naturalWidth),geometry].join(':')
  // ISKRA_HAN_HUT_TRAIL_INCREMENTAL_V2: the old completed road
  // plate remains visible; build the next identical raster on a spare
  // canvas in the existing generator steps and publish it atomically.
- const r=hanHutTrailRaster,owner=[epoch,s.c.world,s.c.runs,aspect,w,h].join(':')
- if(r.job&&(r.job.owner!==owner||r.job.key!==key)){
+ const r=hanHutTrailRaster,owner=[epoch,s.c.world,s.c.runs,aspect,w,h].join(':'),layout=plotKey+':'+geometry
+// Do not abort useful rasterization merely because seasonal tint advances.
+// Finish the same layout, publish it, then refresh to the newest tint.
+if(r.job&&(r.job.owner!==owner||r.job.layout!==layout)){
   r.job.work.return?.();r.job.c.width=r.job.c.height=0;r.spare=r.job.c;r.job=null;hanHutTrailBuildStats.canceled++
  }
  if(key!==r.key&&!r.job){
@@ -33419,10 +33552,10 @@ function paintHanHutPaths(){
   if(c.width!==w||c.height!==h){c.width=w;c.height=h}
   else {const q=c.getContext('2d');q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,w,h)}
   const q=c.getContext('2d');q.setTransform(w/W,0,0,h/H,0,0)
-  r.job={key,owner,c,work:hanHutTrailBuild(q,v,snow,paths)}
+  r.job={key,owner,layout,c,work:hanHutTrailBuild(q,v,snow,paths)}
   hanHutTrailBuildStats.starts++
- }
- if(r.job){
+}
+if(r.job&&!mobileInputPending()&&!mobileControlsBusy(performance.now())){
   // The individual generator yields keep masks and patches exact. A
   // bounded per-frame budget prevents a whole road raster from stalling
   // unrelated animation and input; never publish partial pixels.
@@ -35034,6 +35167,91 @@ function drawHanTemple(v,flood,base,alt){
  if(!flood&&localGlazeAmount()>.015)paintLocalGlazeSprite(base,dst)
  ctx.restore();hanTemple.draws++
 }
+
+ // ISKRA_HAN_TEMPLE_MONKS_V1 — ornamental dawn/dusk breathing routine only.
+ // 48 original native RGBA poses in a single 384x336 atlas, independent of army,
+ // resources, weather, event state and civilian simulation. No per-frame raster.
+ const hanTempleMonks={image:null,retryAt:0,draws:0,frame:-1,alpha:0,error:null}
+ const hanTempleMonkSpots=Object.freeze([[244.3,140.7,0],[250.3,137.9,3],[256.2,141.1,6]])
+ function hanTempleMonkTwilight(f,rise,set){
+  const ease=(v)=>{const a=Math.max(0,Math.min(1,v));return a*a*(3-2*a)};
+  const gate=(u,a,b)=>ease((u-a)/.012)*ease((b-u)/.012);
+  // 20 seconds of practice in each 4-minute game day; seasonal solar times
+  // drive the window, not the current weather/light or the calendar month.
+  return Math.max(gate(f-rise,-.024,.065),gate(f-set,-.065,.024))
+ }
+ function hanTempleMonkAlpha(at=clockNow()){
+  if(epoch!==1||s.c.world!==0)return 0
+  const {rise,set}=seasonalSolarDay(at);return hanTempleMonkTwilight(solar(at),rise,set)
+ }
+ function hanTempleMonkAtlas(){
+  const state=hanTempleMonks;
+  if(!state.image&&performance.now()>=state.retryAt){
+   const im=new Image();im.decoding='async';state.image=im;
+   im.onerror=()=>{if(state.image===im){state.image=null;state.error='atlas';state.retryAt=performance.now()+8000}};
+   im.onload=()=>{if(im.naturalWidth!==384||im.naturalHeight!==336){if(state.image===im){state.image=null;state.error='size';state.retryAt=performance.now()+8000}}else state.error=null};
+   im.src='./han-monks-v1.webp'
+  }
+  const im=state.image;return im?.naturalWidth===384&&im?.naturalHeight===336?im:null
+ }
+ function drawHanTempleMonk(im,x,y,frame,alpha,flood){
+  const h=walkerSceneH(y)*1.22,w=h*aspect*48/56,dx=-w*.5,dy=-h*51.5/56;
+  const sx=(frame%8)*48,sy=Math.floor(frame/8)*56;
+  ctx.save();clipFloodBuilding(flood,y,x,2);ctx.globalAlpha*=alpha;
+  // Reuse native contact/directional silhouette masks, shared across the
+  // three small characters. The weather veil and world lighting remain above.
+  paintMeadowActorShadow(im,sx,sy,48,56,x,y,dx,dy,w,h);
+  ctx.drawImage(im,sx,sy,48,56,x+dx,y+dy,w,h);ctx.restore();hanTempleMonks.draws++
+ }
+ function queueHanTempleMonks(flood,add,ms){
+  if(epoch!==1||s.c.world!==0)return;
+  // Only China's temple preloads this small optional atlas. No startup cost
+  // for the first era, and no hidden daytime actor jobs or hit targets.
+  const im=hanTempleMonkAtlas(),alpha=hanTempleMonkAlpha();hanTempleMonks.alpha=alpha;
+  if(!im||alpha<.004)return;
+  // A continuous noncombat four-second breathing sequence at 12 FPS.
+  const frame=(Math.floor(ms*.012)%48+48)%48;hanTempleMonks.frame=frame;
+  for(let i=0;i<hanTempleMonkSpots.length;i++){
+   const [x,y,phase]=hanTempleMonkSpots[i],f=(frame+phase)%48;
+   add(y,'han-temple-monk-'+i,()=>drawHanTempleMonk(im,x,y,f,alpha,flood),2)
+  }
+ }
+ window.iskraHanMonksStats=()=>({ready:!!hanTempleMonks.image?.naturalWidth,draws:hanTempleMonks.draws,frame:hanTempleMonks.frame,alpha:hanTempleMonkAlpha(),error:hanTempleMonks.error,spots:hanTempleMonkSpots.map(p=>p.slice(0,2))});
+
+ // ISKRA_HAN_BAMBOO_GROVE_V1: one compact seasonal atlas, no per-frame masks.
+const hanBambooGrove={im:null,retry:0,x:374,y:323,w:34,h:33,draws:0,shadows:0};
+function hanBambooImage(){
+ const o=hanBambooGrove;
+ if(epoch!==1||s.c.world!==0){if(o.im){o.im.onload=o.im.onerror=null;o.im.removeAttribute('src');o.im=null}return null}
+ if(!o.im&&performance.now()>=o.retry){const im=o.im=new Image();im.decoding='async';im.onerror=()=>{if(o.im===im){o.im=null;o.retry=performance.now()+8000}};im.src='han-bamboo-grove-v1.webp'}
+ return o.im;
+}
+function hanBambooReady(){const im=hanBambooImage();return im?.naturalWidth===960&&im.naturalHeight===208?im:null}
+function hanBambooDry(){return typeof hanDroughtVisualShare==='function'?hanDroughtVisualShare():0}
+function paintHanBambooShadow(v,skyLights,opacity=ctx.globalAlpha){
+ const im=hanBambooReady();if(!im)return;const o=hanBambooGrove,x=o.x,y=o.y,w=o.w;
+ const dry=hanBambooDry(),frame=dry>.60?4:3;
+ let light=null;for(const ray of skyLights)if(!light||ray.alpha>light.alpha)light=ray;
+ const dx=light?Math.max(-7,Math.min(7,(x-light.x)*.044)):0,dy=light?Math.max(-3,Math.min(3,(y-light.y)*.019)):0;
+ const old=ctx.globalAlpha;ctx.globalAlpha=opacity*(.33-.10*darkness);
+ ctx.drawImage(im,frame*192,160,192,48,x-w*.5,y-3,w,4);
+ ctx.globalAlpha=opacity*(.18+Math.min(.22,(light?.alpha??0)*.35))*(1-.18*darkness);
+ ctx.drawImage(im,frame*192,160,192,48,x-w*.5+dx,y-6+dy,w,8);
+ ctx.globalAlpha=old;o.shadows++;
+}
+function queueHanBamboo(v,flood,add){
+ const im=hanBambooReady();if(!im)return;const o=hanBambooGrove;
+ add(o.y,'han-bamboo-grove-v1',()=>{
+  const dry=hanBambooDry(),winter=winterBlend(v),mixed=dry>.001&&dry<.999;
+  const a= winter>.5?1:0,dst=[o.x-o.w*.5,o.y-o.h,o.w,o.h];
+  ctx.save();if(flood)clipFloodBuilding(flood,o.y,o.x,o.w*.44);
+  if(dry>=.999)ctx.drawImage(im,384,0,192,208,...dst);
+  else if(mixed)seasonalSprite(ctx,[im,a*192,0,192,208],[im,384,0,192,208],seasonEase(clamp01(dry)),dst);
+  else seasonalSprite(ctx,[im,0,0,192,208],[im,192,0,192,208],winter,dst);
+  ctx.restore();o.draws++;
+ },3);
+}
+window.iskraHanBambooV1=()=>({ready:!!hanBambooReady(),draws:hanBambooGrove.draws,shadows:hanBambooGrove.shadows,drought:hanBambooDry(),atlasBytes:960*208*4});
 function queueHanTemple(v,flood,add){
  const base=hanTempleTile(v.a.key);if(!base)return;
  const alt=isEarthBlend(v)?hanTempleTile(v.b.key):null;
@@ -35833,7 +36051,7 @@ function paintValleyDecorShadows(){
  }
  const market=activeFlood()?hanMarketTile(v.a.key):null
  if(market)shadeHut(market,hanMarketRect())
- paintHanTempleGroundShadow(v,skyLights,opacity,snow)
+ paintHanTempleGroundShadow(v,skyLights,opacity,snow);paintHanBambooShadow(v,skyLights,opacity)
  paintHanReservoirGroundShadow(skyLights,opacity,snow)
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue
@@ -36275,7 +36493,7 @@ function advance(){
  }
  warmLaterArt(n)
  syncDawnExclusiveArtLifetime()
- if(n===1&&s.c.world===0){hanEra2.start();preloadHanMarketNew()}
+ if(n===1&&s.c.world===0){hanEra2.start();preloadHanMarketNew()}hanBambooImage()
  selectArchitecture();const route=cityDevelopmentRoute();settlement.style.color=tones[route.group];settlement.title=(route.chosen?route.name:branches[g])+' · '+eraOutputLabel(civilOutput)
  updateMusicUnlocks()
 }
@@ -39719,7 +39937,8 @@ function paintGroundDepth(t,ms,flood,historic){
   queueHanBarracks(scene,flood,add)
   queueTribeTowers(scene,flood,add)
   queueHanMarket(scene,flood,add,ms)
-  queueHanTemple(scene,flood,add)
+  queueHanTemple(scene,flood,add);queueHanBamboo(scene,flood,add)
+   queueHanTempleMonks(flood,add,ms)
   queueHanReservoir(scene,flood,add)
   paintSagaHomesteads(flood,add)
   if(mammothFieldEnabled)queueMammothLife(add,flood,ms)
@@ -53578,7 +53797,7 @@ function firstScene(){
    if(pack)for(const k of ['summer-day','contact','caster','chop0',art.key+'-day',art.key+'-dusk',art.key+'-night'])
     add('дровосек · '+k,pack[k],true)
   }
-  if(epoch===1)preloadHanMarketNew().forEach((im,i)=>add(hanMarketAssets[i][3],im));
+  if(epoch===1){preloadHanMarketNew().forEach((im,i)=>add(hanMarketAssets[i][3],im));add('бамбуковая роща',hanBambooImage())}
   if(epoch<2){add('фактура тропинок',firstSoil);add('маска реки',riverSheet);for(const item of activeDefenceAssets()){add(item.label,item.im);key+='|'+item.label}}
   if(city){
    add('основные городские слои',cityHouseImage);add('маски улиц',cityRoadImage)
