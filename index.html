@@ -5119,7 +5119,7 @@ body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-fi
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-i18n-v1.js?v=1"></script>
-<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=65"></script>
+<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=67"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -11929,6 +11929,31 @@ const doubleIncomeGuests=Object.freeze([2,5])
 const doubleIncomeGuestMs=90000
 const doubleIncomeVfx=new Map(),lateNormalIncomeVfx=new Map()
 const doubleLateEarned=new Float64Array(30)
+// Visual metering tracks real continuous income without re-crediting it.
+// The 3-second critical roll remains completely independent.
+const lateMeterElapsed=new Float64Array(30),lateMeterEarned=new Float64Array(30),lateMeterPeriod=new Float64Array(30),lateMeterActive=new Uint8Array(30);
+function resetLateMeters(){
+ lateMeterElapsed.fill(0);lateMeterEarned.fill(0);lateMeterPeriod.fill(0);lateMeterActive.fill(0)
+}
+function lateSourcePeriod(i){return artInterval(i)}
+function trackLateSourceIncome(i,rate,dt){
+ if(!(rate>0)){lateMeterActive[i]=0;return}
+ const period=lateSourcePeriod(i);
+ if(!(period>0))return;
+ if(!lateMeterPeriod[i]){
+  // Stagger the first partial interval so equal-speed buildings do not flash in unison.
+  lateMeterElapsed[i]=period*((i*.38196601125)%1);lateMeterPeriod[i]=period
+ }else if(lateMeterPeriod[i]!==period){
+  lateMeterElapsed[i]=period*lateMeterElapsed[i]/lateMeterPeriod[i];lateMeterPeriod[i]=period
+ }
+ lateMeterActive[i]=1;
+ const before=lateMeterElapsed[i],total=before+dt,loops=Math.floor((total+1e-8)/period);
+ if(!loops){lateMeterElapsed[i]=total;lateMeterEarned[i]+=rate*dt;return}
+ const remaining=Math.max(0,total-loops*period),amount=lateMeterEarned[i]+rate*(dt-remaining);
+ lateMeterElapsed[i]=remaining;lateMeterEarned[i]=rate*remaining;
+ if(amount>0){const now=performance.now(),critical=doubleIncomeVfx.get(i);
+ if(!critical||now-critical.at>=criticalTapLifetime)lateNormalIncomeVfx.set(i,{at:now,amount})}
+}
 let doubleLateSeconds=0,doubleLateState=null,doubleLateEra=-1
 function canDoubleIncome(){return !offlineTick&&!document.hidden&&!vkHidden&&!overlayPause&&!rotatePhone.matches}
 function doubleGuestRemaining(at=clockNow()){
@@ -11949,12 +11974,12 @@ function recordDoubleIncome(i,amount){
  doubleIncomeVfx.set(i,{at:performance.now(),amount,critical:true})
 }
 function clearDoubleIncome(){
- doubleIncomeVfx.clear();lateNormalIncomeVfx.clear();doubleLateEarned.fill(0);doubleLateSeconds=0;doubleLateState=null
+ doubleIncomeVfx.clear();lateNormalIncomeVfx.clear();doubleLateEarned.fill(0);resetLateMeters();doubleLateSeconds=0;doubleLateState=null
 }
 function settleDoubleLate(at,dt,scale,passive,hearth){
  passive*=nightRestFactor(at+dt*500)
  if(!canDoubleIncome()||dt>3){
-  if(doubleLateSeconds)clearDoubleIncome()
+  if(doubleLateSeconds||doubleLateState)clearDoubleIncome()
   return dt*scale*(steady(at,false)*passive+hearth)
  }
  if(doubleLateState!==s||doubleLateEra!==epoch){
@@ -11971,12 +11996,11 @@ function settleDoubleLate(at,dt,scale,passive,hearth){
   const p=i?power(i,at,false,factors,epoch,at,false):0
   passiveBase+=p
   const rate=(i?p*passive:hearth)*scale
-  doubleLateEarned[i]+=rate*seconds
+trackLateSourceIncome(i,rate,dt);doubleLateEarned[i]+=rate*seconds
   if(!completed)continue
   if(i===5&&doubleLateEarned[i]>0)mineGemRecordPaid(3000)
 const extra=doubleIncomeRoll(doubleLateEarned[i],artCrit(i,at+seconds*1000,chance))
   if(extra){add(extra);recordDoubleIncome(i,extra*2);lateNormalIncomeVfx.delete(i)}
-else if(doubleLateEarned[i]>0)lateNormalIncomeVfx.set(i,{at:performance.now(),amount:doubleLateEarned[i]})
 doubleLateEarned[i]=rate*left
  }
  doubleLateSeconds=completed?left:doubleLateSeconds+seconds
@@ -15011,6 +15035,44 @@ async function waitManagedSceneImage(im,label,deadline){
  }
  throw new Error(label)
 }
+// ISKRA_AUTHORED_ART_RETRY_V67: only previously naked loaders; first
+// request unchanged, one decode verification, max 3 actual requests.
+// A stale scene token never schedules another request or publishes readiness.
+const retriableArtImages=new WeakMap(),retriableArtStats={requests:0,retries:0,ready:0,failed:0,cancelled:0};
+function retriableArtValid(im,r){return !!(im?.complete&&im.naturalWidth>0&&im.naturalHeight>0&&(!r.w||im.naturalWidth===r.w)&&(!r.h||im.naturalHeight===r.h))}
+function retriableArtReady(im){const r=retriableArtImages.get(im);return r?r.state==='ready'&&retriableArtValid(im,r):!!(im?.complete&&im.naturalWidth>0)}
+function requestRetriableArtImage(im,path,w=0,h=0,guard=()=>true,onReady=null,onFail=null){
+ let r=retriableArtImages.get(im);if(r&&r.state!=='cancelled')return im;
+ if(!guard())return im;
+ r={path,w,h,guard,onReady,onFail,state:'idle',attempts:0,serial:0,timer:0,watchdog:0};retriableArtImages.set(im,r);
+ const current=()=>retriableArtImages.get(im)===r;
+ const cancel=()=>{if(!current()||r.state==='cancelled')return;clean();r.serial++;r.state='cancelled';retriableArtStats.cancelled++};
+ function clean(){if(r.timer){clearTimeout(r.timer);r.timer=0}if(r.watchdog){clearTimeout(r.watchdog);r.watchdog=0}im.removeEventListener('load',loaded);im.removeEventListener('error',error)}
+ function validOwner(){if(!current())return false;if(!r.guard()){cancel();return false}return true}
+ function error(){if(!validOwner()||r.state==='ready'||r.state==='waiting'||r.state==='failed')return;clean();r.serial++;
+  if(r.attempts>=3){r.state='failed';retriableArtStats.failed++;r.onFail?.();return}
+  r.state='waiting';r.timer=setTimeout(()=>{if(validOwner())start(true)},r.attempts===1?300:1200);
+ }
+ function loaded(){if(!validOwner()||r.state!=='loading')return;if(!retriableArtValid(im,r)){error();return}
+  r.state='decoding';const serial=r.serial;
+  const done=()=>{if(!validOwner()||r.serial!==serial||r.state!=='decoding')return;if(!retriableArtValid(im,r)){error();return}clean();r.state='ready';retriableArtStats.ready++;r.onReady?.()};
+  const failed=()=>{if(current()&&r.serial===serial&&r.state==='decoding')error()};
+  try{if(typeof im.decode==='function')Promise.resolve(im.decode()).then(done,failed);else done()}catch{failed()}
+ }
+ function start(retry=false){if(!validOwner())return;clean();r.serial++;r.state='loading';r.attempts++;im.decoding='async';
+  im.addEventListener('load',loaded);im.addEventListener('error',error);
+  r.watchdog=setTimeout(error,12000);
+  // A cancelled prefetch may have completed meanwhile. Validate the
+  // existing image without resetting an already downloaded texture.
+  if(!retry&&retriableArtValid(im,r)){loaded();return}
+  const src=retry&&!/^data:image\//i.test(path)?sceneRetryURL(path,'iskraArtRetry'):path;
+  if(!src){r.attempts=3;error();return}
+  retriableArtStats.requests++;if(retry)retriableArtStats.retries++;im.src=src;
+  if(im.complete&&im.naturalWidth)loaded();
+ }
+ start();return im
+}
+window.iskraAuthoredArtRetryStats=()=>({...retriableArtStats});
 const sourceOpacityReady=new WeakSet(),sourceOpacityMisses=new WeakMap();let sourceOpacityProbe=null;
 function sourceRasterHasBody(im,cache=true){
  if(!im||!(im.width>0&&im.height>0))return false;
@@ -21795,12 +21857,9 @@ function refreshEarlySourceIcons(){
 }
 function prewarmEarlySourceIcons(){
  const p=earlySourceIconAtlas;if(p.state!=='idle')return p.im;
- p.state='loading';p.requests++;const im=p.im=new Image();im.decoding='async';
- let done=false;const finish=ok=>{if(done)return;done=true;im.onload=im.onerror=null;clearTimeout(timer);p.state=ok?'ready':'failed';if(ok)refreshEarlySourceIcons()};
- const valid=()=>im.naturalWidth===768&&im.naturalHeight===192;
- const timer=setTimeout(()=>finish(false),12000);
- im.onerror=()=>finish(false);im.onload=()=>{if(!valid()){finish(false);return}if(typeof im.decode==='function'){try{Promise.resolve(im.decode()).then(()=>finish(valid()),()=>finish(false))}catch{finish(false)}}else finish(true)};
- im.src='./source-icons-early-v1.webp';return im;
+ p.state='loading';p.requests++;const im=p.im=new Image();
+ requestRetriableArtImage(im,'./source-icons-early-v1.webp',768,192,()=>p.im===im,
+ ()=>{p.state='ready';refreshEarlySourceIcons()},()=>{p.state='failed'});return im;
 }
 function paintEarlySourceIcon(node,i,identity){
  const slot=earlySourceIconSlot(i),p=earlySourceIconAtlas;
@@ -22051,7 +22110,7 @@ if(typeof globalThis!=='undefined')globalThis.UrbanMotion=UrbanMotion;
 // retired. Current native plates are pre-baked losslessly; only bounded
 // river/boulder/foliage support pixels are retained in transparent atlases.
 const urbanPlate=new Image(),urbanRawSupport=new Image(),urbanRiverSupport=new Image()
-function modernTerrainLoad(im,key,role){if(!im.hasAttribute('src'))im.src='meadow-wide-v1/'+key+'-'+role+'.webp';return im}
+function modernTerrainLoad(im,key,role,guard=()=>true){return requestRetriableArtImage(im,'meadow-wide-v1/'+key+'-'+role+'.webp',1536,1024,guard)}
 
 const urbanVehiclesImage=new Image();if(window.iskraLaterArtOptOut)urbanVehiclesImage.src='transport8.webp?v=retired-car'
 const urbanDecorImage=new Image();if(window.iskraLaterArtOptOut)urbanDecorImage.src='urban-decor.webp'
@@ -27743,8 +27802,10 @@ function preloadEarthSet(key){
   const meadow=['terrain','rawSupport','riverSupport'].includes(role)
   if(!city&&!meadow&&role!=='village'&&role!=='materials')continue
   const im=art[role]
-  if(meadow)modernTerrainLoad(im,key,file)
-  else if(!im.hasAttribute('src'))im.src='seasons-art/'+key+'/'+file
+  const guard=()=>earthSeasonSets.get(key)===art&&s.c.world===0;
+if(meadow)modernTerrainLoad(im,key,file,guard)
+else if(role==='village'||role==='materials')requestRetriableArtImage(im,'seasons-art/'+key+'/'+file,role==='village'?768:1260,role==='village'?540:420,guard)
+else if(!im.hasAttribute('src'))im.src='seasons-art/'+key+'/'+file
  }
  if(scenePackRead?.owner===s.c&&scenePackRead.era===epoch&&scenePackRead.city===city)scenePackRead.packs.set(key,art);
  return art
@@ -29189,7 +29250,7 @@ function paintCityOcclusion(night,flood=null,names=cityOcclusionNames,visual=nul
  }
 }
 
-const villageImage=new Image();villageImage.src='valley-architecture.webp'
+const villageImage=new Image();requestRetriableArtImage(villageImage,'valley-architecture.webp',768,540)
 const historicalEarth=()=>s.c.world===0&&epoch<5
 // ISKRA_EARLY_SOURCE_READABILITY_V1: keep nearby and distant sources in scale.
 // The rendered foot and hitbox can move independently of the surveyed trail.
@@ -35080,7 +35141,7 @@ function road(t){
  tracks(t);citizens(t)
 }
 /* A narrow dirt/gravel/cobble ribbon with shoulder erosion, not a bordered UI stroke. */
-const earthRoadMaterials=new Image();earthRoadMaterials.src='historical-road-materials.webp'
+const earthRoadMaterials=new Image();requestRetriableArtImage(earthRoadMaterials,'historical-road-materials.webp',1260,420)
 const earthMaterialTiles=new WeakMap()
 function earthRoadPattern(q,material,im=activeEarthSet().materials){
  if(!im.naturalWidth)return null
@@ -37153,6 +37214,7 @@ function hanStaticBakeAllowed(area){
 }
 const hanStaticContactMasks=new WeakSet()
 function hanStaticRelease(){
+ hanCastRepeatSeen.clear();
  hanShadowIdleClearV44();hanShadowContactBankV44.clear();hanShadowWarmDecorDoneV44.clear();
  for(const row of hanStaticRaster.values())row.bitmap?.close()
  for(const row of hanStaticCastRaster.values())row.bitmap?.close()
@@ -37216,12 +37278,30 @@ function hanPhysicalBlit(image,left,top,m=ctx.getTransform()){
 }
 window.iskraPhysicalBlitStats=()=>({...hanPhysicalBlitStats});
 
+// ISKRA_HAN_CAST_REPEAT_ADMISSION_V68 — physical shadow cache is an
+// optimization only. Use the exact native fallback until the same actual
+// angle/softness/destination reoccurs; do not bake out-of-date queued rays.
+const hanCastRepeatSeen=new Map(),hanCastRepeatStats={first:0,repeat:0,stale:0,retired:0};
+function hanCastRepeatAdmission(key){
+ if(window.iskraHanCastRepeatOptOut)return true;
+ const frame=bakedTreeRenderFrame,now=performance.now();let r=hanCastRepeatSeen.get(key);
+ const repeat=!!r&&r.frame>=frame-1&&now-r.at<=500;
+ if(r){hanCastRepeatSeen.delete(key);r.frame=frame;r.at=now}else r={frame,at:now};
+ hanCastRepeatSeen.set(key,r);while(hanCastRepeatSeen.size>192){hanCastRepeatSeen.delete(hanCastRepeatSeen.keys().next().value);hanCastRepeatStats.retired++}
+ hanCastRepeatStats[repeat?'repeat':'first']++;return repeat
+}
+function hanCastRepeatFresh(key){
+ if(window.iskraHanCastRepeatOptOut)return true;
+ const r=hanCastRepeatSeen.get(key),fresh=!!r&&r.frame>=bakedTreeRenderFrame-1&&performance.now()-r.at<=500;
+ if(!fresh)hanCastRepeatStats.stale++;return fresh
+}
+window.iskraHanCastRepeatStats=()=>({...hanCastRepeatStats,entries:hanCastRepeatSeen.size});
 function hanShadowPhysicalIdleV44(bank,key,data){
  // A secondary device-size raster is merely a cache: native draw remains
  // exact while it is cold. No synchronous transferToImageBitmap in frame.
  if(data.width*data.height>240000)return false;
  return hanShadowIdleAddV44('physical:'+key,data.kind==='contact'?3:1,()=>{
-  if(bank.has(key))return;
+  if(bank.has(key)||bank===hanStaticCastRaster&&!hanCastRepeatFresh(key))return;
   const {width,height,kind,src,tx,ty,dw,dh,smoothing,quality}=data;
   const image=data.im||data.lazyImage?.();if(!image)return;
   hanStaticRoom(bank,width*height)
@@ -37256,7 +37336,7 @@ function hanStaticPhysical(im,dst,src=null,owner=im,kind='static',semantic=null,
    hanShadowIdleV44.stats.misses++;
    // The drawing source is immutable for a contact; casts resolve freshly
    // through their native cache when the queued job actually executes.
-   hanShadowPhysicalIdleV44(bank,key,{width,height,kind,src,tx,ty,dw,dh,smoothing:ctx.imageSmoothingEnabled,quality:ctx.imageSmoothingQuality,im:lazyImage?null:im,lazyImage});
+   if(!cast||hanCastRepeatAdmission(key))hanShadowPhysicalIdleV44(bank,key,{width,height,kind,src,tx,ty,dw,dh,smoothing:ctx.imageSmoothingEnabled,quality:ctx.imageSmoothingQuality,im:lazyImage?null:im,lazyImage});
    return draw()
   }
   if(!hanStaticBakeAllowed(width*height)){hanStaticStats.deferred++;stats.deferred=(stats.deferred||0)+1;return draw()}
@@ -37501,8 +37581,8 @@ function hanTempleTile(key,phase=hanTempleConstructionPhase()){
 function hanTempleBaseTile(key){
  if(epoch!==1||s.c.world!==0)return null
  const v=hanTemple
- if(!v.image){v.image=new Image();v.image.decoding='async';v.image.src='han-temple-atlas-v1.webp'}
- const im=v.image;if(im.naturalWidth!==256||im.naturalHeight!==976)return null
+ if(!v.image)v.image=new Image();
+const im=v.image;requestRetriableArtImage(im,'han-temple-atlas-v1.webp',256,976,()=>v.image===im&&epoch===1&&s.c.world===0);if(!retriableArtReady(im))return null
  const k=['spring','summer','autumn','winter'].indexOf(key);if(k<0)return null
  if(!v.tiles.has(key)){const c=document.createElement('canvas');c.width=256;c.height=244;
   c.getContext('2d').drawImage(im,0,k*244,256,244,0,0,256,244);c.cityGeneratorFoot={x:128,y:237,half:107};v.tiles.set(key,c)}
@@ -37925,12 +38005,13 @@ function hanReservoirStage(){
 function preloadHanReservoir(){
  if(!hanReservoirActive())return null;
  const r=hanReservoir;
- if(!r.image){r.image=new Image();r.image.decoding='async';r.image.src='han-reservoir-atlas-v4.webp'}
- return r.image
+ if(!r.image)r.image=new Image();
+const im=r.image;requestRetriableArtImage(im,'han-reservoir-atlas-v4.webp',512,1100,()=>r.image===im&&hanReservoirActive());
+return im
 }
 function hanReservoirTile(row){
  const r=hanReservoir,im=preloadHanReservoir();
- if(im?.naturalWidth!==512||im.naturalHeight!==1100)return null;
+ if(!retriableArtReady(im))return null;
  if(!r.tiles.has(row)){
   const c=document.createElement('canvas');c.width=512;c.height=220;
   c.getContext('2d').drawImage(im,0,220*row,512,220,0,0,512,220);
@@ -37943,7 +38024,7 @@ function paintHanReservoirGroundShadow(skyLights,opacity=ctx.globalAlpha,snow=sh
  if(activeFlood())return; // Basin and its ground cast are beneath the flood.
  if(!hanReservoirActive()||s.l[16]<75)return;
  const r=archive().hanReservoirV2;if(!r||r.run!==s.c.runs||r.build<120000)return;
- const atlas=preloadHanReservoir();if(atlas?.naturalWidth!==512||atlas.naturalHeight!==1100)return;
+ const atlas=preloadHanReservoir();if(!retriableArtReady(atlas))return;
  const [x,y,w,h]=hanReservoirRect(),cx=x+w*.5,cy=y+h*.65,cover=solarCloudCoverAt(cx,cy);
  let dx=0,dy=0,weight=0;
  for(const light of skyLights){
@@ -38637,12 +38718,12 @@ window.iskraHanSettlementProgress=()=>({earned:s.sum,market:hanMarketConstructio
 function hanMarketNewActive(){return hanMarketConstructionStage()>0}
 function preloadHanMarketNew(){
  if(!hanMarketNewActive())return [];
- if(!hanMarketImages.length){
-  hanMarketImages=hanMarketAssets.map(([name])=>{const im=new Image();im.decoding='async';im.src=name;return im});
- }
- return hanMarketImages;
+ if(!hanMarketImages.length)hanMarketImages=hanMarketAssets.map(()=>new Image());
+const pack=hanMarketImages;
+pack.forEach((im,i)=>{const [name,w,h]=hanMarketAssets[i];requestRetriableArtImage(im,name,w,h,()=>hanMarketImages===pack&&hanMarketNewActive())});
+return pack;
 }
-function hanMarketNewReady(){return hanMarketNewActive()&&hanMarketImages.length===4&&hanMarketImages.every((im,i)=>im.complete&&im.naturalWidth===hanMarketAssets[i][1]&&im.naturalHeight===hanMarketAssets[i][2])}
+function hanMarketNewReady(){return hanMarketNewActive()&&hanMarketImages.length===4&&hanMarketImages.every(im=>retriableArtReady(im))}
 const hanMarketActorMaskEntries=[];let hanMarketMaskHits=0;
 function hanMarketBakedActorMask(im,sx,sy,sw,sh,soft){
  if(im!==hanMarketImages[2]||!hanMarketNewReady()||sw!==38||sh!==52)return null;
@@ -43418,33 +43499,32 @@ function paintLateSourceHud(pen=ctx){
  if(!booted||offlineTick)return
  const now=clockNow(),bonusCheck=canDoubleIncome()
  const activeCycle=doubleLateState===s&&doubleLateEra===epoch;
- const phase=sourceMeterPresentation(30,activeCycle?doubleLateSeconds/3:0,3,now,!bonusCheck||!activeCycle),automaticHearth=fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0)>0
+ const automaticHearth=fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0)>0
  const bars=[]
  for(let i=0;i<targets.length;i++){
   const a=targets[i];if(!a||!s.l[i]||(!i&&!automaticHearth))continue
   const [x,y,w]=a,u=Math.max(17,Math.min(W-17,x))
   const by=Math.min(H-6,y+4.4),bw=Math.min(31,Math.max(18,w*.44))
-  bars.push(u-bw/2,by,bw)
+  const period=lateMeterPeriod[i]||lateSourcePeriod(i),phase=sourceMeterPresentation(i,period?lateMeterElapsed[i]/period:0,period||1,now,!bonusCheck||!activeCycle||!lateMeterActive[i]);
+  bars.push(u-bw/2,by,bw,phase)
  }
  if(!bars.length)return
  pen.save();pen.lineCap='round'
  const stroke=(width,color,offset,fraction)=>{
   pen.lineWidth=width;pen.strokeStyle=color;pen.beginPath()
-  for(let j=0;j<bars.length;j+=3){
-   const x=bars[j],y=bars[j+1]+offset
-   pen.moveTo(x,y);pen.lineTo(x+bars[j+2]*fraction,y)
+  for(let j=0;j<bars.length;j+=4){
+   const x=bars[j],y=bars[j+1]+offset,f=fraction===null?bars[j+3]:fraction
+   if(f>.006){pen.moveTo(x,y);pen.lineTo(x+bars[j+2]*f,y)}
   }
   pen.stroke()
  }
  stroke(2.65,'#191e1df0',0,1)
  stroke(.85,'#938575a6',-.12,1)
- if(phase>.006)stroke(1.38,'#ebba70',0,phase)
- else{
-  // Keep the left endpoint visible during reset and pause, just as in era I.
-  pen.fillStyle='#ebba70';pen.beginPath()
-  for(let j=0;j<bars.length;j+=3){pen.moveTo(bars[j]+.69,bars[j+1]);pen.arc(bars[j],bars[j+1],.69,0,Math.PI*2)}
-  pen.fill()
- }
+ stroke(1.38,'#ebba70',0,null);
+ // Keep each bar's left endpoint visible during its own reset.
+ pen.fillStyle='#ebba70';pen.beginPath()
+ for(let j=0;j<bars.length;j+=4)if(bars[j+3]<=.006){pen.moveTo(bars[j]+.69,bars[j+1]);pen.arc(bars[j],bars[j+1],.69,0,Math.PI*2)}
+ pen.fill()
  pen.restore()
 }
 // Render the measured, already-credited normal production window, not a second credit.
@@ -53150,7 +53230,8 @@ function stonehengeStage(progress){
 }
 function stonehengeCanvas(stage){
  if(stonehengeFrames[stage])return stonehengeFrames[stage]
- if(!stonehengeAtlas){stonehengeAtlas=new Image();stonehengeAtlas.decoding='async';stonehengeAtlas.src=stonehengeArtUrl;stonehengeAtlas.decode().then(()=>stonehengeAtlasReady=true).catch(()=>{})}
+ if(!stonehengeAtlas)stonehengeAtlas=new Image();
+const im=stonehengeAtlas;requestRetriableArtImage(im,stonehengeArtUrl,1774,887,()=>stonehengeAtlas===im&&epoch===0&&s.c.world===0,()=>{stonehengeAtlasReady=true});
  const src=stonehengeAtlas
  if(!stonehengeAtlasReady||src.naturalWidth!==1774||src.naturalHeight!==887)return null
  const c=document.createElement('canvas'),q=c.getContext('2d')
@@ -57424,7 +57505,7 @@ function showOfflineWelcome(earned,away){
 // Startup only: use the same Image objects and scene-selection logic as the renderer.
 const earthSceneRoles=(city,era,plant)=>city?['terrain','rawSupport','riverSupport','houses','roads','back','front']:['terrain','rawSupport','riverSupport',...(era>0?['village','materials']:[])]
 function earthSceneAvailable(art){
- return earthSceneRoles(epoch>=5,epoch,!!s.l[10]).every(key=>art[key]?.complete&&art[key].naturalWidth)
+ return earthSceneRoles(epoch>=5,epoch,!!s.l[10]).every(key=>retriableArtReady(art[key]))
 }
 const loadRoleNames={terrain:'чистая поляна',rawSupport:'исходные маски деревьев и валунов',riverSupport:'текстура реки',houses:'городские здания',roads:'улицы',back:'дальний край моста',front:'ближний край моста',plant:'электростанция',village:'архитектура долины',materials:'покрытия дорог'}
 const loadSeasonNames=['весна','лето','осень','зима']
@@ -57561,6 +57642,11 @@ function waitSceneImageOnce(im,label,deadline){
 }
 async function waitSceneImage({im,label,optional},deadline){
  if(requiredSceneImages.has(im))return waitManagedSceneImage(im,label,deadline);
+ if(retriableArtImages.has(im)){
+  const r=retriableArtImages.get(im);
+  while(performance.now()<deadline){if(retriableArtReady(im))return;if(r.state==='failed'||r.state==='cancelled')break;await new Promise(resolve=>setTimeout(resolve,80))}
+  throw new Error(label)
+ }
  try{return await waitSceneImageOnce(im,label,deadline)}catch(error){
   if(optional||performance.now()+300>=deadline)throw error;
   await new Promise(resolve=>setTimeout(resolve,80));
@@ -57660,6 +57746,7 @@ async function verifyActiveScene(){
     // The next dry draw replaces the same canonical URL in this small bank.
     if(!im.getAttribute('src'))continue;
     const managed=requiredSceneImages.get(im);
+const artRetry=retriableArtImages.get(im);if(artRetry){if(artRetry.state==='cancelled')continue;if(retriableArtReady(im)){failedAt.delete(key);continue}pending.push(sourceName(im));if(artRetry.state==='failed')throw new Error(sourceName(im));continue}
     if(managed){
      if(managed.optional)continue;
      if(sceneManagedAdoptReady(im,managed)){failedAt.delete(key);continue}

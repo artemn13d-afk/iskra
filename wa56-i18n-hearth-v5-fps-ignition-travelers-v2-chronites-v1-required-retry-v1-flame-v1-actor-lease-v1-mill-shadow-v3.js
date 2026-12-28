@@ -2966,18 +2966,17 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  window.hanLongjiTile=tile;
  function load(){
-  hanLongji.im.onerror=()=>{if(fallbackActive)return;fallbackActive=true;tiles.clear();hanLongji.clickAlpha=new WeakMap();hanLongji.im.src=fallback};
-  hanLongji.im.src=source;
- }
- window.paintHanLongji=function(v){
-  if(epoch!==1||s.c.world!==0)return false;
-  const uri=hanLongji.im.getAttribute('src');
-  if(uri!==source&&uri!==fallback){fallbackActive=false;tiles.clear();hanLongji.clickAlpha=new WeakMap();load()}
-  if(!hanLongji.im.naturalWidth||hanLongji.im.naturalHeight!==512)return false;
-  return nativePaint(v);
- };
- // No delay from requesting the old source on the first terrain frame.
- if(epoch===1&&s.c.world===0)load();
+ const im=hanLongji.im,guard=()=>hanLongji.im===im&&epoch===1&&s.c.world===0;
+ requestRetriableArtImage(im,fallbackActive?fallback:source,fallbackActive?1050:660,512,guard,null,()=>{
+  if(fallbackActive||!guard())return;fallbackActive=true;tiles.clear();hanLongji.clickAlpha=new WeakMap();hanLongji.im=new Image();load();
+ });
+}
+window.paintHanLongji=function(v){
+ if(epoch!==1||s.c.world!==0)return false;load();
+ if(!retriableArtReady(hanLongji.im))return false;
+ return nativePaint(v);
+};
+if(epoch===1&&s.c.world===0)load();
 },{once:true});
 // ISKRA_HAN_DECOR_RECOVERY_V1 — draw the historical huts and market after an intermittent failed image load.
 // Retain the native authored sprite frames, depth sorting, lighting, positions and construction rules.
@@ -4019,7 +4018,10 @@ const cityContactRims=new Map();
   cityStageTile(c,stage);const edge=dawnSeatedShadowMask(c).contactEdge;cityContactRims.set(key,edge);return edge;
  }
 
- const load=()=>{if(source.length)return;const jobs=data.map(url=>{const im=new Image();im.decoding='async';source.push(im);im.src=url;return im.decode().catch(()=>new Promise((resolve,reject)=>{if(im.complete){im.naturalWidth?resolve():reject(new Error('Han city atlas'));return}im.onload=resolve;im.onerror=reject}))});Promise.all(jobs).then(()=>{ready=source.every(x=>x.complete&&x.naturalWidth)}).catch(()=>{ready=false})};
+ const load=()=>{
+ if(!source.length)source.push(...data.map(()=>new Image()));
+ if(!ready){source.forEach((im,i)=>requestRetriableArtImage(im,data[i],804,264,()=>epoch===1&&s.c.world===0&&hanCityConstructionStage()>=2&&source[i]===im,()=>{ready=source.every(a=>retriableArtReady(a))}));ready=source.every(a=>retriableArtReady(a))}
+};
  const seasons=['spring','summer','autumn','winter'];
  function tile(season,side,cloud,night,stage){
  const key=[season,side,cloud,night,stage].join('/');
