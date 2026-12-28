@@ -5857,6 +5857,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  };
  const hanDesktopStripTier=()=>{
   const why=hanDesktopReason();
+  if(why==='phone-preview'&&hanChildDevice.memory>=8&&!hanChildDevice.mobile&&hanChildDevice.desktopNoTouch&&!hanChildDevice.coarse.matches)return 32;
   return why==='fine'||why==='desktop-no-touch'||why==='parent-fine'||why==='parent-desktop'?(hanChildDevice.memory>=16?48:40):0
  };
  const spaciousHanDesktop=()=>hanDesktopStripTier()>=48;
@@ -5937,12 +5938,14 @@ document.addEventListener('DOMContentLoaded',()=>{
  // request. Prewarm the two closest bearings plus adjacent softness
  // only when there are spare async slots; never bake a speculative mask
  // synchronously and never displace a currently visible request.
- const legacyShadowWalk=new WeakMap();
+ const legacyShadowWalk=new WeakMap();let pressureRetry=0;
  function warmLegacyShadowNeighbors(r,im,y,k){
   if(r.pack.rows!==64||window.iskraHanShadowNeighborOptOut||stripInFlight>=3)return;
+  const now=performance.now();
+  if(now<pressureRetry)return;
   const expected=r.pack.frames*r.pack.unit[0]*r.pack.unit[1]*4;
-  if(!window.iskraHanShadowPCBudgetOptOut&&stripBytes+(stripInFlight+1)*expected>Math.max(3*1048576,stripBudget()-hanSoftBytes)*.82){stats.legacyNeighborPressureSkip=(stats.legacyNeighborPressureSkip||0)+1;return}
-  const now=performance.now(),old=legacyShadowWalk.get(im);
+  if(!window.iskraHanShadowPCBudgetOptOut&&stripBytes+(stripInFlight+1)*expected>Math.max(3*1048576,stripBudget()-hanSoftBytes)*.82){pressureRetry=now+200;stats.legacyNeighborPressureSkip=(stats.legacyNeighborPressureSkip||0)+1;return}
+  const old=legacyShadowWalk.get(im);
   if(old&&old.y===y&&old.k===k&&now-old.at<140)return;
   const diff=old?((y-old.y+96)%64)-32:0,dir=diff<0?-1:1;
   legacyShadowWalk.set(im,{y,k,at:now});
