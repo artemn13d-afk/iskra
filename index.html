@@ -5119,7 +5119,7 @@ body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-fi
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-i18n-v1.js?v=1"></script>
-<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=61"></script>
+<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=65"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -11849,6 +11849,8 @@ function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  if(!sourceEraOpen(i,era))return 0
  const winterGain=!permanent&&i>0&&sector[i]===1&&s.c.world===0&&archive()?.firstIce?.cold&&Math.floor(seasonTime(at))%4===3?1.20:1
  const ceiling=earlyEarthYieldCap(era)
+// Waterwheel balance: halve production only, never its purchase price.
+const watermillBaseYield=i===2&&s.c.world===0&&era<2?.5:1
  if(ceiling===Infinity)return winterGain*heirYield(i)*(permanent?1:civicPower(i))*timeFactor(i,at,permanent,era)*(permanent?1:skillFactor(i,at))*f[i]*boost(i,era)*techFactor(i)*epicPowerFactor(i)*prestigeMultiplier(s.m,era)*s.l[i]*2.25**sourceLevelStage(i)*1.22**Math.max(0,tier(i)-4)*(i?base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2):1)
  if(!s.l[i])return 0
  const heritageFactor=heirYield(i)*f[i]
@@ -11859,7 +11861,7 @@ function sourcePowerBase(i,at,permanent,f,era,weatherAt){
  if(era===0&&s.c.world===0&&i===1){
   return weather*winterGain*Math.min(inherited,ceiling)*timeFactor(i,at,permanent,era,1)*abilities*epicPowerFactor(i)*boost(i,era)*techFactor(i)*s.l[i]*2.25**sourceLevelStage(i)*1.22**Math.max(0,tier(i)-4)*10/firstSparkPeriod(i)
  }
- return weather*(era===0&&s.c.world===0&&i>0?firstSparkBasePeriod(i)/firstSparkPeriod(i):1)*winterGain*Math.min(inherited,ceiling)*timeFactor(i,at,permanent,era,1)*local*abilities*epicPowerFactor(i)*boost(i,era)*techFactor(i)*s.l[i]*2.25**sourceLevelStage(i)*1.22**Math.max(0,tier(i)-4)*(i?base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2):1)
+ return watermillBaseYield*weather*(era===0&&s.c.world===0&&i>0?firstSparkBasePeriod(i)/firstSparkPeriod(i):1)*winterGain*Math.min(inherited,ceiling)*timeFactor(i,at,permanent,era,1)*local*abilities*epicPowerFactor(i)*boost(i,era)*techFactor(i)*s.l[i]*2.25**sourceLevelStage(i)*1.22**Math.max(0,tier(i)-4)*(i?base(i)/(12+(i<15?i:1+5*Math.floor((i-15)/5))*2):1)
 }
 const steady=(at=clockNow(),rest=true)=>s.l.reduce((v,l,i)=>v+(i?power(i,at,false,factors,epoch,at,rest):0),0),income=()=>comfortProductionFactor()*(firstHearthBaseRate()+ridgeBonusFactor()*(steady()*starFactor(2)*(eventAt(clockNow())?.[2]??1)+(firstSparkEconomy()?tap()*fireAuto()*nightRestFactor():power(0)*nightRestFactor()*(fireAuto()+Number(running(0))+(s.b.auto?s.c.tree[3]/10:0))))),tap=()=>clickBreakdown().total
 // ISKRA_UI_SNAPSHOT_V1: values belong only to one synchronous readout.
@@ -19495,7 +19497,10 @@ function paintMeadowActorShadow(im,sx,sy,sw,sh,x,y,dx,dy,w,h,kind='human',flip=f
    for(const light of lights){
     const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover));if(a<.002)continue
     const p=dawnShadowDirection(light,x,y,rx,ry),m=iskraActorMaskForDraw(im,sx,sy,sw,sh,soft),kw=w/m.w,kh=h/m.h
-    if(transformed)ctx.setTransform(matrix);ctx.transform(flip?-1:1,0,-p.x*rx,-p.y*ry,x,y);transformed=true;ctx.globalAlpha=opacity*a
+    if(manual&&!matrix.b&&!matrix.c&&!window.iskraHanResidentStateOptOut){
+     const sign=flip?-1:1;ctx.setTransform(matrix.a*sign,0,matrix.a*(-p.x*rx),matrix.d*(-p.y*ry),matrix.e+matrix.a*x,matrix.f+matrix.d*y)
+    }else{if(transformed)ctx.setTransform(matrix);ctx.transform(flip?-1:1,0,-p.x*rx,-p.y*ry,x,y)}
+    transformed=true;ctx.globalAlpha=opacity*a
     if(m.src)ctx.drawImage(m.c,...m.src,dx-m.pad*kw,dy-m.pad*kh,m.src[2]*kw,m.src[3]*kh);else ctx.drawImage(m.c,dx-m.pad*kw,dy-m.pad*kh,m.c.width*kw,m.c.height*kh)
     ctx.globalAlpha*=.68;ctx.drawImage(root,-footW*.56,-h*.16,footW*1.12,h*.21);cast=Math.max(cast,a)
    }
@@ -41661,7 +41666,12 @@ function dispatchMeadowDepth(o,t,ms,flood,historic,scene,droughtShare=hanDrought
  switch(o.kind){
   case 1:return paintPhenologyTree(p.leaf,p.flood)
   case 2:return valleyBuilding(p.id,p.x,p.y,p.h,p.flood)
-  case 3:{const [x,y,j,,actor,alpha=1]=p;ctx.save();ctx.globalAlpha*=alpha;clipFloodBuilding(flood,y,x);drawWalker(actor,x,y,t);ctx.restore();return}
+  case 3:{const [x,y,j,,actor,alpha=1]=p;
+   if(epoch===1&&s.c.world===0&&!flood&&!actor.expeditionPose&&window.iskraHanResidentStateReady&&!window.iskraHanResidentStateOptOut){
+    const before=ctx.globalAlpha;if(alpha!==1)ctx.globalAlpha=before*alpha;
+    try{drawWalker(actor,x,y,t)}finally{if(alpha!==1)ctx.globalAlpha=before}return
+   }
+   ctx.save();ctx.globalAlpha*=alpha;clipFloodBuilding(flood,y,x);drawWalker(actor,x,y,t);ctx.restore();return}
   case 4:return p.p.spriteType?paintUrbanVehicle(p.p,t,flood):carriage(p.p,p.id,t)
   case 5:return paintGroundSource(p,t,ms,flood,historic)
   case 6:return paintHistoricForegroundTrees(scene,flood,p)
