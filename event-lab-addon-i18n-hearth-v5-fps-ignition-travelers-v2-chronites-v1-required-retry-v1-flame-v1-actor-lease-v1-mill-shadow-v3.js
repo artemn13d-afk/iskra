@@ -859,7 +859,7 @@ function paintBetterTreeDecorShadows(){
  }
  const market=typeof hanMarketNewVisible==='function'&&hanMarketNewVisible()?null:hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
- paintHanTempleGroundShadow(v,skyLights,opacity,snow);paintHanBambooShadow(v,skyLights,opacity)
+ paintHanTempleGroundShadow(v,skyLights,opacity,snow);paintHanBambooShadow(v,skyLights,opacity);hanSilkShadows(v,skyLights,opacity)
  paintHanReservoirGroundShadow(skyLights,opacity,snow)
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue
@@ -4216,6 +4216,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   try{localStorage.setItem('iskraHanMysteryRollsV1',JSON.stringify({generation,run,stamps:rolls}))}catch{}
   return seasonalPrecipitationRoll(key+run*997,530+id*11)<chance;
  }
+ let labHanMystery=-1;
  function can(i,w){
   if(!own()||!mysticEligible(i))return false;
   if(labHanMystery===i)return true;

@@ -4935,7 +4935,7 @@ html body #mobileDevelopment #eventTray :is(h3,p,li){font-size:var(--read-body)!
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-rotor-bitmap-lab-v1.js?v=1"></script>
-<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=37"></script>
+<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=38"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -12347,6 +12347,308 @@ const soundDialogs=new MutationObserver(changes=>{
  }
 })
 const silentSoundNews=new WeakSet()
+
+// ISKRA_HAN_SILK_WORKSHOPS_V1 — pure game logic, intentionally fictional
+const HanSilkModel=(()=>{
+ const defs=Object.freeze([
+  {id:'paper',gate:.20,source:4,capacity:6,interval:45000},
+  {id:'powder',gate:.40,source:5,capacity:7,interval:48000},
+  {id:'porcelain',gate:.60,source:5,capacity:8,interval:50000}
+ ]);
+ const DURATION=300000, WORTH=[0,300,660,1200];
+ const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+ function normalize(raw,run){
+  if(!raw||raw.v!==1||raw.run!==run)return null;
+  const stores=defs.map((d,i)=>{
+   const a=raw.stores?.[i]||{},bags=clamp(Math.floor(Number(a.bags)||0),0,d.capacity);
+   const phase=['wait','loaded','return'].includes(a.phase)?a.phase:'wait';
+   return {bags,phase:bags===d.capacity?'wait':phase,elapsed:bags===d.capacity?0:clamp(Number(a.elapsed)||0,0,phase==='wait'?d.interval:30000)};
+  });
+  const a=raw.trip;
+  let trip=null;
+  if(a&&Array.isArray(a.ids)&&a.ids.length&&a.ids.length<=3&&new Set(a.ids).size===a.ids.length&&a.ids.every(i=>Number.isInteger(i)&&i>=0&&i<3)&&Number.isFinite(a.reward)&&a.reward>0&&a.reward<=1e99){
+   trip={ids:[...a.ids],elapsed:clamp(Number(a.elapsed)||0,0,DURATION),reward:a.reward};
+  }
+  return {v:1,run,stores,trip,completed:clamp(Math.floor(Number(raw.completed)||0),0,1000000000),received:clamp(Number(raw.received)||0,0,1e99)};
+ }
+ function fresh(run){return normalize({v:1,run,stores:[]},run)}
+ const available=(i,earned,target)=>earned>=target*defs[i].gate;
+ const readyIds=a=>defs.flatMap((d,i)=>a.stores[i].bags===d.capacity?[i]:[]);
+ function quote(n,eps,target){
+  if(!Number.isFinite(eps)||eps<=0||!Number.isFinite(target)||target<=0||!(n>0&&n<=3))return 0;
+  // Limit each route to at most 5% of the prestige target. Use no temporary ad multiplier.
+  return Math.floor(Math.min(target*.05*(WORTH[n]/WORTH[3]),eps*WORTH[n]));
+ }
+ function advanceStore(a,i,dt,travel,visible){
+  const d=defs[i],b=a.stores[i];if(b.bags===d.capacity||dt<=0)return false;
+  if(b.phase==='wait'){
+   b.elapsed=Math.min(d.interval,b.elapsed+dt);
+   if(b.elapsed<d.interval)return false;
+   b.elapsed=0;b.phase='loaded';return false;
+  }
+  if(!visible)return false;
+  b.elapsed=Math.min(travel,b.elapsed+dt);if(b.elapsed<travel)return false;
+  b.elapsed=0;
+  if(b.phase==='loaded'){
+   b.bags++;b.phase=b.bags===d.capacity?'wait':'return';return true;
+  }
+  b.phase='wait';return false;
+ }
+ function dispatch(a,eligible,eps,target){
+  if(a.trip||!eligible)return false;
+  const ids=readyIds(a),reward=quote(ids.length,eps,target);
+  if(!ids.length||!reward)return false;
+  for(const i of ids){a.stores[i].bags=0;a.stores[i].elapsed=0;a.stores[i].phase='wait'}
+  a.trip={ids,elapsed:0,reward};return true;
+ }
+ function complete(a){
+  if(!a.trip||a.trip.elapsed<DURATION)return 0;
+  const value=a.trip.reward; a.trip=null; a.completed++;a.received=Math.min(1e99,a.received+value);return value;
+ }
+ return Object.freeze({defs,DURATION,WORTH,normalize,fresh,available,readyIds,quote,advanceStore,dispatch,complete})
+})();
+
+// Pure model injected directly above this code. All new art is lazy, one 576x768 image.
+const hanSilkUI={
+ ru:['Шёлковый путь','Бумажная мануфактура','Пороховая мастерская','Фарфоровая мастерская','Склады','Мешки','До заполнения','Не открыто','Готово','Награда за готовые партии','Награда за три полных склада','Отправить караван бесплатно','Караван в пути','До возвращения','Дождитесь заполнения всех трёх складов: общий караван принесёт больше энергии. Отправка расходует только готовые партии.','Заполнить за 12 хронитов','Заполнить этот склад за 12 хронитов?','Подтвердить','Отмена','Недостаточно хронитов или склад уже недоступен.','Караван возвращается с торговой наградой','Экспедиция: 5 минут активной игры.','Закрыть','Приостановлено','Требуется источник'],
+ en:['Silk Road','Paper workshop','Powder workshop','Porcelain workshop','Warehouses','Sacks','Until full','Locked','Ready','Reward for ready batches','Reward for three full warehouses','Send caravan for free','Caravan travelling','Until return','Wait until all three warehouses are full: the combined caravan earns more energy. Only full batches are used when dispatched.','Fill for 12 chronites','Fill this warehouse for 12 chronites?','Confirm','Cancel','Not enough chronites or warehouse unavailable.','Caravan returned with a trade reward','Expedition: 5 minutes of active play.','Close','Paused','Source required'],
+ tr:['İpek Yolu','Kâğıt atölyesi','Barut atölyesi','Porselen atölyesi','Depolar','Çuvallar','Dolmasına kalan','Kilitli','Hazır','Hazır partilerin ödülü','Üç dolu deponun ödülü','Kervanı ücretsiz gönder','Kervan yolda','Dönüşüne kalan','Üç depo da dolana kadar bekle: birleşik kervan daha fazla enerji getirir. Yalnızca dolu partiler gönderilir.','12 kronitle doldur','Bu depo 12 kronitle doldurulsun mu?','Onayla','İptal','Yetersiz kronit veya depo kullanılamıyor.','Kervan ticaret ödülüyle döndü','Sefer: 5 dakika aktif oyun.','Kapat','Duraklatıldı','Kaynak gerekli'],
+ de:['Seidenstraße','Papiermanufaktur','Pulverwerkstatt','Porzellanwerkstatt','Lager','Säcke','Bis voll','Gesperrt','Bereit','Belohnung für fertige Chargen','Belohnung für drei volle Lager','Karawane kostenlos senden','Karawane unterwegs','Bis zur Rückkehr','Warte auf drei volle Lager: Die gemeinsame Karawane bringt mehr Energie. Nur volle Chargen werden verbraucht.','Für 12 Chroniten füllen','Dieses Lager für 12 Chroniten füllen?','Bestätigen','Abbrechen','Nicht genug Chroniten oder Lager nicht verfügbar.','Karawane mit Handelsbelohnung zurückgekehrt','Expedition: 5 Minuten aktives Spiel.','Schließen','Pausiert','Quelle erforderlich'],
+ fr:['Route de la soie','Manufacture de papier','Atelier de poudre','Atelier de porcelaine','Entrepôts','Sacs','Avant remplissage','Verrouillé','Prêt','Récompense des lots prêts','Récompense pour trois entrepôts pleins','Envoyer la caravane gratuitement','Caravane en route','Avant le retour','Attendez que les trois entrepôts soient pleins : la caravane commune rapporte davantage d’énergie. Seuls les lots pleins sont utilisés.','Remplir pour 12 chronites','Remplir cet entrepôt pour 12 chronites ?','Confirmer','Annuler','Chronites insuffisants ou entrepôt indisponible.','La caravane a rapporté une récompense commerciale','Expédition : 5 minutes de jeu actif.','Fermer','En pause','Source requise'],
+ it:['Via della seta','Manifattura della carta','Officina della polvere','Manifattura della porcellana','Magazzini','Sacchi','Al completamento','Bloccato','Pronto','Ricompensa dei lotti pronti','Ricompensa per tre magazzini pieni','Invia la carovana gratuitamente','Carovana in viaggio','Al ritorno','Aspetta che tutti e tre i magazzini siano pieni: la carovana comune porta più energia. Vengono usati solo i lotti completi.','Riempi per 12 croniti','Riempire questo magazzino per 12 croniti?','Conferma','Annulla','Croniti insufficienti o magazzino non disponibile.','La carovana è tornata con una ricompensa commerciale','Spedizione: 5 minuti di gioco attivo.','Chiudi','In pausa','Fonte necessaria'],
+ zh:['丝绸之路','造纸工坊','火药工坊','瓷器工坊','仓库','袋','距离装满','未解锁','已就绪','已完成批次的奖励','三个满仓的奖励','免费派出商队','商队在途中','距离返回','等待三个仓库全部装满：联合商队可获得更多能量。只会消耗已装满的批次。','花费12时晶装满','花费12时晶装满此仓库？','确认','取消','时晶不足或仓库不可用。','商队已带回贸易奖励','远征：5分钟活跃游戏时间。','关闭','已暂停','需要能源设施']
+};
+const hanSilkText=i=>(hanSilkUI[window.IskraI18n?.lang]||hanSilkUI.ru)[i];
+const hanSilkArt={im:null,retry:0,tiles:new Map(),draws:0};
+const hanSilkSites=Object.freeze([[1188,570,25],[361,600,19],[510,570,23]]);
+const hanSilkMotion={owner:null,generation:-1,stamp:null,frame:-1,routes:[],routeKey:'',visible:[false,false,false],actors:[{j:63},{j:64},{j:65}],caravan:[{j:66},{j:67},{j:68}],rate:0,rateAt:-Infinity};
+function hanSilkTarget(){return typeof earlyPrestigeEarnedTarget==='function'?earlyPrestigeEarnedTarget(1):50_000_000_000_000}
+function hanSilkAllowed(){return epoch===1&&s.c.world===0}
+function hanSilkPhase(i){
+ if(!hanSilkAllowed())return 0;
+ const target=hanSilkTarget(),gate=HanSilkModel.defs[i].gate,complete=Math.round(target*gate),start=complete-Math.round(target*.08),earned=s.sum;
+ return earned>=complete?4:earned<start?0:Math.min(3,1+Math.floor((earned-start)*3/(complete-start)));
+}
+function hanSilkOpened(i){return hanSilkPhase(i)===4}
+function hanSilkBlocked(){return !hanSilkAllowed()||!!activeGreatDrought()||hanDroughtVisualShare()>.02}
+function hanSilkState(create=false){
+ if(!hanSilkAllowed())return null;
+ const a=archive();let p=a.hanSilkV1;
+ if(!p||p.run!==s.c.runs){if(!create)return null;p=a.hanSilkV1=HanSilkModel.fresh(s.c.runs)}
+ return p;
+}
+function hanSilkProgressActive(){return booted&&saveOK&&!window.iskraBootPreview&&!offlineTick&&!document.hidden&&!overlayPause&&!vkHidden&&!busyAd&&!window.iskraPortraitBlocked?.()&&!hanSilkBlocked()}
+function hanSilkImage(){
+ const o=hanSilkArt;if(!hanSilkPhase(0))return null;
+ if(!o.im&&performance.now()>=o.retry){
+  const im=o.im=new Image();im.decoding='async';im.onerror=()=>{if(o.im===im){o.im=null;o.retry=performance.now()+8000}};im.src='./han-workshops-seasons-v1.webp';
+ }
+ return o.im?.naturalWidth===576&&o.im.naturalHeight===768?o.im:null;
+}
+function hanSilkTile(im,i,row){
+ const k=i+':'+row,o=hanSilkArt;if(o.tiles.has(k))return o.tiles.get(k);
+ const c=document.createElement('canvas');c.width=c.height=192;c.getContext('2d').drawImage(im,i*192,row*192,192,192,0,0,192,192);
+ o.tiles.set(k,c);return c;
+}
+function hanSilkConstruction(im,i,row,phase){
+ if(phase===4)return hanSilkTile(im,i,row);
+ const key='build:'+i+':'+row+':'+phase,o=hanSilkArt;if(o.tiles.has(key))return o.tiles.get(key);
+ const base=hanSilkTile(im,i,row),c=document.createElement('canvas');c.width=c.height=192;
+ const q=c.getContext('2d'),top=phase===1?150:phase===2?101:50;
+ q.drawImage(base,0,top,192,192-top,0,top,192,192-top);
+ // Small grounded masonry course, only under the early slice.
+ if(phase===1){q.fillStyle='#695b49';q.beginPath();q.moveTo(32,166);q.lineTo(106,148);q.lineTo(164,164);q.lineTo(91,184);q.closePath();q.fill();q.strokeStyle='#a38c69';q.lineWidth=2;q.stroke()}
+ o.tiles.set(key,c);return c;
+}
+function hanSilkGeo(i){
+ const [rx,ry,w]=hanSilkSites[i],[x,y]=uxy([rx,ry]);const width=w*Math.min(1,aspect),height=w*Math.min(1,1/aspect);
+ return {x,y,w:width,h:height,dst:[x-width/2,y-height*184/192,width,height]};
+}
+function hanSilkSeasonRow(key){return key==='winter'?2:key==='autumn'?1:0}
+function hanSilkResolve(im){const tone=hanStaticMeadowTone(true);return tone==='none'?im:sceneTone(im,tone)||im}
+function hanSilkShadows(v,lights,opacity=ctx.globalAlpha){
+ const im=hanSilkImage();if(!im)return;
+ for(let i=0;i<3;i++){if(!hanSilkPhase(i))continue;
+  const {x,y,w,h}=hanSilkGeo(i),cover=solarCloudCoverAt(x,y);
+  let ray=null;for(const l of lights)if(!ray||l.alpha>ray.alpha)ray=l;
+  const c=hanSilkConstruction(im,i,hanDroughtVisualShare()>=.94?3:hanSilkSeasonRow(v.a.key),hanSilkPhase(i)),mask=dawnSeatedShadowMask(c),scale=[w/mask.w,h/mask.h];
+  ctx.save();ctx.translate(x,y);
+  if(ray?.alpha>.002){const soft=lightShadowCover(ray.soft,cover);ctx.globalAlpha=opacity*valleyCastCover(ray.alpha*shadeLightVisibility(soft,cover))*.8;hanStaticCast(c,mask,dawnShadowDirection(ray,x,y,1,1),ray.lunar,soft,scale)}
+  ctx.globalAlpha=opacity*(.24-.08*darkness);oval(0,0,w*.35,h*.055,'#251d17');ctx.restore()
+ }
+}
+function hanSilkRoute(i){
+ const m=hanSilkMotion,key=[plotKey,W,H,aspect].join('/');
+ if(m.routeKey!==key){m.routeKey=key;m.routes=[]}
+ if(m.routes[i])return m.routes[i];
+ const d=HanSilkModel.defs[i],p=routes.find(r=>r.i===d.source)?.route;
+ if(!p||p.length<2)return null;
+ const geo=hanSilkGeo(i),dest=[geo.x,geo.y+geo.h*.055];let best=1,dist=Infinity;
+ // Follow native road branch from the source door to its closest point to the workshop,
+ // then use a short final approach. Each route is derived once per terrain layout.
+ for(let j=1;j<p.length;j++){
+  const n=trodDist(p[j],dest);if(n<dist){best=j;dist=n}
+ }
+ const path=[...p.slice(best).reverse(),dest],r=pathTable(path);
+ if(!(r.len>1))return null;
+ return m.routes[i]=r;
+}
+function hanSilkTravel(i){const r=hanSilkRoute(i);return r?Math.max(2500,Math.min(30000,r.len/12*1000)):0}
+function hanSilkRate(force=false){
+ const m=hanSilkMotion,now=performance.now();if(!force&&now-m.rateAt<1500)return m.rate;
+ const at=clockNow();let rate=0;
+ for(let i=1;i<s.l.length;i++)if(sourceOnField(i))rate+=power(i,at,true,factors,epoch,at,false);
+ m.rate=Number.isFinite(rate)?Math.max(0,rate):0;m.rateAt=now;return m.rate;
+}
+function hanSilkPersist(){return fuelBurnPersist()}
+function hanSilkPay(p){
+ if(!p.trip||p.trip.elapsed<HanSilkModel.DURATION||hanSilkBlocked())return false;
+ const old={trip:p.trip,completed:p.completed,received:p.received,e:s.e,sum:s.sum},gross=HanSilkModel.complete(p);
+ if(!(gross>0))return false;
+ s.e+=gross;s.sum+=gross;
+ if(!hanSilkPersist()){Object.assign(p,{trip:old.trip,completed:old.completed,received:old.received});s.e=old.e;s.sum=old.sum;return false}
+ economy();incomeFeedbackPending=true;rememberHudEvent(hanSilkText(20)+' · +'+fmt(gross));return true
+}
+function hanSilkAdvance(p,dt,visible){
+ if(!(dt>0)||hanSilkBlocked())return;
+ // No hidden/offline progression or catch-up after long frame stall. The
+ // arrival receipt and inventory are persisted together for each full delivery.
+ if(p.trip){p.trip.elapsed=Math.min(HanSilkModel.DURATION,p.trip.elapsed+dt);if(p.trip.elapsed===HanSilkModel.DURATION)hanSilkPay(p)}
+ for(let i=0;i<3;i++){
+  const d=HanSilkModel.defs[i];if(!hanSilkOpened(i)||!sourceOnField(d.source))continue;
+  const travel=hanSilkTravel(i);if(!travel)continue;
+  const b=p.stores[i],old={...b};
+  if(HanSilkModel.advanceStore(p,i,dt,travel,visible[i])&&!hanSilkPersist())Object.assign(b,old);
+ }
+}
+function hanSilkDrawCarrier(p,i,ms,add,flood){
+ const b=p.stores[i],r=hanSilkRoute(i),travel=hanSilkTravel(i);if(!r||!travel||b.phase==='wait'||flood||nightRestFactor()!==1||streetSheltering())return;
+ const back=b.phase==='return',u=clamp01(b.elapsed/travel),a=onRoute(r,r.len*(back?1-u:u),back?-1:1,hanSilkMotion.actors[i]);
+ a.moving=true;a.walk=(back?1+u:u)*r.len/1.5;a.farmCargo=back?null:'grain';a.alpha=1;
+ const {x,y}=a;add(y,'han-silk-carrier-'+i,()=>{if(drawWalker(a,x,y,ms/1000))hanSilkMotion.visible[i]=true},2);
+}
+function hanSilkDrawCaravan(p,ms,add,flood){
+ if(!p.trip||flood||nightRestFactor()!==1||streetSheltering())return;
+ const t=p.trip.elapsed,d=HanSilkModel.DURATION,base=routes.find(r=>r.i===4)?.route;if(!base||base.length<2)return;
+ const returning=t>d-14000;if(!returning&&t>14000)return;
+ const route=hanSilkMotion.caravanRouteKey===plotKey?hanSilkMotion.caravanRoute:(hanSilkMotion.caravanRouteKey=plotKey,hanSilkMotion.caravanRoute=pathTable(base));
+ if(!route)return;
+ for(let i=0;i<p.trip.ids.length;i++){
+  const f=clamp01((returning?(t-(d-14000)):t-i*700)/14000);
+  const a=onRoute(route,route.len*(returning?f:1-f),returning?1:-1,hanSilkMotion.caravan[i]);a.moving=true;a.farmCargo='grain';a.walk=f*route.len/1.5;const {x,y}=a;
+  add(y,'han-silk-caravan-'+i,()=>drawWalker(a,x,y,ms/1000),2)
+ }
+}
+function queueHanSilkWorkshops(v,flood,add,ms){
+ const m=hanSilkMotion;if(!hanSilkPhase(0)){m.stamp=null;hanSilkRefreshEnvelope(null,ms);return}
+ const p=hanSilkState(true),im=hanSilkImage(),dry=hanDroughtVisualShare(),finished=dry>=.94,active=hanSilkProgressActive()&&!!im&&!flood;
+ if(m.owner!==p||m.generation!==generation){m.owner=p;m.generation=generation;m.stamp=null;m.visible=[false,false,false];m.rateAt=-Infinity}
+ const last=m.stamp,visible=m.visible.slice();m.visible=[false,false,false];m.stamp=active?ms:null;
+ if(active&&last!==null)hanSilkAdvance(p,Math.max(0,Math.min(140,ms-last)),visible);
+ if(im){
+  const a=hanSilkSeasonRow(v.a.key),b=hanSilkSeasonRow(v.b.key),drought=finished||dry>=.94?1:seasonEase(clamp01(dry/.85)),band=Math.round(clamp01(darkness)*4);
+  for(let i=0;i<3;i++){const phase=hanSilkPhase(i);if(!phase)continue;
+   const geo=hanSilkGeo(i),store=p.stores[i],capacity=HanSilkModel.defs[i].capacity;
+   add(geo.y,'han-silk-workshop-'+i,()=>{
+    ctx.save();clipFloodBuilding(flood,geo.y,geo.x,geo.w*.45);const art=hanSilkResolve(hanSilkConstruction(im,i,a,phase)),alt=b!==a?hanSilkResolve(hanSilkConstruction(im,i,b,phase)):null;
+    const ruined=drought>.005?hanSilkConstruction(im,i,3,phase):null;
+    if(drought>=.995)ctx.drawImage(ruined,...geo.dst);
+    else if(ruined){const normal=drought<.5?art:(v.t>.5&&alt?alt:art);hanStaticPair(normal,ruined,drought,geo.dst)}
+    else hanStaticPair(art,alt,v.t,geo.dst);
+    ctx.restore();hanSilkArt.draws++;
+   },3);
+   if(!finished&&dry<.65&&phase===4){
+    const size=geo.h*.16,x=geo.x+geo.w*.25,y=geo.y+geo.h*.035;
+    add(y,'han-silk-stock-'+i,()=>{ctx.save();for(let j=0;j<store.bags;j++){const row=Math.floor(j/3),col=j%3;ctx.drawImage(farmProp('grain',band),x+(col-1)*size*.60,y-size*(1+row*.43),size,size)}
+     const w=geo.w*.70,h=.95,left=geo.x-w/2,top=geo.y-geo.h-2.0;ctx.fillStyle='#241a14d9';ctx.fillRect(left,top,w,h);ctx.fillStyle=store.bags===capacity?'#e6bb60':'#8ba85c';ctx.fillRect(left,top,w*store.bags/capacity,h);ctx.restore()},3);
+   }
+   if(active&&phase===4)hanSilkDrawCarrier(p,i,ms,add,flood);
+  }
+  if(active)hanSilkDrawCaravan(p,ms,add,flood);
+ }
+ hanSilkRefreshEnvelope(p,ms);
+}
+const hanSilkEnvelope={button:null,dialog:null,last:-Infinity,lang:'',confirm:null,key:''};
+function hanSilkDuration(n){const sec=Math.max(0,Math.ceil(n/1000));return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')}
+function hanSilkEta(i,p){
+ if(!hanSilkOpened(i))return hanSilkText(7);
+ const d=HanSilkModel.defs[i],b=p.stores[i],n=d.capacity-b.bags;if(!n)return hanSilkText(8);
+ if(!sourceOnField(d.source))return hanSilkText(24);
+ if(hanSilkBlocked())return hanSilkText(23);
+ const travel=hanSilkTravel(i)||6000;
+ let remaining=n*(d.interval+travel*2)-b.elapsed-travel;
+ if(b.phase==='loaded')remaining-=d.interval;
+ else if(b.phase==='return')remaining+=travel;
+ return '~'+hanSilkDuration(remaining)
+}
+function hanSilkEnsureUI(){
+ const o=hanSilkEnvelope;if(o.button)return;
+ const s=document.createElement('style');s.textContent='#hanSilkEnvelope[hidden]{display:none!important}#scene>#hanSilkEnvelope{position:absolute;z-index:16;bottom:6px;right:47px;width:44px;height:44px;padding:4px;box-sizing:border-box;border:1px solid #dcb875;border-radius:8px;background:linear-gradient(145deg,#9c7140,#5d3823);color:#ffe8b5;display:grid;place-items:center;touch-action:manipulation}#hanSilkEnvelope svg{width:30px;height:30px;pointer-events:none}#hanSilkEnvelope span{position:absolute;right:0;top:0;background:#a23a27;color:#fff4d8;border-radius:50%;min-width:16px;height:16px;font:bold 11px/16px sans-serif;text-align:center;pointer-events:none}#hanSilkDialog{width:min(480px,91vw);max-height:88vh;overflow:auto;background:#29221b;color:#f8e6c6;border:1px solid #ab8553;border-radius:10px;padding:16px;font-size:clamp(15px,2.4vw,18px)}#hanSilkDialog::backdrop{background:#0009}#hanSilkDialog h2{text-align:center;margin:0 0 .4em;color:#e8c481}#hanSilkDialog .silk-row{padding:9px 0;border-bottom:1px solid #695541}#hanSilkDialog .silk-row button,#hanSilkDialog button{font:inherit;min-height:44px;border:1px solid #a77f46;border-radius:6px;color:#ffe9c3;background:#59412b;padding:6px 12px;cursor:pointer}#hanSilkDialog button:disabled{opacity:.5;cursor:default}#hanSilkDialog p{margin:8px 0}#hanSilkDialog .silk-fill{height:5px;background:#1a130c;margin:5px 0;border-radius:3px;overflow:hidden}#hanSilkDialog .silk-fill i{display:block;height:100%;background:#c9a653}#hanSilkDialog .silk-header{display:flex;justify-content:space-between;align-items:center;gap:8px}#hanSilkDialog .silk-confirm{color:#ffd9a1;background:#423021;padding:8px;margin:6px 0;border:1px solid #906737;border-radius:5px}@media(max-height:500px){#hanSilkDialog{max-height:94vh;padding:8px}#hanSilkDialog .silk-row{padding:4px 0}#hanSilkDialog p{margin:4px 0}}';document.head.append(s);
+ const b=o.button=document.createElement('button');b.id='hanSilkEnvelope';b.type='button';b.hidden=true;
+ b.innerHTML='<svg viewBox="0 0 36 36" aria-hidden="true"><rect x="2" y="6" width="32" height="22" rx="3" fill="#eed39c" stroke="#6b4028" stroke-width="1.5"/><path d="M3 8l15 11L33 8M3 27l11-12m19 12L22 15" fill="none" stroke="#94643b" stroke-width="1.2"/><path d="M12 5h4v23l-2 4-2-4z" fill="#a33227"/><circle cx="25" cy="21" r="5" fill="#bf9547" stroke="#7b4a25"/><path d="M23 22h3l2-3m-6 3l-1 2m4-2v2m2-2l1 2" fill="none" stroke="#573826" stroke-width="1.4" stroke-linecap="round"/></svg><span></span>';
+ const parent=document.getElementById('scene');if(!parent){o.button=null;return}parent.append(b);
+ b.onclick=e=>{e.stopPropagation();if(hanSilkBlocked())return;const p=hanSilkState();if(!p)return;o.confirm=null;o.dialog.showModal();hanSilkRenderPanel(p,true)};
+ const d=o.dialog=document.createElement('dialog');d.id='hanSilkDialog';document.body.append(d);
+ d.addEventListener('close',()=>{o.confirm=null;o.key='';o.pressed=false});
+ d.addEventListener('pointerdown',()=>{o.pressed=true});d.addEventListener('pointerup',()=>{setTimeout(()=>{o.pressed=false},0)});d.addEventListener('pointercancel',()=>{o.pressed=false});
+ d.addEventListener('click',e=>{
+  const button=e.target.closest('button[data-silk-action]');if(!button)return;
+  const action=button.dataset.silkAction,p=hanSilkState();if(action==='close'){d.close();return}if(!p||hanSilkBlocked())return;
+  const i=+button.dataset.i;
+  if(action==='fill'){o.confirm={i,owner:s.c,run:s.c.runs,state:p};hanSilkRenderPanel(p,true);return}
+  if(action==='cancel'){o.confirm=null;hanSilkRenderPanel(p,true);return}
+  if(action==='confirm'){if(!e.isTrusted)return;
+   const q=o.confirm;o.confirm=null;
+   if(!q||q.i!==i||q.owner!==s.c||q.run!==s.c.runs||q.state!==p||!hanSilkBoost(p,i))rememberHudEvent(hanSilkText(19));
+   hanSilkRenderPanel(p,true);return;
+  }
+  if(action==='send'){if(!e.isTrusted)return;hanSilkDispatch(p);hanSilkRenderPanel(p,true)}
+ })
+}
+function hanSilkBoost(p,i){
+ if(!Number.isInteger(i)||i<0||i>2||!hanSilkOpened(i)||hanSilkBlocked()||!saveOK||hanSilkState()!==p)return false;
+ const d=HanSilkModel.defs[i],b=p.stores[i],t=timeline();if(b.bags===d.capacity||t.earned<12)return false;
+ const old={...b},money=t.earned;t.earned-=12;b.bags=d.capacity;b.phase='wait';b.elapsed=0;
+ if(!hanSilkPersist()){t.earned=money;Object.assign(b,old);return false}
+ return true;
+}
+function hanSilkDispatch(p){
+ if(hanSilkBlocked()||!saveOK||p!==hanSilkState())return false;
+ const old=p.stores.map(b=>({...b})),eps=hanSilkRate(true);
+ if(!HanSilkModel.dispatch(p,true,eps,hanSilkTarget()))return false;
+ if(!hanSilkPersist()){p.trip=null;p.stores=old;return false}return true;
+}
+function hanSilkRenderPanel(p,force=false){
+ const o=hanSilkEnvelope,d=o.dialog;if(!d?.open)return;
+ const ready=HanSilkModel.readyIds(p),rate=hanSilkRate(),target=hanSilkTarget(),quote=HanSilkModel.quote(ready.length,rate,target),maximum=HanSilkModel.quote(3,rate,target),t=hanSilkText;
+ const rows=HanSilkModel.defs.map((def,i)=>{
+  const b=p.stores[i],open=hanSilkOpened(i),full=b.bags===def.capacity,fill=100*b.bags/def.capacity;
+  let action=open&&!full&&!hanSilkBlocked()?'<button data-silk-action="fill" data-i="'+i+'"'+(timeline().earned<12?' disabled':'')+'>'+t(15)+'</button>':'';
+  if(o.confirm?.i===i)action='<div class="silk-confirm"><p>'+t(16)+'</p><button data-silk-action="confirm" data-i="'+i+'">'+t(17)+'</button> <button data-silk-action="cancel">'+t(18)+'</button></div>';
+  return '<div class="silk-row"><div class="silk-header"><b>'+t(i+1)+'</b><span>'+b.bags+' / '+def.capacity+'</span></div><div class="silk-fill"><i style="width:'+fill+'%"></i></div><p>'+t(6)+': '+hanSilkEta(i,p)+'</p>'+action+'</div>'
+ }).join('');
+ const trip=p.trip,controls=trip?'<p><b>'+t(12)+'</b> · '+t(13)+': '+hanSilkDuration(HanSilkModel.DURATION-trip.elapsed)+' · +'+fmt(trip.reward)+'</p>':'<button data-silk-action="send"'+(!ready.length||!quote||hanSilkBlocked()?' disabled':'')+'>'+t(11)+'</button>';
+ const html='<h2>'+t(0)+'</h2>'+rows+'<p>'+t(9)+': <b>'+fmt(quote)+'</b></p><p>'+t(10)+': <b>'+fmt(maximum)+'</b></p><p>'+t(14)+'</p><p>'+t(21)+'</p>'+controls+' <button data-silk-action="close">'+t(22)+'</button>';
+ if(force||o.key!==html){
+  const scroll=d.scrollTop,focus=d.contains(document.activeElement)?document.activeElement:null,action=focus?.dataset?.silkAction,idx=focus?.dataset?.i;
+  d.innerHTML=html;d.scrollTop=scroll;o.key=html;
+  if(action&&focus?.tagName==='BUTTON'){const next=[...d.querySelectorAll('button[data-silk-action]')].find(el=>el.dataset.silkAction===action&&el.dataset.i===idx);if(next&&!next.disabled)next.focus({preventScroll:true})}
+ }
+}
+function hanSilkRefreshEnvelope(p,ms){
+ const o=hanSilkEnvelope;if(!p&&!o.button)return;if(!o.button)hanSilkEnsureUI();if(!o.button)return;
+ const ready=p?HanSilkModel.readyIds(p).length:0,opened=p&&hanSilkOpened(0)&&!hanSilkBlocked();
+ // The unique Silk Road icon is always available after the first workshop,
+ // so the player can read ETA and choose the optional individual fill.
+ o.button.hidden=!opened;
+ if(!opened){if(o.dialog?.open)o.dialog.close();return}
+ if(ms-o.last<500)return;o.last=ms;
+ const badge=o.button.lastElementChild;badge.hidden=!ready;badge.textContent=String(ready||'');o.button.setAttribute('aria-label',hanSilkText(0)+(ready?' · '+ready:''));
+ if(o.dialog?.open&&!o.pressed)hanSilkRenderPanel(p);
+}
+window.iskraHanSilkInfo=()=>{const p=hanSilkState();return {ready:!!hanSilkImage(),phases:HanSilkModel.defs.map((d,i)=>hanSilkPhase(i)),opened:HanSilkModel.defs.map((d,i)=>hanSilkOpened(i)),state:p&&JSON.parse(JSON.stringify(p)),draws:hanSilkArt.draws,geometry:HanSilkModel.defs.map((d,i)=>hanSilkGeo(i)),routes:HanSilkModel.defs.map((d,i)=>hanSilkRoute(i)?.path??null)}};
+
+
 function readProgress(raw,inside=false){
  const data=JSON.parse(raw)
  if(!data||!Array.isArray(data.l)||![15,30].includes(data.l.length)||data.l[0]<1||
@@ -36365,7 +36667,7 @@ function paintValleyDecorShadows(){
  }
  const market=activeFlood()?hanMarketTile(v.a.key):null
  if(market)shadeHut(market,hanMarketRect())
- paintHanTempleGroundShadow(v,skyLights,opacity,snow);paintHanBambooShadow(v,skyLights,opacity)
+ paintHanTempleGroundShadow(v,skyLights,opacity,snow);paintHanBambooShadow(v,skyLights,opacity);hanSilkShadows(v,skyLights,opacity)
  paintHanReservoirGroundShadow(skyLights,opacity,snow)
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue
@@ -40267,6 +40569,7 @@ function paintGroundDepth(t,ms,flood,historic){
   queueHanTemple(scene,flood,add);queueHanBamboo(scene,flood,add)
    queueHanTempleMonks(flood,add,ms)
   queueHanReservoir(scene,flood,add)
+  queueHanSilkWorkshops(scene,flood,add,ms)
   paintSagaHomesteads(flood,add)
   if(mammothFieldEnabled)queueMammothLife(add,flood,ms)
   if(historicForegroundTrees.naturalWidth)for(let i=0;i<historicTreeSlots.length;i++)
@@ -41269,6 +41572,7 @@ function migrate(c,b,raw,local){
  h.longjiDiscovered=a.longjiDiscovered===true
  h.firstIce=normalizeFirstIce(a.firstIce)
  h.greatDroughtV1=normalizeGreatDrought(a.greatDroughtV1)
+ h.hanSilkV1=HanSilkModel.normalize(a.hanSilkV1,c.runs)
  h.weeklyReleasePrestigeM=Number.isSafeInteger(a.weeklyReleasePrestigeM)&&a.weeklyReleasePrestigeM>=1?a.weeklyReleasePrestigeM:h.greatDroughtV1?.releasePrestigeM??null
  h.earlyPrestigeOfferV1=normalizeEarlyPrestigeOffer(a.earlyPrestigeOfferV1,c.runs)
  h.earlyClimateCycles=[0,1].map(i=>Number.isSafeInteger(a.earlyClimateCycles?.[i])?Math.max(0,Math.min(1e9,a.earlyClimateCycles[i])):i===0?Math.max(0,Math.min(1e9,c.runs)):Math.max(0,Math.min(1e9,Number(a.greatDroughtV1?.outcome==='lost'))))
@@ -48768,7 +49072,7 @@ const earlyWonderLevel=25,earlyWonderReferenceSeconds=300;
 /* ISKRA_ERA_REPLAY_V1. Two released eras, shared permanent account,
  * independent active settlement slots. Only active slot produces income. */
 const ERA_REPLAY_LIMIT=2;
-const eraReplayScopedKeys=['nordostFront','boraWinterV1','summerDrought','groundSnowV1','weatherJoyV1','barracksConstructionV1','tribeCampaignV1','hanReservoirV2','earlyPrestigeOfferV1','questCycle','regionalExpeditionDoneV1'];
+const eraReplayScopedKeys=['nordostFront','boraWinterV1','summerDrought','groundSnowV1','weatherJoyV1','barracksConstructionV1','tribeCampaignV1','hanReservoirV2','hanSilkV1','earlyPrestigeOfferV1','questCycle','regionalExpeditionDoneV1'];
 const eraReplayCopy={
  ru:['Открытые эпохи','Продолжить','Начать заново','Текущая эпоха','Начать эту эпоху с первого цикла?','Будут сброшены энергия, уровни источников, местные открытия и задания, престиж текущих циклов и попытка катастрофы только выбранной эпохи. Другие эпохи, коллекция, уникальные артефакты и постоянные награды сохранятся.','Отмена','Подтвердить сброс','Сначала завершите текущую катастрофу, битву, экспедицию или строительство чуда.','Энергия','ур.','Другие эпохи не приносят доход, пока вы играете здесь.','ЭПОХА','Первая искра','Пламя дракона'],
  en:['Unlocked eras','Resume','Start over','Current era','Restart this era from its first cycle?','Only this era’s energy, source levels, local discoveries/quests, cycle prestige and disaster attempts are reset. Other eras, collections, unique artifacts and permanent rewards are kept.','Cancel','Confirm reset','Finish the current disaster, battle, expedition or wonder construction first.','Energy','Lv.','Inactive eras do not earn income while you play here.','ERA','First Spark','Dragon’s Flame'],
@@ -54758,7 +55062,7 @@ tribeEnvelope.addEventListener('click',e=>{e.preventDefault();e.stopPropagation(
 
 tribeNeighbourButton.addEventListener('click',()=>openTribeIncoming(true))
 function paintFixedMapStatus(){
- paintNeighbourBadge();syncHolidayNotice();paintMoonStatus()
+ paintNeighbourBadge();syncHolidayNotice();paintMoonStatus();if(!hanSilkAllowed()&&hanSilkEnvelope.button)hanSilkRefreshEnvelope(null,performance.now())
  const season=climate(),shown=dominantWeatherVisual(),goal=weatherVisual.target
  const d=describeMapWeather(shown,goal)
  const brief=weatherBriefAt(undefined,shown)
@@ -56806,6 +57110,7 @@ btn('Престиж: показать выбор',()=>{safe();if(epoch>1)throw E
  menu('Домики · энергия цикла',[['0','0% · 0'],['25','25%'],['50','50%'],['75','75%'],['100','100%']],value=>{
   safe();if(epoch>1)throw Error('Выберите I или II эпоху');closePanels();s.sum=earlyPrestigeEarnedTarget()*Number(value)/100;advance();economy();return apply()
  });
+ menu('Шёлковый путь · склады',[['0','0 готовых'],['1','1 готовый'],['2','2 готовых'],['3','3 готовых'],['trip','Возвращение каравана']],value=>{safe();if(epoch!==1)setEra(1);stopEvents();closePanels();s.sum=Math.max(s.sum,earlyPrestigeEarnedTarget(1));for(const i of [4,5])s.l[i]=Math.max(s.l[i],75);archive().earlyPrestigeOfferV1={era:1,run:s.c.runs};advance();economy();const p=hanSilkState(true);if(value==='trip'){if(!p.trip)throw Error('Сначала отправьте караван через письмо');p.trip.elapsed=HanSilkModel.DURATION-50}else{p.trip=null;for(let i=0;i<3;i++){p.stores[i].bags=i<Number(value)?HanSilkModel.defs[i].capacity:0;p.stores[i].elapsed=0;p.stores[i].phase='wait'}timeline().earned=Math.max(timeline().earned,48)}save();return apply()});
  menu('Великая засуха · стадия',[['0','0% · начало'],['25','25% · выгорание'],['50','50% · сухая почва'],['75','75% · запустение'],['95','95% · сухое русло'],['99.8','99,8% · финал'],['live','Продолжить испытание']],value=>{
    safe();if(value==='live'){window.iskraDroughtLabHold=false;greatDroughtClock.last=null;return apply()}
    if(!activeGreatDrought())disaster('great-drought');closePanels();const p=activeGreatDrought();if(!p)throw Error('Засуха недоступна');p.briefSeen=true;p.elapsed=GREAT_DROUGHT_MS*Number(value)/100;window.iskraDroughtLabHold=true;greatDroughtClock.last=null;return apply()
