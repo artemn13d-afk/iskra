@@ -3342,8 +3342,8 @@ function draw(p,x,y,h,bearing){
   const frame=falling?Math.round(clamp01(p.fallProgress??0)*(actionFrames-1)):act?((Math.floor((p.gait??phase*20)*.50)%actionFrames)+actionFrames)%actionFrames:moving?(far?hanFarRoadLOD.frame:((Math.floor(phase*30)%30)+30)%30):30;
   const poseAtlas=idle?idleAtlas:falling?actionBank.falling:act?actionBank.poses:atlas,poseRow=idle?appearance:appearance*4+direction+(act&&action==='attack'?8:0);
   const height=h*1.14,sw=falling?fallW:S,sh=falling?fallH:S,w=height*aspect*sw/S,bodyH=height*sh/S,dx=-w*.5,dy=-height*.927,sx=(idle?direction:frame)*sw,sy=poseRow*sh;
-  const manual=window.iskraHanWarStateOptOut!==true&&mobileMeadow.matches&&!!p.weapon&&!p.farmCargo&&!(p.social>21),oldAlpha=ctx.globalAlpha;
-  if(!manual)ctx.save();ctx.globalAlpha*=p.alpha??1;
+  const manual=window.iskraHanWarStateOptOut!==true&&!p.farmCargo&&!(p.social>21)&&(mobileMeadow.matches&&!!p.weapon||epoch===1&&s.c.world===0&&!activeFlood()&&!window.iskraHanResidentStateOptOut),oldAlpha=ctx.globalAlpha,actorAlpha=p.alpha??1;
+  if(!manual)ctx.save();if(actorAlpha!==1)ctx.globalAlpha=oldAlpha*actorAlpha;
   const cast=paintMeadowActorShadow(poseAtlas,sx,sy,sw,sh,x,y,dx,dy,w,bodyH,falling?'fallen':'human');
   if(!cast&&!activeFlood()){ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);oval(0,0,h*.23,h*.048,'#1c1c128f');ctx.restore()}
   (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(poseAtlas,sx,sy,sw,sh,x+dx,y+dy,w,bodyH);if(act)actionStats[action==='fall'?'fallDraws':action==='attack'?'attackDraws':'greetDraws']++;
@@ -3351,7 +3351,7 @@ function draw(p,x,y,h,bearing){
   // with the actual animated person, rather than a static carrying sprite.
   if(p.farmCargo){ctx.save();ctx.translate(x,y);ctx.scale(h*aspect,h);drawFarmCarry(ctx,p);ctx.restore()}
   if(p.social>21)oval(x+h*.12*aspect,y-h*1.12,h*.115*aspect,h*.10,'#fff5d5');
-  if(manual)ctx.globalAlpha=oldAlpha;else ctx.restore();draws++;if(moving)walking++;else standing++;
+  if(manual){if(actorAlpha!==1)ctx.globalAlpha=oldAlpha}else ctx.restore();draws++;if(moving)walking++;else standing++;
   if(far){hanFarRoadLOD.draws++;hanFarRoadLOD.mask|=1<<(appearance*4+direction)}else if(moving&&!act)hanFarRoadLOD.animated++;
  recent.set(p.j??0,{frame,moving,idle,direction,appearance,x,y,farLOD:far,action:act?action:null});return true
  }
@@ -3678,10 +3678,10 @@ im.onload=()=>{im.decode().then(()=>{if(im.complete&&im.naturalWidth===sw*20&&im
   // All source strips registered back to original pivot (112,144),
   // unified source crop x=76,y=34,w=72,h=120.
   const dx=-36*z*aspect,dy=-110*z,w=72*z*aspect,dh=120*z;
-  ctx.save();ctx.globalAlpha*=p.alpha??1;
+  const manual=epoch===1&&s.c.world===0&&!activeFlood()&&!window.iskraHanResidentStateOptOut,oldAlpha=ctx.globalAlpha,actorAlpha=p.alpha??1;if(!manual)ctx.save();if(actorAlpha!==1)ctx.globalAlpha=oldAlpha*actorAlpha;
   const cast=paintMeadowActorShadow(poseAtlas,sx,sy,sw,sh,x,y,dx,dy,w,dh);
   if(!cast&&!activeFlood()){ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);oval(0,0,h*.23,h*.048,'#1c1c128f');ctx.restore()}
-  (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(poseAtlas,sx,sy,sw,sh,x+dx,y+dy,w,dh);ctx.restore();
+  (window.iskraActorDraw||((...a)=>ctx.drawImage(...a)))(poseAtlas,sx,sy,sw,sh,x+dx,y+dy,w,dh);if(manual){if(actorAlpha!==1)ctx.globalAlpha=oldAlpha}else ctx.restore();
   state.draws++;if(cast)state.shadows++;state.last={role:p.hanLegacyRole,yaw,frame:f,idle,idleYaw:idle?idleYaw:null,sx,sy,sw,sh};
   return true
  }
@@ -3718,7 +3718,7 @@ im.onload=()=>{im.decode().then(()=>{if(im.complete&&im.naturalWidth===sw*20&&im
   if(!active()||streetSheltering()||nightRestFactor()!==1)return;
   const h=walkerSceneH(y);if(draw(p,x,y,h,p.yaw64))stampTroddenSnow(p,x,y,h)
  };
- window.iskraHanLegacy64Draw=draw;
+ window.iskraHanLegacy64Draw=draw;window.iskraHanResidentStateReady=true;
  const nativeAdvance=window.advance;
  if(typeof nativeAdvance==='function')window.advance=function(...args){
   const result=nativeAdvance.apply(this,args);if(!active()&&packs.size)clear();return result
@@ -4692,6 +4692,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   bank.set(spread,p);return p;
  }
  window.paintHanTroddenRoadsWork=function*(q,paths,v,snow){
+ if(window.iskraHanMarketTrailWork){const market=paths.filter(p=>p.hanMarketLane);if(market.length){const ordinary=paths.filter(p=>!p.hanMarketLane);if(ordinary.length)yield*window.paintHanTroddenRoadsWork(q,ordinary,v,snow);yield*window.iskraHanMarketTrailWork(q,market,v,snow);return;}}
   if(epoch!==1||s.c.world!==0)return yield* native.call(this,q,paths,v,snow);
   const tile=earthTile();
   if(!tile)return yield* native.call(this,q,paths,v,snow);
@@ -5793,6 +5794,22 @@ document.addEventListener('DOMContentLoaded',()=>{
  // ISKRA_ACTOR_SHADOW_STRIPS_V24: a row+softness strip retains every gait
  // frame at native mask pixels, at one fifth (or one tenth) of a page.
  const strips=new Map(),compressedPages=new Map();let stripBytes=0,compressedBytes=0,stripInFlight=0,cacheMobile=null;
+ // ISKRA_ACTOR_STRIP_REVISIT_V65: avoid immediate decode/re-eviction of
+ // just-discarded exact rows. Only suppress a visible request when this
+ // precise frame and softness already has its original native mask.
+ const recentlyEvictedStrip=new Map();
+ function noteEvictedStrip(k){
+  recentlyEvictedStrip.delete(k);recentlyEvictedStrip.set(k,performance.now());
+  while(recentlyEvictedStrip.size>128)recentlyEvictedStrip.delete(recentlyEvictedStrip.keys().next().value);
+ }
+ function stripRevisitDeferred(key,speculative,nativeCached){
+  if(window.iskraActorStripRevisitOptOut)return false;
+  const at=recentlyEvictedStrip.get(key);if(at===undefined)return false;
+  if(performance.now()-at>=1500){recentlyEvictedStrip.delete(key);return false}
+  if(!speculative&&!nativeCached?.())return false;
+  stats.stripRevisitDeferred=(stats.stripRevisitDeferred||0)+1;return true;
+ }
+
  Object.assign(stats,{stripHit:0,stripBuilt:0,stripPending:0,stripEvict:0,rangeCacheHit:0,rangeCacheEvict:0,directStripHit:0,directStripReady:0,directStripRequested:0,directStripFailed:0,rangeBytes:0,directRangeBytes:0,directRangeRequests:0,pageDecodedBytes:0,directDecodedBytes:0});
  let generation=0,era=-1,world=-1,jobs=[],jobKeys=new Set(),pending=false,queuedMaskWarm=0,queuedProceduralWarm=0;
  Object.assign(stats,{maskWarmDropped:0,maskWarmThrottled:0,maskWarmQueuePeak:0,proceduralWarmDropped:0,proceduralWarmThrottled:0,proceduralWarmQueuePeak:0,proceduralWarmSkippedCached:0});
@@ -6007,13 +6024,13 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(!candidate)candidate=[k,r];
    }
    if(!candidate)break;
-   const [key,r]=candidate;strips.delete(key);stripBytes-=r.bytes;r.im.close?.();stats.stripEvict++;
+   const [key,r]=candidate;strips.delete(key);noteEvictedStrip(key);stripBytes-=r.bytes;r.im.close?.();stats.stripEvict++;
    if(r.speculative)stats.stripSpeculativeEvict=(stats.stripSpeculativeEvict||0)+1
   }
  }
  function compressedGet(key){const b=compressedPages.get(key);if(!b)return null;compressedPages.delete(key);compressedPages.set(key,b);stats.rangeCacheHit++;return b}
  function compressedPut(key,b){if(!useStrips()||b.size>compressedBudget())return;const old=compressedPages.get(key);if(old){compressedPages.delete(key);compressedBytes-=old.size}while(compressedPages.size&&compressedBytes+b.size>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}compressedPages.set(key,b);compressedBytes+=b.size}
- function clear(){generation++;clearHanSoftSheets();jobs=[];queuedMaskWarm=0;queuedProceduralWarm=0;jobKeys.clear();for(const r of pages.values())r.im?.close?.();for(const r of strips.values())r.im?.close?.();for(const r of spriteLRU.values()){r.im?.close?.();r.bank.delete(r.key)}pages.clear();strips.clear();directRetry.clear();compressedPages.clear();stripBytes=compressedBytes=stripInFlight=0;cacheMobile=null;for(const f of files.values())f.bulkController?.abort();files.clear();spriteLRU.clear();stats.packBytes=stats.frameBytes=0}
+ function clear(){generation++;clearHanSoftSheets();jobs=[];queuedMaskWarm=0;queuedProceduralWarm=0;jobKeys.clear();for(const r of pages.values())r.im?.close?.();for(const r of strips.values())r.im?.close?.();for(const r of spriteLRU.values()){r.im?.close?.();r.bank.delete(r.key)}pages.clear();strips.clear();recentlyEvictedStrip.clear();directRetry.clear();compressedPages.clear();stripBytes=compressedBytes=stripInFlight=0;cacheMobile=null;for(const f of files.values())f.bulkController?.abort();files.clear();spriteLRU.clear();stats.packBytes=stats.frameBytes=0}
  window.syncActorMaskEra=function(){if(era!==epoch||world!==s.c.world){era=epoch;world=s.c.world;clear()}const mobile=mobileMeadow.matches+':'+stripBudget();if(cacheMobile!==mobile){cacheMobile=mobile;trimPages(null);trimHanSoftSheets(null);trimStrips(null);while(compressedPages.size&&compressedBytes>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}}return nativeSync.apply(this,arguments)}
  const manifest={"han-extra-citizens-v1.webp":{"file":"han-extra-citizens-v1-exact-shadows-v2.bin","sw":112,"sh":112,"frames":31,"rows":8,"group":1,"w":38,"h":38,"unit":[56,56],"pages":[[0,50530],[50530,98666],[98666,149788],[149788,199828],[199828,249848],[249848,299070],[299070,349444],[349444,399700]],"mime":"image/webp"},"han-legacy64-man-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-woman-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-elder-mobile-v1.webp":{"file":"han-legacy64-elder-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74048],[74048,149766],[149766,228662],[228662,308116],[308116,387034],[387034,462730],[462730,537308],[537308,607374],[607374,670040],[670040,742004],[742004,816718],[816718,894308],[894308,972490],[972490,1051714],[1051714,1129448],[1129448,1205142],[1205142,1280086],[1280086,1355406],[1355406,1434156],[1434156,1513196],[1513196,1592394],[1592394,1667130],[1667130,1739606],[1739606,1808970],[1808970,1871764],[1871764,1942830],[1942830,2016794],[2016794,2093170],[2093170,2170242],[2170242,2248506],[2248506,2325404],[2325404,2401390]],"mime":"image/webp"},"han-legacy64-man-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-woman-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-elder-desktop-v1.webp":{"file":"han-legacy64-elder-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,68936],[68936,138948],[138948,212386],[212386,286394],[286394,360036],[360036,431046],[431046,500400],[500400,565120],[565120,624188],[624188,692050],[692050,762438],[762438,834978],[834978,908290],[908290,982754],[982754,1056236],[1056236,1127504],[1127504,1197804],[1197804,1268518],[1268518,1342936],[1342936,1417472],[1417472,1491908],[1491908,1562126],[1562126,1630096],[1630096,1695046],[1695046,1754506],[1754506,1820942],[1820942,1890038],[1890038,1961168],[1961168,2032954],[2032954,2106468],[2106468,2178610],[2178610,2249306]],"mime":"image/webp"}};
  // ISKRA_ACTOR_OFFLINE_SHADOW_STRIPS_V25. Losslessly repartitioned from the
@@ -6094,9 +6111,10 @@ if(bulkEligible&&f.bulk&&!f.full){let timer;await Promise.race([f.bulk,new Promi
  // A new strip is already a complete image: one Range fetch and one
  // decode, no large-page allocation and no createImageBitmap crop.
  // If the new asset cannot be fetched, use the original page path.
- function shadowStripDirect(key,r,y,k,speculative=false){
+ function shadowStripDirect(key,r,y,k,speculative=false,nativeCached=null){
   const entry=directStripManifest[r.pack.file],info=entry?.ranges[y*5+k];if(!useDirectStrips()||!info)return false
   if(strips.has(key)){if(!speculative)strips.get(key).speculative=false;return true}
+if(stripRevisitDeferred(key,speculative,nativeCached))return false;
   if((directRetry.get(key)??0)>performance.now()){
    // A previous 200/failed Range must not suppress a row when the exact
    // complete file arrived in the meantime. No new HTTP request is needed.
@@ -6135,7 +6153,7 @@ if(bulkEligible&&f.bulk&&!f.full){let timer;await Promise.race([f.bulk,new Promi
     }
     const stripKey=shadowStripKey(r,y,k),strip=useStrips()?shadowStripGet(stripKey):null;
     if(strip){warmLegacyShadowNeighbors(r,im,y,k);stats.packHit++;const hit=exactMaskDescriptor(strip,f,0,pad,w,h,unit,true);if(armed){armed=false;sample={im,sx,sy,sw,sh,soft,hit}}return hit}
-    const direct=shadowStripDirect(stripKey,r,y,k);warmLegacyShadowNeighbors(r,im,y,k);
+    const direct=shadowStripDirect(stripKey,r,y,k,false,()=>window.iskraActorNativeMaskCached?.(im,sx,sy,sw,sh,soft));warmLegacyShadowNeighbors(r,im,y,k);
     const existing=!window.iskraUrgentRangeOptOut&&pages.get(r.pack.file+':'+group)?.im,sheet=existing||(direct?null:requestPage(r,group,true));if(sheet){if(useStrips()){shadowStripWarm(stripKey,r,y,k,sheet);warmLegacyShadowNeighbors(r,im,y,k)}
      // Exact lossless pre-baked raster, one current authored pose. The
      // original geometric anchor, softness, light and compositing are live.
@@ -6336,12 +6354,13 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  function* plazaWork(q,v,snow){
   const soil=window.iskraHanRoadSoilPattern?.(q)||firstSoilPattern(q),season=v.a.key;
-  const tones={spring:'104,99,81',summer:'112,104,86',autumn:'120,108,89',winter:'153,152,141'};
+  const tones={spring:'135,123,95',summer:'143,127,99',autumn:'146,120,93',winter:'161,161,148'};
   const fill=(k,style,a)=>{q.globalAlpha=a;q.fillStyle=style;q.fill(plazaShape(k))};
   q.save();
   for(const [k,a] of [[1.27,.045],[1.17,.085],[1.09,.16],[1.02,.21]]){fill(k,'rgb('+tones[season]+')',a*(1-.35*snow));yield;}
   if(soil){
-   for(const [k,a] of [[1.10,.10],[1.02,.21],[.95,.28],[.87,.40],[.75,.41],[.57,.25]]){fill(k,soil,a*(1-.32*snow));yield;}
+   for(const[k,a]of[[1.10,.07],[1.02,.12],[.95,.18],[.87,.26],[.75,.27],[.57,.18]]){fill(k,soil,a*(1-.52*snow));yield;}
+ fill(.94,'rgb('+tones[season]+')',.22*(1-.45*snow));yield;
   }else fill(.91,'rgb('+tones[season]+')',.59*(1-.33*snow));
   if(snow>.01)fill(.97,'rgb(151,154,143)',.57*snow);
   // Small matte patches of compacted soil and grains of gravel; baked once.
@@ -6357,7 +6376,82 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  // Render directly into the actual native Han hut trail raster, before
  // its roads and native tree/snow masking; no independent screen overlay.
- window.iskraHanMarketPlazaWork=function*(q,v,snow){if(active()&&plan)yield* plazaWork(q,v,snow)};
+ // ISKRA_HAN_MARKET_PATHS_V2 — dedicated hand-trodden paths, same collision-safe walking routes.
+// This generator is only called by the existing amortized static terrain raster build.
+const marketTrailShapes=new WeakMap();
+function marketTrailGeometry(paths){
+ const g=hanRoadGeometry(paths),cached=marketTrailShapes.get(g);if(cached)return cached;
+ const radius=([x,y])=>Math.hypot((x-hanMarket.x)/25.2,(y-251.6)/11.6);
+ // The route planner stops at a safe square entrance. Extend only the visual
+ // earth apron a short distance into the compacted plaza, never the walk route.
+ const direction=p=>Math.atan2((p[1]-251.6)/11.6,(p[0]-hanMarket.x)/25.2);
+ const delta=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
+ // Merging two nearby visual invitations avoids forked, parallel dark marks
+ // from a short stall mouth and a public walking path serving the same entrance.
+ const served=paths.filter(p=>!p.marketPlazaOnly).map(p=>direction(radius(p[0])<radius(p.at(-1))?p[0]:p.at(-1)));
+ const chosen=paths.filter(p=>{if(!p.marketPlazaOnly)return true;const a=direction(radius(p[0])>radius(p.at(-1))?p[0]:p.at(-1));if(served.some(b=>delta(a,b)<.73))return false;served.push(a);return true;});
+ const paintPaths=chosen.map(path=>{
+  const a=path[0],b=path.at(-1),start=radius(a)<=radius(b),end=start?a:b,d=radius(end);
+  if(d<=.72||d>1.67)return path;
+  const scale=Math.max(.72/d,1-7/Math.max(1,Math.hypot(end[0]-hanMarket.x,end[1]-251.6))),inside=[hanMarket.x+(end[0]-hanMarket.x)*scale,251.6+(end[1]-251.6)*scale];
+  const pts=Array.from({length:5},(_,i)=>[inside[0]+(end[0]-inside[0])*i/5,inside[1]+(end[1]-inside[1])*i/5]);
+  const out=start?[...pts,...path]:[...path,...pts.reverse()];return Object.assign(out,{kind:path.kind,trailTraffic:path.trailTraffic,hanMarketLane:true,marketPlazaOnly:path.marketPlazaOnly});
+ });
+ const bank=new Map(),rows=hanEarthRibbons(paintPaths).map((line,k)=>{
+  const path=chosen[k],internal=!!path.marketPlazaOnly;
+  return line.map((r,j)=>{
+   const a=line[Math.max(0,j-1)].v,b=line[Math.min(line.length-1,j+1)].v;
+   // Round A* corners by < half a world unit without modifying actor routes or clearance.
+   const x=r.v[0],y=r.v[1],v=[x+Math.max(-.32,Math.min(.32,((a[0]+b[0])*.5-x)*.55)),y+Math.max(-.30,Math.min(.30,((a[1]+b[1])*.5-y)*.55))];
+   const radius=Math.hypot((x-hanMarket.x)/25.2,(y-251.6)/11.6),throat=Math.exp(-(((radius-1.0)*3.9)**2));
+   const tip=internal?.42+.58*clamp01(radius/.94):.72+.28*clamp01(r.d/4.0);
+   const irregular=1+.14*Math.sin(r.d*.32+k*2.7)+.065*Math.sin(r.d*1.14+k*.8);
+   const w=Math.max(.56,r.w)*tip*(1+.36*throat)*irregular;
+   return {...r,v,w,radius};
+  });
+ });
+ const result={rows,bank};marketTrailShapes.set(g,result);return result;
+}
+function marketTrailShape(g,spread){
+ if(g.bank.has(spread))return g.bank.get(spread);
+ const p=new Path2D();
+ for(let k=0;k<g.rows.length;k++){
+  const rows=g.rows[k];if(rows.length<2)continue;
+  for(const side of[1,-1])for(let i=0;i<rows.length;i++){
+   const r=rows[side===1?i:rows.length-1-i],wave=1+.13*Math.sin(r.d*.54+k*1.8+side)+.05*Math.sin(r.d*1.66+k+side*2.2);
+   const a=roadShift(r.v,r.n,side*r.w*spread*wave);if(side===1&&i===0)p.moveTo(...a);else p.lineTo(...a);
+  }
+  p.closePath();
+ }
+ g.bank.set(spread,p);return p;
+}
+function* marketTrailWork(q,paths,v,snow){
+ const g=marketTrailGeometry(paths),soil=window.iskraHanRoadSoilPattern?.(q)||firstSoilPattern(q),season=v.a.key;
+ const colors={spring:[[118,113,72],[154,134,96],[174,150,111]],summer:[[122,111,71],[160,137,97],[181,155,113]],autumn:[[129,108,71],[157,126,94],[180,146,111]],winter:[[142,147,138],[159,154,136],[181,176,160]]}[season]||[[118,113,72],[154,134,96],[174,150,111]];
+ const tone=n=>'rgb('+colors[n].map((c,i)=>Math.round(c+([165,166,154][i]-c)*snow*.76)).join(',')+')';
+ const fill=(spread,color,a)=>{q.globalAlpha=a;q.fillStyle=color;q.fill(marketTrailShape(g,spread));q.globalAlpha=1};
+ q.save();
+ // The feathered grass/earth shoulder naturally fans out where each route meets the square.
+ for(const [w,a] of [[1.82,.065],[1.56,.105],[1.31,.16]]){fill(w,tone(0),a*(1-.38*snow));yield;}
+ fill(1.13,tone(1),.31*(1-.25*snow));yield;
+ fill(.93,tone(1),.50*(1-.23*snow));yield;
+ if(soil){fill(.93,soil,.19*(1-.58*snow));yield;fill(.68,soil,.19*(1-.58*snow));yield;}
+ fill(.81,tone(2),.15*(1-.47*snow));yield;
+ if(snow>.008){fill(1.17,'rgb(173,180,174)',.46*snow);yield;}
+ // Small weathered flecks; no hard dark centre stripe, and no per-frame draw.
+ q.save();q.clip(marketTrailShape(g,1.30));let count=0;
+ for(let k=0;k<g.rows.length;k++)for(let j=2;j<g.rows[k].length-1;j++){
+  if(++count%54===0)yield;
+  const r=g.rows[k][j],a=sceneryRandom(k+2371,j),b=sceneryRandom(k+2372,j),z=roadDepth(r.v[1]);
+  if(a<.61)continue;
+  const [x,y]=roadShift(r.v,r.n,r.w*(b-.5)*2.1);
+  q.globalAlpha=(a>.83?.23:.18)*(1-.66*snow);q.fillStyle=a>.83?tone(0):tone(2);q.beginPath();q.ellipse(x,y,z*(.26+.54*b)*aspect,z*(.14+.27*a),0,0,Math.PI*2);q.fill();
+ }
+ q.restore();q.restore();
+}
+window.iskraHanMarketTrailWork=marketTrailWork;
+
+window.iskraHanMarketPlazaWork=function*(q,v,snow){if(active()&&plan)yield* plazaWork(q,v,snow)};
  window.iskraHanMarketPlazaPaint=(q,v,snow)=>{drainTerrainRaster(window.iskraHanMarketPlazaWork(q,v,snow))};
  hanHutTrailRaster.key='';troddenPathLayers.delete('han-hut-paths');
  const people=Array.from({length:6},(_,j)=>({j:2000+j,hanExtraAppearance:j&1,alpha:1,moving:false,nightHidden:false,initialized:false}));
