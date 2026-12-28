@@ -12615,32 +12615,116 @@ function hanSilkEta(i,p){
  else if(b.phase==='return')remaining+=travel;
  return '~'+hanSilkDuration(remaining)
 }
+// ISKRA_HAN_SILK_POINTER_V2 — dedicated trusted pointer routing, no synthetic clicks.
+function hanSilkPointerAccept(press,up,button,now){
+ return !!press&&!press.moved&&!!button&&up.isTrusted&&up.isPrimary!==false&&up.button===0&&
+  press.id===up.pointerId&&press.button===button&&press.action===button.dataset.silkAction&&
+  press.i===button.dataset.i&&now-press.at<=1200&&now>=press.at&&
+  Math.hypot(up.clientX-press.x,up.clientY-press.y)<=8&&!button.disabled;
+}
+function hanSilkInstallPointer(d,o){
+ const diag=!!window.iskraLabControls&&new URLSearchParams(location.search).get('silktrace')==='1';
+ const logs=[];let press=null, consumed=null, gestureSerial=0;
+ const name=node=>node instanceof Element?node.tagName+(node.id?'#'+node.id:'')+(node.dataset?.silkAction?'[silk='+node.dataset.silkAction+':'+(node.dataset.i??'')+']':''):String(node?.nodeName??'null');
+ const eventButton=e=>{
+  const direct=e.target instanceof Element?e.target.closest('button[data-silk-action]'):null;
+  // Hit-test independently: a top-layer backdrop or an intervening overlay
+  // is never treated as a specific button just from its rectangle.
+  const node=document.elementFromPoint(e.clientX,e.clientY);
+  const hit=node instanceof Element?node.closest('button[data-silk-action]'):null;
+  if(hit&&d.contains(hit)&&!hit.disabled&&(!direct||direct===hit))return hit;
+  return null;
+ };
+ function trace(e,reason=''){
+  if(!diag)return;
+  const hit=Number.isFinite(e.clientX)?document.elementFromPoint(e.clientX,e.clientY):null;
+  const path=e.composedPath?.().slice(0,6).map(name).join('>');
+  logs.push(e.type+' '+(e.isTrusted?'T':'U')+' '+(e.pointerType||'')+' '+Math.round(e.clientX||0)+','+Math.round(e.clientY||0)+' '+name(e.target)+' hit='+name(hit)+' '+reason+' path='+path);
+  if(logs.length>10)logs.shift();renderTrace();
+ }
+ function renderTrace(){
+  if(!diag||!d.open)return;
+  let p=d.querySelector('#hanSilkTrace');if(!p){p=document.createElement('pre');p.id='hanSilkTrace';p.setAttribute('aria-hidden','true');p.style.cssText='position:fixed;left:2px;right:2px;bottom:2px;z-index:9999;margin:0;max-height:95px;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;background:#19140f;color:#ffdca1;padding:3px;font:10px/1.1 monospace';d.append(p)}
+  p.textContent=logs.join('\n');
+ }
+ if(diag)window.iskraSilkPointerTrace=()=>logs.slice();
+ const current=()=>d.open&&document.querySelectorAll('dialog[open]').length>0&&[...document.querySelectorAll('dialog[open]')].at(-1)===d;
+ function unlock(){clearTimeout(o.pressRelease);o.pressed=false}
+ function cancel(){press=null;unlock()}
+ function invoke(button,e){
+  if(!e.isTrusted||button.disabled||!d.open||!d.contains(button))return false;
+  const action=button.dataset.silkAction,p=hanSilkState();if(action==='close'){d.close();return true}if(!p||hanSilkBlocked())return false;
+  const i=+button.dataset.i;
+  if(action==='fill'){o.confirm={i,owner:s.c,run:s.c.runs,state:p};hanSilkRenderPanel(p,true);return true}
+  if(action==='cancel'){o.confirm=null;hanSilkRenderPanel(p,true);return true}
+  if(action==='confirm'){
+   const q=o.confirm;o.confirm=null;
+   if(!q||q.i!==i||q.owner!==s.c||q.run!==s.c.runs||q.state!==p||!hanSilkBoost(p,i))rememberHudEvent(hanSilkText(19));
+   hanSilkRenderPanel(p,true);return true;
+  }
+  if(action==='send'){hanSilkDispatch(p);hanSilkRenderPanel(p,true);return true}
+  return false
+ }
+ // Document capture is necessary even when a host retargets a native
+ // modal event to the dialog. Hit tests must still resolve the SAME visible
+ // enabled button at both ends of a genuine primary press.
+ document.addEventListener('pointerdown',e=>{
+  if(e.isTrusted&&e.button===0&&e.isPrimary!==false)consumed=null;
+  if(!current())return;trace(e);
+  if(!e.isTrusted||e.button!==0||e.isPrimary===false)return;
+  // A fresh physical press has discarded any previous click token.
+  clearTimeout(o.pressRelease);o.pressed=true;
+  const b=eventButton(e);
+  press=b?{id:e.pointerId,x:e.clientX,y:e.clientY,button:b,action:b.dataset.silkAction,i:b.dataset.i,at:performance.now(),serial:++gestureSerial}:null;
+  if(!b)o.pressRelease=setTimeout(unlock,1200);
+ },{capture:true,passive:true});
+ document.addEventListener('pointerup',e=>{
+  if(!d.open)return;
+  const old=press;if(!old||e.pointerId!==old.id){trace(e,'no matching press');if(!old)unlock();return}
+  press=null;const b=eventButton(e),now=performance.now();
+  const valid=current()&&hanSilkPointerAccept(old,e,b,now);
+  trace(e,valid?'accepted':'rejected');unlock();
+  if(!valid)return;
+  // Save before invoking, because a successful action may remove its own
+  // button or close the modal. Never dispatch a second action from click.
+  consumed={at:now,id:e.pointerId,x:e.clientX,y:e.clientY,serial:old.serial};
+  e.preventDefault();e.stopImmediatePropagation();
+  invoke(b,e);renderTrace();
+ },{capture:true,passive:false});
+ document.addEventListener('pointermove',e=>{if(press?.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>8)press.moved=true},{capture:true,passive:true});
+ document.addEventListener('pointercancel',e=>{if(press?.id===e.pointerId){trace(e,'cancelled');cancel()}},{capture:true,passive:true});
+ document.addEventListener('click',e=>{
+  const now=performance.now(),inside=d.open&&(d.contains(e.target)||e.target===d);
+  // Release may remove clicked button or close dialog, with native click
+  // retargeted to page. Suppress only the exact corresponding trusted mouse/
+  // touch click, not a keyboard click nor a separate new press.
+  const duplicate=consumed&&e.isTrusted&&e.detail>0&&now-consumed.at<=1000&&
+    (!Number.isFinite(e.pointerId)||e.pointerId<0||e.pointerId===consumed.id)&&Math.hypot(e.clientX-consumed.x,e.clientY-consumed.y)<=8;
+  if(duplicate){consumed=null;trace(e,'duplicate suppressed');e.preventDefault();e.stopImmediatePropagation();return}
+  if(!inside)return;trace(e);
+  const b=e.target instanceof Element?e.target.closest('button[data-silk-action]'):null;
+  if(!b||!d.contains(b)||b.disabled)return;
+  // Keyboard/accessible activation retains the browser's real trusted
+  // click. Pointer clicks lacking a validated release are not fallback
+  // spending actions. No untrusted invocation for paid actions.
+  if(!e.isTrusted||e.detail!==0){trace(e,'pointer click ignored');e.preventDefault();e.stopImmediatePropagation();return}
+  unlock();e.preventDefault();e.stopImmediatePropagation();invoke(b,e);renderTrace();
+ },true);
+ d.addEventListener('close',cancel);
+ d.addEventListener('cancel',cancel);
+ window.addEventListener('blur',cancel,{passive:true});
+}
+
 function hanSilkEnsureUI(){
  const o=hanSilkEnvelope;if(o.button)return;
- const style=document.createElement('style');style.textContent='#hanSilkEnvelope[hidden]{display:none!important}#scene>#hanSilkEnvelope{position:absolute;z-index:16;bottom:6px;right:47px;width:44px;height:44px;padding:4px;box-sizing:border-box;border:1px solid #dcb875;border-radius:8px;background:linear-gradient(145deg,#9c7140,#5d3823);color:#ffe8b5;display:grid;place-items:center;touch-action:manipulation}#hanSilkEnvelope svg{width:30px;height:30px;pointer-events:none}#hanSilkEnvelope span{position:absolute;right:0;top:0;background:#a23a27;color:#fff4d8;border-radius:50%;min-width:16px;height:16px;font:bold 11px/16px sans-serif;text-align:center;pointer-events:none}#hanSilkDialog{width:min(480px,91vw);max-height:88vh;overflow:auto;background:#29221b;color:#f8e6c6;border:1px solid #ab8553;border-radius:10px;padding:16px;font-size:clamp(15px,2.4vw,18px)}#hanSilkDialog::backdrop{background:#0009}#hanSilkDialog h2{text-align:center;margin:0 0 .4em;color:#e8c481}#hanSilkDialog .silk-row{padding:9px 0;border-bottom:1px solid #695541}#hanSilkDialog .silk-row button,#hanSilkDialog button{font:inherit;min-height:44px;border:1px solid #a77f46;border-radius:6px;color:#ffe9c3;background:#59412b;padding:6px 12px;cursor:pointer}#hanSilkDialog button:disabled{opacity:.5;cursor:default}#hanSilkDialog p{margin:8px 0}#hanSilkDialog .silk-fill{height:5px;background:#1a130c;margin:5px 0;border-radius:3px;overflow:hidden}#hanSilkDialog .silk-fill i{display:block;height:100%;background:#c9a653}#hanSilkDialog .silk-header{display:flex;justify-content:space-between;align-items:center;gap:8px}#hanSilkDialog .silk-confirm{color:#ffd9a1;background:#423021;padding:8px;margin:6px 0;border:1px solid #906737;border-radius:5px}@media(max-height:500px){#hanSilkDialog{max-height:94vh;padding:8px}#hanSilkDialog .silk-row{padding:4px 0}#hanSilkDialog p{margin:4px 0}}';style.textContent+='#hanSilkDialog{box-sizing:border-box;overflow-x:hidden}#hanSilkDialog .silk-rows{min-width:0}#hanSilkDialog .silk-row{min-width:0;overflow-wrap:anywhere}#hanSilkDialog .silk-header{min-width:0}#hanSilkDialog .silk-header b{min-width:0}#hanSilkDialog .silk-header span{white-space:nowrap;flex:0 0 auto}#hanSilkDialog .silk-close{position:absolute;right:5px;top:5px;width:32px;height:32px;min-height:32px;padding:0;line-height:1;font-size:19px}body:has(#holidayNotice:not([hidden])) #scene>#hanSilkEnvelope{bottom:62px}@media(orientation:landscape) and (max-height:500px){#hanSilkDialog{width:min(680px,calc(100vw - 12px));max-height:calc(100dvh - 12px);padding:6px 8px;font-size:13px}#hanSilkDialog .silk-rows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}#hanSilkDialog .silk-row{border:1px solid #695541;border-radius:6px;padding:5px}#hanSilkDialog h2{font-size:18px;margin:2px 0 6px}#hanSilkDialog .silk-header{flex-wrap:wrap;gap:2px}#hanSilkDialog .silk-row button,#hanSilkDialog button{min-height:32px;padding:4px 6px;font-size:12px}#hanSilkDialog p{margin:4px 0}#hanSilkDialog .silk-confirm{padding:4px;margin:3px 0}}';/* ISKRA_HAN_SILK_NATIVE_INPUT_V1 */style.textContent+='#hanSilkDialog button{touch-action:manipulation;transform:none!important;transition:background-color .15s,filter .15s,box-shadow .15s!important}';document.head.append(style);
+ const style=document.createElement('style');style.textContent='#hanSilkEnvelope[hidden]{display:none!important}#scene>#hanSilkEnvelope{position:absolute;z-index:16;bottom:6px;right:47px;width:44px;height:44px;padding:4px;box-sizing:border-box;border:1px solid #dcb875;border-radius:8px;background:linear-gradient(145deg,#9c7140,#5d3823);color:#ffe8b5;display:grid;place-items:center;touch-action:manipulation}#hanSilkEnvelope svg{width:30px;height:30px;pointer-events:none}#hanSilkEnvelope span{position:absolute;right:0;top:0;background:#a23a27;color:#fff4d8;border-radius:50%;min-width:16px;height:16px;font:bold 11px/16px sans-serif;text-align:center;pointer-events:none}#hanSilkDialog{width:min(480px,91vw);max-height:88vh;overflow:auto;background:#29221b;color:#f8e6c6;border:1px solid #ab8553;border-radius:10px;padding:16px;font-size:clamp(15px,2.4vw,18px)}#hanSilkDialog::backdrop{background:#0009}#hanSilkDialog h2{text-align:center;margin:0 0 .4em;color:#e8c481}#hanSilkDialog .silk-row{padding:9px 0;border-bottom:1px solid #695541}#hanSilkDialog .silk-row button,#hanSilkDialog button{font:inherit;min-height:44px;border:1px solid #a77f46;border-radius:6px;color:#ffe9c3;background:#59412b;padding:6px 12px;cursor:pointer}#hanSilkDialog button:disabled{opacity:.5;cursor:default}#hanSilkDialog p{margin:8px 0}#hanSilkDialog .silk-fill{height:5px;background:#1a130c;margin:5px 0;border-radius:3px;overflow:hidden}#hanSilkDialog .silk-fill i{display:block;height:100%;background:#c9a653}#hanSilkDialog .silk-header{display:flex;justify-content:space-between;align-items:center;gap:8px}#hanSilkDialog .silk-confirm{color:#ffd9a1;background:#423021;padding:8px;margin:6px 0;border:1px solid #906737;border-radius:5px}@media(max-height:500px){#hanSilkDialog{max-height:94vh;padding:8px}#hanSilkDialog .silk-row{padding:4px 0}#hanSilkDialog p{margin:4px 0}}';style.textContent+='#hanSilkDialog{box-sizing:border-box;overflow-x:hidden}#hanSilkDialog .silk-rows{min-width:0}#hanSilkDialog .silk-row{min-width:0;overflow-wrap:anywhere}#hanSilkDialog .silk-header{min-width:0}#hanSilkDialog .silk-header b{min-width:0}#hanSilkDialog .silk-header span{white-space:nowrap;flex:0 0 auto}#hanSilkDialog .silk-close{position:absolute;right:5px;top:5px;width:32px;height:32px;min-height:32px;padding:0;line-height:1;font-size:19px}body:has(#holidayNotice:not([hidden])) #scene>#hanSilkEnvelope{bottom:62px}@media(orientation:landscape) and (max-height:500px){#hanSilkDialog{width:min(680px,calc(100vw - 12px));max-height:calc(100dvh - 12px);padding:6px 8px;font-size:13px}#hanSilkDialog .silk-rows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}#hanSilkDialog .silk-row{border:1px solid #695541;border-radius:6px;padding:5px}#hanSilkDialog h2{font-size:18px;margin:2px 0 6px}#hanSilkDialog .silk-header{flex-wrap:wrap;gap:2px}#hanSilkDialog .silk-row button,#hanSilkDialog button{min-height:32px;padding:4px 6px;font-size:12px}#hanSilkDialog p{margin:4px 0}#hanSilkDialog .silk-confirm{padding:4px;margin:3px 0}}';/* ISKRA_HAN_SILK_NATIVE_INPUT_V1 */style.textContent+='#hanSilkDialog button{touch-action:manipulation;transform:none!important;transition:background-color .15s,filter .15s,box-shadow .15s!important}';style.textContent+='#hanSilkDialog[open],#hanSilkDialog[open] button[data-silk-action]{pointer-events:auto!important}';document.head.append(style);
  const b=o.button=document.createElement('button');b.id='hanSilkEnvelope';b.type='button';b.hidden=true;
  b.innerHTML='<svg viewBox="0 0 36 36" aria-hidden="true"><rect x="2" y="6" width="32" height="22" rx="3" fill="#eed39c" stroke="#6b4028" stroke-width="1.5"/><path d="M3 8l15 11L33 8M3 27l11-12m19 12L22 15" fill="none" stroke="#94643b" stroke-width="1.2"/><path d="M12 5h4v23l-2 4-2-4z" fill="#a33227"/><circle cx="25" cy="21" r="5" fill="#bf9547" stroke="#7b4a25"/><path d="M23 22h3l2-3m-6 3l-1 2m4-2v2m2-2l1 2" fill="none" stroke="#573826" stroke-width="1.4" stroke-linecap="round"/></svg><span></span>';
  const parent=document.getElementById('scene');if(!parent){o.button=null;return}parent.append(b);
  b.onclick=e=>{e.stopPropagation();if(hanSilkBlocked())return;const p=hanSilkState();if(!p)return;o.confirm=null;o.dialog.showModal();hanSilkRenderPanel(p,true)};
  const d=o.dialog=document.createElement('dialog');d.id='hanSilkDialog';document.body.append(d);
  d.addEventListener('close',()=>{o.confirm=null;o.key='';o.pressed=false});
- d.addEventListener('pointerdown',()=>{clearTimeout(o.pressRelease);o.pressed=true},{capture:true,passive:true});
- d.addEventListener('pointerup',()=>{clearTimeout(o.pressRelease);o.pressRelease=setTimeout(()=>{o.pressed=false},350)},{capture:true,passive:true});
- d.addEventListener('pointercancel',()=>{clearTimeout(o.pressRelease);o.pressed=false},{capture:true,passive:true});
- d.addEventListener('click',e=>{
-  clearTimeout(o.pressRelease);o.pressed=false;
-  const button=e.target.closest('button[data-silk-action]');if(!button)return;
-  const action=button.dataset.silkAction,p=hanSilkState();if(action==='close'){d.close();return}if(!p||hanSilkBlocked())return;
-  const i=+button.dataset.i;
-  if(action==='fill'){o.confirm={i,owner:s.c,run:s.c.runs,state:p};hanSilkRenderPanel(p,true);return}
-  if(action==='cancel'){o.confirm=null;hanSilkRenderPanel(p,true);return}
-  if(action==='confirm'){if(!e.isTrusted)return;
-   const q=o.confirm;o.confirm=null;
-   if(!q||q.i!==i||q.owner!==s.c||q.run!==s.c.runs||q.state!==p||!hanSilkBoost(p,i))rememberHudEvent(hanSilkText(19));
-   hanSilkRenderPanel(p,true);return;
-  }
-  if(action==='send'){if(!e.isTrusted)return;hanSilkDispatch(p);hanSilkRenderPanel(p,true)}
- })
+ hanSilkInstallPointer(d,o);
 }
 function hanSilkBoost(p,i){
  if(!Number.isInteger(i)||i<0||i>2||!hanSilkOpened(i)||hanSilkBlocked()||!saveOK||hanSilkState()!==p)return false;
@@ -14114,6 +14198,7 @@ function sourceThumbReady(node,identity,body,i,a,withOrbital){
  const retries=(prev?.identity===identity?prev.retries:0)||0;
  if(retries>=1)return false;
  sourceThumbOpacity.set(node,{identity,src,valid:false,retries:retries+1});
+ if(node.dataset.earlySourceIcon!=null){earlySourceIconForget(Number(node.dataset.earlySourceIcon));delete node.dataset.earlySourceIcon}
  // A transparent UI raster can otherwise be cached indefinitely under the
  // immutable art ID. Rebuild once from the same real source, not a placeholder.
  if(body){const key='building/'+uiRasterId(body),old=uiRasterCache.get(key);if(old){uiRasterCache.delete(key);uiRasterCacheBytes-=old.bytes}}
@@ -20546,13 +20631,60 @@ function drawBuildingSprite(q,im,x,y,w,h){
  const scale=Math.min(w/im.width,h/im.height)
  q.drawImage(im,x-im.width*scale/2,y-(im.height-(im.bottom||0))*scale,im.width*scale,im.height*scale)
 }
+// ISKRA_AUTHORED_EARLY_SOURCE_ICONS_V1. One optional immutable 8x2 WebP;
+// source cards, research and source portraits share the existing UI raster
+// URL cache. No changes to scene sprites or mandatory boot dependencies.
+const earlySourceIconAtlas={im:null,state:'idle',requests:0,draws:0,failed:new Set(),refreshes:0};
+const earlySourceIconIds=[[0,1,2,4,15,16],[0,1,2,3,4,5,15,16]];
+function earlySourceIconSlot(i){
+ if(s.c.world!==0||epoch<0||epoch>1)return -1;const n=earlySourceIconIds[epoch].indexOf(Number(i));return n<0?-1:epoch*8+n;
+}
+function earlySourceIconCacheKey(slot){return 'early-source-icon-v1/'+slot}
+function earlySourceIconForget(slot){
+ earlySourceIconAtlas.failed.add(slot);const key=earlySourceIconCacheKey(slot),old=uiRasterCache.get(key);
+ if(old){uiRasterCache.delete(key);uiRasterCacheBytes-=old.bytes}
+}
+function refreshEarlySourceIcons(){
+ const nodes=[...document.querySelectorAll('[data-building-art]')];let at=0;
+ function batch(){for(let j=0;j<5&&at<nodes.length;j++){
+  const node=nodes[at++];if(!node.isConnected)continue;const [i,a,b]=(node.dataset.buildingArt??'').split(':').map(Number);
+  if(earlySourceIconSlot(i)<0||!Number.isInteger(a))continue;
+  if(node.dataset.earlySourceIcon===String(earlySourceIconSlot(i)))continue;
+  buildingThumb(node,i,a,!!b);earlySourceIconAtlas.refreshes++;
+ }if(at<nodes.length)setTimeout(batch,16)}
+ setTimeout(batch,0);
+}
+function prewarmEarlySourceIcons(){
+ const p=earlySourceIconAtlas;if(p.state!=='idle')return p.im;
+ p.state='loading';p.requests++;const im=p.im=new Image();im.decoding='async';
+ let done=false;const finish=ok=>{if(done)return;done=true;im.onload=im.onerror=null;clearTimeout(timer);p.state=ok?'ready':'failed';if(ok)refreshEarlySourceIcons()};
+ const valid=()=>im.naturalWidth===768&&im.naturalHeight===192;
+ const timer=setTimeout(()=>finish(false),12000);
+ im.onerror=()=>finish(false);im.onload=()=>{if(!valid()){finish(false);return}if(typeof im.decode==='function'){try{Promise.resolve(im.decode()).then(()=>finish(valid()),()=>finish(false))}catch{finish(false)}}else finish(true)};
+ im.src='./source-icons-early-v1.webp';return im;
+}
+function paintEarlySourceIcon(node,i,identity){
+ const slot=earlySourceIconSlot(i),p=earlySourceIconAtlas;
+ if(slot<0||p.failed.has(slot)){delete node.dataset.earlySourceIcon;return false}
+ prewarmEarlySourceIcons();if(p.state!=='ready'){delete node.dataset.earlySourceIcon;return false}
+ const sx=(slot%8)*96,sy=Math.floor(slot/8)*96,raster=node instanceof HTMLImageElement;
+ const same=node.dataset.earlySourceIcon===String(slot)&&node.dataset.buildingResolved===identity;
+ if(raster){const url=uiRasterURL(earlySourceIconCacheKey(slot),144,144,q=>{q.imageSmoothingEnabled=true;q.imageSmoothingQuality='high';q.drawImage(p.im,sx,sy,96,96,0,0,144,144)});
+  if(!url){earlySourceIconForget(slot);delete node.dataset.earlySourceIcon;return false}
+  uiRasterSet(node,url,144,144)
+ }else if(!same){node.width=node.height=144;const q=node.getContext('2d');q.imageSmoothingEnabled=true;q.imageSmoothingQuality='high';q.drawImage(p.im,sx,sy,96,96,0,0,144,144);if(!sourceRasterHasBody(node,false)){earlySourceIconForget(slot);delete node.dataset.earlySourceIcon;return false}}
+ if(!same)sourceThumbOpacity.delete(node);
+ node.dataset.earlySourceIcon=String(slot);node.dataset.buildingResolved=identity;p.draws++;requiredSceneLoadStats.thumbReady++;return true;
+}
+window.iskraEarlySourceIcons=()=>({state:earlySourceIconAtlas.state,requests:earlySourceIconAtlas.requests,draws:earlySourceIconAtlas.draws,refreshes:earlySourceIconAtlas.refreshes,failed:[...earlySourceIconAtlas.failed],ids:earlySourceIconIds.map(x=>x.slice())});
 function buildingThumb(canvas,i,a=stage(i),withOrbital=false){
  const key=i+':'+a+':'+Number(withOrbital),raster=canvas instanceof HTMLImageElement,
  identity=epoch+':'+s.c.world+':'+key,old=canvas.dataset.buildingArt;canvas.dataset.buildingArt=key;
- if(raster){delete canvas.dataset.uiThumbKey;if((old!==key||!canvas.hasAttribute('src'))&&canvas.dataset.buildingResolved!==identity)uiRasterSet(canvas,null,144,144)}
+ if(raster){delete canvas.dataset.uiThumbKey;if((old!==key||!canvas.hasAttribute('src'))&&canvas.dataset.buildingResolved!==identity&&canvas.dataset.earlySourceIcon!==String(earlySourceIconSlot(i)))uiRasterSet(canvas,null,144,144)}
  const paint=()=>{
   if(canvas.dataset.buildingArt!==key||identity!==epoch+':'+s.c.world+':'+key)return false
-  const first=+i===4&&a===0&&dawnFX.active(),art=first?dawnFX.wood(true):buildingArt(i,a)
+ if(paintEarlySourceIcon(canvas,i,identity))return true;
+ const first=+i===4&&a===0&&dawnFX.active(),art=first?dawnFX.wood(true):buildingArt(i,a)
   if(!art||!art.width||!art.height){requiredSceneLoadStats.thumbWait++;return false}
   if(raster){const url=uiRasterBuilding(art);if(!url){delete canvas.dataset.buildingResolved;uiRasterSet(canvas,null,144,144);uiRasterQueueRetry(canvas);return false}uiRasterSet(canvas,url,144,144)}
   else{canvas.width=canvas.height=144;const q=canvas.getContext('2d'),g=seatGeometry(art,72,134,119,119);q.drawImage(art,Math.max(2,Math.min(142-g.w,g.x)),g.y,g.w,g.h)}
