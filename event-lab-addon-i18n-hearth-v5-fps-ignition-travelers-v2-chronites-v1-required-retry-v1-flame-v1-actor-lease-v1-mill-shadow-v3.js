@@ -3238,7 +3238,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(loading||performance.now()<nextRetry||!active())return false;
   const im=atlas=new Image();im.decoding='async';loading=true;
   const n=attempt++;
-  im.src='han-extra-citizens-v1.webp?v=han30-original'+(n?'&retry='+n+'-'+Math.floor(Date.now()/1000):'');
+  window.iskraHanExtraShadowPrepare?.();
+ im.src='han-extra-citizens-v1.webp?v=han30-original'+(n?'&retry='+n+'-'+Math.floor(Date.now()/1000):'');
   im.decode().then(()=>{
    if(atlas!==im)return;
    if(!im.complete||im.naturalWidth!==31*S||im.naturalHeight!==8*S)throw Error('Incorrect Han walk atlas');
@@ -5069,9 +5070,18 @@ document.addEventListener('DOMContentLoaded',()=>{
    return l
   }
   function earlyOriginal(){return epoch===1?hanEra2.poster(0):oldArt(0,0)||tile(0)}
+  // ISKRA_DROUGHT_HEARTH_STATIC_FALLBACK_V1: on a resumed late drought
+  // a genuine, already-loaded static Han camp may render while V5 decodes.
+  // Never claim readiness for a placeholder or transparent body.
+  function droughtStaticCamp(l){
+   return epoch===1&&!!activeGreatDrought()&&greatDroughtShare()>=.85&&
+    (!ready()||!l?.drawn||!sourceRasterHasBody(l.poster))&&sourceRasterHasBody(hanEra2.poster(0));
+  }
+  window.iskraHearthV5DroughtStatic=()=>{if(!active()||epoch!==1)return false;ensure();return droughtStaticCamp(layout(earlyOriginal(),true))};
+
   buildingArt=function(i,a=stage(i),ground=true){
    if(+i!==0||a!==0||!active())return oldArt.apply(this,arguments);
-   ensure();const l=layout(earlyOriginal(),epoch===1);return l&&l.drawn?l.poster:null
+   ensure();const l=layout(earlyOriginal(),epoch===1);if(droughtStaticCamp(l))return earlyOriginal();return l&&l.drawn?l.poster:null
   };
   hearthWoodTile=function(im){
    if(!active()||!im)return oldTile.apply(this,arguments);
@@ -5153,12 +5163,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   };
   hanEra2.shadowBody=function(i){
    if(i!==0||epoch!==1||!active())return oldHanShadow.apply(this,arguments);
-   ensure();const l=layout(hanEra2.poster(0),true);return l?.drawn?l.body:null
+   ensure();const l=layout(hanEra2.poster(0),true);if(droughtStaticCamp(l))return oldHanShadow.apply(this,arguments);return l?.drawn?l.body:null
   };
   hanEra2.paint=function(i,x,y,side,ms,part='full'){
    if(i!==0||epoch!==1||!active())return oldHanPaint.apply(this,arguments);
-   if(part==='ground')return true;
-   ensure();const d=hanEra2.poster(0),l=layout(d,true);if(!l)return true;
+   ensure();const d=hanEra2.poster(0),l=layout(d,true);
+   if(droughtStaticCamp(l))return oldHanPaint.apply(this,arguments);
+   if(part==='ground'||!l)return true;
    const g=seatGeometry(d,x,y,side);hanLast=render(ms/1000,g,l,g.w*.91,g.h*.86,activeFlood(),x,y);hanPaints++;return true
   };
   paintParticleHearthNight=function(){
@@ -5169,7 +5180,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const oldWorld=drawWorldFrame;
   drawWorldFrame=function(){if(!active()&&pack){release(pack);pack=null;layouts=new WeakMap();nightRecord=null;renderRecord.p=renderRecord.fire=renderRecord.matrix=null;sourceRatio=0;sourceEra=-1;hearthLowFallback=false}return oldWorld.apply(this,arguments)};
   window.iskraHearthV5=window.iskraHearthPhotoBase=()=>({revision:'hearth-v5-fps-v1',ready:ready(),layeredReady:ready()&&!!(last||hanLast)?.fireReady,hanReady:ready(),paints,hanPaints,last,hanLast,quality:pack?.size,decodedPages:pack?{fire:[...pack.layers.fire.values()].filter(r=>r.ready).length,smoke:[...pack.layers.smoke.values()].filter(r=>r.ready).length}:null,cache:{...metrics,bytes:pack?.decodedBytes??0,queued:pack?.queue.length??0,inFlight:Number(!!pack?.inFlight),rasterBound,sourceRatio}});
-  window.iskraWarmHearthV5=()=>{if(active()){const p=ensure(),t=performance.now()/1000;
+  window.iskraWarmHearthV5=(staticOnly=false)=>{if(active()){const p=ensure(),t=performance.now()/1000;if(staticOnly)return;
    page(p,'fire',(Math.floor(t*20)%160+160)%160);if(!calamityReduced())page(p,'smoke',(Math.floor(t*15)%240+240)%240)}};
   if(active())ensure();
  }
@@ -5830,6 +5841,95 @@ document.addEventListener('DOMContentLoaded',()=>{
  // sampling change, only eviction policy for immutable decoded strips.
  const spaciousHanDesktop=()=>roomyHan()&&!mobileMeadow.matches&&Number(navigator.deviceMemory??0)>=16&&Number(navigator.maxTouchPoints??0)===0&&innerWidth>=1024&&!window.iskraHanShadowPCBudgetOptOut;
  const pageBudget=()=>useStrips()?budget()/3:budget(),stripBudget=()=>spaciousHanDesktop()?48*1048576:budget()*2/3,compressedBudget=()=>mobileMeadow.matches?2*1048576:4*1048576;
+ 
+ // ISKRA_HAN_EXTRA_SOFTNESS_SHEETS_V1 — losslessly repacked existing masks.
+ // One decode prepares every appearance/direction/gait at the chosen softness.
+ // Each stored RGBA row is the original exact 1736×56 strip, not a resynthesis.
+ const hanExtraSoftRanges=[[0,43698],[43698,117516],[117516,199900],[199900,294754],[294754,389610]],hanExtraSoftLength=389610,hanExtraSoftFile='han-extra-shadow-softness-v4.bin';
+ const hanSoftSheets=new Map();let hanSoftBytes=0,hanSoftInFlight=0,hanSoftBlob=null,hanSoftTask=null,hanSoftController=null,hanSoftRetry=0,hanSoftPrepared=-1;
+ Object.assign(stats,{extraSheetHit:0,extraSheetMiss:0,extraSheetReady:0,extraSheetEvict:0,extraSheetBytes:0,extraSheetRequests:0,legacyNeighborWarm:0});
+ const hanSoftCap=()=>mobileMeadow.matches?2:spaciousHanDesktop()?5:3;
+ function clearHanSoftSheets(){
+  hanSoftController?.abort();hanSoftController=null;hanSoftBlob=null;hanSoftTask=null;hanSoftRetry=0;hanSoftPrepared=-1;hanSoftInFlight=0;
+  for(const p of hanSoftSheets.values())for(const row of p.im||[])row.close?.();
+  hanSoftSheets.clear();hanSoftBytes=0;stats.extraSheetBytes=0;
+ }
+ function trimHanSoftSheets(protectedKey){
+  let count=[...hanSoftSheets.values()].filter(p=>p.im).length;
+  while(count>hanSoftCap()){
+   let removed=false;for(const [k,p] of hanSoftSheets){if(k===protectedKey||!p.im)continue;hanSoftSheets.delete(k);hanSoftBytes-=p.bytes;for(const row of p.im)row.close?.();stats.extraSheetEvict++;removed=true;count--;break}
+   if(!removed)break;
+  }
+  stats.extraSheetBytes=hanSoftBytes;
+ }
+ function hanExtraSoftBlob(){
+  if(hanSoftBlob)return Promise.resolve(hanSoftBlob);
+  if(hanSoftTask)return hanSoftTask;
+  if(performance.now()<hanSoftRetry)return Promise.resolve(null);
+  const token=generation,c=hanSoftController=new AbortController();
+  const task=hanSoftTask=fetch(hanExtraSoftFile,{signal:c.signal}).then(r=>{if(!r.ok)throw Error('Han shadow softness sheet');return r.blob()}).then(b=>{
+   if(b.size!==hanExtraSoftLength)throw Error('Han shadow softness pack size');
+   if(token!==generation||hanSoftTask!==task)return null;
+   hanSoftBlob=b;stats.rangeBytes+=b.size;stats.packFull=(stats.packFull||0)+1;return b
+  }).catch(()=>{if(token===generation)hanSoftRetry=performance.now()+4000;return null}).finally(()=>{if(hanSoftTask===task){hanSoftTask=null;hanSoftController=null}});
+  return task;
+ }
+ function hanExtraSoftSheet(k,urgent=true){
+  if(k<0||k>4)return null;
+  let p=hanSoftSheets.get(k);
+  if(p){if(p.im){hanSoftSheets.delete(k);hanSoftSheets.set(k,p);return p.im}return null}
+  if(!urgent&&hanSoftInFlight>=2)return null;
+  if(performance.now()<hanSoftRetry)return null;
+  const token=generation,range=hanExtraSoftRanges[k];p={im:null,bytes:0};hanSoftSheets.set(k,p);hanSoftInFlight++;stats.extraSheetRequests++;
+  hanExtraSoftBlob().then(async b=>{
+   if(!b||token!==generation||hanSoftSheets.get(k)!==p){if(hanSoftSheets.get(k)===p)hanSoftSheets.delete(k);return}
+   const im=await createImageBitmap(b.slice(range[0],range[1],'image/webp'));
+   if(token!==generation||hanSoftSheets.get(k)!==p){im.close();return}
+   if(im.width!==1736||im.height!==448){im.close();throw Error('Han shadow softness sheet dimensions')}
+   // Preserve the original strip-image sampling boundary too. One WebP
+   // decode supplies all eight asynchronous (not render-thread) row crops.
+   let rows;
+   try{const parts=await Promise.allSettled(Array.from({length:8},(_,row)=>createImageBitmap(im,0,row*56,1736,56)));rows=parts.filter(p=>p.status==='fulfilled').map(p=>p.value);if(rows.length!==8){for(const row of rows)row.close();throw Error('Han shadow row crop')}}finally{im.close()}
+   if(token!==generation||hanSoftSheets.get(k)!==p){for(const row of rows)row.close();return}
+   p.im=rows;p.bytes=rows.reduce((n,row)=>n+row.width*row.height*4,0);hanSoftBytes+=p.bytes;stats.extraSheetReady++;stats.packReady++;trimHanSoftSheets(k);trimStrips(null);
+  }).catch(()=>{if(hanSoftSheets.get(k)===p)hanSoftSheets.delete(k);if(token===generation)hanSoftRetry=performance.now()+4000}).finally(()=>{if(token===generation)hanSoftInFlight=Math.max(0,hanSoftInFlight-1)});
+  return null;
+ }
+ function warmHanExtraSoft(k){
+  // At most an adjacent weather band on normal desktops/phone; on a
+  // confirmed spacious PC gradually fill all five, with two decode jobs.
+  if(hanSoftInFlight>=2)return;
+  const sequence=spaciousHanDesktop()?[k,k+1,k-1,k+2,k-2]:mobileMeadow.matches?[k]:[k,k+1,k-1];
+  for(const value of sequence)if(value>=0&&value<=4&&!hanSoftSheets.has(value)){hanExtraSoftSheet(value,false);break}
+ }
+ window.iskraHanExtraShadowPrepare=()=>{
+  if(epoch!==1||s.c.world!==0||window.iskraHanExtraSoftSheetOptOut)return;
+  if(era!==epoch||world!==s.c.world){era=epoch;world=s.c.world;clear()}
+  if(hanSoftPrepared===generation)return;hanSoftPrepared=generation;
+  // Fetch compressed exact sheet pack while the authored body is decoding.
+  const k=Math.round(clamp01(sourceSolarLight()?.soft??.5)*4);
+  hanExtraSoftSheet(k,false);
+ };
+ // Legacy 64-angle actors can turn across rows faster than a cold CDN
+ // request. Prewarm the two closest bearings plus adjacent softness
+ // only when there are spare async slots; never bake a speculative mask
+ // synchronously and never displace a currently visible request.
+ const legacyShadowWalk=new WeakMap();
+ function warmLegacyShadowNeighbors(r,im,y,k){
+  if(r.pack.rows!==64||window.iskraHanShadowNeighborOptOut||stripInFlight>=3)return;
+  const now=performance.now(),old=legacyShadowWalk.get(im);
+  if(old&&old.y===y&&old.k===k&&now-old.at<140)return;
+  const diff=old?((y-old.y+96)%64)-32:0,dir=diff<0?-1:1;
+  legacyShadowWalk.set(im,{y,k,at:now});
+  const candidates=[[y+dir,k],[y-dir,k],[y+2*dir,k],[y-2*dir,k]];
+  if(roomyHan()&&!mobileMeadow.matches)candidates.push([y,k+1],[y,k-1]);
+  for(const [row,soft] of candidates){
+   if(soft<0||soft>4)continue;const q=(row+64)%64,key=shadowStripKey(r,q,soft);
+   if(strips.has(key))continue;
+   if(shadowStripDirect(key,r,q,soft)){stats.legacyNeighborWarm++;return}
+  }
+ }
+
  const exactMaskDescriptors=new WeakMap();let descriptorHits=0,descriptorBuilds=0;
  function exactMaskDescriptor(im,f,row,pad,w,h,unit,strip=false){
   let bank=exactMaskDescriptors.get(im);if(!bank){bank=[];exactMaskDescriptors.set(im,bank)}
@@ -5869,11 +5969,11 @@ document.addEventListener('DOMContentLoaded',()=>{
  function retirePage(key,rec){pages.delete(key);if(rec.im){stats.packBytes-=rec.bytes;rec.im.close?.();stats.packEvict++}}
  function trimPages(protectedKey){while(stats.packBytes>pageBudget()&&pages.size>1){let found=false;for(const [k,r] of pages){if(k===protectedKey||!r.im)continue;retirePage(k,r);found=true;break}if(!found)break}}
  function trimSprites(protectedKey){while(stats.frameBytes>spriteBudget()&&spriteLRU.size>1){const it=[...spriteLRU].find(([k,r])=>k!==protectedKey&&r.im);if(!it)break;const [k,r]=it;spriteLRU.delete(k);r.bank.delete(k);stats.frameBytes-=r.bytes;r.im.close?.();stats.frameEvict++}}
- function trimStrips(protectedKey){while(stripBytes>stripBudget()&&strips.size>1){let found=false;for(const [k,r] of strips){if(k===protectedKey||!r.im)continue;strips.delete(k);stripBytes-=r.bytes;r.im.close?.();stats.stripEvict++;found=true;break}if(!found)break}}
+ function trimStrips(protectedKey){while(stripBytes>Math.max(3*1048576,stripBudget()-hanSoftBytes)&&strips.size>1){let found=false;for(const [k,r] of strips){if(k===protectedKey||!r.im)continue;strips.delete(k);stripBytes-=r.bytes;r.im.close?.();stats.stripEvict++;found=true;break}if(!found)break}}
  function compressedGet(key){const b=compressedPages.get(key);if(!b)return null;compressedPages.delete(key);compressedPages.set(key,b);stats.rangeCacheHit++;return b}
  function compressedPut(key,b){if(!useStrips()||b.size>compressedBudget())return;const old=compressedPages.get(key);if(old){compressedPages.delete(key);compressedBytes-=old.size}while(compressedPages.size&&compressedBytes+b.size>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}compressedPages.set(key,b);compressedBytes+=b.size}
- function clear(){generation++;jobs=[];queuedMaskWarm=0;queuedProceduralWarm=0;jobKeys.clear();for(const r of pages.values())r.im?.close?.();for(const r of strips.values())r.im?.close?.();for(const r of spriteLRU.values()){r.im?.close?.();r.bank.delete(r.key)}pages.clear();strips.clear();directRetry.clear();compressedPages.clear();stripBytes=compressedBytes=stripInFlight=0;cacheMobile=null;for(const f of files.values())f.bulkController?.abort();files.clear();spriteLRU.clear();stats.packBytes=stats.frameBytes=0}
- window.syncActorMaskEra=function(){if(era!==epoch||world!==s.c.world){era=epoch;world=s.c.world;clear()}const mobile=mobileMeadow.matches;if(cacheMobile!==mobile){cacheMobile=mobile;trimPages(null);trimStrips(null);while(compressedPages.size&&compressedBytes>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}}return nativeSync.apply(this,arguments)}
+ function clear(){generation++;clearHanSoftSheets();jobs=[];queuedMaskWarm=0;queuedProceduralWarm=0;jobKeys.clear();for(const r of pages.values())r.im?.close?.();for(const r of strips.values())r.im?.close?.();for(const r of spriteLRU.values()){r.im?.close?.();r.bank.delete(r.key)}pages.clear();strips.clear();directRetry.clear();compressedPages.clear();stripBytes=compressedBytes=stripInFlight=0;cacheMobile=null;for(const f of files.values())f.bulkController?.abort();files.clear();spriteLRU.clear();stats.packBytes=stats.frameBytes=0}
+ window.syncActorMaskEra=function(){if(era!==epoch||world!==s.c.world){era=epoch;world=s.c.world;clear()}const mobile=mobileMeadow.matches;if(cacheMobile!==mobile){cacheMobile=mobile;trimPages(null);trimHanSoftSheets(null);trimStrips(null);while(compressedPages.size&&compressedBytes>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}}return nativeSync.apply(this,arguments)}
  const manifest={"han-extra-citizens-v1.webp":{"file":"han-extra-citizens-v1-exact-shadows-v2.bin","sw":112,"sh":112,"frames":31,"rows":8,"group":1,"w":38,"h":38,"unit":[56,56],"pages":[[0,50530],[50530,98666],[98666,149788],[149788,199828],[199828,249848],[249848,299070],[299070,349444],[349444,399700]],"mime":"image/webp"},"han-legacy64-man-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-woman-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-elder-mobile-v1.webp":{"file":"han-legacy64-elder-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74048],[74048,149766],[149766,228662],[228662,308116],[308116,387034],[387034,462730],[462730,537308],[537308,607374],[607374,670040],[670040,742004],[742004,816718],[816718,894308],[894308,972490],[972490,1051714],[1051714,1129448],[1129448,1205142],[1205142,1280086],[1280086,1355406],[1355406,1434156],[1434156,1513196],[1513196,1592394],[1592394,1667130],[1667130,1739606],[1739606,1808970],[1808970,1871764],[1871764,1942830],[1942830,2016794],[2016794,2093170],[2093170,2170242],[2170242,2248506],[2248506,2325404],[2325404,2401390]],"mime":"image/webp"},"han-legacy64-man-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-woman-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-elder-desktop-v1.webp":{"file":"han-legacy64-elder-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,68936],[68936,138948],[138948,212386],[212386,286394],[286394,360036],[360036,431046],[431046,500400],[500400,565120],[565120,624188],[624188,692050],[692050,762438],[762438,834978],[834978,908290],[908290,982754],[982754,1056236],[1056236,1127504],[1127504,1197804],[1197804,1268518],[1268518,1342936],[1342936,1417472],[1417472,1491908],[1491908,1562126],[1562126,1630096],[1630096,1695046],[1695046,1754506],[1754506,1820942],[1820942,1890038],[1890038,1961168],[1961168,2032954],[2032954,2106468],[2106468,2178610],[2178610,2249306]],"mime":"image/webp"}};
  // ISKRA_ACTOR_OFFLINE_SHADOW_STRIPS_V25. Losslessly repartitioned from the
  // original prepared shadow pages, indexed by source direction and softness.
@@ -5970,10 +6070,16 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(r&&sw===r.pack.sw&&sh===r.pack.sh&&sx%sw===0&&sy%sh===0){
    const f=sx/sw,y=sy/sh,k=Math.round(soft*4),p=r.pack,group=Math.floor(y/p.group);
    if(f>=0&&f<p.frames&&y>=0&&y<p.rows&&k>=0&&k<=4){
-    const pad=3+k,w=p.w,h=p.h,unit=p.unit,stripKey=shadowStripKey(r,y,k),strip=useStrips()?shadowStripGet(stripKey):null;
-    if(strip){stats.packHit++;const hit=exactMaskDescriptor(strip,f,0,pad,w,h,unit,true);if(armed){armed=false;sample={im,sx,sy,sw,sh,soft,hit}}return hit}
+    const pad=3+k,w=p.w,h=p.h,unit=p.unit;
+    if(r.name==='han-extra-citizens-v1.webp'&&!window.iskraHanExtraSoftSheetOptOut){
+     const im=hanExtraSoftSheet(k)?.[y];warmHanExtraSoft(k);
+     if(im){stats.packHit++;stats.extraSheetHit++;const hit=exactMaskDescriptor(im,f,0,pad,w,h,unit,true);if(armed){armed=false;sample={im:arguments[0],sx,sy,sw,sh,soft,hit}}return hit}
+     stats.packMiss++;stats.extraSheetMiss++;return nativeMask.apply(this,arguments);
+    }
+    const stripKey=shadowStripKey(r,y,k),strip=useStrips()?shadowStripGet(stripKey):null;
+    if(strip){warmLegacyShadowNeighbors(r,im,y,k);stats.packHit++;const hit=exactMaskDescriptor(strip,f,0,pad,w,h,unit,true);if(armed){armed=false;sample={im,sx,sy,sw,sh,soft,hit}}return hit}
     const direct=shadowStripDirect(stripKey,r,y,k);
-    const existing=!window.iskraUrgentRangeOptOut&&pages.get(r.pack.file+':'+group)?.im,sheet=existing||(direct?null:requestPage(r,group,true));if(sheet){if(useStrips())shadowStripWarm(stripKey,r,y,k,sheet);
+    const existing=!window.iskraUrgentRangeOptOut&&pages.get(r.pack.file+':'+group)?.im,sheet=existing||(direct?null:requestPage(r,group,true));if(sheet){if(useStrips()){shadowStripWarm(stripKey,r,y,k,sheet);warmLegacyShadowNeighbors(r,im,y,k)}
      // Exact lossless pre-baked raster, one current authored pose. The
      // original geometric anchor, softness, light and compositing are live.
      stats.packHit++;const hit=exactMaskDescriptor(sheet,f,(y%p.group)*5+k,pad,w,h,unit,false);if(armed){armed=false;sample={im,sx,sy,sw,sh,soft,hit}}return hit;
@@ -6050,6 +6156,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   return a
  };
  let armed=false,sample=null;
+ window.iskraHanExtraShadowPrepare?.();
  window.iskraActorMaskCompare=()=>{
   if(!sample){armed=true;return null}
   const {im,sx,sy,sw,sh,soft,hit}=sample;sample=null;const a=nativeMask(im,sx,sy,sw,sh,soft);
