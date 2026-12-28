@@ -4960,7 +4960,7 @@ html body #mobileDevelopment #eventTray :is(h3,p,li){font-size:var(--read-body)!
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-rotor-bitmap-lab-v1.js?v=1"></script>
-<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=45"></script>
+<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=46"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -14008,7 +14008,7 @@ const pl=prestigeLabel(),resetText='Множитель перерождения:
 if(mult.textContent!==window.IskraI18n.t(pl))mult.textContent=window.IskraI18n.t(pl)
 if(reset.title!==resetText)reset.title=resetText
 const resetAria=window.IskraI18n.t(resetText);if(reset.getAttribute('aria-label')!==resetAria)reset.setAttribute('aria-label',resetAria)
-const sz=qty===nextUpgradeLot?'До апгр.':'×'+qty,bulkLabel=qty===nextUpgradeLot?'До апгр.':'Купить ×'+qty,bulkTitle=qty===nextUpgradeLot?'До следующего улучшения · сменить режим покупки':'Сменить режим покупки',hintText=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии'
+const sz=qty===nextUpgradeLot?'До улучшения':'×'+qty,bulkLabel=qty===nextUpgradeLot?(window.IskraI18n.lang==='ru'?'До улучшения':'До апгрейда'):'Купить ×'+qty,bulkTitle=qty===nextUpgradeLot?'До следующего улучшения · сменить режим покупки':'Сменить режим покупки',hintText=s.sum<12?'Нажмите на костёр':s.e>=12?'Выберите источник энергии':'Накопите 12 энергии'
 if(bulk.dataset.size!==sz)bulk.dataset.size=sz
 if(!hint.hidden)hint.hidden=true
 if(hint.textContent!==window.IskraI18n.t(hintText))hint.textContent=window.IskraI18n.t(hintText)
@@ -19262,74 +19262,110 @@ return {image,create}
 
 const hanEra2=(()=>{
 const sawBake=window.iskraHanSawmillBaked=(()=>{
- const mobile=matchMedia('(pointer:coarse)').matches||innerWidth<=800
- const w=mobile?61:121,h=mobile?37:73,assets={},surface=document.createElement('canvas')
- surface.width=mobile?160:320;surface.height=mobile?176:352
- const q=surface.getContext('2d')
- q.scale(surface.width/320,surface.height/352)
- let task,attempt=0,retryAt=0,staticTask,staticAttempt=0,staticRetryAt=0
- function sawAssets(names,attempt){
+ // ISKRA_HAN_WOODSHOP_V46 — authored 24-frame open workshop.
+ // Static images and a single 6x4 crew sheet, no full-building animation atlases.
+ const assets={},folder='han-woodshop/',foot={x:151,y:319,half:121};
+ const make=()=>Object.assign(document.createElement('canvas'),{width:320,height:352});
+ const surface=make(),stillCanvas=make(),baseMix=Object.assign(document.createElement('canvas'),{width:320,height:186});
+ const q=surface.getContext('2d'),sq=stillCanvas.getContext('2d'),mix=baseMix.getContext('2d');
+ let staticTask=null,task=null,staticRetry=0,retry=0,poster=null,caster=null,stageCasters={},staticKey='',mixKey='',renderKey='';
+ const statics=['spring','summer','autumn','winter','stage1','stage2','stage3','log','cast','contact','light','drought'];
+ const dims={crew:[1248,440],log:[52,82]};
+ const api={staticLoaded:false,loaded:false,frame:-1,season:null,draws:0,error:null};
+ function decode(names){
   return Promise.all(names.map(async name=>{
-   const im=new Image()
-   im.src='han-saw/'+(mobile?'m-':'')+name+'.webp?v=sawmill1'+(attempt>1?'&retry='+attempt:'')
-   await im.decode()
-   const atlas=name==='a'||name==='l',ew=atlas?16*(w+2):surface.width,eh=atlas?13*(h+2):surface.height
-   if(im.naturalWidth!==ew||im.naturalHeight!==eh)throw Error('Размер текстуры лесопилки: '+name)
+   const im=new Image();im.decoding='async';im.src=folder+name+'.webp?v=46';await im.decode();
+   const [w,h]=dims[name]||[320,186];
+   if(im.naturalWidth!==w||im.naturalHeight!==h)throw Error('Размер лесопилки: '+name);
    return [name,im]
   })).then(pairs=>{Object.assign(assets,Object.fromEntries(pairs))})
  }
+ function makeBody(name,log=false){
+  const c=make(),c2=c.getContext('2d');c2.drawImage(assets[name],0,138);
+  if(log)c2.drawImage(assets.log,130,237);
+  c.cityGeneratorFoot=foot;return c
+ }
  function loadStatic(){
-  if(staticTask||api.staticLoaded||performance.now()<staticRetryAt)return staticTask
-  staticAttempt++
-  staticTask=sawAssets(['winter','spring','summer','autumn','snow','contact'],staticAttempt).then(()=>{api.staticLoaded=true;api.error=null}).catch(e=>{
-   api.error=String(e?.message||e);staticRetryAt=performance.now()+Math.min(8000,1000*staticAttempt);staticTask=null;console.warn('Han saw static fallback',e)
-  })
+  if(api.staticLoaded)return Promise.resolve();
+  if(staticTask||performance.now()<staticRetry)return staticTask;
+  staticTask=decode(statics).then(()=>{
+   poster=makeBody('summer',true);caster=makeBody('cast');
+   caster.hanSolidCaster=true;
+   for(const name of ['stage1','stage2','stage3']){
+    const c=makeBody(name),c2=c.getContext('2d');
+    c2.globalCompositeOperation='source-in';c2.fillStyle='#000';c2.fillRect(0,0,320,352);c2.globalCompositeOperation='source-over';c.hanSolidCaster=true;stageCasters[name]=c
+   }
+   api.staticLoaded=true;api.error=null;
+   if(typeof hanShadowWarmSourceV44==='function')hanShadowWarmSourceV44(4);
+  }).catch(e=>{api.error=String(e?.message||e);staticTask=null;staticRetry=performance.now()+3000;console.warn('Han sawmill static fallback',e)});
   return staticTask
  }
  function load(){
-  if(task||api.loaded||performance.now()<retryAt)return task
-  const body=loadStatic();if(!body&&!api.staticLoaded)return null
-  attempt++
-  task=Promise.all([body,sawAssets(['lamp','a','l'],attempt)]).then(()=>{
-   if(!api.staticLoaded)throw Error('Статический облик лесопилки не готов')
+  if(api.loaded)return Promise.resolve();
+  if(task||performance.now()<retry)return task;
+  const st=loadStatic();if(!st&&!api.staticLoaded)return null;
+  task=Promise.all([st,assets.crew?Promise.resolve():decode(['crew'])]).then(()=>{
+   if(!api.staticLoaded||!assets.crew)throw Error('Лесопилка ещё загружается');
    api.loaded=true;api.error=null
-  }).catch(e=>{api.error=String(e?.message||e);retryAt=performance.now()+Math.min(8000,1000*attempt);task=null;console.warn('Han saw fallback',e)})
+  }).catch(e=>{api.error=String(e?.message||e);task=null;retry=performance.now()+3000;console.warn('Han sawmill fallback',e)});
   return task
  }
- function tile(ctx,im,n,x,y,width,height){
-  ctx.drawImage(im,1+n%16*(w+2),1+Math.floor(n/16)*(h+2),w,h,x+24*width/320,y+149*height/352,242*width/320,146*height/352)
+ function stageKey(){
+  if(!raising.has(4))return '';
+  const age=Math.max(0,performance.now()-raising.get(4));return age<1050?'stage'+(1+Math.min(2,Math.floor(age/350))):''
+ }
+ function blendInfo(season){
+  const v=earthVisual(),a=assets[v.a.key]?v.a.key:season,b=assets[v.b.key]?v.b.key:a;
+  const k=a===b?0:Math.round(clamp01(v.t||0)*16);
+  return [a,b,k]
+ }
+ function body(season,stage){
+  if(stage)return assets[stage];
+  const [a,b,k]=blendInfo(season);if(!k||a===b)return assets[a]||assets.summer;if(k===16)return assets[b];
+  const key=a+':'+b+':'+k;
+  if(mixKey!==key){
+   mix.clearRect(0,0,320,186);mix.globalCompositeOperation='lighter';
+   mix.globalAlpha=1-k/16;mix.drawImage(assets[a],0,0);mix.globalAlpha=k/16;mix.drawImage(assets[b],0,0);
+   mix.globalAlpha=1;mix.globalCompositeOperation='source-over';mixKey=key
+  }
+  return baseMix
+ }
+ function paintContact(c,stage){
+  c.globalAlpha=.52;
+  if(stage){c.drawImage(assets.contact,0,0,110,186,0,138,110,186);c.drawImage(assets.contact,190,0,130,186,190,138,130,186)}
+  else c.drawImage(assets.contact,0,138);
+  c.globalAlpha=1
+ }
+ function stateKey(season){
+  const [a,b,k]=blendInfo(season);return stageKey()+'|'+a+'|'+b+'|'+k
  }
  function render(t,season,snow){
-  const n=api.frame=(t%200+200)%200
-  q.clearRect(0,0,320,352)
-  q.drawImage(assets[season]||assets.summer,0,0,320,352)
-  q.drawImage(assets.contact,0,0,320,352)
-  tile(q,assets.a,n,0,0,320,352)
-  if(snow>0){q.globalAlpha=Math.min(1,snow);q.drawImage(assets.snow,0,0,320,352);q.globalAlpha=1}
-  return surface
+  const stage=stageKey(),n=stage?-1:((t%24+24)%24);
+  const key=stateKey(season)+'|'+n;
+  if(renderKey===key)return surface;
+  renderKey=key;q.clearRect(0,0,320,352);paintContact(q,stage);
+  q.drawImage(body(season,stage),0,138);
+  if(!stage){q.drawImage(assets.log,130,237);q.drawImage(assets.crew,n%6*208,Math.floor(n/6)*110,208,110,52,218,208,110)}
+  api.frame=n;api.season=stage||season;api.draws++;return surface
  }
- function light(ctx,g,gain){
-  ctx.globalAlpha=gain*.28
-  ctx.drawImage(assets.lamp,g.x,g.y,g.w,g.h)
-  ctx.globalAlpha=gain*.65
-  tile(ctx,assets.l,api.frame,g.x,g.y,g.w,g.h)
- }
- let stillCanvas=null,stillKey=''
  function still(season,snow){
-  if(!api.staticLoaded)return null
-  const key=season+':'+Math.round(snow*16)
-  if(stillCanvas&&key===stillKey)return stillCanvas
-  stillCanvas??=Object.assign(document.createElement('canvas'),{width:surface.width,height:surface.height})
-  const c=stillCanvas,q=c.getContext('2d');q.setTransform(c.width/320,0,0,c.height/352,0,0)
-  q.clearRect(0,0,320,352);q.drawImage(assets[season]||assets.summer,0,0,320,352);q.drawImage(assets.contact,0,0,320,352)
-  if(snow>0){q.globalAlpha=Math.min(1,snow);q.drawImage(assets.snow,0,0,320,352);q.globalAlpha=1}
-  stillKey=key;return c
+  if(!api.staticLoaded)return null;
+  if(staticKey!=='drought'){
+   sq.clearRect(0,0,320,352);paintContact(sq,'');sq.drawImage(assets.drought,0,138);sq.drawImage(assets.log,130,237);
+   staticKey='drought'
+  }
+  return stillCanvas
  }
- const api={load,loadStatic,render,still,light,staticLoaded:false,loaded:false,frame:-1,error:null,stillReady:()=>api.staticLoaded&&!!stillCanvas&&sourceRasterHasBody(stillCanvas,false)}
+ function light(c,g,gain){
+  if(api.frame<0||stageKey()||!assets.light)return;
+  c.globalAlpha=gain*.78;c.drawImage(assets.light,g.x,g.y+138*g.z,g.w,186*g.z)
+ }
+ Object.assign(api,{load,loadStatic,render,still,light,stateKey,poster:()=>poster,
+  caster:()=>stageCasters[stageKey()]||caster,stillReady:()=>api.staticLoaded&&staticKey==='drought'&&sourceRasterHasBody(stillCanvas,false)});
  return api
 })()
 
- const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',15:'farm',16:'well'})
+const ids=Object.freeze({0:'camp',1:'mill',2:'river',3:'forge',4:'saw',5:'mine',15:'farm',16:'well'})
  let loading=false,renderer=null,miller=null,river=null,droughtDryRiver=null,farming=null,asset=null,forgeIndex=-1,forgeOut=null,bootFailure=null
  const workMillBodies=Object.create(null)
  let hanDroughtOriginalMill=null
@@ -20196,6 +20232,7 @@ function draw(t,opt={},dry=false){
  function start(){
   if(loading)return
   loading=true
+  if(epoch===1&&s.c.world===0)sawBake.load();
   const workMills=queueWorkHanMills(),forgePack=loadForgeSmooth()
   const tag=document.createElement('script')
   tag.src='han-era2-boot-v1.js?rev=1'
@@ -20280,7 +20317,7 @@ function draw(t,opt={},dry=false){
   tag.onerror=()=>{bootFailure='атлас источников Китая';console.warn('Han art unavailable; preserved original view');tag.remove()}
   document.head.append(tag)
  }
- function poster(i){return active(i)?art[ids[i]]??null:null}
+ function poster(i){return active(i)?(i===4?sawBake.poster()||art.saw:art[ids[i]])??null:null}
   // ISKRA_FORGE_THREE_STRIKES_V1: authored Work motion, precomputed
  // optical-flow intermediate frames, two short strokes + one full swing.
  const forgeSmoothMeta=Object.freeze({"x": 77, "y": 176, "w": 140, "h": 139, "sx": 128, "sy": 3, "sw": 72, "sh": 86, "columns": 8, "strideX": 142, "strideY": 227, "sequence": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 38, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 38], "frames": 39, "fps": 40})
@@ -20356,6 +20393,7 @@ function forge(t,d,night,snow){
  function shadowBody(i){
   const original=poster(i),id=ids[i]
   if(!original)return null
+  if(i===4&&sawBake.caster())return sawBake.caster();
   if(shadowBodies[id])return shadowBodies[id]
   // Move only solid geometry into the light-facing mask. The sprite seat
   // is unchanged: snow, grass, glow and smoke cannot supply contact pixels.
@@ -20459,13 +20497,13 @@ function forge(t,d,night,snow){
  function paint(i,x,y,side,ms,part='full'){
   if(!active(i))return false
   start()
-  const id=ids[i],d=art[id]
+  const id=ids[i],d=poster(i)
   if(!d)return false
   const mechanicalMs=id==='river'&&window.iskraDroughtWaterTime?window.iskraDroughtWaterTime(millBladeTime(ms/1000))*1000:(id==='mill'||id==='river')?millBladeTime(ms/1000)*1000:ms
   const tick=calamityReduced()?0:Math.floor(mechanicalMs/50)
   const season=displaySeason()
   const night=clamp01(darkness),snow=season==='winter'?(activeFirstIce()?Math.max(.92,winterBlend()):winterBlend()):0
-  if(part==='ground'&&(!snow||id==='river'))return false
+  if(part==='ground'&&(!snow||id==='river'||id==='saw'&&sawBake.loaded))return false
   const rec=sourceSlot(id,d,x,y,side),g=rec.geometry
   const droughtDry=id==='river'&&activeGreatDrought()?Math.round(clamp01((.27-(window.iskraDroughtWaterSpeed?.()??1))/.27)*8)/8:0
   if(id==='saw'&&!sawBake.loaded){if(hanDroughtAbandonBand(id)===60)sawBake.loadStatic();else sawBake.load()}
@@ -20492,9 +20530,9 @@ function forge(t,d,night,snow){
     rec.frame=hanWellFrame(hanWellImages,season,snow,green,pose);rec.wellExactKey=key;rec.wellExactImages=hanWellImages;rec.tick=frameTick;rec.season=season;rec.night=night;rec.poseRevision=(rec.poseRevision||0)+1
    }else hanWellStats.staticHits++;
   }else if(id==='saw'&&sawBake.loaded){
-   if(rec.tick!==frameTick||rec.season!==season||rec.sawSnow!==snow||sawBake.frame<0||!rec.sawBaked){
+   if(rec.tick!==frameTick||rec.season!==season||rec.sawSnow!==snow||rec.sawState!==sawBake.stateKey(season)||!rec.sawBaked){
     rec.frame=sawBake.render(tick+i*19,season,snow)
-    rec.tick=frameTick;rec.season=season;rec.sawSnow=snow;rec.sawBaked=true;rec.poseRevision=(rec.poseRevision||0)+1
+    rec.tick=frameTick;rec.season=season;rec.sawSnow=snow;rec.sawState=sawBake.stateKey(season);rec.sawBaked=true;rec.poseRevision=(rec.poseRevision||0)+1
    }
   }else if(rec.tick!==frameTick||rec.season!==season||Math.abs(rec.night-night)>.05||rec.droughtDry!==droughtDry){
    const sample=tick+i*19,options=rec.options
@@ -20514,7 +20552,7 @@ function forge(t,d,night,snow){
   const revision=wearBand?workerRevision+':dry:'+wearBand:workerRevision
   const frame=part==='ground'?workerFrame:hanRelightBody(weathered,caster,x,y,false,revision)
   if(part!=='ground')rec.bootAbandonedBody=abandonBand===60&&abandonPlate?frame:null
-  if(id==='river'||part==='full'||!snow){
+  if(id==='river'||id==='saw'&&sawBake.loaded||part==='full'||!snow){
    ctx.drawImage(frame,g.x,g.y,g.w,g.h)
    if(id==='farm')paintFarmBedSelfShadow(d,g,x,y,true)
    if(id==='camp'&&part!=='ground')drawParticleHearth(ms/1000,g.x+g.w*.50,g.y+g.h*194/352,g.w*.91,g.h*.86,activeFlood(),x,y)
@@ -20546,7 +20584,7 @@ function forge(t,d,night,snow){
   ctx.globalCompositeOperation='screen'
   const f=(quiet?.95:.93+.07*Math.sin(t*4.3+i*1.7))*(i===0?firstIceHearthStrength():1)
   const a=g.w/320,b=g.h/352
-  if(id==='saw'&&sawBake.frame>=0){sawBake.light(ctx,g,n*f);ctx.restore();return}
+  if(id==='saw'&&sawBake.loaded){if(sawBake.frame>=0)sawBake.light(ctx,g,n*f);ctx.restore();return}
   for(const [u,v,w,h,gain] of lights){
    ctx.globalAlpha=n*gain*f
    const fx=g.x+u*a,fy=g.y+v*b
@@ -33858,8 +33896,8 @@ function arrange(){
 // ISKRA_HAN_ROAD_COLD_PREP_V1. Exact alpha bounds and winter photo work
 // are prepared incrementally before an immutable road tile is published.
 // Track ownership by canvas object; no full readback on the first visible frame.
-const hanRoadPrepared=new WeakMap(),hanRoadSharedWinter=new WeakSet();
-const hanRoadColdStats={prepared:0,bandReads:0,winterPrepared:0};
+const hanRoadPrepared=new WeakMap(),hanRoadSharedWinter=new WeakSet(),hanRoadSharedSummer=new WeakSet();
+const hanRoadColdStats={prepared:0,bandReads:0,winterPrepared:0,bandReadPeakMs:0,bandReadTotalMs:0};
 window.iskraHanRoadColdStats=()=>({...hanRoadColdStats});
 function* prepareHanRoadRaster(source,v){
  if(epoch!==1||s.c.world!==0)return;
@@ -33867,19 +33905,24 @@ function* prepareHanRoadRaster(source,v){
  // A spare canvas may be reused by the hut builder; replace its old result.
  hanRoadPrepared.delete(source);let l=w,r=-1,t=h,b=-1;
  try{const q=source.getContext('2d');for(let y=0;y<h;y+=48){
-  const n=Math.min(48,h-y),p=q.getImageData(0,y,w,n).data;hanRoadColdStats.bandReads++;
+  const n=Math.min(48,h-y),at=performance.now(),p=q.getImageData(0,y,w,n).data,dt=performance.now()-at;hanRoadColdStats.bandReads++;hanRoadColdStats.bandReadPeakMs=Math.max(hanRoadColdStats.bandReadPeakMs,dt);hanRoadColdStats.bandReadTotalMs+=dt;
   for(let j=0;j<n;j++){let lo=0,hi=w-1;while(lo<w&&!p[(j*w+lo)*4+3])lo++;if(lo===w)continue;while(hi>lo&&!p[(j*w+hi)*4+3])hi--;if(lo<l)l=lo;if(hi>r)r=hi;if(y+j<t)t=y+j;b=y+j}
   yield;
  }}catch{l=0;r=w-1;t=0;b=h-1}
  const B=r<0?null:{x:Math.max(0,l-2),y:Math.max(0,t-2),w:Math.min(w-1,r+2)-Math.max(0,l-2)+1,h:Math.min(h-1,b+2)-Math.max(0,t-2)+1};
- let winterArt=null;
+ let winterArt=null,summerArt=null;
  // Cold winter photo uses the exact existing per-pixel algorithm and crop.
  if(B&&winterBlend(v)>.001&&!window.iskraSnowPathPhotoOptOut){
   const raw=Object.assign(document.createElement('canvas'),{width:B.w,height:B.h});raw.getContext('2d').drawImage(source,B.x,B.y,B.w,B.h,0,0,B.w,B.h);yield;
   const layer={raw,winterArt:null};winterArt=yield* snowPathWinterArtWork(layer,B,w,h,true);raw.width=raw.height=0;
   if(winterArt){hanRoadSharedWinter.add(winterArt);hanRoadColdStats.winterPrepared++}
  }
- hanRoadPrepared.set(source,{bounds:B,winterArt});hanRoadColdStats.prepared++;
+ if(B&&!winterArt&&firstSoil.naturalWidth&&!window.iskraSummerPathPhotoOptOut&&winterBlend(v)<=.001){
+  const raw=Object.assign(document.createElement('canvas'),{width:B.w,height:B.h});raw.getContext('2d').drawImage(source,B.x,B.y,B.w,B.h,0,0,B.w,B.h);yield;
+  summerArt=yield* snowPathSummerArtWork({raw,summerArt:null},B,w,h,true);raw.width=raw.height=0;
+  if(summerArt)hanRoadSharedSummer.add(summerArt);
+ }
+ hanRoadPrepared.set(source,{bounds:B,winterArt,summerArt});hanRoadColdStats.prepared++;
 }
 const pocketRoad={family:null,epoch:null,layout:null,tiles:new Map(),last:null,job:null,timer:0}
 // ISKRA_HAN_ROAD_RASTER_BUDGET_V1: render road art above actual map raster,
@@ -34470,19 +34513,20 @@ function* paintHanTroddenRoadsWork(q,paths,v,snow){
  const soil=firstSoilPattern(q),clay=earthRoadPattern(q,0,v.a.materials)||earthRoadPattern(q,0,earthRoadMaterials),grit=earthRoadPattern(q,1,v.a.materials)||earthRoadPattern(q,1,earthRoadMaterials)
  // The outermost edge is just flattened grass; the usable foot track is
  // exposed, world-aligned photographic earth that narrows towards the forest.
- paint(shape(1.77),rgb(0,.075))
- paint(shape(1.55),rgb(0,.14))
+ paint(shape(1.77),rgb(0,.075));yield
+ paint(shape(1.55),rgb(0,.14));yield
  paint(shape(1.33),rgb(0,.21));yield
- paint(shape(1.14),rgb(1,.32))
+ paint(shape(1.14),rgb(1,.32));yield
  const core=shape(.98)
- paint(core,rgb(2,.75))
- if(clay)paint(core,clay,.29*(1-.46*snow))
+ paint(core,rgb(2,.75));yield
+ if(clay){paint(core,clay,.29*(1-.46*snow));yield}
  if(soil){
-  paint(shape(.86),soil,.61*(1-.52*snow))
-  if(grit)paint(shape(.59,k=>kinds[k]),grit,.24*(1-.42*snow))
+  paint(shape(.86),soil,.61*(1-.52*snow));yield
+  if(grit){paint(shape(.59,k=>kinds[k]),grit,.24*(1-.42*snow));yield}
  }
- paint(core,'rgba(78,66,47,'+(.14-.11*snow)+')')
+ paint(core,'rgba(78,66,47,'+(.14-.11*snow)+')');yield
  if(snow>.015)paint(core,'rgba(151,159,153,'+(.35*snow)+')')
+ yield;
  // Small patches of densely packed soil break up the surface. Clip their
  // soft tails to the worn track, and orient them along the actual slope.
  q.save();q.clip(core)
@@ -34490,7 +34534,7 @@ function* paintHanTroddenRoadsWork(q,paths,v,snow){
  for(let k=0;k<ribbons.length;k++){
   const rows=ribbons[k]
   for(let i=3;i<rows.length-2;i++){
-   if(++patches%60===0)yield
+   if(++patches%24===0)yield
    const r=sceneryRandom(k+981,i)
    if(r<.79)continue
    const a=rows[i],z=roadDepth(a.v[1]),f=sceneryRandom(k+394,i),[x,y]=roadShift(a.v,a.n,a.w*(f-.5)*.81)
@@ -34508,7 +34552,7 @@ function* paintHanTroddenRoadsWork(q,paths,v,snow){
  for(let k=0;k<ribbons.length;k++){
   const rows=ribbons[k],cart=kinds[k]
   for(let i=1;i<rows.length;i++){
-   if(++edgePoints%36===0)yield
+   if(++edgePoints%16===0)yield
    const a=rows[i],b=rows[i-1],z=roadDepth(a.v[1]),r=sceneryRandom(k+722,i),rnd=sceneryRandom(k+517,i)
    const rim=r>.50?1:-1
    const [x,y]=roadShift(a.v,a.n,rim*a.w*(.89+rnd*.42))
@@ -34543,7 +34587,7 @@ const hanHutTrailRaster={key:'',canvas:null,spare:null,job:null,owner:null}
 const hanHutTrailBuildStats={starts:0,steps:0,published:0,canceled:0,holdFrames:0,peakStepMs:0}
 window.iskraHanHutTrailBuildStats=()=>({...hanHutTrailBuildStats,pending:!!hanHutTrailRaster.job})
 function* hanHutTrailBuild(q,v,snow,paths){
- window.iskraHanMarketPlazaPaint?.(q,v,snow);yield
+ if(window.iskraHanMarketPlazaWork)yield* window.iskraHanMarketPlazaWork(q,v,snow);else window.iskraHanMarketPlazaPaint?.(q,v,snow);yield
  yield* paintHanTroddenRoadsWork(q,paths,v,snow)
  yield
  maskValleyTreeRoad(q,snow);yield* prepareHanRoadRaster(q.canvas,v)
@@ -36566,6 +36610,9 @@ function queueHanBamboo(v,flood,add){
   const blend=hanBambooBlend(v),tone=hanBambooTone(),dst=[o.x-o.w*.5,o.y-o.h,o.w,o.h];
   o.lastSeason=blend.a+':'+blend.b+':'+Math.round(blend.t*100);o.lastTone=tone;
   const left=hanBambooCut(im,blend.a,tone),right=blend.a!==blend.b&&blend.t>.00001?hanBambooCut(im,blend.b,tone):null;
+  // ISKRA_HAN_BAMBOO_FLOOD_RIPPLES_V1: the dominant atlas cell is the water contact silhouette.
+  // Use the ordinary decor wake/profile cache and exactly the same depth as the body clip.
+  if(flood){const cell=blend.t>.5?blend.b:blend.a;floodDecorRipples(flood,o.x,o.y,dst,im,[cell*hanBambooCellW,0,hanBambooCellW,hanBambooCellH],o.w*.44)}
   ctx.save();if(flood)clipFloodBuilding(flood,o.y,o.x,o.w*.44);
   seasonalSprite(ctx,left,right,blend.t,dst);
   ctx.restore();o.draws++;
@@ -45526,19 +45573,20 @@ function snowPathPhotoDrop(layer){
   // bare/frozen terrain endpoints and transitions left intact.
   return Math.round(clamp01(((v.a.key!=='winter'?1-v.t:0)+(v.b.key!=='winter'?v.t:0))*(1-bare))*16)/16
  }
- function snowPathSummerArt(layer,B,w,h){
+ function* snowPathSummerArtWork(layer,B,w,h,progressive=false){
   if(layer.summerArt)return layer.summerArt
   const src=layer.raw,Wc=B.w,Hc=B.h,c=layer.summerArt=document.createElement('canvas');c.width=Wc;c.height=Hc
-  const p=c.getContext('2d',{willReadFrequently:true}),r=src.getContext('2d').getImageData(0,0,Wc,Hc),v=r.data,n=Wc*Hc
+  const p=c.getContext('2d',{willReadFrequently:true}),r=progressive?p.createImageData(Wc,Hc):src.getContext('2d').getImageData(0,0,Wc,Hc),v=r.data,n=Wc*Hc
+  if(progressive){const q=src.getContext('2d');for(let y=0;y<Hc;y+=48){const h=Math.min(48,Hc-y);v.set(q.getImageData(0,y,Wc,h).data,y*Wc*4);yield}}
   const a=new Uint8Array(n),horizontal=new Uint8Array(n),peak=new Uint8Array(n)
-  for(let i=0;i<n;i++)a[i]=v[4*i+3]
+  for(let i=0;i<n;i++){a[i]=v[4*i+3];if(progressive&&(i&65535)===65535)yield}
   const rx=Math.max(2,Math.min(10,Math.round(w/W*.85))),ry=Math.max(2,Math.min(10,Math.round(h/H*.85)))
   // ISKRA_PATH_ROLLING_MAX_V1: exact clipped-window maximum. Retain the
   // latest maximum position, visiting each entering sample once until the
   // retained maximum leaves. The common transparent/flat lane scans O(n).
   // Rare falling-alpha fringes rescan at most the small fixed radius (<=10).
-  const maxPass=(src,dst,lines,length,lineStep,step,radius)=>{
-   for(let line=0;line<lines;line++){
+  const maxPass=function*(src,dst,lines,length,lineStep,step,radius){
+   for(let line=0;line<lines;line++){if(progressive&&(line&15)===0)yield;
     const base=line*lineStep;let right=-1,max=-1,mi=-1
     for(let i=0;i<length;i++){
      const stop=Math.min(length-1,i+radius),left=Math.max(0,i-radius)
@@ -45551,8 +45599,8 @@ function snowPathPhotoDrop(layer){
     }
    }
   }
-  maxPass(a,horizontal,Hc,Wc,Wc,1,rx)
-  maxPass(horizontal,peak,Wc,Hc,1,Wc,ry)
+  yield* maxPass(a,horizontal,Hc,Wc,Wc,1,rx)
+  yield* maxPass(horizontal,peak,Wc,Hc,1,Wc,ry)
 
   const tile=troddenSoilTile(),side=tile.side,photo=tile.pixels,period=side*2,
    u=new Uint16Array(Wc),vv=new Uint16Array(Hc)
@@ -45561,7 +45609,7 @@ function snowPathPhotoDrop(layer){
   // pixels along the path. ~57×42 logical units per photographed square.
   for(let x=0;x<Wc;x++)u[x]=mirror(Math.floor((B.x+x)*W/w*3.35/Math.max(.35,aspect)+31))
   for(let y=0;y<Hc;y++)vv[y]=mirror(Math.floor((B.y+y)*H/h*4.57+71))
-  for(let y=0;y<Hc;y++){
+  for(let y=0;y<Hc;y++){if(progressive&&(y&7)===0)yield;
    const Y=(B.y+y)*H/h,depth=clamp01((Y-115)/225),row=vv[y]*side
    for(let x=0;x<Wc;x++){
     const i=y*Wc+x,k=i*4,alpha=a[i];if(alpha<2)continue
@@ -45596,15 +45644,16 @@ function snowPathPhotoDrop(layer){
   }
   p.putImageData(r,0,0);summerPathPhoto.bakes++;summerPathPhoto.pixels+=n;return c
  }
+ function snowPathSummerArt(layer,B,w,h){const work=snowPathSummerArtWork(layer,B,w,h);let r=work.next();while(!r.done)r=work.next();return r.value}
  function snowPathSummerDrop(layer){
   if(!layer)return
-  if(layer.summerArt){layer.summerArt.width=0;layer.summerArt.height=0;layer.summerArt=null}
+  if(layer.summerArt){if(!hanRoadSharedSummer.has(layer.summerArt)){layer.summerArt.width=0;layer.summerArt.height=0}layer.summerArt=null}
   if(layer.summerMix){layer.summerMix.width=0;layer.summerMix.height=0;layer.summerMix=null}
   layer.summerMixWeight=null;layer.summerWeight=null
  }
  function snowPathSummerSource(layer,B,w,h,weight){
   if(weight<=0)return layer.raw
-  const art=snowPathSummerArt(layer,B,w,h);if(weight>=1)return art
+  const warmed=layer.source?hanRoadPrepared.get(layer.source)?.summerArt:null;if(!layer.summerArt&&warmed?.width)layer.summerArt=warmed;const art=snowPathSummerArt(layer,B,w,h);if(weight>=1)return art
   let c=layer.summerMix;if(!c){c=layer.summerMix=document.createElement('canvas');c.width=B.w;c.height=B.h}
   if(layer.summerMixWeight!==weight){const q=c.getContext('2d');q.clearRect(0,0,B.w,B.h);q.globalAlpha=1-weight;q.drawImage(layer.raw,0,0);q.globalCompositeOperation='lighter';q.globalAlpha=weight;q.drawImage(art,0,0);q.globalAlpha=1;q.globalCompositeOperation='source-over';layer.summerMixWeight=weight;summerPathPhoto.mixes++}
   return c
@@ -58219,7 +58268,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const cacheNow={miss:aCache?.nativeMasks?.miss||0,hit:aCache?.nativeMasks?.hit||0,retired:views?.retired||0,trimmed:window.iskraFirstViewBudgetStats?.trimmed||0,decoded:views?.bitmapReady||0,removed:views?.maskEntriesRetired||0,warm:aCache?.maskWarm||0,packHit:aCache?.packHit||0,packMiss:aCache?.packMiss||0,stripEvict:aCache?.stripEvict||0,nativeEvict:aCache?.nativeMasks?.evicted||0,directDecodedBytes:aCache?.directDecodedBytes||0,legacyNeighborPressureSkip:aCache?.legacyNeighborPressureSkip||0};
     const cb=p.cacheStart??(p.cacheStart=cacheNow),delta=k=>cacheNow[k]-cb[k];
     const rasterII=epoch===1?window.iskraHanStaticStats?.():null,roadII=epoch===1?window.iskraHanHutTrailBuildStats?.():null;
-    const diagnostic=aCache?['Маски людей: +'+delta('hit')+' hit / +'+delta('miss')+' miss','Фоновые задачи: '+aCache.queued+'; маски в очереди '+(aCache.queuedMaskWarm??0)+' / 32; готово +'+delta('warm'),...(epoch===0&&views?['Атлас жителей: '+views.liveViews+'; '+n(views.liveBytes/1048576)+' МБ / '+(Number.isFinite(firstViewCacheLimits().bytes)?Math.round(firstViewCacheLimits().bytes/1048576)+' МБ':'лимит по ячейкам'),'Декод +'+delta('decoded')+' / вытесн. по лимиту +'+delta('trimmed')+' / освобожд. +'+delta('retired'),'Утрата масок: +'+delta('removed'),'Атлас войны: '+n((warCache?.bytes||0)/1048576)+' МБ']:[]),...(epoch===1?['II: готовые тени +'+delta('packHit')+' hit / +'+delta('packMiss')+' miss; пакетов '+(aCache.hanWholePack||0),'II: кеш теней '+aCache.stripEntries+' · '+n(aCache.stripBytes/1048576)+' / '+n((aCache.stripEffectiveBudget||aCache.stripBudget)/1048576)+' МБ; PC '+(aCache.desktopStripTier||0)+'; загрузок '+aCache.stripInFlight,'II: вытеснения тени +'+delta('stripEvict')+'; нативные +'+delta('nativeEvict')+'; декод '+n(delta('directDecodedBytes')/1048576)+' МБ; предзагрузка пропущена +'+delta('legacyNeighborPressureSkip')]:[]),...(rasterII?['II: запеканий за кадр максимум '+rasterII.peakFrameBakes+' / 6; обычная отрисовка '+rasterII.deferred]:[]),...(roadII?['II: дорожки '+roadII.published+' обновлений; шаг максимум '+n(roadII.peakStepMs)+' мс']:[])]:[];
+    const diagnostic=aCache?['Маски людей: +'+delta('hit')+' hit / +'+delta('miss')+' miss','Фоновые задачи: '+aCache.queued+'; маски в очереди '+(aCache.queuedMaskWarm??0)+' / 32; готово +'+delta('warm'),...(epoch===0&&views?['Атлас жителей: '+views.liveViews+'; '+n(views.liveBytes/1048576)+' МБ / '+(Number.isFinite(firstViewCacheLimits().bytes)?Math.round(firstViewCacheLimits().bytes/1048576)+' МБ':'лимит по ячейкам'),'Декод +'+delta('decoded')+' / вытесн. по лимиту +'+delta('trimmed')+' / освобожд. +'+delta('retired'),'Утрата масок: +'+delta('removed'),'Атлас войны: '+n((warCache?.bytes||0)/1048576)+' МБ']:[]),...(epoch===1?['II: готовые тени +'+delta('packHit')+' hit / +'+delta('packMiss')+' miss; пакетов '+(aCache.hanWholePack||0),'II: кеш теней '+aCache.stripEntries+' · '+n(aCache.stripBytes/1048576)+' / '+n((aCache.stripEffectiveBudget||aCache.stripBudget)/1048576)+' МБ; PC '+(aCache.desktopStripTier||0)+' ('+(aCache.desktopStripReason||'—')+'); загрузок '+aCache.stripInFlight,'II: вытеснения тени +'+delta('stripEvict')+'; нативные +'+delta('nativeEvict')+'; декод '+n(delta('directDecodedBytes')/1048576)+' МБ; предзагрузка пропущена +'+delta('legacyNeighborPressureSkip')]:[]),...(rasterII?['II: запеканий за кадр максимум '+rasterII.peakFrameBakes+' / 6; обычная отрисовка '+rasterII.deferred]:[]),...(roadII?['II: дорожки '+roadII.published+' обновлений; шаг максимум '+n(roadII.peakStepMs)+' мс']:[])]:[];
     const weatherId=typeof visibleAir==='function'?visibleAir():-1;
     const weatherDesc=typeof weatherCompactNames!=='undefined'?(weatherCompactNames[weatherId]??'—'):'—';
     const snowState=window.iskraPhysicalGroundSnow?.(),wet=window.iskraWetSnowPatches?.(),arch=window.iskraArchitectureShadowStats?.();
@@ -58401,4 +58450,18 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
  html body.landscape-one:not(.iskra-map-focus)>#mobileDevelopment #firstGuide:not([hidden]){min-height:0!important;max-height:62px!important;overflow:auto!important;padding:3px 4px!important;flex:0 1 auto!important;font-size:12px!important}
 }
 
+</style>
+<style id="iskra-source-affordable-gold-v1">
+/* Affordability is already calculated by the source-price snapshot. No animations or new timers. */
+body #list>.row.source-card.ready:not(.locked):not([hidden]),
+body #mobileDevelopment #list>.row.source-card.ready:not(.locked):not([hidden]){
+ border-color:#efbd62!important;
+ background-color:#353022!important;
+ background-image:linear-gradient(112deg,rgba(236,184,83,.20),rgba(112,82,35,.07) 66%,rgba(195,148,64,.10))!important;
+ box-shadow:inset 0 0 0 1px #cba45588!important;
+}
+body #list>.row.source-card.ready:not(.locked) .cost>span,
+body #mobileDevelopment #list>.row.source-card.ready:not(.locked) .cost>span{
+ color:#ffe3a2!important;background:#493a22!important;box-shadow:none!important;
+}
 </style>
