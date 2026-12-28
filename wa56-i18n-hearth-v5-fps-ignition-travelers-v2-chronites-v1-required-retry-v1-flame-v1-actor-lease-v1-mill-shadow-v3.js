@@ -472,7 +472,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  map.addEventListener('mousemove',e=>{if(footprintHit(e)){map.style.cursor='pointer';map.title='Странные следы'}})
  window.secretsPanel=function(){
   if(!valid())return panel()
-  const a=archive().mystic,items=ids.concat(tales.map((_,i)=>i).filter(i=>!ids.includes(i)&&a[i][0]))
+  const a=archive().mystic,items=ids.concat(tales.map((_,i)=>i).filter(i=>i!==14&&!ids.includes(i)&&a[i][0]))
   return '<details open><summary>Книга тайн · '+items.filter(i=>a[i][0]).length+' / '+items.length+'</summary><div class="exhibits">'+items.sort((x,y)=>Number(!!a[y][0])-Number(!!a[x][0])).map(i=>a[i][0]?'<div class="found">'+mysticArt(i)+tales[i]+'<br>'+secretsLore[i]+'<br><b>'+mysticEffects[i]+'</b><br>Встреч: '+a[i][0]+' · '+(mysticEligible(i)?'Возможна новая встреча':'Следующая встреча после престижа')+'</div>':'<div style="font:24px Georgia;text-align:center">?</div>').join('')+'</div></details>'
  }
 },{once:true});
@@ -855,7 +855,7 @@ function paintBetterTreeDecorShadows(){
  }
  const market=typeof hanMarketNewVisible==='function'&&hanMarketNewVisible()?null:hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
- paintHanTempleGroundShadow(v,skyLights,opacity,snow)
+ paintHanTempleGroundShadow(v,skyLights,opacity,snow);paintHanBambooShadow(v,skyLights,opacity);hanSilkShadows(v,skyLights,opacity)
  paintHanReservoirGroundShadow(skyLights,opacity,snow)
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue
@@ -1074,11 +1074,98 @@ window.addEventListener('DOMContentLoaded',()=>{
  };
  // Existing annual gift gives the same one chronite, at most once in the same game year, regardless of epoch.
  window.festiveCanClaim=year=>!!year&&holiday()?.year===year&&rec().gift<year&&booted&&!document.hidden&&!vkHidden&&!overlayPause&&!modal.open&&!atlas.open&&!board.open&&!portalDialog.open&&!activeFlood();
- window.syncFestive=()=>{
+ // ISKRA_HAN_HOLIDAY_FIND_V2: deterministic open-ground search, no new asset.
+ let hanGiftCache={key:'',owner:'',site:null,at:-Infinity},hanGiftPaintedSite=null,hanFireworkPlan=null;
+ function hanGiftHash(n){n=Math.imul(n^(n>>>16),0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);return (n^(n>>>16))>>>0}
+ function hanGiftSeed(year,run,gen){return hanGiftHash((year|0)^Math.imul(run|0,0x9e3779b9)^Math.imul(gen|0,0x85ebca6b))}
+ function hanGiftCandidate(seed,i){const n=hanGiftHash(seed+Math.imul(i+1,0x9e3779b9)),m=hanGiftHash(n+0x71b9);return [44+(n%329),146+(m%170)]}
+ function hanGiftOverlaps(x,y,rect,padX=8,padY=5){return x+padX>rect[0]&&x-padX<rect[0]+rect[2]&&y+padY>rect[1]&&y-padY<rect[1]+rect[3]}
+ function hanGiftBlocked(){
+  const out=[],add=(r,p=0)=>{if(r&&r.length===4&&r.every(Number.isFinite)&&r[2]>0&&r[3]>0)out.push([r[0]-p,r[1]-p,r[2]+2*p,r[3]+2*p])};
+  // Use full visual silhouettes, not just ground contacts. All source/house
+  // lots are reserved even when not yet built, so the annual gift stays put.
+  for(let i=0;i<targets.length;i++){const a=targets[i];if(sourceOnField(i)&&a){const [x,y,w,h]=a;add([x-w*.65,y-h*1.25,w*1.30,h*1.38],3)}}
+  for(const [i,p] of earthSourceAnchors.entries())if(appearanceStartEras[i]===0||sourceOnField(i)){const [x,y]=uxy(p);add([x-9,y-12,18,16],3)}
+  for(const h of dawnHutDecorPlan()){const r=hanHutRect(h.x,h.y,h.h);add(r,3)}
+  for(const h of (window.iskraHanExtraHomes?.().plan??[]))add(hanHutRect(h.x,h.y,h.h*1.14),3);
+  for(const h of (window.iskraHanRightHomes?.().visible??[]))add(hanHutRect(h.x,h.y,h.h),3);
+  for(const r of [[85,115,111,42],[63.2,109,99.2,38],[295,115,109,42]])add(r,2);
+  const native=(r,flip,foot)=>{if(!r)return;const [x,y,w,h]=r;add([(flip?2*foot[0]-x-w:x)*W/1536,y*H/1024,w*W/1536,h*H/1024],4)};
+  for(const a of sceneryQueue){
+   if(a.leaf){for(const leaf of a.leaf.firstForestBatch??[a.leaf])native(leaf.displaySource??leaf.source,leaf.flip,leaf.foot??[0,0])}
+   else if(a.valley)add([a.x-a.h*.8,a.y-a.h*1.3,a.h*1.6,a.h*1.5],4);
+   else if(Number.isFinite(a.x)&&Number.isFinite(a.y)&&a.r){const z=a.r*roadDepth(a.y);add([a.x-z*1.3*aspect,a.y-z*2.15,z*2.6*aspect,z*2.5],4)}
+  }
+  for(const r of historicTreeSlots)native(r.slice(1,5),false,[r[5],r[6]]);
+  // These are registered permanent authored decoration positions. Include
+  // their approach lots and the small foreground/cropped trees as well.
+  add([74,214,65,57],2);add(hanTempleRect(),4);add([238,132,22,12],3);add(hanReservoirRect(),3);add(hanBarracksRect(),3);
+  add([hanBambooGrove.x-hanBambooGrove.w*.5,hanBambooGrove.y-hanBambooGrove.h,hanBambooGrove.w,hanBambooGrove.h],3);
+  for(const r of [[35,313,66,30],[99,316,68,24],[326,313,68,27]])add(r,2);
+  // Great Wall, distant city and terraced hillside are not gift ground.
+  // Conservative left river bank exclusion for low foreground meanders.
+  add([0,139,39,201],3);
+  if(typeof tribeTowerScene==='function')for(const p of tribeTowerScene())add(tribeTowerRect(p),3);
+  if(typeof tribePalisadeScene==='function')for(const p of tribePalisadeScene()){const e=p.entry??p.cell;if(e?.length>=8)add(e.slice(4,8),2);else if(p.rect)add(p.rect,2)}
+  return out;
+ }
+ function hanGiftProject(site,rect){const [dx,dy,z]=meadowView;return [rect.left+(site[0]*z+dx)*rect.width/W,rect.top+(site[1]*z+dy)*rect.height/H]}
+ function hanGiftUi(rect){
+  const scene=document.getElementById('scene'),view=document.getElementById('sceneViewport'),clip=scene.getBoundingClientRect(),viewRect=view?.getBoundingClientRect(),vp=viewRect?.width&&viewRect?.height?viewRect:null;
+  const area=[Math.max(0,rect.left,clip.left,vp?.left??-Infinity),Math.max(0,rect.top,clip.top,vp?.top??-Infinity),Math.min(window.innerWidth,rect.right,clip.right,vp?.right??Infinity),Math.min(window.innerHeight,rect.bottom,clip.bottom,vp?.bottom??Infinity)];
+  const nodes=new Set([...scene.querySelectorAll('button,[role="button"]'),...['villageMood','storyWatch','feedback','total','rate','guide','firstGuide','calendar','weatherPanel','effectBox','hint','star','starAdOffer','folklorePoint','ticker','holidaySeasonNotice'].map(k=>document.getElementById(k))]);
+  const blocked=[];for(const e of nodes){if(!e||e===festiveGift||e.hidden||!e.getClientRects().length)continue;const r=e.getBoundingClientRect();if(r.width&&r.height&&r.right>area[0]&&r.left<area[2]&&r.bottom>area[1]&&r.top<area[3])blocked.push(r)}
+  return {scene,area,blocked};
+ }
+ function hanGiftFits(site,blocks,rect,ui){
+  if(!site||blocks.some(r=>hanGiftOverlaps(site[0],site[1],r)))return false;
+  const [x,y]=hanGiftProject(site,rect),[l,t,r,b]=ui.area,pad=25;
+  if(x<l+pad||x>r-pad||y<t+pad||y>b-pad)return false;
+  if(ui.blocked.some(q=>x+pad>q.left&&x-pad<q.right&&y+pad>q.top&&y-pad<q.bottom))return false;
+  // The actual topmost hit element catches otherwise-unlisted floating UI.
+  const hit=document.elementFromPoint(x,y);return hit===map||hit===festiveGift||!!hit&&festiveGift.contains(hit);
+ }
+ function hanGiftSpot(h){
+  const owner=[h.year,s.c.runs,generation,plotKey].join('/'),now=performance.now(),cache=hanGiftCache;
+  if(cache.owner===owner&&now-cache.at<750)return cache.site;
+  const rect=map.getBoundingClientRect();if(!rect.width||!rect.height){cache.owner=owner;cache.at=now;cache.site=null;return null}
+  const key=[owner,Math.round(rect.width),Math.round(rect.height)].join('/');
+  const blocks=hanGiftBlocked(),ui=hanGiftUi(rect),seed=hanGiftSeed(h.year,s.c.runs,generation);let site=cache.key===key&&hanGiftFits(cache.site,blocks,rect,ui)?cache.site:null;
+  // Year/cycle seed decides the candidate ordering, not render rate or reload.
+  // A stale site is replaced only if newly occupied/obscured; never use an
+  // unsafe fallback. 220 trials cover plenty of ground for a fully built era.
+  if(!site)for(let i=0;i<220;i++){const p=hanGiftCandidate(seed,i);if(hanGiftFits(p,blocks,rect,ui)){site=p;break}}
+  cache.owner=owner;cache.key=key;cache.at=now;cache.site=site;return site;
+ }
+ function holidayGiftSpot(h){return h?.china?hanGiftSpot(h):festiveBoxSpot()}
+ function holidayGiftPosition(h,site){
+  if(!h.china){festiveGift.style.left=site[0]/W*100+'%';festiveGift.style.top=site[1]/H*100+'%';return}
+  const r=map.getBoundingClientRect(),q=document.getElementById('scene').getBoundingClientRect(),p=hanGiftProject(site,r);
+  const left=(p[0]-q.left)/q.width*100+'%',top=(p[1]-q.top)/q.height*100+'%';if(festiveGift.style.left!==left)festiveGift.style.left=left;if(festiveGift.style.top!==top)festiveGift.style.top=top;
+ }
+ function hanHolidayFireworks(h){
+  if(!h?.china||darkness<.40||activeFlood()||document.hidden||overlayPause)return;
+  const phase=(performance.now()/1000)%22,light=clamp01((darkness-.40)/.36);if(phase>8||light<=0||!window.iskraDistantHanCityStats?.()?.visible)return;
+  // Three brief aerial shells in each 22 s window; nothing is drawn during
+  // the remaining quiet time. Precompute immutable particle directions.
+  if(hanFireworkPlan?.year!==h.year){const seed=hanGiftSeed(h.year,s.c.runs,generation);hanFireworkPlan={year:h.year,shells:[0,1,2].map(j=>{const rnd=k=>hanGiftHash(seed+j*977+k*37)/4294967296;return{x:160+j*32+rnd(2)*13,y:65+rnd(3)*10,r:9+rnd(4)*4,col:['#ffce74','#ed8b72','#b8e3c9'][j],p:Array.from({length:28},(_,i)=>{const a=i/28*6.283+rnd(10+i)*.13;return[Math.cos(a),Math.sin(a),.73+rnd(60+i)*.35]})}})}}
+  ctx.save();const alpha=ctx.globalAlpha;ctx.globalCompositeOperation='screen';ctx.lineCap='round';
+  for(let j=0;j<3;j++){const shell=hanFireworkPlan.shells[j],t=phase-j*2.5;if(t<0||t>2.55)continue;
+   if(t<.52){const f=t/.52,y=100+(shell.y-100)*f,x=shell.x-2+2*f;ctx.strokeStyle=shell.col;ctx.lineWidth=.44;ctx.globalAlpha=alpha*light*.82;ctx.beginPath();ctx.moveTo(x,y+3.1);ctx.lineTo(x,y);ctx.stroke();continue}
+   const age=t-.52,u=age/2.03,spread=shell.r*(1-Math.exp(-3.8*u)),gravity=7*u*u,fade=(1-u)*(1-u),blink=.85+.15*Math.sin(t*21);
+   if(u<.11){ctx.globalAlpha=alpha*light*(1-u/.11)*.85;ctx.fillStyle='#fff0c1';ctx.beginPath();ctx.arc(shell.x,shell.y,.9+u*4,0,Math.PI*2);ctx.fill()}
+   ctx.strokeStyle=shell.col;ctx.lineWidth=.37;ctx.globalAlpha=alpha*light*fade*.76;ctx.beginPath();
+   for(const [cx,cy,v] of shell.p){const x=shell.x+cx*spread*v,y=shell.y+cy*spread*v+gravity,tail=Math.max(.2,1.5*(1-u));ctx.moveTo(x-cx*tail,y-cy*tail-1.0);ctx.lineTo(x,y)}ctx.stroke();
+   ctx.fillStyle='#fff4d6';ctx.globalAlpha=alpha*light*fade*blink*.88;ctx.beginPath();for(const [cx,cy,v] of shell.p){const x=shell.x+cx*spread*v,y=shell.y+cy*spread*v+gravity;ctx.moveTo(x+.30,y);ctx.arc(x,y,.30,0,Math.PI*2)}ctx.fill();
+  }
+  ctx.restore();
+ }
+ window.iskraHanHolidayGiftV2=()=>({site:hanGiftCache.site&&hanGiftCache.site.slice(),key:hanGiftCache.key,year:holiday()?.year||0});
+window.syncFestive=()=>{
   const h=holiday(),year=h?.year||0,r=mirror(),open=window.festiveCanClaim(year);
-  festiveGift.hidden=!open;
-  if(open){
-   const [x,y]=festiveBoxSpot();festiveGift.style.left=x/W*100+'%';festiveGift.style.top=y/H*100+'%';
+ const site=open?holidayGiftSpot(h):null;
+  festiveGift.hidden=!open||!site;
+ if(open&&site){holidayGiftPosition(h,site);
    const label=h.china?'Забрать праздничный красный конверт':'Забрать подарок под ёлкой';
    festiveGift.setAttribute('aria-label',window.IskraI18n.t(label));festiveGift.title=label;
   }
@@ -1090,9 +1177,10 @@ window.addEventListener('DOMContentLoaded',()=>{
   const h=holiday(),year=h?.year||0;
   e.stopImmediatePropagation();
   if(!e.isTrusted||festiveGift.hidden||!window.festiveCanClaim(year))return;
-  rec().gift=year;store();mirror();s.c.xp++;
+ const site=h.china?hanGiftCache.site:holidayGiftSpot(h);if(!site)return;
+ rec().gift=year;store();mirror();s.c.xp++;
   festiveShowNews(year,h.china?3:1);festiveGift.hidden=true;
-  const [x,y]=festiveBoxSpot();pop('Подарок · +1 ◎',x,y);save();render();
+  const [x,y]=site;pop('Подарок · +1 ◎',x,y);save();render();
  },true);
  const originalGrove=window.drawFestiveGrove;
  window.drawFestiveGrove=function(){
@@ -1149,9 +1237,9 @@ window.addEventListener('DOMContentLoaded',()=>{
  const originalWallLights=window.paintHanGreatWallLights;
  window.paintHanGreatWallLights=function(){
   originalWallLights.apply(this,arguments);
-  const hh=holiday();
-  if(!hh?.china||rec().gift>=hh.year||activeFlood())return;
-  const [x,y]=festiveBoxSpot();ctx.save();ctx.drawImage(redEnvelope(),x-aspect*4,y-4,aspect*8,6.1);ctx.restore();
+  const hh=holiday();hanHolidayFireworks(hh);
+ if(!hh?.china||!window.festiveCanClaim(hh.year))return;
+ const site=holidayGiftSpot(hh);if(!site){if(!festiveGift.hidden)festiveGift.hidden=true;return}if(site!==hanGiftPaintedSite||festiveGift.hidden){hanGiftPaintedSite=site;holidayGiftPosition(hh,site);festiveGift.hidden=false}const [x,y]=site;ctx.save();ctx.drawImage(redEnvelope(),x-aspect*4,y-4,aspect*8,6.1);ctx.restore();
  };
 },{once:true});
 })();
@@ -2800,7 +2888,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  if(typeof hanLongji==='undefined'||typeof hanLongjiTile!=='function')return;
  hanLongji.world.splice(0,4,28,79.8,132,28.5);
  const nativePaint=window.paintHanLongji,nativeTile=window.hanLongjiTile;
- const source='han-longji-west-rice-v8.webp', fallback='han-longji-edge.webp?v=western-ridge-v7';
+ const source='han-longji-west-rice-v8.webp?rev=left-feather-v9', fallback='han-longji-edge.webp?v=western-ridge-v7';
  const tiles=new Map();let fallbackActive=false;
  function tile(key){
   const k=Math.max(0,hanLongji.keys.indexOf(key));if(tiles.has(k))return tiles.get(k);
@@ -3153,17 +3241,39 @@ document.addEventListener('DOMContentLoaded',()=>{
   }).catch(()=>{if(atlas===im){atlas=null;ready=false;nextRetry=performance.now()+Math.min(30000,500*2**Math.min(6,n))}}).finally(()=>{if(atlas===im||atlas===null)loading=false});
   return false
  }
- function draw(p,x,y,h,bearing){
+ 
+ // ISKRA_HAN_FAR_ROAD_GAIT_LOD_V1. Surveyed red box (128..188 logical
+ // depth), only the painted central gate-to-fork curve. Keep full gait
+ // for nearby actors, special workers, interactions and traffic dodges.
+ const hanFarRoadLOD={draws:0,animated:0,mask:0,frame:12};
+ function hanFarRoadStaticGait(p,x,y,moving,action){
+  if(window.iskraHanFarRoadLODOptOut||!moving||action||!p.onValleyRoute||
+    p.weapon||p.farmCargo||p.cargo||p.camper||p.expeditionPose||p.trailShelter||
+    y<128.1||y>187.8||x<179||x>210)return false;
+  let left=188,right=199,lo=128.1,hi=143;
+  if(y>=185){left=194;right=196;lo=185;hi=201}
+  else if(y>=166){left=196;right=194;lo=166;hi=185}
+  else if(y>=154){left=202;right=196;lo=154;hi=166}
+  else if(y>=143){left=199;right=202;lo=143;hi=154}
+  const t=(y-lo)/(hi-lo),center=left+(right-left)*t*t*(3-2*t);
+  // Same cubic easeX as roadLink(), with enough room for both shoulders.
+  return Math.abs(x-center)<=5;
+ }
+ window.iskraHanFarRoadLODStats=()=>({draws:hanFarRoadLOD.draws,animated:hanFarRoadLOD.animated,phaseCalculationsSkipped:hanFarRoadLOD.draws,staticFrame:hanFarRoadLOD.frame,distinctPoseCells:hanFarRoadLOD.mask.toString(2).replace(/0/g,'').length,zone:[128.1,187.8],enabled:!window.iskraHanFarRoadLODOptOut});
+
+function draw(p,x,y,h,bearing){
   if(!active()||!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(h)||h<=0)return false;
   if(!load()){missing++;return false}
   const direction=[3,0,1,2][Math.round((((bearing??p.yaw64??32)%64)+64)%64/16)%4];
   const appearance=(p.hanExtraAppearance??p.j??0)&1;
-  const phase=Number.isFinite(p.trailStep)?p.trailStep:Number.isFinite(p.walk)?p.walk*2.7/16:performance.now()/1000;
+  
   const moving=!!p.moving&&!calamityReduced(),action=p.fall?'fall':p.attack?'attack':p.greet?'greet':null,act=!!(action&&actionBank?.ready);
+  const far=hanFarRoadStaticGait(p,x,y,moving,action);
+  const phase=far?0:Number.isFinite(p.trailStep)?p.trailStep:Number.isFinite(p.walk)?p.walk*2.7/16:performance.now()/1000;
   if(action&&!act)actionStats.waiting++;
   const falling=act&&action==='fall',idle=!moving&&!act;
   const idleAtlas=idle?window.iskraHanIdlePose?.(0):null;if(idle&&!idleAtlas){missing++;return false}
-  const frame=falling?Math.round(clamp01(p.fallProgress??0)*(actionFrames-1)):act?((Math.floor((p.gait??phase*20)*.50)%actionFrames)+actionFrames)%actionFrames:moving?((Math.floor(phase*30)%30)+30)%30:30;
+  const frame=falling?Math.round(clamp01(p.fallProgress??0)*(actionFrames-1)):act?((Math.floor((p.gait??phase*20)*.50)%actionFrames)+actionFrames)%actionFrames:moving?(far?hanFarRoadLOD.frame:((Math.floor(phase*30)%30)+30)%30):30;
   const poseAtlas=idle?idleAtlas:falling?actionBank.falling:act?actionBank.poses:atlas,poseRow=idle?appearance:appearance*4+direction+(act&&action==='attack'?8:0);
   const height=h*1.14,sw=falling?fallW:S,sh=falling?fallH:S,w=height*aspect*sw/S,bodyH=height*sh/S,dx=-w*.5,dy=-height*.927,sx=(idle?direction:frame)*sw,sy=poseRow*sh;
   const manual=window.iskraHanWarStateOptOut!==true&&mobileMeadow.matches&&!!p.weapon&&!p.farmCargo&&!(p.social>21),oldAlpha=ctx.globalAlpha;
@@ -3176,7 +3286,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(p.farmCargo){ctx.save();ctx.translate(x,y);ctx.scale(h*aspect,h);drawFarmCarry(ctx,p);ctx.restore()}
   if(p.social>21)oval(x+h*.12*aspect,y-h*1.12,h*.115*aspect,h*.10,'#fff5d5');
   if(manual)ctx.globalAlpha=oldAlpha;else ctx.restore();draws++;if(moving)walking++;else standing++;
-  recent.set(p.j??0,{frame,moving,idle,direction,appearance,x,y,action:act?action:null});return true
+  if(far){hanFarRoadLOD.draws++;hanFarRoadLOD.mask|=1<<(appearance*4+direction)}else if(moving&&!act)hanFarRoadLOD.animated++;
+ recent.set(p.j??0,{frame,moving,idle,direction,appearance,x,y,farLOD:far,action:act?action:null});return true
  }
  window.iskraHanExtraWalker=draw;
  window.iskraFirstPoseFrame=(role,yaw,col,frames)=>{if(!/^(man|woman|wait|idle|elder|keeper|basket|grain|water|bread|wood|pot|smith|build|chop)$/.test(role))return;let a=firstFrames.get(role);if(!a){a={frames,used:new Set()};firstFrames.set(role,a)}a.used.add(col)};
@@ -3934,18 +4045,27 @@ document.addEventListener('DOMContentLoaded',()=>{
  // Distant city is one authored cutout; ground only its real facade edge,
  // not its atmospheric skyline or a wide artificial platform. One cached
  // permanent facade contour; seasonal alpha bounds differ by <1 game unit.
- const cityContactRims=new Map();
- function cityContactRim(season){
-  if(cityContactRims.has(season))return cityContactRims.get(season);
+ // Hand traced whole roof/facade clusters, not rectangular cut-offs. The
+ // mask is built once on first use; all season/night variants share it.
+ const cityStageMasks=new Map(),cityStageFoundations=new Map();let shownStage=0;
+ const cityStageOutline={2:[[294,240],[294,211],[305,198],[314,189],[328,199],[340,185],[350,172],[360,166],[387,173],[403,175],[421,176],[435,184],[445,201],[456,190],[468,199],[484,209],[484,239]],3:[[78,242],[78,105],[480,105],[495,135],[505,142],[531,142],[560,145],[572,154],[579,164],[579,183],[570,193],[574,205],[574,226],[560,232],[485,242],[295,243],[210,235]]};
+ function cityStageMask(stage){if(stage>=4||stage<2)return null;let c=cityStageMasks.get(stage);if(c)return c;c=Object.assign(document.createElement('canvas'),{width:804,height:264});const q=c.getContext('2d');q.beginPath();for(const [x,y] of cityStageOutline[stage])q.lineTo(x,y);q.closePath();q.fillStyle='#fff';q.filter='blur(.8px)';q.fill();q.filter='none';cityStageMasks.set(stage,c);return c}
+ function cityFoundation(season){let c=cityStageFoundations.get(season);if(c)return c;c=Object.assign(document.createElement('canvas'),{width:804,height:264});const q=c.getContext('2d');
+  for(const [x,y,w,h] of [[304,224,45,11],[358,225,65,13],[430,225,47,10]]){q.fillStyle='#362f2355';q.fillRect(x-4,y+1,w+9,h+4);q.fillStyle=season===3?'#a9a9a1':'#8c7c61';q.fillRect(x,y,w,h);q.strokeStyle='#b9ac8a';q.lineWidth=2;q.strokeRect(x+1,y+1,w-2,h-2);q.strokeStyle='#5e503c';q.beginPath();q.moveTo(x,y+h);q.lineTo(x+w,y+h);q.stroke()}
+  cityStageFoundations.set(season,c);return c}
+ function cityStageTile(im,stage){const mask=cityStageMask(stage);if(!mask)return im;const q=im.getContext('2d');q.globalCompositeOperation='destination-in';q.drawImage(mask,0,0);q.globalCompositeOperation='source-over';return im}
+const cityContactRims=new Map();
+ function cityContactRim(season,stage){const key=season+":"+stage;
+ if(cityContactRims.has(key))return cityContactRims.get(key);
   const im=source[season*2];if(!im?.naturalWidth)return null;
   const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;c.getContext('2d').drawImage(im,0,0);
-  const edge=dawnSeatedShadowMask(c).contactEdge;cityContactRims.set(season,edge);return edge;
+  cityStageTile(c,stage);const edge=dawnSeatedShadowMask(c).contactEdge;cityContactRims.set(key,edge);return edge;
  }
 
  const load=()=>{if(source.length)return;const jobs=data.map(url=>{const im=new Image();im.decoding='async';source.push(im);im.src=url;return im.decode().catch(()=>new Promise((resolve,reject)=>{if(im.complete){im.naturalWidth?resolve():reject(new Error('Han city atlas'));return}im.onload=resolve;im.onerror=reject}))});Promise.all(jobs).then(()=>{ready=source.every(x=>x.complete&&x.naturalWidth)}).catch(()=>{ready=false})};
  const seasons=['spring','summer','autumn','winter'];
- function tile(season,side,cloud,night){
-  const key=[season,side,cloud,night].join('/');
+ function tile(season,side,cloud,night,stage){
+ const key=[season,side,cloud,night,stage].join('/');
   let hit=tiles.get(key);if(hit){tiles.delete(key);tiles.set(key,hit);return hit}
   const a=source[season*2],b=source[season*2+1];if(!a?.naturalWidth||!b?.naturalWidth)return null;
   hit=document.createElement('canvas');hit.width=a.naturalWidth;hit.height=a.naturalHeight;const q=hit.getContext('2d');
@@ -3955,35 +4075,37 @@ document.addEventListener('DOMContentLoaded',()=>{
   // Small amount of atmospheric blue-green distance: do not wash out the
   // characteristic roof silhouettes. Scene-wide night grade still applies.
   q.globalCompositeOperation='source-atop';q.fillStyle='rgba('+(season===3?126:85)+','+(season===3?143:107)+','+(season===3?165:113)+','+(.045+(1-clear)*.08+n*.075)+')';q.fillRect(0,0,hit.width,hit.height);
-  q.globalCompositeOperation='source-over';tiles.set(key,hit);while(tiles.size>12)tiles.delete(tiles.keys().next().value);return hit;
+  q.globalCompositeOperation='source-over';cityStageTile(hit,stage);tiles.set(key,hit);while(tiles.size>12)tiles.delete(tiles.keys().next().value);return hit;
  }
- function windowTile(){
-  if(warmWindowTile)return warmWindowTile;
+ function windowTile(stage){
+ if(warmWindowTile?.stage===stage)return warmWindowTile.canvas;
   const c=document.createElement('canvas');c.width=804;c.height=264;const q=c.getContext('2d');q.scale(6,6);q.translate(-box.x,-box.y);
   for(const [x,y,a] of windowPoints){
    const r=.27+.115*a,g=q.createRadialGradient(x,y,0,x,y,r*2.7);g.addColorStop(0,'rgba(255,221,157,'+Math.min(.94,a*1.18)+')');g.addColorStop(.34,'rgba(246,168,74,'+a*.62+')');g.addColorStop(.68,'rgba(231,121,42,'+a*.10+')');g.addColorStop(1,'rgba(224,100,26,0)');q.fillStyle=g;q.fillRect(x-2.7*r,y-2.7*r,r*5.4,r*5.4);
   }
-  return warmWindowTile=c;
+  q.resetTransform();cityStageTile(c,stage);warmWindowTile={stage,canvas:c};return c;
  }
  drawHistoricBackdrop=function(v,opacity,n,g,t){
   if(n!==1||s.c.world!==0)return old.apply(this,arguments);
   // Native China placeholder is intentionally never drawn. Preserve the
   // original route/spine and fade exactly as the other era backdrops do.
-  shown=false;if(opacity<=0)return;load();if(!ready)return;
+  shown=false;shownStage=hanCityConstructionStage(n);if(opacity<=0||!shownStage)return;
+ if(shownStage===1){const a=Math.max(0,seasons.indexOf(v?.a?.key));ctx.save();ctx.globalAlpha*=opacity;hanStaticPhysical(cityFoundation(a),[box.x,box.y,box.w,box.h]);ctx.restore();shown=true;return}
+ load();if(!ready)return;
   const now=clockNow(),sky=skyObjectPose(now),night=clamp01(darkness),cloud=Math.round(clamp01(skyWeatherVisibility())*3),sun=night>.53?sky.moon:sky.sun,side=Math.round(clamp01((sun?.x??200)/W)*3),nb=Math.round(night*6);
   const a=Math.max(0,seasons.indexOf(v?.a?.key)),b=Math.max(0,seasons.indexOf(v?.b?.key)),mix=clamp01(v?.t??0);
-  const A=tile(a,side,cloud,nb),B=a===b?A:tile(b,side,cloud,nb);
+  const A=tile(a,side,cloud,nb,shownStage),B=a===b?A:tile(b,side,cloud,nb,shownStage);
   if(A&&B){ctx.save();ctx.globalAlpha*=opacity*.98;
-   const edge=cityContactRim(1);
+   const edge=cityContactRim(1,shownStage);
    if(edge?.length>=2)paintDawnShadowJoin(ctx,edge,{x:box.x,y:box.y,w:box.w,h:box.h},null,.145+.035*shadowSnowStrength()+.015*darkness);
    hanStaticPair(A,B,mix,[box.x,box.y,box.w,box.h]);ctx.restore();shown=true}
  };
  paintHanGreatWallLights=function(t){
-  const r=oldLights.apply(this,arguments);if(!shown||epoch!==1||s.c.world!==0)return r;
+  const r=oldLights.apply(this,arguments);if(!shown||shownStage<2||epoch!==1||s.c.world!==0)return r;
   const f=clamp01((darkness-.29)/.58);
-  if(f>.008){ctx.save();ctx.globalAlpha=f*.94;hanStaticPhysical(windowTile(),[box.x,box.y,box.w,box.h]);ctx.restore()}return r
+  if(f>.008){ctx.save();ctx.globalAlpha=f*.94;hanStaticPhysical(windowTile(shownStage),[box.x,box.y,box.w,box.h]);ctx.restore()}return r
  };
- if(epoch===1&&s.c.world===0)load();
+ if(hanCityConstructionStage()>=2)load();
  window.iskraDistantHanCityStats=()=>({ready,visible:shown,cache:tiles.size,atlas:source.map(a=>[a.naturalWidth,a.naturalHeight]),box,windows:windowPoints.length});
 },{once:true});
 
@@ -4089,11 +4211,11 @@ document.addEventListener('DOMContentLoaded',()=>{
 document.addEventListener('DOMContentLoaded',()=>{
  if(typeof window.secretTick!=='function'||typeof window.drawMystic!=='function'||tales.length<15)return;
  const oldTick=window.secretTick,oldDraw=window.drawMystic,oldClick=window.graphClick,oldArt=window.mysticArt,oldPanel=window.secretsPanel,oldPower=window.mysticProductionFactor;
- const DRAGON=12,LANTERN=13,PROCESS=14,ids=[DRAGON,LANTERN,PROCESS];
+ const DRAGON=12,LANTERN=13,ids=[DRAGON,LANTERN];
  const own=()=>epoch===1&&s.c.world===0;
  const allowed=()=>booted&&!document.hidden&&!vkHidden&&!overlayPause&&!offlineTick&&!modal.open&&!atlas.open&&!board.open&&!portalDialog.open;
- const sources={12:'han-mystic-dragon-atlas-v1.webp',13:'han-mystic-lantern-v1.webp',14:'han-mystic-procession-v1.webp'};
- const cards={12:'han-mystic-dragon-card-v1.webp',13:sources[13],14:'han-mystic-procession-card-v1.webp'};
+ const sources={12:'han-mystic-dragon-atlas-v1.webp',13:'han-mystic-lantern-v1.webp'};
+ const cards={12:'han-mystic-dragon-card-v1.webp',13:sources[13]};
  const ready=new Map();
  function request(i){
   if(ready.has(i))return ready.get(i);
@@ -4112,34 +4234,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   try{localStorage.setItem('iskraHanMysteryRollsV1',JSON.stringify({generation,run,stamps:rolls}))}catch{}
   return seasonalPrecipitationRoll(key+run*997,530+id*11)<chance;
  }
- function wallVisible(){
-  const near=window.iskraNearWallStats?.();
-  return eraWonderDisplay().id===hanWallWonderId&&meadowWonderHit?.kind==='ridgeWall'&&meadowWonderHit.stage===3&&!!meadowWonderHit.im&&near?.ready===true&&near.visible===true;
- }
  function can(i,w){
   if(!own()||!mysticEligible(i))return false;
   if(i===DRAGON)return w===2;
   if(i===LANTERN)return night()&&lunarPhase()===4&&[0,1,2,11].includes(w);
-  return false; // The removed near-wall deck has no ghost procession.
- }
- // Deck center surveyed directly on the existing V5 near-wall artwork
- // (box x340/y82, 6 pixels per world unit). It is between the rear and
- // front crenellations, not the wall silhouette or ground-contact curve.
- const deck=[[381.3,138.755],[383.2,138.364],[386,138.095],[390,137.96],[395,138.052],[400,138.014],[405,138.036],[411,138.362],[416,138.667]];
- function wallY(x){
-  let a=deck[0],b=deck[1];
-  for(let i=1;i<deck.length;i++){a=deck[i-1];b=deck[i];if(x<=b[0])break}
-  const f=E((x-a[0])/(b[0]-a[0]||1));return a[1]+(b[1]-a[1])*f;
+  return false;
  }
  function soft(v){v=E(v);return v*v*(3-2*v)}
- function processPos(a,i){
-  // Right-to-left: first lone torch enters at the right edge, figures
-  // follow on the deck. Halt at the large tower, then disappear behind it.
-  const approach=soft(a.age/12),exit=soft((a.age-16)/6);
-  const x=398.2-14.2*approach+i*4.05-22*exit;
-  const depth=1+.07*E((400-x)/18),h=(i?8.7:6.6)*depth;
-  return {x,y:wallY(x),h,visible:soft((x-381.1)/2.3)};
- }
  function position(a){
   const p=E(a.age/a.total);
   if(a.i===DRAGON){
@@ -4154,10 +4255,10 @@ document.addEventListener('DOMContentLoaded',()=>{
   else if(a.i===LANTERN){
    a.x=(a.dir<0?147:43)+a.dir*93*p+Math.sin(a.age*.62)*1.8;
    a.y=77-18*p+1.1*Math.sin(a.age*.86);
-  }else{const p=processPos(a,0);a.x=p.x;a.y=p.y}
+  }
  }
  function spawn(i,now,w){
-  const life=i===DRAGON?9:i===LANTERN?18:22;
+  const life=i===DRAGON?9:18;
   const dir=i===LANTERN?-Math.sign(weatherWindStrength(w)||.34):1;
   apparition={hanRare:true,i,from:now,age:0,total:life,life,x:0,y:0,dir};position(apparition);
  }
@@ -4177,10 +4278,6 @@ document.addEventListener('DOMContentLoaded',()=>{
    const delay=8000+Math.floor(seasonalPrecipitationRoll(day,619)*28000);
    enqueue(LANTERN,now+delay,now+delay+22000);
   }
-  if(can(PROCESS,w)&&roll(PROCESS,day,.22)){
-   const delay=5000+Math.floor(seasonalPrecipitationRoll(day,623)*12000);
-   enqueue(PROCESS,now+delay,now+delay+20000);
-  }
   for(const [id,p] of pending){
    if(now>p.end||!can(id,w)){pending.delete(id);continue}
    if(!apparition&&now>=p.start&&loaded(id)){pending.delete(id);spawn(id,now,w);break}
@@ -4199,14 +4296,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   advance(now,w);
  };
- let torch=null;
- function torchSprite(){
-  if(torch)return torch;torch=document.createElement('canvas');torch.width=torch.height=48;
-  const q=torch.getContext('2d'),g=q.createRadialGradient(24,24,0,24,24,24);g.addColorStop(0,'rgba(255,244,197,.88)');g.addColorStop(.17,'rgba(255,188,86,.65)');g.addColorStop(.42,'rgba(229,135,49,.24)');g.addColorStop(1,'rgba(217,118,27,0)');q.fillStyle=g;q.fillRect(0,0,48,48);return torch;
- }
  window.drawMystic=function(t){
   if(!own())return oldDraw(t);
-  const a=apparition;if(!a?.hanRare||!loaded(a.i))return;
+  const a=apparition;if(!a?.hanRare||!ids.includes(a.i)||!loaded(a.i))return;
   // Draw only a baked, fog-tinted silhouette/lantern/actor frame: no filters
   // or per-frame raster transforms. Scene coordinates share the live valley.
   a.age=Math.max(0,(clockNow()-a.from)/1000);a.life=a.total-a.age;if(a.life<=0)return;position(a);
@@ -4218,25 +4310,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   }else if(a.i===LANTERN){
    const w=10,h=w*im.naturalHeight/im.naturalWidth;ctx.translate(a.x,a.y);ctx.rotate(.032*Math.sin(a.age*1.3));
    ctx.globalAlpha*=alpha*(.89+.06*Math.sin(a.age*2.7));ctx.drawImage(im,-w/2,-h/2,w,h);
-  }else if(wallVisible()){
-   // The solitary torch appears first. Then standards emerge and stop at
-   // the tower using the live, already surveyed wall geometry.
-   const lead=processPos(a,0),base=ctx.globalAlpha,cx=im.naturalWidth/2,cy=im.naturalHeight;
-   const glow=5.0,tx=lead.x-lead.h*.19,ty=lead.y-lead.h*.66;
-   ctx.globalAlpha=base*alpha*lead.visible*(.91+.072*Math.sin(a.age*4));
-   if(lead.visible>.01)ctx.drawImage(torchSprite(),tx-glow/2,ty-glow/2,glow,glow);
-   // All feet retain their surveyed deck anchor; tiny robe/height sway
-   // while marching, no ground-level motion or levitation. Mirrored once
-   // to face the visible entrance, and vanish progressively at its face.
-   for(let i=4;i>=0;i--){
-    const p=processPos(a,i),vis=i?soft((a.age-2.0-i*.13)/2):soft((a.age-.7)/1.8);
-    if(p.visible<.01||p.x>W+5)continue;
-    ctx.globalAlpha=base*alpha*vis*p.visible*(i?.63:.79);
-    const walking=a.age<12||a.age>16,step=walking?.10*Math.sin(a.age*5.2-i*.78):0,h=p.h+step,w=h*cx/cy;
-    ctx.save();ctx.translate(p.x,p.y);ctx.scale(-1,1);
-    ctx.drawImage(im,i?cx:0,0,cx,cy,-w/2,-h,w,h);ctx.restore();
-   }
   }
+
   ctx.restore();
  };
  window.graphClick=function(e){
@@ -4248,11 +4323,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    let hit=false;
    if(a.i===DRAGON)hit=Math.abs(x-a.x)<55&&Math.abs(y-a.y)<18;
    else if(a.i===LANTERN)hit=dist(a.x,a.y)<Math.max(14,5*z*r.width/W);
-   else if(wallVisible()){
-    const lead=processPos(a,0);let nearest=Infinity;
-    for(let i=1;i<=4;i++){const p=processPos(a,i);if(p.visible>.15)nearest=Math.min(nearest,dist(p.x,p.y-p.h*.33))}
-    const d=dist(lead.x,lead.y-lead.h*.5);hit=lead.visible>.16&&d<Math.max(14,3.3*z*r.width/W)&&d<nearest;
-   }
+   
    if(allowed()&&a.life>0&&hit)return [x,y,'secret'];
    // Native general 24px secret circle must not accept a follower or fog.
    apparition=null;try{return oldClick(e)}finally{apparition=a}
@@ -4265,7 +4336,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  };
  window.secretsPanel=function(){
   if(!own())return oldPanel();
-  const a=archive().mystic,items=ids.filter(i=>i!==PROCESS||a[i]?.[0]).concat(tales.map((_,i)=>i).filter(i=>!ids.includes(i)&&a[i]?.[0]));
+  const a=archive().mystic,items=ids.concat(tales.map((_,i)=>i).filter(i=>i!==14&&!ids.includes(i)&&a[i]?.[0]));
   const found=items.filter(i=>a[i]?.[0]).length;
   return '<details open><summary>Книга тайн · '+found+' / '+items.length+'</summary><div class="exhibits">'+items.sort((x,y)=>Number(!!a[y]?.[0])-Number(!!a[x]?.[0])).map(i=>a[i]?.[0]?'<div class="found">'+mysticArt(i)+tales[i]+'<br>'+secretsLore[i]+'<br><b>'+mysticEffects[i]+'</b><br>Встреч: '+a[i][0]+'</div>':'<div>❔ Тайна не раскрыта</div>').join('')+'</div></details>';
  };
@@ -4273,7 +4344,6 @@ document.addEventListener('DOMContentLoaded',()=>{
   let f=oldPower(i,at);if(!i||s.c.world!==0)return f;
   if(mysticFound(DRAGON)&&[2,16].includes(i)&&[2,4,5].includes(air(skyCycle(at),at)))f*=1.06;
   if(mysticFound(LANTERN)&&dusk(at)>.5&&lunarPhase(at)===4)f*=1.08;
-  if(mysticFound(PROCESS)&&Math.floor(seasonTime(at))%4===2)f*=1.05;
   return f;
  };
  // TEST_HOOK_MARKER
@@ -4517,7 +4587,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  const phaseFor=k=>Math.max(0,seasons.indexOf(k));
  function sceneFrames(v,id){return physicalBuildingBlend(v)}
- function pair(kind,s,id,dst){const a=crop(kind,s.a,id),b=crop(kind,s.b,id);if(!a)return null;hanStaticPair(a,b,s.t,dst);return s.t>.5?b:a
+ function pair(kind,s,id,dst){const a=crop(kind,s.a,id),b=crop(kind,s.b,id);if(!a)return null;hanStaticPair(kind===0?hanDroughtHomeWear(a):a,kind===0?hanDroughtHomeWear(b):b,s.t,dst);return s.t>.5?b:a
  }
  function paintRim(a,s,dst){const x=a.x,y=a.y,cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha,lights=hanHutRearLights(),parts=[];ctx.save();ctx.globalCompositeOperation='screen';
   for(const l of lights){const strength=hanHutRimLighting(l,cover)*(l.lunar?.68:.84);if(strength<.012)continue;const side=hanRearDirection(l,x),d=Math.min(1,Math.floor(side)),f=side-d;
@@ -4529,7 +4599,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  function draw(a,v,flood){const s=sceneFrames(v,a.id),dst=hanHutRect(a.x,a.y,a.h),im=crop(0,s.a,a.id);if(!im)return;
   if(flood)floodDecorRipples(flood,a.x,a.y,dst,im,null,17);
   ctx.save();clipFloodBuilding(flood,a.y,a.x,17);pair(0,s,a.id,dst);paintRim(a,s,dst);
-  const glowMix=seasonEase(clamp01((darkness-.17)/.67));if(glowMix>.005){
+  const glowMix=seasonEase(clamp01((darkness-.17)/.67))*hanDroughtWindowPresence(a.id);if(glowMix>.005){
    ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha*=glowMix;pair(1,s,a.id,dst);ctx.restore();
    // Native after-dark emission pass illuminates the same aperture, not sky.
    const glow=crop(1,s.t>.5?s.b:s.a,a.id),rec=hanHutEmissionRecords[hanHutEmissionCount]??(hanHutEmissionRecords[hanHutEmissionCount]={});
@@ -4581,7 +4651,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   // the exact selected photo plate, not an old schematic or separate oval.
   const v=earthVisual(),s=scene(v);return crop(0,s.t>.5?s.b:s.a,j)||oldFrame.apply(this,arguments)
  };
- function pair(kind,s,j,dst){const a=crop(kind,s.a,j),b=crop(kind,s.b,j);if(!a)return null;hanStaticPair(a,b,s.t,dst);return s.t>.5?b:a}
+ function pair(kind,s,j,dst){const a=crop(kind,s.a,j),b=crop(kind,s.b,j);if(!a)return null;hanStaticPair(kind===0?hanDroughtHomeWear(a):a,kind===0?hanDroughtHomeWear(b):b,s.t,dst);return s.t>.5?b:a}
  function rims(j,s,x,y,dst){const cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha,lights=hanHutRearLights(),parts=[];ctx.save();ctx.globalCompositeOperation='screen';
   for(const l of lights){const strength=hanHutRimLighting(l,cover)*(l.lunar?.68:.84);if(strength<.012)continue;const side=hanRearDirection(l,x),d=Math.min(1,Math.floor(side)),f=side-d;
    for(const [sn,mix] of s.a===s.b?[[s.a,1]]:[[s.a,1-s.t],[s.b,s.t]])for(const [dir,blend] of [[d,1-f],[d+1,f]]){
@@ -4593,7 +4663,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const s=scene(v),dst=hanHutRect(x,y,h),im=crop(0,s.a,j);if(!im)return false;
   if(flood)floodDecorRipples(flood,x,y,dst,im,null,17);
   ctx.save();clipFloodBuilding(flood,y,x,17);pair(0,s,j,dst);rims(j,s,x,y,dst);if(!flood)paintLocalGlazeSprite(im,dst);
-  const mix=seasonEase(clamp01((darkness-.17)/.67));if(mix>.005){
+  const mix=seasonEase(clamp01((darkness-.17)/.67))*hanDroughtWindowPresence(id);if(mix>.005){
    ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha*=mix;pair(1,s,j,dst);if(!uncovered&&(id===4||id===11))pair(1,s,j,dst);ctx.restore();
    // Only uncovered windows enter native after-dark emission, as previously.
    if(uncovered){const glow=crop(1,s.t>.5?s.b:s.a,j),rec=hanHutEmissionRecords[hanHutEmissionCount]??(hanHutEmissionRecords[hanHutEmissionCount]={});hanHutEmissionCount++;rec.glow=glow;rec.x=x;rec.y=y;rec.dest=dst;rec.alpha=mix}
@@ -4768,7 +4838,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  const counts={atlasLoads:0,bodyBakes:0,frameDraws:0,seasonBlendDraws:0};
  let lastLight=null;
  function ensure(){
-  if(!active()||!activeFlood()||loading||decoded||performance.now()<nextRetry)return;
+  if(!active()||hanMarketConstructionStage()<4||!activeFlood()||loading||decoded||performance.now()<nextRetry)return;
   loading=true;const im=new Image();im.decoding='async';
   im.src='han-market-photo-v4.webp?rev=market-angle-v4'+(nextRetry?'&retry='+Math.floor(Date.now()/1000):'');
   im.decode().then(()=>{
@@ -4787,7 +4857,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const c=hanMarketPerspectiveTile(...cut(key,tone));bank.set(id,c);counts.bodyBakes++;return c
  }
  window.hanMarketTile=function(key){
-  if(!active())return null;ensure();
+  if(!active()||hanMarketConstructionStage()<4)return null;ensure();
   if(!decoded)return oldTile.apply(this,arguments);
   // Invariant silhouette for directional and contact shadow caches.
   return canvasTile(key,6,bases,4)
@@ -4818,7 +4888,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  if(typeof previousNightWindows==='function')window.paintHanHutNightWindows=function(flood){
   const r=previousNightWindows.apply(this,arguments);
   if(hanMarketNewVisible()){shopBlock.nightGlow();return r}
-  if(!active()||!decoded||darkness<.18)return r;
+  if(!active()||hanMarketConstructionStage()<4||!decoded||darkness<.18)return r;
   const n=seasonEase(clamp01((darkness-.17)/.67));if(n<.01)return r;
   const v=earthVisual(),dst=hanMarketRect(),{x,y}=hanMarket;
   ctx.save();clipFloodBuilding(flood,y,x,17);ctx.globalAlpha*=n;
@@ -5987,7 +6057,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    patrons use the normal animated Han people atlas and shared shadow cache. */
 document.addEventListener('DOMContentLoaded',()=>{
  if(typeof queueHanMarket!=='function'||typeof visibleDawnHutTrails!=='function')return;
- const active=()=>epoch===1&&s.c.world===0;
+ const active=()=>hanMarketConstructionStage()>0;
  const nativeTrails=window.visibleDawnHutTrails,nativeRoadWork=window.paintHanTroddenRoadsWork,nativeMarketQueue=window.queueHanMarket;
  const stats={plans:0,plazaBakes:0,draws:0,walking:0,standing:0,dayVisitors:0,nightVisitors:0};
  let roadBank=null,plan=null;
@@ -6003,7 +6073,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }return best
  }
  function roadsPlan(base){
-  const key=[plotKey,aspect,base.geometry??'',base.paths?.length??0,dawnHutDecorPlan().length].join('|');
+  const key=[plotKey,aspect,base.geometry??'',base.paths?.length??0,dawnHutDecorPlan().length,hanMarketConstructionStage()].join('|');
   if(plan?.key===key)return plan;
   // Actual standing feet, not roof bounding rectangles: a lane can run
   // behind a roof, but never through a wall base, tree trunk, or water.
@@ -6138,7 +6208,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  window.queueHanMarket=function(v,flood,add){
   const r=nativeMarketQueue.apply(this,arguments);
-  if(!active()||flood||hanMarketNewVisible()||!window.iskraHanExtraWalker)return r;
+  if(!active()||!hanMarketUsable()||flood||hanMarketNewVisible()||!window.iskraHanExtraWalker||(typeof hanDroughtMarketPresence==='function'&&hanDroughtMarketPresence()<.004))return r;
   // Same terrain plan as the visible road layer, already baked by the time
   // ground-depth actors are queued. No per-frame pathfinding or new assets.
   if(!plan)window.visibleDawnHutTrails();
