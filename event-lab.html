@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V72"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V73"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -20903,16 +20903,8 @@ function makeWorkHanRiver(images,atlas,cell,canvas){
    return {canonical:true,key:['well',o.season,!!o.green,snow,k].join('/'),keep:snowStable&&k===-1}
   }
   if(id==='farm'&&hanWorkerFarm&&sceneNight){
-   // Farm artist recipe: invisible worker = static farm, winter retains
-   // its exact 17 independently authored snow clearing stages.
-   const phase=x=>((x%1)+1)%1,sm=x=>Math.max(0,Math.min(1,x))**2*(3-2*Math.max(0,Math.min(1,x)))
-   const winter=o.season==='winter',t=phase(time/(winter?40:36))*(winter?40:36)
-   if(!winter&&(t<8||t>=8+2.65+4.2+.8+2.65))
-    return {canonical:true,key:['farm',o.season,snow,0].join('/'),keep:snowStable}
-   if(winter&&(t<8||t>=26.8)){
-    const clear=t<8?.43-.28*sm(t/8):1-.57*sm((t-26.8)/13.2),k=Math.max(0,Math.min(16,Math.round(clear*16)))
-    return {canonical:true,key:['farm',o.season,snow,k].join('/'),keep:false}
-   }
+   const age=o.farmAge,active=!o.farmClosed&&o.night<.45&&(o.season==='winter'?snow>.05:age<2.2&&((Math.round(time*20)%1000+1000)%1000)<600);
+   return {canonical:!active,key:['farm',o.season,age,o.farmRain,o.farmWet,o.farmShore,o.farmWindFrame,o.farmWindLevel,snow,active?time:'idle',active?o.sunX:0].join('/'),keep:false}
   }
   return {key:[id,time,o.season,o.night,o.snow,o.millMs,o.sunX,o.wellMs].join('/'),keep:false}
  }
@@ -21201,6 +21193,7 @@ function riverDraw(time,opt){
   if(old?.key===key&&old.original===original&&old.green===green&&old.ice===ice)return old.canvas;
   const c=old?.canvas??Object.assign(document.createElement('canvas'),{width:320,height:352}),q=c.getContext('2d');
   q.clearRect(0,0,320,352);q.drawImage(original,0,0,320,352);
+   if(id==='farm'&&hanWorkerImages?.['farm-weather.webp']){q.clearRect(0,0,320,352);q.drawImage(hanWorkerImages['farm-house.webp'],0,0);q.drawImage(hanWorkerImages['farm-weather.webp'],0,224,320,96,0,202,320,96);rec.hanAbandonedPlate={key,original,green,ice,canvas:c};return c}
   if(id==='farm'&&green&&(season==='spring'||season==='autumn')){
    q.filter=season==='spring'?'hue-rotate(11deg) brightness(1.05)':'sepia(.26) saturate(.92) hue-rotate(-14deg)';q.drawImage(green,0,0,320,352);q.filter='none'
   }
@@ -21590,7 +21583,7 @@ function draw(t,opt={},dry=false){
    }
    farmTag.onerror=()=>complete(null)
   })
-  farmTag.src='han-farm-v1.js?rev=natural-snow-v62'
+  farmTag.src='han-farm-v73.js?rev=fields73-04'
   document.head.append(farmTag)
   tag.onload=async()=>{
    try{
@@ -21624,7 +21617,7 @@ function draw(t,opt={},dry=false){
     await forgePack.promise
     const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h})
     renderer=globalThis.Han.create(images,canvas)
-    if(farm)farming=farm.create(images,canvas)
+    if(farm){for(const name of farm.names)if(!images[name])images[name]=farm.image(name);farming=farm.create(images,canvas)}
     hanWorkerImages=images;hanWorkerFarm=farm;hanWellImages=images;hanWellBases.clear();hanWellIce=hanWellOutput=null;hanWorkerStart()
     miller=hanMillPack.create(images,canvas)
     river=droughtDryRiver=makeHanRiver(images,canvas)
@@ -21879,6 +21872,19 @@ function forge(t,d,night,snow){
    const sample=tick+i*19,options=rec.options
    if(hanSunFrame!==ms){hanSunFrame=ms;hanSunX=clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75}
    options.season=season;options.night=night;options.snow=snow;options.green=season!=='winter';options.wellMs=((sample%100)+100)%100*50;options.sunX=hanSunX
+   if(id==='farm'){const weather=visibleAir();options.farmAge=Math.floor(((seasonTime()%4+4)%4)*120)/120;options.farmRain=weather===3||weather===4;
+ const wind=weatherWindStrength(weather),power=Math.min(1,Math.abs(wind)),age=options.farmAge;
+ const flow=!calamityReduced()&&!snow&&age>1.38&&age<2.46&&!activeGreatDrought()&&!activeFlood();
+ const elapsed=rec.fieldTick==null?0:Math.min(5,Math.max(0,tick-rec.fieldTick));
+ rec.fieldTick=tick;
+ const speed=flow?Math.sign(wind)*Math.min(1.7,power/.34):0;
+ rec.fieldPhase=((rec.fieldPhase||0)+elapsed*speed+160)%160;
+ options.farmWindFrame=flow?Math.floor(rec.fieldPhase):0;
+ options.farmWindLevel=flow?Math.round(power*20):0;
+ const rising=activeFlood()
+ options.farmWet=snow||activeGreatDrought()?0:hanPathWetBand()/4
+ options.farmShore=rising?Math.round(clamp01((floodShoreY(rising,x)-y)/Math.max(.001,g.h*Math.min(1,1/aspect)*sourceUpgradeLift(i,ms))+(y-g.y)/g.h)*352):352
+ options.farmClosed=weather===5||weather===6||weather===9||weather===12||!!activeGreatDrought()||!!activeFlood()}
    if(id==='mill'){options.millerHeight=hanMillerHeight(y,g.h);options.millMs=frameTick===mechanicalMs?mechanicalMs+i*950:sample*50}
    options.droughtDry=droughtDry;rec.droughtDry=droughtDry
    rec.frame=(droughtDry?null:hanWorkerFrame(id,id==='forge'?frameTick+i*38:sample/20,options))??(id==='river'?river.draw(sample/20,options,droughtDry>=.5):id==='forge'?forge(frameTick+i*38,d,night,snow):id==='mill'?
@@ -21926,6 +21932,9 @@ function forge(t,d,night,snow){
   ctx.globalCompositeOperation='screen'
   const f=(quiet?.95:.93+.07*Math.sin(t*4.3+i*1.7))*(i===0?firstIceHearthStrength():1)
   const a=g.w/320,b=g.h/352
+   if(id==='farm'&&hanWorkerImages?.['farm-weather.webp']){
+ ctx.globalAlpha=n*f;ctx.drawImage(hanWorkerImages['farm-weather.webp'],0,416,320,96,g.x,g.y+130*b,g.w,96*b);ctx.restore();return
+}
   if(id==='saw'&&sawBake.loaded){if(sawBake.frame>=0)sawBake.light(ctx,g,n*f);ctx.restore();return}
   for(const [u,v,w,h,gain] of lights){
    ctx.globalAlpha=n*gain*f
