@@ -6161,7 +6161,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    // In a blizzard only the sheltered stall keepers remain.
    if(i>=2&&streetSheltering())continue;
    const table=i===5&&plan?.paths?.at(-1)?.hanMarketDirect?plan.tables.at(-1):plan?.tables[i-2];
-   const p=visitorPose(people[i],i,t,table);if(!p)continue;
+   const p=visitorPose(people[i],i,t,table);if(!p)continue;const desertPresence=typeof droughtResidentPresence==='function'?droughtResidentPresence(i+4):1;if(desertPresence<.015)continue;p.alpha=(p.alpha??1)*desertPresence;
    const x=p.x,y=p.y,h=walkerSceneH(y);visible++;
    add(y,'han-market-visitor-'+i,()=>{
     if(window.iskraHanExtraWalker(p,x,y,h,p.yaw64)){stats.draws++;if(p.moving){stats.walking++;stampTroddenSnow(p,x,y,h)}else stats.standing++}
@@ -6385,62 +6385,106 @@ document.addEventListener('DOMContentLoaded',()=>{
   const g=activeGreatDrought(),target=g&&!offlineTick ? .08+.92*greatDroughtShare(g) : active()?1:0;visual.amount+=(target-visual.amount)*(1-Math.exp(-dt/(target?4:6)));
   if(Math.abs(target-visual.amount)<.001)visual.amount=target;
   fireVisual+=((s.weather===FIRE&&active()?1:0)-fireVisual)*(1-Math.exp(-dt/3));if(fireVisual<.002)fireVisual=0;
-  const hydro=window.iskraRiverHydroSpeed?.()??1;visual.offset+=rawDt*(1-hydro*(1-.94*visual.amount));visual.water=t-visual.offset;
+  const hydro=window.iskraRiverHydroSpeed?.()??1;visual.offset+=rawDt*(1-hydro*droughtRiverFlow());visual.water=t-visual.offset;
  }
  window.iskraDroughtAmount=()=>visual.owner===s.c?visual.amount:0;window.iskraDroughtRenderStats=()=>({banks:bankFrames?.length||0,amount:visual.amount,fire:fireVisual});
  window.iskraDroughtWaterTime=t=>{updateVisual(t);return t-(visual.offset||0)};
- window.iskraDroughtWaterSpeed=()=> (window.iskraRiverHydroSpeed?.()??1)*(1-.94*(visual.owner===s.c?visual.amount:0));
+ /* ISKRA_GREAT_DROUGHT_DRY_RIVER_V2 */
+function greatDroughtRiverDryShare(){
+ const g=activeGreatDrought();return g&&!offlineTick?clamp01(greatDroughtShare(g)/.94):null;
+}
+function droughtRiverFlow(){
+ const g=greatDroughtRiverDryShare();return g===null?1-.94*(visual.owner===s.c?visual.amount:0):Math.max(0,1-g);
+}
+window.iskraDroughtWaterSpeed=()=> (window.iskraRiverHydroSpeed?.()??1)*droughtRiverFlow();
  // Photographic riverbank texture comes from the adjacent existing shore.
  // A bounded static 5-level raster follows each wet island of the actual
  // seasonal river mask; center channel remains continuous.
  function prepareBank(art){
-  const source=art?.riverSupport??art?.terrain;if(!source?.naturalWidth||!riverSheet.naturalWidth||bankQueued&&bankOwner===source)return;
-  if(bankOwner===source&&bankFrames)return;
-  bankOwner=source;bankFrames=null;bankQueued=true;
-  const key=art.key;setTimeout(()=>{
-   if(bankOwner!==source){return}
-   try{
-    const {x,y,w,h}=riverTile,mask=document.createElement('canvas'),terrain=document.createElement('canvas');mask.width=w;mask.height=h;
-    terrain.width=source.naturalWidth;terrain.height=source.naturalHeight;
-    const mq=mask.getContext('2d',{willReadFrequently:true}),tq=terrain.getContext('2d',{willReadFrequently:true});
-    mq.drawImage(riverSheet,(riverSeasonIndex[key]??2)*w,0,w,h,0,0,w,h);tq.drawImage(source,0,0);
-    const a=mq.getImageData(0,0,w,h).data,T=tq.getImageData(0,0,terrain.width,terrain.height).data,tw=terrain.width,th=terrain.height;
-    const outputs=Array.from({length:5},()=>{const c=document.createElement('canvas');c.width=w;c.height=h;const q=c.getContext('2d');return {c,q,im:q.createImageData(w,h)}});
-    const rand=(x,y)=>{let n=Math.imul(x+7901,19349663)^Math.imul(y+109,73856093);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296};
-    for(let j=0;j<h;j++){let i=0;
-     while(i<w){while(i<w&&a[(j*w+i)*4+3]<70)i++;const l=i;while(i<w&&a[(j*w+i)*4+3]>=70)i++;const r=i-1;if(r-l<3)continue;
-      const center=(l+r)/2,half=Math.max(1,(r-l+1)/2);
-      for(let u=l;u<=r;u++){
-       const z=(j*w+u)*4,edge=Math.abs(u-center)/half,sign=u<center?-1:1;
-       const nx=Math.min(tw-1,Math.max(0,Math.round(x+(sign<0?l:r)+sign*(3+rand(u,j)*12))));
-       const ny=Math.min(th-1,Math.max(0,Math.round(y+j+(rand(j,u)-.5)*7))),p=(ny*tw+nx)*4;
-       const g=(T[p]+T[p+1]+T[p+2])/3,grain=(rand(u+9,j+1)-.5)*28;
-       // Subtle ochre sediment with real neighbouring grain; narrow water
-       // edge stays darker, not a painted bright strip.
-       const damp=clamp01((edge-.40)/.55),shade=.82+.17*damp;
-       const R=(.35*T[p]+.65*(g*.80+49)+grain)*shade,G=(.25*T[p+1]+.75*(g*.74+32)+grain)*shade,B=(.30*T[p+2]+.70*(g*.62+17)+grain)*shade;
-       for(let k=0;k<5;k++){const cut=1-.80*(k+1)/5,opacity=clamp01((edge-cut)/.095)*Math.min(1,a[z+3]/180);
-        const d=outputs[k].im.data;d[z]=R;d[z+1]=G;d[z+2]=B;d[z+3]=255*opacity;}
-      }
-     }
-    }
-    for(const o of outputs)o.q.putImageData(o.im,0,0);
-    bankFrames=outputs.map(o=>o.c);bankQueued=false;
-   }catch(e){bankQueued=false;console.warn('dry river bank preparation',e)}
-  },0)
+ const source=art?.riverSupport??art?.terrain;if(!source?.naturalWidth||!riverSheet.naturalWidth||bankQueued&&bankOwner===source)return;
+ if(bankOwner===source&&bankFrames)return;
+ bankOwner=source;bankFrames=null;bankQueued=true;
+ const key=art.key;setTimeout(()=>{
+ if(bankOwner!==source){return}
+ try{
+ const{x,y,w,h}=riverTile,mask=document.createElement('canvas'),terrain=document.createElement('canvas');
+ mask.width=w;mask.height=h;
+ const margin=16,ox=Math.max(0,x-margin),oy=Math.max(0,y-margin);
+ terrain.width=Math.min(source.naturalWidth-ox,w+(x-ox)+margin);terrain.height=Math.min(source.naturalHeight-oy,h+(y-oy)+margin);
+ const mq=mask.getContext('2d',{willReadFrequently:true}),tq=terrain.getContext('2d',{willReadFrequently:true});
+ mq.drawImage(riverSheet,(riverSeasonIndex[key]??2)*w,0,w,h,0,0,w,h);tq.drawImage(source,-ox,-oy);
+ const a=mq.getImageData(0,0,w,h).data,T=tq.getImageData(0,0,terrain.width,terrain.height).data,tw=terrain.width,th=terrain.height;
+ const outputs=Array.from({length:6},()=>{const c=document.createElement('canvas');c.width=w;c.height=h;const q=c.getContext('2d');return{c,q,im:q.createImageData(w,h)}});
+ const rand=(x,y)=>{let n=Math.imul(x+7901,19349663)^Math.imul(y+109,73856093);n=Math.imul(n^(n>>>16),0x45d9f3b);return((n^(n>>>16))>>>0)/4294967296};
+ const sample=(u,j,l,r)=>{
+  const center=(l+r)/2,half=Math.max(1,(r-l+1)/2),edge=Math.abs(u-center)/half,sign=u<center?-1:1;
+  const nx=Math.min(tw-1,Math.max(0,Math.round(x-ox+(sign<0?l:r)+sign*(3+rand(u,j)*12))));
+  const ny=Math.min(th-1,Math.max(0,Math.round(y-oy+j+(rand(j,u)-.5)*7))),p=(ny*tw+nx)*4;
+  const g=(T[p]+T[p+1]+T[p+2])/3,grain=(rand(u+9,j+1)-.5)*28;
+  const damp=clamp01((edge-.40)/.55),shade=.82+.17*damp;
+  return [( .35*T[p]+.65*(g*.80+49)+grain)*shade,(.25*T[p+1]+.75*(g*.74+32)+grain)*shade,(.30*T[p+2]+.70*(g*.62+17)+grain)*shade,edge];
+ };
+ // Perspective crack pattern, static in native terrain pixels. Voronoi-style
+ // staggered cells are subtly warped rather than visibly rectangular.
+ const fract=n=>n-Math.floor(n);
+ function cracked(u,j){
+  const cell=5+9*j/h,xx=u/cell+.20*Math.sin(j*.24)+.13*Math.sin((u+j)*.31),yy=j/cell+.18*Math.sin(u*.33);
+  const a=fract(xx+.52*Math.floor(yy)),b=fract(yy),d=Math.min(a,1-a,b,1-b);
+  return -24*clamp01((.075-d)/.075)+5*clamp01((.14-d)/.065);
  }
- function bankDraw(art,amount){
-  if(amount<=.005)return;prepareBank(art);if(!bankFrames)return;
-  const {x,y,w,h}=riverTile,k=Math.min(4,Math.floor(amount*5)),f=clamp01(amount*5-k);
-  ctx.save();
-  if(k===0){ctx.globalAlpha*=f;ctx.drawImage(bankFrames[0],x*W/1536,y*H/1024,w*W/1536,h*H/1024)}
-  else{ctx.drawImage(bankFrames[k-1],x*W/1536,y*H/1024,w*W/1536,h*H/1024);if(f>.003){ctx.globalAlpha*=f;ctx.drawImage(bankFrames[k],x*W/1536,y*H/1024,w*W/1536,h*H/1024)}}
-  ctx.restore();
+ for(let j=0;j<h;j++){let i=0;
+ while(i<w){while(i<w&&a[(j*w+i)*4+3]<70)i++;const l=i;while(i<w&&a[(j*w+i)*4+3]>=70)i++;const r=i-1;if(r-l<3)continue;
+ for(let u=l;u<=r;u++){
+  const z=(j*w+u)*4,[R,G,B,edge]=sample(u,j,l,r);
+  for(let k=0;k<5;k++){const cut=1-.80*(k+1)/5,opacity=clamp01((edge-cut)/.095)*Math.min(1,a[z+3]/180);
+   const d=outputs[k].im.data;d[z]=R;d[z+1]=G;d[z+2]=B;d[z+3]=255*opacity;}
  }
- // Prebaked, reusable black smoke stamps and existing flame atlas. Fires
- // sit just behind the forest edge, not on the front meadow. Animated plume
- // drifts along the actual wind; no per-frame gradients or particles allocated.
- function fireArt(t){
+ }
+ // The full-dry pass includes all nonzero mask pixels, even isolated
+ // shallow pools & antialiased banks; no central strip of actual water.
+ i=0;while(i<w){while(i<w&&a[(j*w+i)*4+3]<6)i++;const l=i;while(i<w&&a[(j*w+i)*4+3]>=6)i++;const r=i-1;
+ for(let u=l;u<=r;u++){
+  const z=(j*w+u)*4,[R,G,B,edge]=sample(u,j,l,r),a0=a[z+3],c=cracked(u,j),grain=(rand(u+41,j+17)-.5)*14,rock=rand(u+18,j+12)>.95?9:0;
+  const d=outputs[5].im.data,soil=5*Math.sin(u*.12+j*.077)+6*Math.sin(j*.19)+3*Math.cos(u*.28-j*.20);
+  d[z]=.27*R+.73*133+c+soil+grain*.36+rock;d[z+1]=.23*G+.77*101+c+soil+grain*.36+rock;d[z+2]=.16*B+.84*67+c+soil+grain*.36+rock;d[z+3]=Math.min(255,a0*4);
+ }
+ }
+ }
+ // The current mask is deliberately eroded for sampling and omits some
+ // real blue water and foam near rocks. Recover those water-colored
+ // neighbors from the photographic support within twelve native pixels.
+ // Two bounded passes find the closest definite bank pixel in O(w*h).
+ const distance=new Int16Array(w*h),nearest=new Int32Array(w*h),dry=outputs[5].im.data;
+ let ground=T;if(art?.terrain?.naturalWidth&&art.terrain!==source){tq.clearRect(0,0,tw,th);tq.drawImage(art.terrain,-ox,-oy);ground=tq.getImageData(0,0,tw,th).data}
+ distance.fill(30000);nearest.fill(-1);
+ for(let k=0;k<w*h;k++)if(dry[k*4+3]>=240){distance[k]=0;nearest[k]=k}
+ function propagate(k,n){if(distance[n]+1<distance[k]){distance[k]=distance[n]+1;nearest[k]=nearest[n]}}
+ for(let k=0;k<w*h;k++){if(k%w)propagate(k,k-1);if(k>=w)propagate(k,k-w)}
+ for(let k=w*h-1;k>=0;k--){if(k%w<w-1)propagate(k,k+1);if(k+w<w*h)propagate(k,k+w)}
+ for(let k=0;k<w*h;k++){
+  if(distance[k]>12||nearest[k]<0||dry[k*4+3]===255)continue;
+  const u=k%w,j=Math.floor(k/w),q0=((j+y-oy)*tw+u+x-ox)*4;
+  const r=ground[q0],g=ground[q0+1],b=ground[q0+2];
+  const blue=b>=g-3&&b>=r+5,foam=b>=185&&g>=r+3&&b>=r+3;
+  if(!blue&&!foam)continue;
+  const n=nearest[k]*4,z=k*4,c=cracked(u,j)*.4,grain=(rand(u+2,j+6)-.5)*6;
+  dry[z]=dry[n]+c+grain;dry[z+1]=dry[n+1]+c+grain;dry[z+2]=dry[n+2]+c+grain;
+  dry[z+3]=255;
+ }
+ for(const o of outputs)o.q.putImageData(o.im,0,0);
+ bankFrames=outputs.map(o=>o.c);bankQueued=false;
+ }catch(e){bankQueued=false;console.warn('dry river bank preparation',e)}
+ },0)
+}
+function bankDraw(art,amount,fullDry=false){
+ if(amount<=.005)return;prepareBank(art);if(!bankFrames)return;
+ const count=fullDry?6:5,{x,y,w,h}=riverTile,k=Math.min(count-1,Math.floor(amount*count)),f=clamp01(amount*count-k);
+ ctx.save();
+ if(k===0){ctx.globalAlpha*=f;ctx.drawImage(bankFrames[0],x*W/1536,y*H/1024,w*W/1536,h*H/1024)}
+ else{ctx.drawImage(bankFrames[k-1],x*W/1536,y*H/1024,w*W/1536,h*H/1024);if(f>.003){ctx.globalAlpha*=f;ctx.drawImage(bankFrames[k],x*W/1536,y*H/1024,w*W/1536,h*H/1024)}}
+ ctx.restore();
+}
+function fireArt(t){
   if(fireVisual<.005||s.c.world!==0)return;
   if(!fireSmoke){
    fireSmoke=Array.from({length:3},(_,k)=>{
@@ -6481,9 +6525,15 @@ document.addEventListener('DOMContentLoaded',()=>{
    return baseDescription.call(this,current,goal,at,next)
   };
   window.paintRiverCurrent=function(t,art,v,city){updateVisual(t);
-   const amount=visual.amount;const a=baseRiver.call(this,t-(visual.offset||0),art,v,city);
-   if(!city&&s.c.world===0){if(hotFront(clockNow(),skyCycle())&&art?.key==='summer')prepareBank(art);bankDraw(art,amount);}return a
-  };
+ const drought=greatDroughtRiverDryShare(),fullDry=drought!==null&&!city&&s.c.world===0;
+ if(fullDry||!city&&s.c.world===0&&hotFront(clockNow(),skyCycle())&&art?.key==='summer')prepareBank(art);
+ const dryReady=fullDry&&drought>=1&&bankOwner===(art?.riverSupport??art?.terrain)&&bankFrames?.length>=6;
+ // Never skip the ordinary river before the dry raster exists, even on a
+ // restored save in the last seconds of the challenge.
+ let result;if(dryReady){stopRiverPhaseBankScene()}else result=baseRiver.call(this,t-(visual.offset||0),art,v,city);
+ if(!city&&s.c.world===0)bankDraw(art,fullDry?drought:visual.amount,fullDry);
+ return result
+};
   window.paintValleyPlate=function(){const r=baseGround.apply(this,arguments),a=window.iskraDroughtAmount();
    if(a>.005&&s.c.world===0){ctx.save();ctx.globalAlpha*=a*.26;const g=ctx.createLinearGradient(0,H*.30,0,H);g.addColorStop(0,'rgba(188,151,73,0)');g.addColorStop(.24,'rgba(184,139,57,.48)');g.addColorStop(1,'rgba(173,117,43,.70)');ctx.fillStyle=g;ctx.fillRect(0,H*.30,W,H*.70);ctx.restore()}return r
   };
@@ -6587,7 +6637,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    vis.spring+=(Number(h.spring)-vis.spring)*(1-Math.exp(-dt/5));
    if(Math.abs(vis.ice-Number(h.frozen))<.002)vis.ice=Number(h.frozen);
    const result=base.apply(this,arguments);
-   if(s.c.world!==0||epoch>1||activeFirstIce()||!art)return result;
+   if(s.c.world!==0||epoch>1||activeFirstIce()||activeGreatDrought()||!art)return result;
    const {x,y,w,height}=riverTile,Hh=riverTile.h;
    for(const [kind,amount] of [['spring',vis.spring*(1-vis.ice)],['ice',vis.ice]]){
     if(amount<.005)continue;const im=texture(art,kind);if(!im)continue;
