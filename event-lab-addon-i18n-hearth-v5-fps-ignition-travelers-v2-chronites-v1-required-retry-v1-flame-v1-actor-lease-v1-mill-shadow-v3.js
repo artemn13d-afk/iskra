@@ -5908,9 +5908,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   return null;
  }
  function warmHanExtraSoft(k){
-  // At most an adjacent weather band on normal desktops/phone; on a
-  // confirmed spacious PC gradually fill all five, with two decode jobs.
-  if(hanSoftInFlight>=2)return;
+  // The actual visible row always requests its exact mask immediately.
+  // Never prewarm an adjacent 3 MiB sheet if that would evict active rows,
+  // or if the sheet cache already has its allowed resident count.
+  const sheetBytes=1736*448*4;
+  if(hanSoftInFlight>=2||hanSoftSheets.size>=hanSoftCap()||
+     stripBytes+hanSoftBytes+(hanSoftInFlight+1)*sheetBytes>stripBudget()*.82)return;
   const sequence=mobileMeadow.matches?[k]:[k,k+1,k-1];
   for(const value of sequence)if(value>=0&&value<=4&&!hanSoftSheets.has(value)){hanExtraSoftSheet(value,false);break}
  }
