@@ -4027,18 +4027,27 @@ document.addEventListener('DOMContentLoaded',()=>{
  // Distant city is one authored cutout; ground only its real facade edge,
  // not its atmospheric skyline or a wide artificial platform. One cached
  // permanent facade contour; seasonal alpha bounds differ by <1 game unit.
- const cityContactRims=new Map();
- function cityContactRim(season){
-  if(cityContactRims.has(season))return cityContactRims.get(season);
+ // Hand traced whole roof/facade clusters, not rectangular cut-offs. The
+ // mask is built once on first use; all season/night variants share it.
+ const cityStageMasks=new Map(),cityStageFoundations=new Map();let shownStage=0;
+ const cityStageOutline={2:[[294,240],[294,211],[305,198],[314,189],[328,199],[340,185],[350,172],[360,166],[387,173],[403,175],[421,176],[435,184],[445,201],[456,190],[468,199],[484,209],[484,239]],3:[[78,242],[78,105],[480,105],[495,135],[505,142],[531,142],[560,145],[572,154],[579,164],[579,183],[570,193],[574,205],[574,226],[560,232],[485,242],[295,243],[210,235]]};
+ function cityStageMask(stage){if(stage>=4||stage<2)return null;let c=cityStageMasks.get(stage);if(c)return c;c=Object.assign(document.createElement('canvas'),{width:804,height:264});const q=c.getContext('2d');q.beginPath();for(const [x,y] of cityStageOutline[stage])q.lineTo(x,y);q.closePath();q.fillStyle='#fff';q.filter='blur(.8px)';q.fill();q.filter='none';cityStageMasks.set(stage,c);return c}
+ function cityFoundation(season){let c=cityStageFoundations.get(season);if(c)return c;c=Object.assign(document.createElement('canvas'),{width:804,height:264});const q=c.getContext('2d');
+  for(const [x,y,w,h] of [[304,224,45,11],[358,225,65,13],[430,225,47,10]]){q.fillStyle='#362f2355';q.fillRect(x-4,y+1,w+9,h+4);q.fillStyle=season===3?'#a9a9a1':'#8c7c61';q.fillRect(x,y,w,h);q.strokeStyle='#b9ac8a';q.lineWidth=2;q.strokeRect(x+1,y+1,w-2,h-2);q.strokeStyle='#5e503c';q.beginPath();q.moveTo(x,y+h);q.lineTo(x+w,y+h);q.stroke()}
+  cityStageFoundations.set(season,c);return c}
+ function cityStageTile(im,stage){const mask=cityStageMask(stage);if(!mask)return im;const q=im.getContext('2d');q.globalCompositeOperation='destination-in';q.drawImage(mask,0,0);q.globalCompositeOperation='source-over';return im}
+const cityContactRims=new Map();
+ function cityContactRim(season,stage){const key=season+":"+stage;
+ if(cityContactRims.has(key))return cityContactRims.get(key);
   const im=source[season*2];if(!im?.naturalWidth)return null;
   const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;c.getContext('2d').drawImage(im,0,0);
-  const edge=dawnSeatedShadowMask(c).contactEdge;cityContactRims.set(season,edge);return edge;
+  cityStageTile(c,stage);const edge=dawnSeatedShadowMask(c).contactEdge;cityContactRims.set(key,edge);return edge;
  }
 
  const load=()=>{if(source.length)return;const jobs=data.map(url=>{const im=new Image();im.decoding='async';source.push(im);im.src=url;return im.decode().catch(()=>new Promise((resolve,reject)=>{if(im.complete){im.naturalWidth?resolve():reject(new Error('Han city atlas'));return}im.onload=resolve;im.onerror=reject}))});Promise.all(jobs).then(()=>{ready=source.every(x=>x.complete&&x.naturalWidth)}).catch(()=>{ready=false})};
  const seasons=['spring','summer','autumn','winter'];
- function tile(season,side,cloud,night){
-  const key=[season,side,cloud,night].join('/');
+ function tile(season,side,cloud,night,stage){
+ const key=[season,side,cloud,night,stage].join('/');
   let hit=tiles.get(key);if(hit){tiles.delete(key);tiles.set(key,hit);return hit}
   const a=source[season*2],b=source[season*2+1];if(!a?.naturalWidth||!b?.naturalWidth)return null;
   hit=document.createElement('canvas');hit.width=a.naturalWidth;hit.height=a.naturalHeight;const q=hit.getContext('2d');
@@ -4048,35 +4057,37 @@ document.addEventListener('DOMContentLoaded',()=>{
   // Small amount of atmospheric blue-green distance: do not wash out the
   // characteristic roof silhouettes. Scene-wide night grade still applies.
   q.globalCompositeOperation='source-atop';q.fillStyle='rgba('+(season===3?126:85)+','+(season===3?143:107)+','+(season===3?165:113)+','+(.045+(1-clear)*.08+n*.075)+')';q.fillRect(0,0,hit.width,hit.height);
-  q.globalCompositeOperation='source-over';tiles.set(key,hit);while(tiles.size>12)tiles.delete(tiles.keys().next().value);return hit;
+  q.globalCompositeOperation='source-over';cityStageTile(hit,stage);tiles.set(key,hit);while(tiles.size>12)tiles.delete(tiles.keys().next().value);return hit;
  }
- function windowTile(){
-  if(warmWindowTile)return warmWindowTile;
+ function windowTile(stage){
+ if(warmWindowTile?.stage===stage)return warmWindowTile.canvas;
   const c=document.createElement('canvas');c.width=804;c.height=264;const q=c.getContext('2d');q.scale(6,6);q.translate(-box.x,-box.y);
   for(const [x,y,a] of windowPoints){
    const r=.27+.115*a,g=q.createRadialGradient(x,y,0,x,y,r*2.7);g.addColorStop(0,'rgba(255,221,157,'+Math.min(.94,a*1.18)+')');g.addColorStop(.34,'rgba(246,168,74,'+a*.62+')');g.addColorStop(.68,'rgba(231,121,42,'+a*.10+')');g.addColorStop(1,'rgba(224,100,26,0)');q.fillStyle=g;q.fillRect(x-2.7*r,y-2.7*r,r*5.4,r*5.4);
   }
-  return warmWindowTile=c;
+  q.resetTransform();cityStageTile(c,stage);warmWindowTile={stage,canvas:c};return c;
  }
  drawHistoricBackdrop=function(v,opacity,n,g,t){
   if(n!==1||s.c.world!==0)return old.apply(this,arguments);
   // Native China placeholder is intentionally never drawn. Preserve the
   // original route/spine and fade exactly as the other era backdrops do.
-  shown=false;if(opacity<=0)return;load();if(!ready)return;
+  shown=false;shownStage=hanCityConstructionStage(n);if(opacity<=0||!shownStage)return;
+ if(shownStage===1){const a=Math.max(0,seasons.indexOf(v?.a?.key));ctx.save();ctx.globalAlpha*=opacity;hanStaticPhysical(cityFoundation(a),[box.x,box.y,box.w,box.h]);ctx.restore();shown=true;return}
+ load();if(!ready)return;
   const now=clockNow(),sky=skyObjectPose(now),night=clamp01(darkness),cloud=Math.round(clamp01(skyWeatherVisibility())*3),sun=night>.53?sky.moon:sky.sun,side=Math.round(clamp01((sun?.x??200)/W)*3),nb=Math.round(night*6);
   const a=Math.max(0,seasons.indexOf(v?.a?.key)),b=Math.max(0,seasons.indexOf(v?.b?.key)),mix=clamp01(v?.t??0);
-  const A=tile(a,side,cloud,nb),B=a===b?A:tile(b,side,cloud,nb);
+  const A=tile(a,side,cloud,nb,shownStage),B=a===b?A:tile(b,side,cloud,nb,shownStage);
   if(A&&B){ctx.save();ctx.globalAlpha*=opacity*.98;
-   const edge=cityContactRim(1);
+   const edge=cityContactRim(1,shownStage);
    if(edge?.length>=2)paintDawnShadowJoin(ctx,edge,{x:box.x,y:box.y,w:box.w,h:box.h},null,.145+.035*shadowSnowStrength()+.015*darkness);
    hanStaticPair(A,B,mix,[box.x,box.y,box.w,box.h]);ctx.restore();shown=true}
  };
  paintHanGreatWallLights=function(t){
-  const r=oldLights.apply(this,arguments);if(!shown||epoch!==1||s.c.world!==0)return r;
+  const r=oldLights.apply(this,arguments);if(!shown||shownStage<2||epoch!==1||s.c.world!==0)return r;
   const f=clamp01((darkness-.29)/.58);
-  if(f>.008){ctx.save();ctx.globalAlpha=f*.94;hanStaticPhysical(windowTile(),[box.x,box.y,box.w,box.h]);ctx.restore()}return r
+  if(f>.008){ctx.save();ctx.globalAlpha=f*.94;hanStaticPhysical(windowTile(shownStage),[box.x,box.y,box.w,box.h]);ctx.restore()}return r
  };
- if(epoch===1&&s.c.world===0)load();
+ if(hanCityConstructionStage()>=2)load();
  window.iskraDistantHanCityStats=()=>({ready,visible:shown,cache:tiles.size,atlas:source.map(a=>[a.naturalWidth,a.naturalHeight]),box,windows:windowPoints.length});
 },{once:true});
 
@@ -4816,7 +4827,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  const counts={atlasLoads:0,bodyBakes:0,frameDraws:0,seasonBlendDraws:0};
  let lastLight=null;
  function ensure(){
-  if(!active()||!activeFlood()||loading||decoded||performance.now()<nextRetry)return;
+  if(!active()||hanMarketConstructionStage()<4||!activeFlood()||loading||decoded||performance.now()<nextRetry)return;
   loading=true;const im=new Image();im.decoding='async';
   im.src='han-market-photo-v4.webp?rev=market-angle-v4'+(nextRetry?'&retry='+Math.floor(Date.now()/1000):'');
   im.decode().then(()=>{
@@ -4835,7 +4846,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const c=hanMarketPerspectiveTile(...cut(key,tone));bank.set(id,c);counts.bodyBakes++;return c
  }
  window.hanMarketTile=function(key){
-  if(!active())return null;ensure();
+  if(!active()||hanMarketConstructionStage()<4)return null;ensure();
   if(!decoded)return oldTile.apply(this,arguments);
   // Invariant silhouette for directional and contact shadow caches.
   return canvasTile(key,6,bases,4)
@@ -4866,7 +4877,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  if(typeof previousNightWindows==='function')window.paintHanHutNightWindows=function(flood){
   const r=previousNightWindows.apply(this,arguments);
   if(hanMarketNewVisible()){shopBlock.nightGlow();return r}
-  if(!active()||!decoded||darkness<.18)return r;
+  if(!active()||hanMarketConstructionStage()<4||!decoded||darkness<.18)return r;
   const n=seasonEase(clamp01((darkness-.17)/.67));if(n<.01)return r;
   const v=earthVisual(),dst=hanMarketRect(),{x,y}=hanMarket;
   ctx.save();clipFloodBuilding(flood,y,x,17);ctx.globalAlpha*=n;
@@ -6035,7 +6046,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    patrons use the normal animated Han people atlas and shared shadow cache. */
 document.addEventListener('DOMContentLoaded',()=>{
  if(typeof queueHanMarket!=='function'||typeof visibleDawnHutTrails!=='function')return;
- const active=()=>epoch===1&&s.c.world===0;
+ const active=()=>hanMarketConstructionStage()>0;
  const nativeTrails=window.visibleDawnHutTrails,nativeRoadWork=window.paintHanTroddenRoadsWork,nativeMarketQueue=window.queueHanMarket;
  const stats={plans:0,plazaBakes:0,draws:0,walking:0,standing:0,dayVisitors:0,nightVisitors:0};
  let roadBank=null,plan=null;
@@ -6051,7 +6062,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }return best
  }
  function roadsPlan(base){
-  const key=[plotKey,aspect,base.geometry??'',base.paths?.length??0,dawnHutDecorPlan().length].join('|');
+  const key=[plotKey,aspect,base.geometry??'',base.paths?.length??0,dawnHutDecorPlan().length,hanMarketConstructionStage()].join('|');
   if(plan?.key===key)return plan;
   // Actual standing feet, not roof bounding rectangles: a lane can run
   // behind a roof, but never through a wall base, tree trunk, or water.
@@ -6186,7 +6197,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  window.queueHanMarket=function(v,flood,add){
   const r=nativeMarketQueue.apply(this,arguments);
-  if(!active()||flood||hanMarketNewVisible()||!window.iskraHanExtraWalker||(typeof hanDroughtMarketPresence==='function'&&hanDroughtMarketPresence()<.004))return r;
+  if(!active()||!hanMarketUsable()||flood||hanMarketNewVisible()||!window.iskraHanExtraWalker||(typeof hanDroughtMarketPresence==='function'&&hanDroughtMarketPresence()<.004))return r;
   // Same terrain plan as the visible road layer, already baked by the time
   // ground-depth actors are queued. No per-frame pathfinding or new assets.
   if(!plan)window.visibleDawnHutTrails();
