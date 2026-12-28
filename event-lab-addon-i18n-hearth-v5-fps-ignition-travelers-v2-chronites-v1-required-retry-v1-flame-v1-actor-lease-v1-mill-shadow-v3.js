@@ -448,9 +448,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   apparition=null;if(first)v[1]=now
   const runs=lib.mysticRuns??=lib.mystic.map(row=>row[0]?s.c.runs:-1);runs[i]=s.c.runs
   const chroniteMystic=claimChroniteSecret('m:'+i,first);
-  v[0]++;s.c.xp+=2;lib.mysticBoost={id:i,run:s.c.runs,from:now,until:now+180000}
+  v[0]++;rubyGrant(2) /* ISKRA_RUBY_ECONOMY_ADDON_V52 */;lib.mysticBoost={id:i,run:s.c.runs,from:now,until:now+180000}
   rememberHudEvent('Тайна · '+tales[i]+' · +20% на 3 мин'+(chroniteMystic?' · '+chroniteLabel(chroniteMystic):''));save();render()
-  show(tales[i],'<div class="mystic-discovery"><div class="mystic-discovery-copy">'+mysticArt(i,true)+'<p>'+secretsLore[i]+'</p><p><b>'+(first?'Постоянный эффект':'Эффект уже открыт')+':</b> '+mysticEffects[i]+'</p><p><b>Временный бонус:</b> +20% энергии от источников на 3 минуты. +2 ◎.</p>'+(chroniteMystic?'<p><b>'+esc(chroniteLabel(chroniteMystic))+'</b></p>':'')+(firstCollection&&allTutorialsEnabled()?'<p><b>Открыта коллекция тайн!</b> У каждой находки свой постоянный эффект. Один раз за цикл; после престижа повторная встреча даёт временный бонус.</p>':'')+'</div><button type="button" onclick="openMysticCollection()">Открыть коллекцию</button></div>')
+  show(tales[i],'<div class="mystic-discovery"><div class="mystic-discovery-copy">'+mysticArt(i,true)+'<p>'+secretsLore[i]+'</p><p><b>'+(first?'Постоянный эффект':'Эффект уже открыт')+':</b> '+mysticEffects[i]+'</p><p><b>Временный бонус:</b> +20% энергии от источников на 3 минуты. +'+rubyAmount(2)+'.</p>'+(chroniteMystic?'<p><b>'+esc(chroniteLabel(chroniteMystic))+'</b></p>':'')+(firstCollection&&allTutorialsEnabled()?'<p><b>Открыта коллекция тайн!</b> У каждой находки свой постоянный эффект. Один раз за цикл; после престижа повторная встреча даёт временный бонус.</p>':'')+'</div><button type="button" onclick="openMysticCollection()">Открыть коллекцию</button></div>')
  }
  secretsLore[5]='Во время ночной метели на опушке появился высокий звероподобный человек. Его широкие следы остались на снегу.'
  secretsLore[6]='В утреннем тумане у реки возник бесшумный силуэт. Он исчез, не оставив отражения.'
@@ -862,7 +862,7 @@ if(epoch===1){const hu=hanHutFrame(id,v.a.key,phase);if(hu)shadeHut(hu,hanHutRec
  const market=typeof hanMarketNewVisible==='function'&&hanMarketNewVisible()?null:hanMarketTile(v.a.key)
  if(market)shadeHut(market,hanMarketRect())
  paintHanTempleGroundShadow(v,skyLights,opacity,snow);paintHanBambooShadow(v,skyLights,opacity);hanSilkShadows(v,skyLights,opacity)
- paintHanReservoirGroundShadow(skyLights,opacity,snow)
+ paintHanReservoirGroundShadow(skyLights,opacity,snow);forgeStoreShadow(v,shadeHut,skyLights,opacity,snow)
  for(const [k,id,x,y,side] of sagaHomesteadPlots)if(epoch<5&&(archive().sagaEnds||[]).includes(k)){
   const im=craftTile(id);if(!im)continue
   const g=seatGeometry(im,0,0,side),rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)
@@ -1185,9 +1185,9 @@ window.syncFestive=()=>{
   e.stopImmediatePropagation();
   if(!e.isTrusted||festiveGift.hidden||!window.festiveCanClaim(year))return;
  const site=h.china?hanGiftCache.site:holidayGiftSpot(h);if(!site)return;
- rec().gift=year;store();mirror();s.c.xp++;
+ rec().gift=year;store();mirror();rubyGrant(1);
   festiveShowNews(year,h.china?3:1);festiveGift.hidden=true;
-  const [x,y]=site;pop('Подарок · +1 ◎',x,y);save();render();
+  const [x,y]=site;pop('Подарок · +'+rubyAmount(1)+'',x,y);save();render();
  },true);
  const originalGrove=window.drawFestiveGrove;
  window.drawFestiveGrove=function(){
