@@ -2098,6 +2098,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   const title='Хрониты: '+exact+'. Открыть магазин';
   if(badge.title!==window.IskraI18n.t(title))badge.title=window.IskraI18n.t(title);
   if(badge.getAttribute('aria-label')!==title)badge.setAttribute('aria-label',window.IskraI18n.t(title));
+ // ISKRA_FORGE_HUD_LIVE_V1: the compact addon replaces core paintWallet.
+ // Keep resource discovery and layout updated by that same wallet boundary.
+ if(typeof paintForgeResourceHud==='function')paintForgeResourceHud();
  };
  window.paintWallet();
 },{once:true});
