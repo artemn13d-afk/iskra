@@ -3500,111 +3500,6 @@ document.addEventListener('DOMContentLoaded',()=>{
 document.addEventListener('DOMContentLoaded',()=>{
  if(typeof window.cloudNoise!=='function'&&typeof powderNoise==='function')window.cloudNoise=powderNoise;
 },{once:true});
-;document.addEventListener("DOMContentLoaded",()=>{
-// ISKRA_HAN_SAWMILL_BAKED_V1: genuine authored photographic worker
-// poses; 200 offline-rendered synchronized frames, native seat and lighting.
-if(window.iskraHanSawmillBaked||typeof hanEra2==='undefined')return;
-const bank=window.iskraHanSawmillBaked={loaded:false,season:null,frame:-1,draws:0};
-const original=hanEra2.paint,oldAdvance=advance,nativeWinter=hanEra2.winterNow;
-let packs=new Map(),clip=null,blendSurface=null,blendCtx=null,blendKey="";
-const rim=[[0,255],[69,258],[160,280],[221,268],[320,257]];
-function clearBank(){for(const p of packs.values())window.iskraSourceAtlasTiles.dispose(p.atlas);packs.clear();clip=null;blendSurface=blendCtx=null;blendKey="";bank.loaded=false;bank.season=null;bank.frame=-1}
-function acquire(season,mobile){
- const k=season+'/'+mobile,previous=packs.get(k);
- if(previous&&!previous.failed)return previous;
- if(previous?.failed&&performance.now()<previous.retry)return previous;
- const base=new Image(),atlas=new Image(),r={key:k,base,atlas,failed:false,decoded:false};
- base.decoding=atlas.decoding='async';if(previous)window.iskraSourceAtlasTiles.dispose(previous.atlas);
- packs.set(k,r);
- const bad=()=>{r.failed=true;r.retry=performance.now()+4000};
- base.onerror=atlas.onerror=bad;
- 
- const stem='han-saw-baked-'+season+'-',retry=previous?'?edge=2&retry='+Math.floor(Date.now()/1000):'?edge=2';
- base.src=stem+'base-v1.webp'+retry;
- atlas.src=stem+(mobile?'atlas-mobile-v1.webp':'atlas-v1.webp')+retry;
- Promise.all([base.decode(),atlas.decode()]).then(()=>{
-  if(packs.get(k)!==r)return;
-  r.decoded=base.complete&&atlas.complete&&base.naturalWidth===320&&atlas.naturalWidth===(mobile?151:251)*10&&atlas.naturalHeight===(mobile?94:157)*20;
-  if(!r.decoded){bad();return}r.readyAt=performance.now();
-  window.iskraSourceAtlasTiles.start(atlas,mobile?151:251,mobile?94:157,10,200,'saw:'+k);
- }).catch(bad);
- return r
-}
-const seasons=['spring','summer','autumn','winter'];
-function preparedVisual(){
- const v=earthVisual(),ready=typeof earthSkySceneKey==='string'&&seasons.includes(earthSkySceneKey)?earthSkySceneKey:null;
- // Terrain's currently drawn seasonal plate may lag requested clock time.
- // Match the prepared plate, except during an actual two-plate transition.
- if(v.a.key===v.b.key&&ready&&ready!==v.a.key)return {a:{key:ready},b:{key:ready},t:0};
- return v
-}
-function residentPacks(v,mobile){
- const a=v.a.key||'summer',b=v.b.key||a,p=acquire(a,mobile);
- const time=seasonTime(),n=Math.floor(time),names=seasons;
- let next=b!==a?b:(time-n>.47?names[(names.indexOf(a)+1)%4]:a);
- const q=next!==a?acquire(next,mobile):p,keys=new Set([p.key,q.key]);
- for(const k of packs.keys())if(!keys.has(k)){window.iskraSourceAtlasTiles.dispose(packs.get(k).atlas);packs.delete(k)};
- return [a,b,p,q]
-}
-function valid(p,sw,sh){return p&&!p.failed&&p.decoded&&p.base.complete&&p.atlas.complete&&p.base.naturalWidth===320&&p.atlas.naturalWidth===sw*10&&p.atlas.naturalHeight===sh*20}
-function composite(q,p,n,sw,sh,g){
- const zx=g.w/320,zy=g.h/352;
- q.drawImage(p.base,g.x,g.y,g.w,g.h);
- const frame=window.iskraSourceAtlasTiles.get(p.atlas,n,sw,sh,10,200,'saw:'+p.key);
- if(frame)q.drawImage(frame,g.x+16*zx,g.y+149*zy,251*zx,157*zy);
- else q.drawImage(p.atlas,n%10*sw,Math.floor(n/10)*sh,sw,sh,g.x+16*zx,g.y+149*zy,251*zx,157*zy);
-}
-function blendFrames(p,q,n,sw,sh,t){
- if(!blendSurface){blendSurface=Object.assign(document.createElement('canvas'),{width:320,height:352});blendCtx=blendSurface.getContext('2d')}
- // One cached 320×352 crossfade; no pixel reads, filters, procedural frames.
- const t8=Math.round(t*64)/64,k=[p.key,q.key,n,t8].join('/');
- if(k===blendKey)return blendSurface;
- const c=blendCtx,g={x:0,y:0,w:320,h:352};
- c.clearRect(0,0,320,352);c.globalCompositeOperation='lighter';c.globalAlpha=1-t8;composite(c,p,n,sw,sh,g);
- c.globalAlpha=t8;composite(c,q,n,sw,sh,g);c.globalAlpha=1;c.globalCompositeOperation='source-over';blendKey=k;
- return blendSurface
-}
-hanEra2.winterNow=function(){
- if(epoch===1&&s.c.world===0){const v=preparedVisual();if(v.a.key==='winter'||v.t>0&&v.b.key==='winter')return true}
- return nativeWinter.apply(this,arguments)
-};
-function boundaries(g){
- const key=[g.x,g.y,g.w,g.h].join('/');
- if(clip?.key===key)return clip;
- const make=ground=>{
-  const p=new Path2D(),z=ground?g.y+g.h:g.y;
-  p.moveTo(g.x,z);
-  for(const [x,y] of rim)p.lineTo(g.x+x*g.w/320,g.y+(y-(ground?.7:0))*g.h/352);
-  p.lineTo(g.x+g.w,z);p.closePath();return p
- };
- return clip={key,ground:make(true),body:make(false)}
-}
-hanEra2.paint=function(i,x,y,side,ms,part='full'){
- if(i!==4||epoch!==1||s.c.world!==0)return original.apply(this,arguments);
- const d=hanEra2.poster(i);
- if(!d)return original.apply(this,arguments);
- const v=preparedVisual(),mobile=mobileMeadow.matches,[a,b,p,q]=residentPacks(v,mobile);
- const transition=a!==b&&v.t>0,season=transition&&v.t>=.5?b:a,cold=a==='winter'||(transition&&b==='winter');
- if(part==='ground'&&!cold)return false;
- const sw=mobile?151:251,sh=mobile?94:157;
- if(!valid(p,sw,sh)){bank.loaded=false;return original.apply(this,arguments);}
- // 200 frames over exactly ten seconds. Stable in reduced-motion mode.
- const n=calamityReduced()?0:((Math.floor(ms/50)+i*19)%200+200)%200;
- const g=seatGeometry(d,x,y,side);
- if(cold&&part!=='full'){ctx.save();ctx.clip(boundaries(g)[part==='ground'?'ground':'body'])}
- const amount=transition&&valid(q,sw,sh)?Math.min(v.t,seasonEase(clamp01((performance.now()-(q.readyAt??0))/1400))):0;
- if(amount>0){
-  const mix=blendFrames(p,q,n,sw,sh,amount);
-  ctx.drawImage(mix,g.x,g.y,g.w,g.h);
- }else composite(ctx,p,n,sw,sh,g);
- if(cold&&part!=='full')ctx.restore();
- bank.loaded=true;bank.season=amount>=.5?b:a;bank.frame=n;bank.draws++;bank.blend=amount;bank.packs=packs.size;
- return true
-};
-// Preserve the native Han shared cast-shadow mask (solid architecture, not
-// dirt/sawdust), celestial direction, cloud softening and nighttime emitter.
-advance=function(){const r=oldAdvance.apply(this,arguments);if(epoch!==1||s.c.world!==0)clearBank();return r};
-},{once:true});
 ;/* ISKRA_HAN_HAND_MILL_PLACEMENT_V1
    Han hand/grain mill only: smaller surveyed footprint, seated between trees.
    Existing source renderer, seasonal sprites, emitter, shadow and income.
@@ -5840,11 +5735,47 @@ document.addEventListener('DOMContentLoaded',()=>{
  // ISKRA_HAN_SHADOW_ADAPTIVE_RESIDENCY_V3
  // A canvas/iframe width is not RAM, and touchscreen laptops can have fine pointers.
  // Do not increase coarse-pointer, mobile-UA or unknown-memory devices.
- const hanFinePointer=matchMedia('(pointer:fine)'),hanAnyFinePointer=matchMedia('(any-pointer:fine)'),hanDesktopMemory=Number(navigator.deviceMemory??0),hanMobileUA=navigator.userAgentData?.mobile===true||/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent||'');
+ // ISKRA_HAN_SHADOW_PC_DETECTION_V4: pointer media queries may be none in a
+ // desktop iframe. Read the actual machine signals, never treat phone=0 as hardware proof.
+ function hanShadowDeviceSignals(win){
+  const n=win.navigator,ua=String(n.userAgent||''),platform=String(n.userAgentData?.platform||''),legacy=String(n.platform||'');
+  const touches=typeof n.maxTouchPoints==='number'?n.maxTouchPoints:-1;
+  const mac=/mac/i.test(platform)||/^Mac/i.test(legacy);
+  const linux=/linux|chrome os/i.test(platform)||/^Linux/i.test(legacy);
+  const desktop=/^(Windows|macOS|Chrome OS)$/i.test(platform)||/^(Win|Mac)/i.test(legacy)||/Linux (?:x86_64|i[3-6]86)|CrOS [^ ]*x86/i.test(legacy+' '+ua);
+  const mobile=n.userAgentData?.mobile===true||/Android|iPhone|iPad|iPod|Mobile/i.test(ua)||/Android|iOS/i.test(platform)||(mac&&touches>1)||(linux&&touches!==0)||/^(Linux (?:arm|aarch))/i.test(legacy);
+  return {mobile,desktopNoTouch:desktop&&touches===0,memory:Number(n.deviceMemory??0),fine:win.matchMedia('(pointer:fine)'),anyFine:win.matchMedia('(any-pointer:fine)'),coarse:win.matchMedia('(pointer:coarse)')}
+ }
+ const hanChildDevice=hanShadowDeviceSignals(window);
+ const hanPreviewParams=new URLSearchParams(location.search);
+ let hanParentDevice=null,hanPhonePreview=hanPreviewParams.get('phonePreview')==='1';
+ try{
+  if(parent!==window&&parent.location.origin===location.origin&&/\/mobile\.html$/i.test(parent.location.pathname)){
+   const q=new URLSearchParams(parent.location.search);
+   const preview=hanPreviewParams.get('displayPreview')==='1'||location.href==='about:srcdoc';
+   if(preview&&q.get('phone')==='1')hanPhonePreview=true;
+   if(preview&&!hanPhonePreview&&q.get('phone')==='0')hanParentDevice=hanShadowDeviceSignals(parent)
+  }
+ }catch{}
+ const hanDesktopReason=()=>{
+  if(epoch!==1||s.c.world!==0)return 'scene';
+  if(window.iskraHanShadowPCBudgetOptOut||window.iskraAheadBakeOptOut)return 'optout';
+  if(hanPhonePreview||window.iskraPhonePreview?.enabled===true)return 'phone-preview';
+  if(hanChildDevice.memory<8||!Number.isFinite(hanChildDevice.memory))return 'ram';
+  if(hanChildDevice.mobile||hanParentDevice?.mobile)return 'mobile';
+  const d=hanChildDevice,p=hanParentDevice;
+  if(p&&p.memory>=8&&!p.coarse.matches){
+   if(p.fine.matches||p.anyFine.matches)return 'parent-fine';
+   if(p.desktopNoTouch)return 'parent-desktop'
+  }
+  if(mobileMeadow.matches||d.coarse.matches)return 'coarse';
+  if(d.fine.matches||d.anyFine.matches)return 'fine';
+  if(d.desktopNoTouch)return 'desktop-no-touch';
+  return 'pointer-unknown'
+ };
  const hanDesktopStripTier=()=>{
-  if(epoch!==1||s.c.world!==0||mobileMeadow.matches||window.iskraHanShadowPCBudgetOptOut||window.iskraAheadBakeOptOut)return 0;
-  if(hanDesktopMemory<8||hanMobileUA||!hanFinePointer.matches&&!hanAnyFinePointer.matches)return 0;
-  return hanDesktopMemory>=16?48:40
+  const why=hanDesktopReason();
+  return why==='fine'||why==='desktop-no-touch'||why==='parent-fine'||why==='parent-desktop'?(hanChildDevice.memory>=16?48:40):0
  };
  const spaciousHanDesktop=()=>hanDesktopStripTier()>=48;
  const pageBudget=()=>useStrips()?budget()/3:budget(),stripBudget=()=>{const tier=hanDesktopStripTier();return tier?tier*1048576:budget()*2/3},compressedBudget=()=>mobileMeadow.matches?2*1048576:4*1048576;
@@ -6191,7 +6122,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  };
  window.iskraActorCacheReset=()=>clear();
  window.iskraProceduralWarmStats=()=>({queued:queuedProceduralWarm,queuedMasks:queuedMaskWarm,peak:stats.proceduralWarmQueuePeak,dropped:stats.proceduralWarmDropped,throttled:stats.proceduralWarmThrottled,skippedCached:stats.proceduralWarmSkippedCached,built:stats.proceduralWarm});
- window.iskraActorCacheProfile=()=>({...stats,stripBudget:stripBudget(),pageBudget:pageBudget(),descriptorHits,descriptorBuilds,spaciousHanDesktop:spaciousHanDesktop(),desktopStripTier:hanDesktopStripTier(),stripEffectiveBudget:Math.max(3*1048576,stripBudget()-hanSoftBytes),packPages:pages.size,stripBytes,stripEntries:strips.size,stripInFlight,compressedBytes,compressedEntries:compressedPages.size,spriteTiles:spriteLRU.size,queued:jobs.length,queuedMaskWarm,nativeMasks:{...meadowActorMaskProfile,bytes:meadowActorMaskBytes,entries:meadowActorMaskLRU.size}});
+ window.iskraActorCacheProfile=()=>({...stats,stripBudget:stripBudget(),pageBudget:pageBudget(),descriptorHits,descriptorBuilds,spaciousHanDesktop:spaciousHanDesktop(),desktopStripTier:hanDesktopStripTier(),desktopStripReason:hanDesktopReason(),stripEffectiveBudget:Math.max(3*1048576,stripBudget()-hanSoftBytes),packPages:pages.size,stripBytes,stripEntries:strips.size,stripInFlight,compressedBytes,compressedEntries:compressedPages.size,spriteTiles:spriteLRU.size,queued:jobs.length,queuedMaskWarm,nativeMasks:{...meadowActorMaskProfile,bytes:meadowActorMaskBytes,entries:meadowActorMaskLRU.size}});
 },{once:true});
 
 ;/* ISKRA_HAN_MARKET_PLAZA_LIFE_V1
@@ -6300,19 +6231,20 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(let j=0;j<92;j++){const a=j*Math.PI*2/92,n=1+.071*Math.sin(a*5+.9)+.055*Math.sin(a*11-1)+.031*Math.cos(a*19),x=cx+Math.cos(a)*25.2*spread*n+.85*Math.sin(a*2)*spread,y=cy+Math.sin(a)*(11.6+1.1*Math.cos(a))*spread*n; j?p.lineTo(x,y):p.moveTo(x,y)}
   p.closePath();plazas.set(spread,p);return p
  }
- function plaza(q,v,snow){
+ function* plazaWork(q,v,snow){
   const soil=window.iskraHanRoadSoilPattern?.(q)||firstSoilPattern(q),season=v.a.key;
   const tones={spring:'104,99,81',summer:'112,104,86',autumn:'120,108,89',winter:'153,152,141'};
   const fill=(k,style,a)=>{q.globalAlpha=a;q.fillStyle=style;q.fill(plazaShape(k))};
   q.save();
-  for(const [k,a] of [[1.27,.045],[1.17,.085],[1.09,.16],[1.02,.21]])fill(k,'rgb('+tones[season]+')',a*(1-.35*snow));
+  for(const [k,a] of [[1.27,.045],[1.17,.085],[1.09,.16],[1.02,.21]]){fill(k,'rgb('+tones[season]+')',a*(1-.35*snow));yield;}
   if(soil){
-   for(const [k,a] of [[1.10,.10],[1.02,.21],[.95,.28],[.87,.40],[.75,.41],[.57,.25]])fill(k,soil,a*(1-.32*snow))
+   for(const [k,a] of [[1.10,.10],[1.02,.21],[.95,.28],[.87,.40],[.75,.41],[.57,.25]]){fill(k,soil,a*(1-.32*snow));yield;}
   }else fill(.91,'rgb('+tones[season]+')',.59*(1-.33*snow));
   if(snow>.01)fill(.97,'rgb(151,154,143)',.57*snow);
   // Small matte patches of compacted soil and grains of gravel; baked once.
   q.globalAlpha=1;q.clip(plazaShape(.94));
   for(let j=0;j<45;j++){
+   if(j&&j%10===0)yield;
    const a=sceneryRandom(j,1028)*Math.PI*2,r=Math.sqrt(sceneryRandom(j,1034)),x=hanMarket.x+Math.cos(a)*24*r,y=251.6+Math.sin(a)*10*r,z=sceneryRandom(j,1039);
    q.save();q.translate(x,y);q.scale(.6+1.2*z,.23+.43*z);
    const p=q.createRadialGradient(0,0,0,0,0,1);p.addColorStop(0,z>.5?'#b9a17c40':'#5a493044');p.addColorStop(1,'#907d6100');
@@ -6322,7 +6254,8 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  // Render directly into the actual native Han hut trail raster, before
  // its roads and native tree/snow masking; no independent screen overlay.
- window.iskraHanMarketPlazaPaint=(q,v,snow)=>{if(active()&&plan)plaza(q,v,snow)};
+ window.iskraHanMarketPlazaWork=function*(q,v,snow){if(active()&&plan)yield* plazaWork(q,v,snow)};
+ window.iskraHanMarketPlazaPaint=(q,v,snow)=>{drainTerrainRaster(window.iskraHanMarketPlazaWork(q,v,snow))};
  hanHutTrailRaster.key='';troddenPathLayers.delete('han-hut-paths');
  const people=Array.from({length:6},(_,j)=>({j:2000+j,hanExtraAppearance:j&1,alpha:1,moving:false,nightHidden:false,initialized:false}));
  function visitorPose(p,i,t,table){
