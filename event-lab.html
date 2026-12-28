@@ -49108,30 +49108,19 @@ function tribeStrategyCommand(act,id=0){
  return false
 }
 function tribeStrategyCopy(d,buttonFn=button){
- const x=tribeStrategy(d),pct=tribePactPct(d),wait=Math.ceil(x.pactWait)
- let text='<p><b>Стратегия развития.</b> '+tribePactLabel(x.pact)+(x.pact&&!tribePactViable(d)?' · приостановлено из-за отношений или войны':'')+'. Совместное развитие +10%; торговый союз +15%, в трудный период у соседей бонус снижается до +5%. Оба соглашения повышают их приток запасов и ускоряют развитие. Действуют только во время активной игры.</p>'
- if(tribeCampaignOutcome())text+='<p><b>'+(tribeCampaignOutcome()>0?'Победа · +50%':'Поражение · −50%')+'</b> к выработке источников до следующего цикла.</p>'
- else if(pct)text+='<p>Текущий бонус источников: <b>+'+pct+'%</b>.</p>'
- if(x.disrupt>0)text+='<p>Развитие соседей замедлено: −'+Math.round((1-x.disruptFactor)*100)+'% выработки ещё '+Math.ceil(x.disrupt)+' с.</p>'
- text+='<p>Невыгодная для соседей сделка замедляет их хозяйство на 20% на 90 с; окончательный исход войны изменяет выработку обеих сторон на 50% до следующего цикла. При этом мирное соглашение прекращается.</p>'
- if(wait)text+='<p>Смена соглашения через '+wait+' с активной игры.</p>'
- let acts='',block=!!(wait||d.war.fight||tribeWarActive(d))
- if(x.pact!==1)acts+=buttonFn('Совместное развитие · +10%','tribe-pact-coop',0,block||d.trust<20)
- if(x.pact!==2)acts+=buttonFn('Торговый союз · +15% (от +5% при бедствии)','tribe-pact-trade',0,block||d.trust<45||tribeTradeRep(d)<0)
+ // ISKRA_V60: only actionable controls; the player no longer sees the verbose strategy lecture.
+ const x=tribeStrategy(d),wait=Math.ceil(x.pactWait);
+ let acts='',block=!!(wait||d.war.fight||tribeWarActive(d));
+ if(x.pact!==1&&d.trust>=20)acts+=buttonFn('Совместное развитие · +10%','tribe-pact-coop',0,block)
+ if(x.pact!==2&&d.trust>=45&&tribeTradeRep(d)>=0)acts+=buttonFn('Торговый союз · +15% (от +5% при бедствии)','tribe-pact-trade',0,block)
  if(x.pact)acts+=buttonFn('Прекратить договор · отношения −5','tribe-pact-end',0,block)
- if(d.trust<20)text+='<p>Для совместного развития нужны отношения не ниже +20; для торгового союза +45 и неотрицательная торговая репутация.</p>'
- else if(d.trust<45||tribeTradeRep(d)<0)text+='<p>Для торгового союза нужны отношения +45 и неотрицательная торговая репутация.</p>'
- const h=x.hardship,c=x.concession
- if(h){text+='<p><b>'+tribeHardshipNames[h.kind]+'.</b> '+tribeHardshipDescriptions[h.kind]+' Выработка соседей −'+h.severity*8+'% ещё '+Math.ceil(h.left)+' с активной игры.</p>'
-  if(!h.assisted&&!c&&d.trust>-60&&!tribeWarActive(d)){
-   text+='<p>Можно помочь и попросить возврат части с выгодой. Помощь уменьшит тяжесть бедствия, отношения до +10. Они обещают возвратить '+fmt(h.promised)+' ϟ через 90 с, но могут предложить меньшую сумму или отказаться. Характер и прошлые поступки влияют на ответ.</p>'
-   acts+=buttonFn('Помочь · −'+fmt(h.cost)+' ϟ · ожидается +'+fmt(h.promised),'tribe-hardship-help',h.id,s.e<h.cost||!!d.war.fight)
-  }
- }
- if(c){if(c.state==='waiting')text+='<p><b>Обещание возмещения:</b> '+fmt(c.promised)+' ϟ · '+(c.left>0?'ответ через '+Math.ceil(c.left)+' с активной игры':'соседи готовят ответ')+'.</p>'
-  else{text+='<p>Вместо '+fmt(c.promised)+' ϟ предложено '+fmt(c.amount)+' ϟ. Можно принять или отказаться без штрафа.</p>';acts+=buttonFn('Принять возврат +'+fmt(c.amount)+' ϟ','tribe-promise-accept',c.id,tribeEconomy(d).reserve<c.amount)+buttonFn('Отказаться от возврата','tribe-promise-refuse',c.id)}
- }
- return '<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><strong>Развиваться вместе или соперничать</strong><div>'+text+'</div></div>'+(acts?'<div class="tribeDiplomacyActions">'+acts+'</div>':'')+'</article>'
+ const h=x.hardship,c=x.concession;
+ if(h&&!h.assisted&&!c&&d.trust>-60&&!tribeWarActive(d))
+  acts+=buttonFn('Помочь · −'+fmt(h.cost)+' ϟ · ожидается +'+fmt(h.promised),'tribe-hardship-help',h.id,s.e<h.cost||!!d.war.fight)
+ if(c&&c.state!=='waiting')
+  acts+=buttonFn('Принять возврат +'+fmt(c.amount)+' ϟ','tribe-promise-accept',c.id,tribeEconomy(d).reserve<c.amount)+buttonFn('Отказаться от возврата','tribe-promise-refuse',c.id)
+ const pending=c?.state==='waiting'?'<p role="status">'+fmt(c.promised)+' ϟ · '+(c.left>0?Math.ceil(c.left)+' с':'соседи готовят ответ')+'</p>':'';
+ return acts||pending?'<article class="tribeDiplomacyCard tribeCompactActions">'+pending+(acts?'<div class="tribeDiplomacyActions">'+acts+'</div>':'')+'</article>':''
 }
 window.iskraTribeStrategyStats=()=>tribeKnown()?{...tribeStrategy(tribeState()),factor:tribeStrategyModifier(tribeState()),neighbourEps:tribeNeighbourEffectiveEps(tribeState())}:null
 const tribeTowerLimit=5,tribeTowerMaxLevel=5,tribeTowerRoman=['','I','II','III','IV','V'];
@@ -50387,12 +50376,12 @@ function tribePanel(){
  const tapLabel=tribeFaceTapLabel[window.IskraI18n?.lang]||tribeFaceTapLabel.ru;
  const makeCard=(title,body,actions='',speech='')=>'<article class="tribeDiplomacyCard"><div class="tribeDiplomacyCopy"><div class="tribeSpeechRow"><div class="tribePortraitHeader"><button type="button" class="tribeFaceTap" data-tribe-face-tap aria-label="'+esc(tapLabel)+'">'+tribeFaceMarkup()+'</button><strong>'+title+'</strong></div>'+tribeSpeechMarkup(speech)+'</div><div>'+body+'</div></div>'+(actions?'<div class="tribeDiplomacyActions">'+actions+'</div>':'')+'</article>'
  let copy='<b data-tribe-trust-label>'+tribeLabel(t)+'</b> · отношения <span data-tribe-trust-value aria-live="polite">'+signed+'</span> / 100'+(friend===3?' · Союз':friend===2?' · Договор':'')+tribeMailboxCopy(d)+tribeFaceIntroCopy()+ '<p class="tribeFaceWarning" data-tribe-face-warning role="status"'+(tribeFaceTapWarnVisible(d)?'':' hidden')+'>'+esc(tribeFaceTapWarningLabel[window.IskraI18n?.lang]||tribeFaceTapWarningLabel.ru)+'</p>'
- copy+=tribeResourceLastCopy(d);
- const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b><span data-tribe-economy="eps">'+fmt(tribeNeighbourEffectiveEps(d))+'</span> ϟ/с</b> · запас <span data-tribe-economy="reserve">'+fmt(e.reserve)+'</span> ϟ · развитие <span data-tribe-economy="level">'+e.level+'</span>.</p>'+tribeTradeRepLabel(d)+tribeMemoryCopy(d)
- let speech=tribeGoalStatement(d);if(!d.lastReply&&d.last)copy+='<p>'+esc(d.last)+'</p>'
+ 
+ const e=tribeEconomy(d);copy+='<p>Выработка соседей: <b><span data-tribe-economy="eps">'+fmt(tribeNeighbourEffectiveEps(d))+'</span> ϟ/с</b> · запас <span data-tribe-economy="reserve">'+fmt(e.reserve)+'</span> ϟ · развитие <span data-tribe-economy="level">'+e.level+'</span>.</p>'+tribeTradeRepLabel(d)
+ let speech=tribeGoalStatement(d);
  if(t===100)copy+='<p><b>Помощь союзников:</b> каждые 5 минут активной игры соседи дарят энергию до '+tribeAllianceSeconds(d)+' секунд текущей выработки, если хватает запасов. Следующая помощь через '+Math.ceil(d.extremeWait)+' с.</p>'
- if(epoch<2&&(t<=-60||d.war.declared||d.war.truce||d.war.recovery||d.war.fight))copy+='<p>Военное положение и способы переговоров — ниже.</p>'
- if(d.extremeLast)copy+='<p>Последнее особое событие: '+(d.extremeLast.kind===1?'получено +':'потеряно −')+fmt(d.extremeLast.amount)+' ϟ.</p>'
+
+
  if(!p){const last=d.lastReply;speech='<blockquote>'+esc(last?tribeReplyText(last):tribeDiplomatIdleFlair(d))+'</blockquote>'+speech;return makeCard(tribeName(),copy+'<p>Пока новых посланий нет.</p>','',speech)+tribeDialogPanel(d)+tribeStrategyCopy(d)}
  if(p.resource){
   const dialogue=tribeResourceSpeech(p),plus=tribeResourceDelta(d,p,'accept'),minus=tribeResourceDelta(d,p,'refuse');
@@ -50404,8 +50393,8 @@ function tribePanel(){
 const dialogue=tribeOfferSpeech(p),trade=p.kind===1,poor=s.e<p.cost||tribeEconomy(d).reserve+p.cost<p.reward
  const fair=p.aid?tribeCrisisWords()[2]+' · +'+fmt(p.reward)+' ϟ':p.kind===3?'Выплатить · −'+fmt(p.cost)+' ϟ · отношения +10':trade?'Обменять · −'+fmt(p.cost)+' / +'+fmt(p.reward)+' ϟ · отношения +8 · репутация +12':'Помочь · −'+fmt(p.cost)+' ϟ · отношения +14'
  const selfAllowed=!p.aid&&d.trust>-25&&p.self>p.cost
- speech='<blockquote data-tribe-pending-message="'+p.id+'"><span class="tribeSpeechTopic">'+esc(dialogue.title)+'</span>'+esc(dialogue.spoken)+'</blockquote>'+speech;if(dialogue.notes)copy+='<p class="tribeSpeechFacts">'+esc(dialogue.notes)+'</p>';copy+='<p>Послание не исчезнет, пока вы не ответите. Новые условия не меняются, пока вы выбираете ответ.</p>'
- if(!p.aid&&!selfAllowed)copy+='<p>Соседи пока не согласны на невыгодные сделки. Помощь вернёт доверие.</p>'
+ speech='<blockquote data-tribe-pending-message="'+p.id+'"><span class="tribeSpeechTopic">'+esc(dialogue.title)+'</span>'+esc(dialogue.spoken)+'</blockquote>'+speech
+
  return makeCard(tribeName(),copy,button(fair,'tribe-accept',p.id,poor)+button(p.aid?tribeCrisisWords()[3]:'Отказать · отношения −'+(p.kind===3?16:8),'tribe-refuse',p.id)+ (selfAllowed?button((trade?'Завысить цену':'Потребовать плату')+' · −'+fmt(p.cost)+' / +'+fmt(p.self)+' ϟ · отношения −24'+(trade?' · репутация −22':'')+' · развитие соседей −20% / 90 с'+(tribeStrategy(d).pact?' · разрыв договора':''),'tribe-self',p.id,poor||tribeEconomy(d).reserve+p.cost<p.self):''),speech)+tribeDialogPanel(d)+tribeStrategyCopy(d)
 }
 function tribeTowerRowText(d,i,rate=tribeWarRate()){
@@ -53046,8 +53035,7 @@ function panel(){
   html+=tribeOverviewScroll('happiness','Счастье жителей · '+joy+'%',card('Выработка', 'Сейчас выработка источников выше на '+ru.format(joy/2)+'%, множитель населения ×'+ru.format(.5+joy/100)+'. Каждые 10 пунктов счастья дают +5% к выработке и +0,1 к множителю населения. Чем больше жителей в городе, тем выше дополнительный бонус к производству. Повышайте уровни источников из списка потребностей и активируйте колодец.'+(epoch>=2?' Можно также построить Колизей.':'')+''+tribeWarMoodCopy()+weatherJoyCopy())+card('Что нужно жителям',happinessNeeds().map(x=>esc(x.name)+' '+x.lv+'/'+x.req+' ур. · +'+ru.format(x.points)+' / '+ru.format(x.max)).join('<br>')+happinessMilestoneHtml()+happinessResearchHtml()+happinessWarHtml()+happinessFinalHtml()))
   if(expeditionSignalKnown()&&!c.trips&&!c.trip)html+=card('Первая экспедиция','Откройте новость о разведке, выберите маршрут и оплатите снаряжение. Минутный поход даёт энергию и ресурсы, но не экипируемые артефакты.',button('К новостям','tab',13))
   if(c.world)html+=card(localNames[c.world],localChains[c.world].map(i=>!nearby(i)?'?':names[i][0]+' '+s.l[i]+'/5').join(' · '),'×3')
-  html+='<h3>Связи производств</h3>Каждые 10 общих уровней тройки усиливают все три объекта.'
-  html+=chains.map(([label,m,...ids],j)=>!ids.every(nearby)?'':card(label,ids.map(i=>names[i][0]+' '+s.l[i]).join(' · '),network[j]?'×'+ru.format(m*(1+.04*(network[j]-1))):'от 10 ур. · ×'+m)).join('')
+  /* V60: production-network overview removed; economy unchanged */
   if(score>=1500){html+='<h3>Финал · '+finalPaths[finale()]+'</h3>С 1 500 уровней можно записать исход и продолжить игру.';
   html+=outcomes.map((v,i)=>card(v,legends[finale()][i],button(c.ends.includes(finale()*3+i)?'Записан':'Выбрать','end',i,c.ends.includes(finale()*3+i)))).join('')}
  }
