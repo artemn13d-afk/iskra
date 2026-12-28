@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V74"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V75"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -13033,6 +13033,7 @@ function setSoundLoop(slot,name,depth=1,gain=1,phase=0){
 }
 function soundPlan(w,part,season,clock){return window.IskraSoundPlan?.(w,part,season,clock)||{}}
 function syncMillEffect(){
+ refreshThunderShotGains();
  if(!soundAvailable()){
   // The trusted first-tap AudioContext resume can still be in flight.
   if(!muted&&booted&&!archiveAudioBlocked()&&soundUnlocked&&(flintQueue.length||postTapQueue.length))return;
@@ -13043,7 +13044,7 @@ function syncMillEffect(){
  const phase=millRotorClock.visual
  setSoundLoop('watermill',earth&&epoch===0&&sourceOnField(2)&&!frozen?'watermill':null,earth?sourceSoundDepth(2):0,1,phase)
  setSoundLoop('windmill',earth&&epoch===0&&sourceOnField(1)&&!frozen?'windmill':null,earth?sourceSoundDepth(1):0,1,phase)
- if(weather===5){loadSound('lightning');loadSound('thunder')}
+ if(weather===5)loadSound('thunder')
  const clock=clockNow(),plan=earth?soundPlan(window.iskraDryThunder?.()?7:weather,mapDayCycle(clock).part,climate(),clock):{}
  setSoundLoop('weather',plan.weather,.54,.85,0)
  const quietWind=quietAmbientSync(earth,weather);
@@ -13151,21 +13152,36 @@ function soundWorld(id,point,gain=1,opt={}){
  })
 }
 
+// ISKRA_THUNDER_DELAY_V74 — one rumble, two real audio seconds after a visible local bolt.
+// Music nominal maximum is .52 * musicVolume; thunder is capped at .39 of
+// the full-scale mix, tracking the effects and music controls independently.
 let lastThunderAudioCycle=-Infinity,thunderAudioGeneration=0
-function scheduleWeatherShot(name,at,depth,gain,generation){
- loadSound(name).then(buf=>{
+const thunderShotGains=new Set(),THUNDER_DELAY_SECONDS=2
+function thunderShotLevel(depth){
+ const z=Math.max(0,Math.min(1,depth));
+ return fxVolume*(.30+.09*Math.sqrt(z))*(musicEnabled&&!firstHearthUnlit()&&musicVolume>0?musicVolume:1)
+}
+function refreshThunderShotGains(){
+ if(!audio||!soundAvailable())return;
+ for(const row of thunderShotGains){const level=thunderShotLevel(row.depth);if(level!==row.level){row.level=level;row.gain.gain.setTargetAtTime(level,audio.currentTime,.025)}}
+}
+function scheduleWeatherShot(at,depth,generation){
+ loadSound('thunder').then(buf=>{
   if(!buf||!soundAvailable()||generation!==thunderAudioGeneration||audio.currentTime-at>.22)return
-  const src=audio.createBufferSource(),g=audio.createGain()
-  src.buffer=buf;g.gain.value=soundMixGain(depth,gain);src.connect(g);g.connect(audio.destination);soundShots.add(src)
-  src.onended=()=>{soundShots.delete(src);src.disconnect();g.disconnect()};src.start(Math.max(audio.currentTime,at))
+  const src=audio.createBufferSource(),g=audio.createGain(),row={gain:g,depth,level:thunderShotLevel(depth)}
+  src.buffer=buf;g.gain.value=row.level;src.connect(g);g.connect(audio.destination)
+  soundShots.add(src);thunderShotGains.add(row)
+  const clean=()=>{soundShots.delete(src);thunderShotGains.delete(row);try{src.disconnect();g.disconnect()}catch{}}
+  src.onended=clean
+  try{src.start(Math.max(audio.currentTime,at))}catch{clean()}
  })
 }
 function soundThunderStrike(p){
- if(!soundAvailable()||p.cycle===lastThunderAudioCycle||p.age>.17)return
+ if(p.cycle===lastThunderAudioCycle)return
  lastThunderAudioCycle=p.cycle
+ if(!soundAvailable()||!(fxVolume>0))return
  const t=audio.currentTime,depth=Math.max(.15,p.y/H),generation=thunderAudioGeneration
- scheduleWeatherShot('lightning',t,depth,.92,generation)
- scheduleWeatherShot('thunder',t+3,depth,1.12,generation)
+ scheduleWeatherShot(t+THUNDER_DELAY_SECONDS,depth,generation)
 }
 let lastPanelSound=-Infinity
 function soundFX(id,priority=3,opt){
@@ -13174,7 +13190,7 @@ function soundFX(id,priority=3,opt){
  if(soundAvailable()){lastPanelSound=now;soundWorld('panel',null,.64)}
 }
 function soundReset(){
- cancelManualTapAudio();thunderAudioGeneration++;for(const slot of [...soundLoops.keys()])stopSoundSlot(slot)
+ cancelManualTapAudio();thunderAudioGeneration++;thunderShotGains.clear();for(const slot of [...soundLoops.keys()])stopSoundSlot(slot)
  for(const src of soundShots){try{src.stop()}catch{}}soundShots.clear();soundFrame=null;quietAmbientTrim()
 }
 const soundOpened=new Set()
@@ -38855,32 +38871,41 @@ function forgeStoreLightPlate(){
  // Warm lamp illumination affects only the existing visible building/stone pixels.
  q.globalCompositeOperation='destination-in';q.save();q.translate(192,88);q.scale(1,.70);const g=q.createRadialGradient(0,0,0,0,0,142);g.addColorStop(0,'rgba(255,230,190,.93)');g.addColorStop(.44,'rgba(255,218,156,.72)');g.addColorStop(1,'rgba(255,190,115,0)');q.fillStyle=g;q.fillRect(-220,-160,440,320);q.restore();q.globalCompositeOperation='source-over';m.light=c;return c;
 }
-// ISKRA_FORGE_STORE_GUARD_V1: a persistent, stationary guard, not a war unit.
-const forgeStoreGuard={j:997,hanExtraAppearance:0,alpha:1,team:false,peace:false,moving:false,attack:false,greet:false,fall:false,formed:true,social:0,farmCargo:null,weapon:null,draws:0};
+// ISKRA_FORGE_STORE_GUARD_V2: one persistent patrol actor; no new sprite or timer.
+// The short, unobstructed route stays on the right-front apron of the resource store.
+const forgeStoreGuard={j:997,hanExtraAppearance:0,alpha:1,team:false,peace:false,moving:true,attack:false,greet:false,fall:false,formed:true,social:0,farmCargo:null,weapon:null,draws:0,shadowDraws:0,readyEra:-1};
 function forgeStoreGuardPose(ms){
- const o=forgeStoreSites[epoch],quiet=calamityReduced(),t=quiet?0:ms*.001,g=forgeStoreGuard;
- g.x=o.x+o.w*.5+(epoch===0?3.7:4.2);g.y=o.y+1.0;
- g.side=-1;g.xDir=-.92;g.yDir=.38;g.yaw64=quiet?32:(Math.floor(t/7)%4===2?(epoch===0?36:40):32);
- g.height=tribePlacementHeight(g.y)*.86*(1+(quiet?0:.008*Math.sin(t*2.35)));g.weapon=epoch===0?'club':'spear';
- g.gait=quiet?0:Math.floor(t*5);g.walk=t*1.1;return g;
+ const o=forgeStoreSites[epoch],quiet=calamityReduced(),t=quiet?0:Math.max(0,ms*.001),g=forgeStoreGuard;
+ // Pace at walking speed, turn only at the two fixed endpoints.
+ const cycle=(t%8)/4,forward=cycle<1,u=forward?cycle:2-cycle;
+ const dx=1.2,dy=10,sign=forward?1:-1;
+ g.x=o.x+o.w*.5+(epoch===0?6.7:7.0)+dx*u;g.y=o.y+1.6+dy*u;
+ g.side=sign;g.xDir=dx*sign;g.yDir=dy*sign;g.yaw64=unisAngle(g.xDir,g.yDir);
+ g.height=tribePlacementHeight(g.y)*.86;g.weapon=epoch===0?'club':'spear';
+ g.moving=!quiet;g.gait=Math.floor(t*20);g.walk=t*4.5;g.trailStep=t*.76;
+ return g;
 }
 function forgeStoreGuardHere(p,flood){
- // The guard remains at the store in all ordinary weather and all times of day.
- // As with other villagers, only actual major disaster evacuation/submersion hides him.
+ // Remain on duty day/night and in every ordinary weather condition.
+ // Actual major disaster evacuation/submersion is retained.
  return !!p?.finished&&!flood&&!activeFirstIce()&&!activeGreatDrought();
 }
 function forgeStoreGuardDraw(ms,flood){
  const g=forgeStoreGuardPose(ms),h=g.height;
  ctx.save();let painted=false;
- if(epoch===0){painted=firstPose('idle',(g.yaw64-16+64)%64,g.x,g.y,h,g.gait,aspect,true,null);if(!painted)painted=firstPose('man',(g.yaw64-16+64)%64,g.x,g.y,h,0,aspect,true,null)}
+ // A dark, soft sole shadow stays grounded even with a dim/no directional
+ // light. Reuse the global 32px root stamp; the actor's standard projected
+ // silhouette is still drawn by the existing authored walker pipeline.
+ const footW=h*.67*aspect,footH=h*.17,alpha=ctx.globalAlpha;
+ if(g.readyEra===epoch){ctx.globalAlpha=alpha*.94;ctx.drawImage(valleyRootStamp(),g.x-footW*.5,g.y-footH*.51,footW,footH);ctx.globalAlpha=alpha;g.shadowDraws++}
+ if(epoch===0){painted=firstPose(g.moving?'man':'idle',(g.yaw64-16+64)%64,g.x,g.y,h,g.gait,aspect,true,null);if(!painted)painted=firstPose('man',(g.yaw64-16+64)%64,g.x,g.y,h,g.gait,aspect,true,null)}
  else if(epoch===1)painted=window.iskraHanExtraWalker?.(g,g.x,g.y,h,g.yaw64)===true;
- if(painted){paintTribeWeapon(g,h,ms*.001);g.draws++}ctx.restore();
+ if(painted){paintTribeWeapon(g,h,ms*.001);g.draws++;g.readyEra=epoch}else g.readyEra=-1;ctx.restore();
 }
 function forgeStoreGuardQueue(p,ms,flood,add){
  if(!forgeStoreGuardHere(p,flood))return;
  const g=forgeStoreGuardPose(ms);add(g.y,'forge-resource-guard',()=>forgeStoreGuardDraw(ms,flood),3);
 }
-
 function forgeStoreQueue(v,flood,add,ms=performance.now()){
  const m=forgeStore;m.visibleFrame=false;const p=forgeStoreProgress();if(!p)return;const plate=forgeStoreBake(p,v);if(!plate)return;const o=forgeStoreSites[epoch],dst=forgeStoreRect();m.visibleFrame=true;
  add(o.y,'forge-resource-store',()=>{ctx.save();if(flood)clipFloodBuilding(flood,o.y,o.x,17);ctx.drawImage(plate,...dst);ctx.restore();forgeStore.draws++;},3);
@@ -38919,7 +38944,7 @@ function forgeStoreNight(flood){
  // actual flame sprite is drawn bright, not an external glow or the whole structure.
  ctx.save();ctx.globalAlpha*=alpha;ctx.drawImage(lamps,48,epoch*96,48,21,x+w*175.5/384,y+h*64/192,w*33/384,h*66/192*21/96);ctx.restore();m.lights++;
 }
-window.iskraForgeStoreV1=()=>({era:epoch,visible:forgeStoreHere(),progress:forgeStore.record?.ms??0,levels:forgeStoreHere()?forgeStoreKeys.map(k=>forgeStoreLevel(forgeMaterialCount(k))):[],draws:forgeStore.draws,bakes:forgeStore.bakes,shadows:forgeStore.shadowDraws,lights:forgeStore.lights,guardDraws:forgeStoreGuard.draws,alphaRejects:forgeStore.alphaRejects,paintable:forgeStore.visibleFrame,tiles:forgeStore.tiles.size});
+window.iskraForgeStoreV1=()=>({era:epoch,visible:forgeStoreHere(),progress:forgeStore.record?.ms??0,levels:forgeStoreHere()?forgeStoreKeys.map(k=>forgeStoreLevel(forgeMaterialCount(k))):[],draws:forgeStore.draws,bakes:forgeStore.bakes,shadows:forgeStore.shadowDraws,lights:forgeStore.lights,guardDraws:forgeStoreGuard.draws,guardShadowDraws:forgeStoreGuard.shadowDraws,guardPose:{x:forgeStoreGuard.x,y:forgeStoreGuard.y,yaw:forgeStoreGuard.yaw64,moving:forgeStoreGuard.moving},alphaRejects:forgeStore.alphaRejects,paintable:forgeStore.visibleFrame,tiles:forgeStore.tiles.size});
 
 function queueHanReservoir(v,flood,add){
  const p=hanReservoirProgress();if(!p.stage)return;
@@ -48269,6 +48294,7 @@ function winterSunApex(){
  solarWinterRidge.set(path,a);return a
 }
 function skyObjectPose(at=clockNow()){
+ if(window.iskraLabControls.day)at=at-skyModulo(at,celestialDayMS)+solar(at)*celestialDayMS;
  const day=at-skyModulo(at,celestialDayMS),f=(at-day)/celestialDayMS,d=seasonalSolarDay(at)
  const solar=(f-d.rise)/(d.set-d.rise)
  const begin=f>=d.set-.032?day:day-celestialDayMS
@@ -48356,6 +48382,44 @@ function goldenSunSprite(summer=null){
  paint(16,[[0,'#fffefa'],[whiteEdge,'#fffaf0'],[amberEdge,'#ffda88'],[.93,'#ffc75e'],[.97,'#ffca65d0'],[1,'#ffd87b00']])
  seasonalSunArt.set(bin,c);return c
 }
+// ISKRA_TWILIGHT_HORIZON_GLOW_V1 — cached, season-aware horizon light.
+// Two tiny textures only; neither weather nor time changes rebake them.
+const twilightHorizonArt=[null,null];
+function twilightHorizonSprite(evening){
+ const i=evening?1:0;if(twilightHorizonArt[i])return twilightHorizonArt[i];
+ const c=document.createElement('canvas');c.width=192;c.height=96;
+ const q=c.getContext('2d');q.translate(96,48);q.scale(96,48);
+ const g=q.createRadialGradient(0,0,0,0,0,1);
+ if(evening){
+  g.addColorStop(0,'rgba(255,190,126,.95)');g.addColorStop(.24,'rgba(250,136,104,.82)');
+  g.addColorStop(.58,'rgba(222,99,116,.48)');g.addColorStop(.82,'rgba(177,111,164,.16)');
+  g.addColorStop(1,'rgba(177,111,164,0)');
+ }else{
+  g.addColorStop(0,'rgba(255,225,151,.95)');g.addColorStop(.24,'rgba(255,192,118,.77)');
+  g.addColorStop(.58,'rgba(247,157,122,.34)');g.addColorStop(.82,'rgba(223,143,169,.13)');
+  g.addColorStop(1,'rgba(223,143,169,0)');
+ }
+ q.fillStyle=g;q.fillRect(-1,-1,2,2);twilightHorizonArt[i]=c;return c;
+}
+function paintTwilightHorizon(at,sun,veil){
+ if(s.c.world!==0||veil<=.001)return;
+ const f=solar(at),d=seasonalSolarDay(at),dawn=f-d.rise,dusk=d.set-f;
+ // Day length follows the actual seasonal ephemeris. A short pre-sunrise
+ // (post-sunset) twilight is visible even if the disc is below the ridge.
+ const evening=dusk<dawn,dt=evening?dusk:dawn;
+ if(dt<=-.047||dt>=.145)return;
+ const power=seasonEase(clamp01((dt+.047)/.047))*seasonEase(clamp01((.145-dt)/.145));
+ if(power<.004)return;
+ const strength=power*Math.pow(clamp01(veil),1.45)*(evening?.76:.72);
+ if(strength<.004)return;
+ const w=260,h=104,alpha=ctx.globalAlpha;
+ // Keep the lobe horizontally anchored to the real sun track, including its
+ // clamped horizon position while the disc is hidden. Existing sky cutline
+ // is already active; subsequent weather/cloud layers naturally veil it.
+ ctx.globalAlpha=alpha*strength;
+ ctx.drawImage(twilightHorizonSprite(evening),sun.x-w*.5,sun.y-8-h*.5,w,h);
+ ctx.globalAlpha=alpha;
+}
 function paintCelestialSky(){
  const sky=s.c.world===0?rainbowSkyPath():starfallSkyPath()
  if(!sky)return
@@ -48371,6 +48435,7 @@ function paintCelestialSky(){
   g.addColorStop(1,morning?'#ffd4ba80':'#ffc17caa')
   ctx.save();ctx.globalAlpha=twilight*veil*.54;ctx.fillStyle=g;ctx.fillRect(0,0,W,100);ctx.restore()
  }
+ paintTwilightHorizon(at,sun,veil);
  if(darkness>.30){
   ctx.save();ctx.globalAlpha=clamp01((darkness-.30)*(historicalEarth()?1.31:.53))*veil
   for(let j=0;j<68;j++)oval(38+j*149%320,3+j*29%69,.20*aspect,.24,'#eef5ff')
@@ -56267,7 +56332,6 @@ function thunderStrikePose(t){
 }
 function paintThunderStrike(t,night){
  const p=thunderStrikePose(t);if(!p)return
- soundThunderStrike(p)
  const a=ctx.globalAlpha,fade=thunderFlashStrength(p),quiet=calamityReduced(),sky=s.c.world===0?earthSkyPath():null
  ctx.save();ctx.lineJoin='round';ctx.lineCap='round'
  for(const line of p.art.paths){
@@ -56281,6 +56345,7 @@ function paintThunderStrike(t,night){
   ctx.restore()
  }
  ctx.restore()
+ if(a*fade>.006)soundThunderStrike(p)
  if(p.forest&&!p.forest.hit&&p.forest.valid()){
   p.forest.hit=true;p.forest.shownAt=t;p.forest.onHit()
  }
