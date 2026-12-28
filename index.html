@@ -4948,7 +4948,7 @@ body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-fi
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-i18n-v1.js?v=1"></script>
-<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=42"></script>
+<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=45"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -19468,7 +19468,7 @@ const sawBake=window.iskraHanSawmillBaked=(()=>{
   if(id==='mill'&&!hanDroughtOriginalMill)hanDroughtOriginalMill=art[id]
   workMillBodies[id]=compiled.solid;delete shadowBodies[id]
   if(frames[id])frames[id].tick=-Infinity
-  art[id]=c
+  art[id]=c;hanShadowWarmSourceV44(id==='mill'?1:2)
   if(id==='mill'){miller=compiled.draw;miller.workHanMill=true;hanWorkerMill=compiled.worker??null}
   else{river=compiled;hanWorkerRiver=compiled.worker??null}
   if(epoch===1&&s.c.world===0)for(const view of document.querySelectorAll('[data-building-art]')){
@@ -20228,7 +20228,9 @@ function draw(t,opt={},dry=false){
      }
      art[id]=c
     }
-    hanWellWarm(images,art.farm);workMills.mill.then(data=>{if(data)installWorkHanMill('mill',makeWorkHanMill(...data,buildingContact(art.mill),canvas))}).catch(e=>console.warn('Han mill Work art unavailable',e))
+    hanWellWarm(images,art.farm);
+ for(const i of [1,2,3,4,5,15,16,0])if(sourceOnField(i))hanShadowWarmSourceV44(i);
+ workMills.mill.then(data=>{if(data)installWorkHanMill('mill',makeWorkHanMill(...data,buildingContact(art.mill),canvas))}).catch(e=>console.warn('Han mill Work art unavailable',e))
     workMills.water.then(data=>{
      if(data)installWorkHanMill('river',makeWorkHanRiver(Object.fromEntries(workMills.seasons.map((k,i)=>[k,data[i]])),data[4],workMills.cell,canvas))
     }).catch(e=>console.warn('Han river Work art unavailable',e))
@@ -25155,6 +25157,7 @@ function growthAtlasProfile(){
 const growthArtLoads=new Map(),growthBootLoadStats={started:0,critical:0,ready:0,alternate:0,failed:0,cancelled:0,warmed:0,warmSpecies:[],warmAt:null};
 const growthRenderHeights={oak:[1774,963],birch:[1856,941],willow:[1784,969],spruce:[1626,824],larch:[1724,953],pine:[1814,920],maple:[1802,970],apple:[1780,963]};
 function clearGrowthArtLoads(){
+ growthIdleCropReset();
  for(const r of growthArtLoads.values()){
   const im=r.im,m=requiredSceneImages.get(im);
   if(!im?.iskraGrowthDecoded&&m){if(m.timer)clearTimeout(m.timer);if(m.watchdog)clearTimeout(m.watchdog);m.timer=m.watchdog=0;m.state='failed';im.removeAttribute('src');growthBootLoadStats.cancelled++}
@@ -25220,12 +25223,15 @@ function growthHasStage(a){const v=growthActiveOverride(a);return !!v&&v.stage!=
 // never per frame. Only bright, nearly neutral edge RGBs can be replaced;
 // alpha, snow, and all opaque interior bark/foliage remain intact.
 const growthMatteStats={checks:0,corrected:0,pixels:0,ms:0};
-function growthCleanWhiteMatte(q){
- const start=performance.now(),w=q.canvas.width,h=q.canvas.height;
+function* growthCleanWhiteMatteWork(q,warm=false){
+ let start=performance.now(),spent=0;const w=q.canvas.width,h=q.canvas.height;
  const frame=q.getImageData(0,0,w,h),d=frame.data,raw=new Uint8ClampedArray(d);
+ if(warm){spent+=performance.now()-start;yield;start=performance.now()}
  const Y=(r,g,b)=>.26*r+.61*g+.13*b;
  let changed=0;
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+ for(let y=0;y<h;y++){
+  if(warm&&y&&y%12===0){spent+=performance.now()-start;yield;start=performance.now()}
+  for(let x=0;x<w;x++){
   const i=(y*w+x)*4,A=raw[i+3];
   if(A<=7||A>=253)continue;
   const r=raw[i],g=raw[i+1],b=raw[i+2],bright=Y(r,g,b),c=Math.max(r,g,b)-Math.min(r,g,b);
@@ -25253,14 +25259,17 @@ function growthCleanWhiteMatte(q){
   const amt=Math.min(.96,Math.max(.25,(bright-Y(R,G,B)-20)/45))*Math.min(1,Math.max(.2,(255-A)/65));
   d[i]=r+(R-r)*amt;d[i+1]=g+(G-g)*amt;d[i+2]=b+(B-b)*amt;changed++;
  }
+ }
  if(changed){q.putImageData(frame,0,0);growthMatteStats.corrected++;growthMatteStats.pixels+=changed}
- growthMatteStats.checks++;growthMatteStats.ms+=performance.now()-start;
+ growthMatteStats.checks++;growthMatteStats.ms+=spent+performance.now()-start;
 }
+function growthCleanWhiteMatte(q){const job=growthCleanWhiteMatteWork(q);let p;do{p=job.next()}while(!p.done)}
 window.iskraGrowthMatteStats=()=>({...growthMatteStats});
 
-function growthCropFrame(frame,mask=false){
- const bank=mask?growthMasks:growthTiles,key=mask?frame.maskKey:frame.tileKey
- if(bank.has(key))return bank.get(key)
+/* ISKRA_GROWTH_IDLE_CROP_V1: the identical crop is prepared incrementally.
+ * A foreground render may drain the already-started job; no old/approx
+ * sprite is ever substituted for the exact requested stage, season or light. */
+function* growthCropFrameWork(frame,mask=false,warm=false){
  const cell=mask?frame.dayCell:frame.cell,[x,y,w,h]=cell
  const c=document.createElement('canvas');c.width=w;c.height=h
  const q=c.getContext('2d')
@@ -25273,10 +25282,100 @@ function growthCropFrame(frame,mask=false){
   q.globalCompositeOperation='lighter';q.globalAlpha=frame.night/4
   q.drawImage(frame.image,x,y+treeGrowthManifest.rowStride*frame.factor,w,h,0,0,w,h)
  }
- if(!mask&&frame.cleanMatte)growthCleanWhiteMatte(q);
- if(bank.size>=72)bank.delete(bank.keys().next().value)
- bank.set(key,c);return c
+ if(warm)yield;
+ if(!mask&&frame.cleanMatte)yield* growthCleanWhiteMatteWork(q,warm);
+ return c
 }
+
+const growthIdleCrops={queue:new Map(),jobs:new Map(),seen:new Map(),prefetched:new Set(),scheduled:0,retry:0,owner:null,era:-1,warmed:0,offered:0,foregroundJoins:0,slices:0,maxSlice:0};
+function growthIdleCropReset(){
+ const v=growthIdleCrops;
+ if(v.scheduled&&typeof cancelIdleCallback==='function')cancelIdleCallback(v.scheduled);
+ if(v.retry)clearTimeout(v.retry);
+ v.scheduled=v.retry=0;v.queue.clear();v.jobs.clear();v.seen.clear();v.prefetched.clear();v.owner=s.c;v.era=epoch;
+}
+function growthCropFrame(frame,mask=false,warm=false){
+ const bank=mask?growthMasks:growthTiles,key=mask?frame.maskKey:frame.tileKey,v=growthIdleCrops;
+ if(bank.has(key)){
+  const c=bank.get(key);if(bank.size>=48){bank.delete(key);bank.set(key,c)}
+  if(v.jobs.size)v.jobs.delete((mask?'m/':'t/')+key);if(!mask){if(v.queue.size)v.queue.delete(key);if(!warm&&v.prefetched.size)v.prefetched.delete(key)}return c
+ }
+ const k=(mask?'m/':'t/')+key;let j=v.jobs.get(k);
+ if(j&&j.image!==frame.image){v.jobs.delete(k);j=null}
+ if(!j){j={image:frame.image,work:growthCropFrameWork(frame,mask,warm)};if(warm)v.jobs.set(k,j)}
+ else if(!warm){v.foregroundJoins++}
+ let p;
+ do{p=j.work.next()}while(!warm&&!p.done)
+ if(!p.done)return null;
+ v.jobs.delete(k);if(!mask)v.queue.delete(key);
+ // Idle warming is never allowed to displace visible art. The original LRU
+ // admission remains authoritative at a demand-time miss.
+ if(warm&&(bank.size>=72||v.prefetched.size>=8))return null;
+ if(bank.size>=72){
+  const candidate=!mask&&v.prefetched.size?[...v.prefetched].find(k=>bank.has(k)):null;
+  const drop=candidate||bank.keys().next().value;bank.delete(drop);if(!mask)v.prefetched.delete(drop)
+ }
+ bank.set(key,p.value);if(warm&&!mask)v.prefetched.add(key);return p.value
+}
+function growthIdleVariant(frame,season,night){
+ const {species,stage,image,factor}=frame,profile=factor===.5?'mobile':'desktop';
+ const base=treeGrowthManifest[species]?.[stage],art=growthRenderManifest[species]?.[profile]?.[stage]?.[season];
+ if(!base||season==='winter')return null;
+ const legacy=image.iskraLegacy||!art,legacyCell=base[season]||base.summer;
+ if(!legacyCell)return null;
+ const dayCell=legacy?legacyCell.map(n=>n*factor):art[0],cell=legacy?dayCell:art[Math.min(2,night)];
+ if(!cell)return null;
+ return {image,cell,dayCell,species,stage,factor,legacy,night,cleanMatte:true,
+  tileKey:[species,stage,season,night,profile,+legacy].join('/'),maskKey:[species,stage,season,profile,+legacy].join('/')};
+}
+function growthIdleCropSchedule(){
+ const v=growthIdleCrops;
+ if(v.scheduled||v.retry||!v.queue.size||typeof requestIdleCallback!=='function'||document.hidden)return;
+ v.scheduled=requestIdleCallback(deadline=>{
+  v.scheduled=0;
+  if(v.owner!==s.c||v.era!==epoch||epoch!==1||s.c.world||window.iskraGrowthIdleOptOut===true){growthIdleCropReset();return}
+  if(document.hidden||mobileSettingsOpen()||mobileInputPending()||mobileControlsBusy(performance.now())||deadline.timeRemaining()<5){
+   v.retry=setTimeout(()=>{v.retry=0;growthIdleCropSchedule()},100);return
+  }
+  if(growthTiles.size>=68||v.prefetched.size>=8){v.queue.clear();v.jobs.clear();return}
+  const [key,frame]=v.queue.entries().next().value??[];
+  if(!frame)return;
+  if(!frame.image.iskraGrowthDecoded||growthTiles.has(key)){v.queue.delete(key);v.jobs.delete('t/'+key);growthIdleCropSchedule();return}
+  const start=performance.now();let c;
+  do{c=growthCropFrame(frame,false,true)}while(!c&&v.jobs.has('t/'+key)&&deadline.timeRemaining()>5&&performance.now()-start<2);
+  v.slices++;v.maxSlice=Math.max(v.maxSlice,performance.now()-start);
+  if(c){v.warmed++;v.queue.delete(key)}
+  else if(!v.jobs.has('t/'+key))v.queue.delete(key);
+  growthIdleCropSchedule()
+ })
+}
+function growthIdleOffer(frame,context,override,index){
+ if(context.growthIdleAllowed===undefined)context.growthIdleAllowed=epoch===1&&!s.c.world&&window.iskraGrowthIdleOptOut!==true&&typeof requestIdleCallback==='function'&&!activeGreatDrought();
+ if(!context.growthIdleAllowed||!frame.image.iskraGrowthDecoded||frame.stage==='broken'||frame.stage==='sawn'||growthTiles.size>=68)return;
+ // On a demand miss the current crop should win; don't prewarm other
+ // grades until its exact displayed texture is already resident.
+ if(frame.cleanMatte&&!growthTiles.has(frame.tileKey))return;
+ const v=growthIdleCrops;
+ if(v.owner!==s.c||v.era!==epoch)growthIdleCropReset();
+ if(v.prefetched.size>=8)return;
+ const season=frame.tileKey.split('/')[2],seen=[frame.tileKey,index,Math.floor(context.time*32)].join(':');
+ if(v.seen.has(seen)){if(v.queue.size)growthIdleCropSchedule();return}
+ v.seen.set(seen,true);if(v.seen.size>96)v.seen.delete(v.seen.keys().next().value);
+ const offer=(season,night)=>{
+  const candidate=growthIdleVariant(frame,season,night);
+  if(!candidate||growthTiles.has(candidate.tileKey)||v.queue.has(candidate.tileKey)||v.queue.size>=12)return;
+  v.queue.set(candidate.tileKey,candidate);v.offered++
+ };
+ // Adjacent bands, not every light grade or every stage in the atlas.
+ if(frame.night<2)offer(season,frame.night+1);
+ if(frame.night>0)offer(season,frame.night-1);
+ if(!override.frozenLook){
+  const next=growthLeafSeason(frame.species,hanDroughtLeafProfile(context.time+.06,index));
+  if(next!==season)offer(next,frame.night)
+ }
+ growthIdleCropSchedule()
+}
+window.iskraGrowthIdleStats=()=>({queued:growthIdleCrops.queue.size,pending:growthIdleCrops.jobs.size,prefetched:growthIdleCrops.prefetched.size,warmed:growthIdleCrops.warmed,offered:growthIdleCrops.offered,joins:growthIdleCrops.foregroundJoins,slices:growthIdleCrops.slices,maxSlice:growthIdleCrops.maxSlice});
 function growthLeafSeason(species,q){
  const evergreen=species==='spruce'||species==='pine'
  return evergreen?(q.snow>.4?'winter':q.s===2?'autumn':q.s===0?'spring':'summer'):(q.snow>.44?'winter':q.green<.10?'bare':q.gold>.42?'autumn':q.s===0?'spring':'summer')
@@ -25284,7 +25383,7 @@ function growthLeafSeason(species,q){
 function growthFrameGeometry(f,src,foot){return f.ow===src[2]&&f.oh===src[3]&&f.fx===foot[0]&&f.fy===foot[1]}
 function rememberGrowthFrame(hot,a,context,override,species,stage,index,frame){
  if(!hot){hot={};growthFrameHot.set(a,hot)}
- hot.serial=context.serial;hot.override=override;hot.species=species;hot.stage=stage;hot.index=index;hot.trunkScale=override.trunkScale;hot.frozenLook=override.frozenLook;hot.frame=frame;return frame;
+ hot.serial=context.serial;hot.override=override;hot.species=species;hot.stage=stage;hot.index=index;hot.trunkScale=override.trunkScale;hot.frozenLook=override.frozenLook;hot.frame=frame;growthIdleOffer(frame,context,override,index);return frame;
 }
 function growthFrame(a,explicit=null){
  const override=explicit||growthActiveOverride(a)
@@ -30301,7 +30400,7 @@ function hanDroughtTreeTint(im,cell=null){
  return tinted;
 }
 function hanDroughtTerrainImage(){
- const o=hanDryTerrain;
+ const o=hanDryTerrain;if(o.forest)return o.forest;
  if(!o.im&&performance.now()>=o.retry){
   const im=o.im=new Image();im.decoding='async';
   im.onerror=()=>{if(o.im===im){o.im=null;o.retry=performance.now()+8000}};
@@ -30309,10 +30408,90 @@ function hanDroughtTerrainImage(){
  }
  return o.im?.naturalWidth===1536&&o.im.naturalHeight===1024?o.im:null;
 }
+
+// ISKRA_HAN_DROUGHT_FOREST_V45 — the dry ground sheet is transparent above
+// the middle ridgeline. Grade only the original vegetation in that missing
+// upper strip and the surviving background tree edges. The existing final
+// ground, rivers, snowy peaks and sky stay in their registered positions.
+const hanDroughtForestStats={builds:0,patchPixels:0,draws:0,failures:0};
+const hanDroughtForestX=[0,100,200,300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1536];
+const hanDroughtForestY=[246,242,232,230,218,208,211,198,188,186,182,193,201,194,179,174];
+const hanDroughtForestTop=160,hanDroughtForestH=245;
+function hanDroughtForestEase(v){v=Math.max(0,Math.min(1,v));return v*v*(3-2*v)}
+function hanDroughtForestRidge(x){
+ let j=0;while(j<hanDroughtForestX.length-2&&x>hanDroughtForestX[j+1])j++;
+ const a=hanDroughtForestX[j],b=hanDroughtForestX[j+1],f=(x-a)/(b-a);return hanDroughtForestY[j]+(hanDroughtForestY[j+1]-hanDroughtForestY[j])*f
+}
+function hanDroughtForestMask(r,g,b,x,y,ridge){
+ if(y<=167||y>=405||g-r<=4||g-b<=-43)return 0;
+ const l=.299*r+.587*g+.114*b;
+ // Bright blue or neutral snow is never coloured. The dark blue mountain
+ // faces and the water channel also fail the blue-green/chroma envelope.
+ if(l>142&&b>=g)return 0;
+ const e=hanDroughtForestEase,area=e((y-ridge+12)/24),chroma=e((g-r-4)/13),warm=e((g-b+12)/12),teal=e((g-b+43)/28);
+ const snow=1-e((l-180)/55),bottom=1-e((y-(345+37*e((250-x)/160)))/15),bank=y>345?e((g-b-3)/12):1;
+ return chroma*Math.max(warm,teal*area)*snow*bottom*bank*e((y-167)/8)
+}
+function hanDroughtForestRows(job,count=16){
+ const {raw,old,patch}=job,w=1536,end=Math.min(hanDroughtForestH,job.row+count),rid=job.ridges;
+ for(let yy=job.row;yy<end;yy++)for(let x=0;x<w;x++){
+  const k=(yy*w+x)*4,y=yy+hanDroughtForestTop,r=raw[k],g=raw[k+1],b=raw[k+2];
+  const a=hanDroughtForestMask(r,g,b,x,y,rid[x]);if(a<.003)continue;
+  // Preserve every tree's existing luminance/texture, nudge leafy material
+  // toward straw and ochre. Atmospheric blue rocky faces remain unchanged.
+  const lum=.299*r+.587*g+.114*b;patch[k]=lum*1.19+7;patch[k+1]=lum*.96+4;patch[k+2]=lum*.57+4;patch[k+3]=255*a;
+  if(old[k+3]){const rr=old[k],gg=old[k+1],bb=old[k+2],v=.299*rr+.587*gg+.114*bb,f=a*.80;
+   old[k]=rr+(v*1.19+7-rr)*f;old[k+1]=gg+(v*.96+4-gg)*f;old[k+2]=bb+(v*.57+4-bb)*f}
+  job.pixels++;
+ }
+ job.row=end;return end===hanDroughtForestH
+}
+function hanDroughtForestRelease(){
+ const o=hanDryTerrain,j=o.forestJob;if(j){if(j.canvas)j.canvas.width=j.canvas.height=0;if(j.crop)j.crop.width=j.crop.height=0;o.forestJob=null}
+ if(o.forest){if(o.forest.close)o.forest.close();else o.forest.width=o.forest.height=0;o.forest=null}
+ o.forestSource=null;
+}
+function hanDroughtForestSchedule(job){
+ const tick=()=>{
+  const o=hanDryTerrain;if(o.forestJob!==job)return;
+  if(epoch!==1||s.c.world!==0||hanDroughtVisualShare()<=.0001){hanDroughtForestRelease();return}
+  if(document.hidden){document.addEventListener('visibilitychange',tick,{once:true});return}
+  try{
+   if(job.stage===0){job.canvas=detachedTreeCanvas(1536,1024);job.q=job.canvas.getContext('2d',{willReadFrequently:true});job.q.drawImage(job.final,0,0);job.stage++}
+   else if(job.stage===1){const c=job.crop=detachedTreeCanvas(1536,hanDroughtForestH),q=job.pq=c.getContext('2d',{willReadFrequently:true});q.drawImage(job.terrain,0,hanDroughtForestTop,1536,hanDroughtForestH,0,0,1536,hanDroughtForestH);job.raw=q.getImageData(0,0,1536,hanDroughtForestH).data;job.stage++}
+   else if(job.stage===2){job.oldData=job.q.getImageData(0,hanDroughtForestTop,1536,hanDroughtForestH);job.old=job.oldData.data;job.patchData=job.pq.createImageData(1536,hanDroughtForestH);job.patch=job.patchData.data;job.ridges=new Float32Array(1536);for(let x=0;x<1536;x++)job.ridges[x]=hanDroughtForestRidge(x);job.stage++}
+   else if(job.stage===3){const until=performance.now()+4;do{if(hanDroughtForestRows(job,8)){job.stage++;break}}while(performance.now()<until)}
+   else{
+    job.q.putImageData(job.oldData,0,hanDroughtForestTop);job.pq.putImageData(job.patchData,0,0);job.q.globalCompositeOperation='destination-over';job.q.drawImage(job.crop,0,hanDroughtForestTop);job.q.globalCompositeOperation='source-over';
+    job.crop.width=job.crop.height=0;
+    const finish=image=>{if(o.forestJob!==job){if(image!==job.canvas)image.close?.();return}
+     o.forest=image;o.forestSource=null;o.forestJob=null;hanDroughtForestStats.builds++;hanDroughtForestStats.patchPixels=job.pixels;
+     // A published ImageBitmap is immutable and draw-ready. Both the temporary
+     // CPU canvas and the original decoded full dry sheet can now be retired.
+     if(image!==job.canvas)job.canvas.width=job.canvas.height=0;
+     if(o.im===job.final){o.im.onload=o.im.onerror=null;o.im.removeAttribute('src');o.im=null}
+    };
+    if(typeof createImageBitmap==='function')createImageBitmap(job.canvas).then(finish,()=>finish(job.canvas));else finish(job.canvas);return
+   }
+  }catch{hanDroughtForestStats.failures++;hanDroughtForestRelease();o.forestFailed=job.final;return}
+  // Budget the CPU rows and separate both texture readbacks into native idle
+  // turns. A slow desktop still completes during the initial drought minutes.
+  if(typeof requestIdleCallback==='function')requestIdleCallback(tick,{timeout:300});else setTimeout(tick,20)
+ };
+ if(typeof requestIdleCallback==='function')requestIdleCallback(tick,{timeout:300});else setTimeout(tick,20)
+}
+function hanDroughtForestPlate(final,v){
+ const o=hanDryTerrain;if(o.forest){hanDroughtForestStats.draws++;return o.forest}
+ const base=v.a.terrain;if(!final||o.forestJob||o.forestFailed===final||v.a.key!=='summer'||base?.naturalWidth!==1536||base?.naturalHeight!==1024)return final;
+ if(o.forest)hanDroughtForestRelease();
+ const job={final,terrain:base,stage:0,row:0,pixels:0,canvas:null,crop:null};o.forestJob=job;hanDroughtForestSchedule(job);return final
+}
+window.iskraHanDroughtForestStats=()=>({...hanDroughtForestStats,ready:!!hanDryTerrain.forest,pending:!!hanDryTerrain.forestJob});
+
 function paintHanDroughtGround(v){
  const f=hanDroughtVisualShare(),o=hanDryTerrain;
- if(f<=.0001){if(o.grass){o.grass.width=o.grass.height=0;o.grass=null;o.grade=null}if(!activeGreatDrought()&&o.im){o.im.onload=o.im.onerror=null;o.im.removeAttribute('src');o.im=null}return;}
- const final=hanDroughtTerrainImage(),grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none';
+ if(f<=.0001){if(o.forest||o.forestJob)hanDroughtForestRelease();o.forestFailed=null;if(o.grass){o.grass.width=o.grass.height=0;o.grass=null;o.grade=null}if(!activeGreatDrought()&&o.im){o.im.onload=o.im.onerror=null;o.im.removeAttribute('src');o.im=null}return;}
+ const raw=hanDroughtTerrainImage(),final=raw?hanDroughtForestPlate(raw,v):null,grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none';
  // First turn the grass straw-coloured, then progressively expose the
  // parched material. Both are a single cached raster; never run filters
  // over the main canvas every frame.
@@ -33480,7 +33659,33 @@ function arrange(){
   }
  }
 }
-const pocketRoad={family:null,epoch:null,tiles:new Map(),last:null,job:null,timer:0}
+// ISKRA_HAN_ROAD_COLD_PREP_V1. Exact alpha bounds and winter photo work
+// are prepared incrementally before an immutable road tile is published.
+// Track ownership by canvas object; no full readback on the first visible frame.
+const hanRoadPrepared=new WeakMap(),hanRoadSharedWinter=new WeakSet();
+const hanRoadColdStats={prepared:0,bandReads:0,winterPrepared:0};
+window.iskraHanRoadColdStats=()=>({...hanRoadColdStats});
+function* prepareHanRoadRaster(source,v){
+ if(epoch!==1||s.c.world!==0)return;
+ const w=source.width,h=source.height;if(!w||!h)return;
+ // A spare canvas may be reused by the hut builder; replace its old result.
+ hanRoadPrepared.delete(source);let l=w,r=-1,t=h,b=-1;
+ try{const q=source.getContext('2d');for(let y=0;y<h;y+=48){
+  const n=Math.min(48,h-y),p=q.getImageData(0,y,w,n).data;hanRoadColdStats.bandReads++;
+  for(let j=0;j<n;j++){let lo=0,hi=w-1;while(lo<w&&!p[(j*w+lo)*4+3])lo++;if(lo===w)continue;while(hi>lo&&!p[(j*w+hi)*4+3])hi--;if(lo<l)l=lo;if(hi>r)r=hi;if(y+j<t)t=y+j;b=y+j}
+  yield;
+ }}catch{l=0;r=w-1;t=0;b=h-1}
+ const B=r<0?null:{x:Math.max(0,l-2),y:Math.max(0,t-2),w:Math.min(w-1,r+2)-Math.max(0,l-2)+1,h:Math.min(h-1,b+2)-Math.max(0,t-2)+1};
+ let winterArt=null;
+ // Cold winter photo uses the exact existing per-pixel algorithm and crop.
+ if(B&&winterBlend(v)>.001&&!window.iskraSnowPathPhotoOptOut){
+  const raw=Object.assign(document.createElement('canvas'),{width:B.w,height:B.h});raw.getContext('2d').drawImage(source,B.x,B.y,B.w,B.h,0,0,B.w,B.h);yield;
+  const layer={raw,winterArt:null};winterArt=yield* snowPathWinterArtWork(layer,B,w,h,true);raw.width=raw.height=0;
+  if(winterArt){hanRoadSharedWinter.add(winterArt);hanRoadColdStats.winterPrepared++}
+ }
+ hanRoadPrepared.set(source,{bounds:B,winterArt});hanRoadColdStats.prepared++;
+}
+const pocketRoad={family:null,epoch:null,layout:null,tiles:new Map(),last:null,job:null,timer:0}
 // ISKRA_HAN_ROAD_RASTER_BUDGET_V1: render road art above actual map raster,
 // not above the original photo size on small displays. Progressive jobs also
 // cover small landscape test/desktop canvases rather than just CSS phones.
@@ -33490,9 +33695,9 @@ function valleyRoadRasterSize(v){
  if(v&&hanRoadSmallRaster())return [Math.min(w,Math.max(640,Math.ceil(map.width*1.5))),Math.min(h,Math.max(420,Math.ceil(map.height*1.5)))];
  return [w,h]
 }
-function pocketRoadEnabled(){return (mobileMeadow.matches||hanRoadSmallRaster())&&s.c.world===0&&epoch<2&&historicalEarth()}
+function pocketRoadEnabled(){return (mobileMeadow.matches||hanRoadSmallRaster()||epoch===1&&window.iskraHanRoadBudgetOptOut!==true)&&s.c.world===0&&epoch<2&&historicalEarth()}
 function resetPocketRoad(){
- const z=pocketRoad;clearTimeout(z.timer);z.timer=0;z.family=null;z.epoch=null;z.tiles.clear();z.job=null;z.last=null
+ const z=pocketRoad;clearTimeout(z.timer);z.timer=0;z.family=null;z.epoch=null;z.layout=null;z.tiles.clear();z.job=null;z.last=null
 }
 function schedulePocketRoad(){
  const z=pocketRoad
@@ -33519,21 +33724,22 @@ function stepPocketRoad(){
 function* paintPocketRoad(c,visual,paths){
  const q=c.getContext('2d')
  q.scale(c.width/W,c.height/H)
- yield* drawEarthRoadNetworkWork(q,visual,paths)
+ yield* drawEarthRoadNetworkWork(q,visual,paths);yield* prepareHanRoadRaster(c,visual)
 }
 function requestPocketRoad(v,key){
  const z=pocketRoad,[w,h]=valleyRoadRasterSize(v)
  const family=[s.c.world,epoch,plotKey,w,h,aspect,firstSoil.naturalWidth,Number(barracksStage()>0),Number(dawnExpeditionTrailAvailable())].join('/')
  if(z.family!==family){
   // Old season is fine while loading. An old layout or another era is not.
-  const prev=z.epoch===epoch&&z.job?.layout===plotKey?z.last:null
-  clearTimeout(z.timer);z.timer=0;z.family=family;z.epoch=epoch;z.tiles.clear();z.last=prev;z.job=null
+  const prev=z.epoch===epoch&&z.layout===plotKey&&z.last?.width===w&&z.last?.height===h?z.last:null
+  clearTimeout(z.timer);z.timer=0;z.family=family;z.epoch=epoch;z.layout=plotKey;z.tiles.clear();z.last=prev;z.job=null
  }
  const tile=z.tiles.get(key)
  if(tile){z.tiles.delete(key);z.tiles.set(key,tile);z.last=tile;return tile}
  if(!z.job){
   const c=document.createElement('canvas');c.width=w;c.height=h
-  z.job={key,c,layout:plotKey,aspect,work:paintPocketRoad(c,v,valleyRoadPaths())}
+  z.job={key,c,layout:plotKey,aspect,work:paintPocketRoad(c,v,valleyRoadPaths())};
+ if(!z.last&&window.iskraBootPreview){drainTerrainRaster(z.job.work);z.tiles.set(key,c);z.last=c;z.job=null;return c}
  }
  schedulePocketRoad();return z.last
 }
@@ -34144,7 +34350,7 @@ function* hanHutTrailBuild(q,v,snow,paths){
  window.iskraHanMarketPlazaPaint?.(q,v,snow);yield
  yield* paintHanTroddenRoadsWork(q,paths,v,snow)
  yield
- maskValleyTreeRoad(q,snow)
+ maskValleyTreeRoad(q,snow);yield* prepareHanRoadRaster(q.canvas,v)
 }
 const dawnHutVisiblePaths={plan:null,key:'',paths:[],geometry:''}
 function visibleDawnHutTrails(){
@@ -34718,6 +34924,93 @@ function dawnShadowFootEdge(rgba,w,h,foot){
 // Paint one feathered contact mask, sampled at the width of the original
 // sprite. It shares the sprite's seating transform and always touches its feet.
 const dawnShadowJoins=new WeakMap()
+
+// ISKRA_HAN_SHADOW_IDLE_V44 — never guess a visible shadow. Each speculative
+// job builds exactly the native raster key, outside the render callback.
+// One small job per genuine idle period, bounded pending/storage, no timeout.
+const hanShadowIdleV44={jobs:new Map(),token:0,owner:null,running:false,stats:{queued:0,done:0,dropped:0,misses:0,contactHits:0,contactBakes:0,physicalBakes:0,physicalHits:0,castAhead:0,idleMs:0,peakIdleMs:0}};
+function hanShadowIdleClearV44(){
+ const b=hanShadowIdleV44;if(b.token&&typeof cancelIdleCallback==='function')cancelIdleCallback(b.token);
+ b.token=0;b.stats.dropped+=b.jobs.size;b.jobs.clear();b.owner=null;
+}
+function hanShadowIdlePumpV44(){
+ const b=hanShadowIdleV44;if(b.token||!b.jobs.size||typeof requestIdleCallback!=='function')return;
+ b.token=requestIdleCallback(deadline=>{
+  b.token=0;
+  if(epoch!==1||s.c.world!==0||b.owner!==s.c||document.hidden){hanShadowIdleClearV44();return}
+  if(deadline.timeRemaining()<5){hanShadowIdlePumpV44();return}
+  let best=null;for(const item of b.jobs.values())if(!best||item.priority>best.priority)best=item;
+  if(best){b.jobs.delete(best.key);if(performance.now()-best.at>1600)b.stats.dropped++;
+   else{b.running=true;const start=performance.now();try{best.run();b.stats.done++}catch{b.stats.dropped++}finally{const ms=performance.now()-start;b.stats.idleMs+=ms;b.stats.peakIdleMs=Math.max(b.stats.peakIdleMs,ms);b.running=false}}
+  }hanShadowIdlePumpV44()
+ })
+}
+function hanShadowIdleAddV44(key,priority,run){
+ const b=hanShadowIdleV44;
+ if(window.iskraHanShadowIdleOptOut||epoch!==1||s.c.world!==0||typeof requestIdleCallback!=='function'||document.hidden)return false;
+ if(b.owner!==s.c){hanShadowIdleClearV44();b.owner=s.c}
+ if(b.jobs.has(key))return true;
+ if(b.jobs.size>=14){let lowest=null;for(const a of b.jobs.values())if(!lowest||a.priority<lowest.priority)lowest=a;
+  if(!lowest||lowest.priority>priority){b.stats.dropped++;return false}
+  b.jobs.delete(lowest.key);b.stats.dropped++
+ }
+ b.jobs.set(key,{key,priority,run,at:performance.now()});b.stats.queued++;hanShadowIdlePumpV44();return true
+}
+const hanShadowContactBankV44=new Map(),hanShadowContactKeysV44=new WeakMap()
+function hanShadowContactLookupV44(rim){
+ let key=hanShadowContactKeysV44.get(rim);if(!key){key=rim.map(p=>p.join(',')).join(';');hanShadowContactKeysV44.set(rim,key)}
+ const hit=hanShadowContactBankV44.get(key);if(hit){hanShadowContactBankV44.delete(key);hanShadowContactBankV44.set(key,hit);hanShadowIdleV44.stats.contactHits++}
+ return {key,hit}
+}
+function hanShadowContactStoreV44(key,mask){
+ const b=hanShadowContactBankV44;while(b.size>=36){b.delete(b.keys().next().value)}
+ b.set(key,mask);hanShadowIdleV44.stats.contactBakes++
+}
+function hanShadowWarmSourceV44(i){
+ if(!sourceOnField(i))return;
+ hanShadowIdleAddV44('body:'+i,3,()=>{
+  if(!sourceOnField(i))return;
+  let art=i===15?hanFarmCastBody(hanEra2.poster(i)):hanEra2.shadowBody(i)||buildingArt(i)
+  if(i===1&&art)art=art.groundShadowBody||art.fieldBody||art;
+  if(!art?.width||!art?.height)return;
+  const m=dawnSeatedShadowMask(art);if(m.contactEdge.length>=2)dawnShadowJoinMask(m.contactEdge)
+ })
+}
+const hanShadowWarmDecorDoneV44=new Set()
+function hanShadowWarmDecorV44(id,season){
+ const source=hanCottageSource(id),key='hut:'+source+':'+season;
+ if(hanShadowWarmDecorDoneV44.has(key))return;
+ hanShadowIdleAddV44(key,0,()=>{
+  const im=hanHutFrame(id,season,4);if(!im?.width)return;
+  const m=dawnSeatedShadowMask(im);if(m.contactEdge.length>=2){dawnShadowJoinMask(m.contactEdge);hanShadowWarmDecorDoneV44.add(key)}
+ })
+}
+const hanShadowCastAheadStateV44=new WeakMap();
+function hanShadowCastAheadV44(i,im,m,ray,lunar,soft,key,bank){
+ const b=hanShadowIdleV44;if(b.running||epoch!==1||window.iskraHanShadowIdleOptOut||typeof requestIdleCallback!=='function')return;
+ const [x,y,a,z]=key.split(',').map(Number),prev=hanShadowCastAheadStateV44.get(m);
+ if(prev?.key===key)return;
+ hanShadowCastAheadStateV44.set(m,{key,x,y,z});
+ const limit=(mobileMeadow.matches?8:i>=0?12:16)*1048576;
+ if((i>=0?landscapeSourceBytes:landscapeDecorBytes)>limit*.77)return;
+ // Predict only the adjacent exact discretized ray or softness in the last
+ // observed direction. Missing prediction never affects the live renderer.
+ let xx=x,yy=y,zz=z;
+ if(prev&&prev.z!==z)zz=Math.max(0,Math.min(5,z+Math.sign(z-prev.z)));
+ else if(prev&&(prev.x!==x||prev.y!==y)){xx=Math.max(-63,Math.min(63,x+Math.sign(x-prev.x)));yy=Math.max(2,y+Math.sign(y-prev.y))}
+ else zz=z===5?4:z+1;
+ const next=[xx,yy,a,zz].join(',');
+ if(next===key||bank.has(next))return;
+ const id=dawnLightImageId(m),source=i>=0;
+ hanShadowIdleAddV44('cast:'+Number(source)+':'+id+':'+next,source?2:1,()=>{
+  if(bank.has(next))return;
+  const nowLimit=(mobileMeadow.matches?8:source?12:16)*1048576;
+  if((source?landscapeSourceBytes:landscapeDecorBytes)>nowLimit*.77)return;
+  dawnUnifiedCast(i,im,m,{x:xx/48,y:yy/48},lunar,zz/5);b.stats.castAhead++
+ })
+}
+window.iskraHanShadowIdleStats=()=>({...hanShadowIdleV44.stats,pending:hanShadowIdleV44.jobs.size,contacts:hanShadowContactBankV44.size,contactBytes:hanShadowContactBankV44.size*144*176*4});
+
 // ISKRA_HAN_NIGHT_SOURCE_CONTACT_PLANE_V1
 // Full real night only: directional visibility is beneath the native cut-off.
 // Retain one pixel-exact physical transparent contact plate for the current
@@ -34795,9 +35088,11 @@ function hanNightSourceContactFrame(rows,study){
 }
 window.iskraHanNightSourcePlaneStats=()=>({...hanNightSourcePlaneStats,pixels:hanNightSourcePlane.width*hanNightSourcePlane.height,ready:!!hanNightSourcePlane.image})
 
-function paintDawnShadowJoin(q,rim,g,ray,strength){
- if(rim.length<2||strength<=.007)return
- let mask=dawnShadowJoins.get(rim)
+function dawnShadowJoinMask(rim){
+ if(rim.length<2)return null
+ const exactII=epoch===1&&s.c.world===0&&!window.iskraHanShadowIdleOptOut;
+ const lookup=exactII?hanShadowContactLookupV44(rim):null
+ let mask=lookup?lookup.hit:dawnShadowJoins.get(rim)
  if(!mask){
   const n=144,h=176,bottom=.18,c=document.createElement('canvas');c.width=n;c.height=h
   const p=c.getContext('2d'),im=p.createImageData(n,h),v=im.data
@@ -34825,8 +35120,14 @@ function paintDawnShadowJoin(q,rim,g,ray,strength){
     v[j]=37;v[j+1]=40;v[j+2]=48;v[j+3]=Math.round(255*xfade*f1)
    }
   }
-  p.putImageData(im,0,0);dawnShadowJoins.set(rim,mask=c)
+  p.putImageData(im,0,0);mask=c;
+  if(lookup)hanShadowContactStoreV44(lookup.key,mask);else dawnShadowJoins.set(rim,mask)
  }
+ return mask
+}
+function paintDawnShadowJoin(q,rim,g,ray,strength){
+ if(rim.length<2||strength<=.007)return;
+ const mask=dawnShadowJoinMask(rim);if(!mask)return;
  if(q===ctx&&hanNightSourceContactCapture){hanNightSourceContactRecord(q,mask,g,strength);return}
  if(q===ctx&&epoch===0&&s.c.world===0&&!decorGLShadowOptIn&&!window.iskraSourceShadowAlphaOptOut){
   const before=q.globalAlpha;q.globalAlpha=before*strength;
@@ -34835,7 +35136,7 @@ function paintDawnShadowJoin(q,rim,g,ray,strength){
   return
  }
  q.save();q.globalAlpha*=strength
- {if(decorGLShadowOptIn)decorGLShadowDraw(q,mask,g.x,g.y,g.w,g.h*1.18);else if(q===ctx&&epoch===1&&hanStaticContactMasks.has(rim))hanStaticPhysical(mask,[g.x,g.y,g.w,g.h*1.18],null,mask,'contact');else q.drawImage(mask,g.x,g.y,g.w,g.h*1.18);};q.restore()
+ {if(decorGLShadowOptIn)decorGLShadowDraw(q,mask,g.x,g.y,g.w,g.h*1.18);else if(q===ctx&&epoch===1&&(hanStaticContactMasks.has(rim)||s.c.world===0&&!window.iskraHanShadowIdleOptOut))hanStaticPhysical(mask,[g.x,g.y,g.w,g.h*1.18],null,mask,'contact');else q.drawImage(mask,g.x,g.y,g.w,g.h*1.18);};q.restore()
 }
 function dawnShadowDirection(body,x,y,rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)){
  // Project from the visible sky point through this object instead of using a
@@ -35012,6 +35313,7 @@ function dawnUnifiedCast(i,im,m,ray0,lunar,soft=0){
  const key=[Math.round(ray0.x*48),Math.max(2,Math.round(ray0.y*48)),+authored,Math.round(soft*5)].join(',');
  const banks=source?landscapeSourceBanks:landscapeDecorBanks,lru=source?landscapeSourceLRU:landscapeDecorLRU;
  let bank=banks.get(m);if(!bank){bank=new Map();banks.set(m,bank)}
+ hanShadowCastAheadV44(i,im,m,ray0,lunar,soft,key,bank);
  let r=bank.get(key);
  if(r){lru.delete(r);lru.set(r,true);landscapeCacheStats[source?'sourceCastHits':'decorHits']++;return r.out}
  // The native renderer still rasterizes and softens every newly needed
@@ -35513,6 +35815,7 @@ function hanStaticBakeAllowed(area){
 }
 const hanStaticContactMasks=new WeakSet()
 function hanStaticRelease(){
+ hanShadowIdleClearV44();hanShadowContactBankV44.clear();hanShadowWarmDecorDoneV44.clear();
  for(const row of hanStaticRaster.values())row.bitmap?.close()
  for(const row of hanStaticCastRaster.values())row.bitmap?.close()
  for(const row of hanStaticMix.values())row.bitmap?.close()
@@ -35574,6 +35877,25 @@ function hanPhysicalBlit(image,left,top,m=ctx.getTransform()){
  ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(image,left,top);ctx.setTransform(m);hanPhysicalBlitStats.fallback++
 }
 window.iskraPhysicalBlitStats=()=>({...hanPhysicalBlitStats});
+
+function hanShadowPhysicalIdleV44(bank,key,data){
+ // A secondary device-size raster is merely a cache: native draw remains
+ // exact while it is cold. No synchronous transferToImageBitmap in frame.
+ if(data.width*data.height>240000)return false;
+ return hanShadowIdleAddV44('physical:'+key,data.kind==='contact'?3:1,()=>{
+  if(bank.has(key))return;
+  const {width,height,kind,src,tx,ty,dw,dh,smoothing,quality}=data;
+  const image=data.im||data.lazyImage?.();if(!image)return;
+  hanStaticRoom(bank,width*height)
+  const {c,q}=hanStaticSurface(width,height)
+  q.imageSmoothingEnabled=smoothing;q.imageSmoothingQuality=quality
+  if(src)q.drawImage(image,...src,tx,ty,dw,dh);else q.drawImage(image,tx,ty,dw,dh)
+  const bitmap=typeof c.transferToImageBitmap==='function'?c.transferToImageBitmap():null
+  bank.set(key,{image:bitmap||c,bitmap,width,height,kind});
+  if(bank===hanStaticCastRaster)hanStaticCastRasterPixels+=width*height;else hanStaticRasterPixels+=width*height;
+  hanStaticStats.misses++;hanStaticCaller(kind).misses++;hanShadowIdleV44.stats.physicalBakes++;
+ })
+}
 function hanStaticPhysical(im,dst,src=null,owner=im,kind='static',semantic=null,lazyImage=null){
  if(!im&&!lazyImage)return
  const stats=hanStaticCaller(kind),cast=semantic!==null&&!window.iskraPhysicalCastOptOut,bank=cast?hanStaticCastRaster:hanStaticRaster
@@ -35590,8 +35912,15 @@ function hanStaticPhysical(im,dst,src=null,owner=im,kind='static',semantic=null,
  const tx=norm(m.a*x+m.e-left),ty=norm(m.d*y+m.f-top),dw=norm(m.a*w),dh=norm(m.d*h)
  const key=[cast?semantic:dawnLightImageId(owner),src?.join(',')??'',tx,ty,dw,dh,width,height,ctx.imageSmoothingQuality,+ctx.imageSmoothingEnabled].join('|')
  let row=bank.get(key)
- if(row){hanStaticStats.hits++;stats.hits++;bank.delete(key);bank.set(key,row)}
+ if(row){hanStaticStats.hits++;stats.hits++;if(kind==='contact'||cast&&kind==='cast')hanShadowIdleV44.stats.physicalHits++;bank.delete(key);bank.set(key,row)}
  else{
+  if(epoch===1&&s.c.world===0&&(kind==='contact'||cast&&kind==='cast')&&typeof requestIdleCallback==='function'&&!window.iskraHanShadowIdleOptOut){
+   hanShadowIdleV44.stats.misses++;
+   // The drawing source is immutable for a contact; casts resolve freshly
+   // through their native cache when the queued job actually executes.
+   hanShadowPhysicalIdleV44(bank,key,{width,height,kind,src,tx,ty,dw,dh,smoothing:ctx.imageSmoothingEnabled,quality:ctx.imageSmoothingQuality,im:lazyImage?null:im,lazyImage});
+   return draw()
+  }
   if(!hanStaticBakeAllowed(width*height)){hanStaticStats.deferred++;stats.deferred=(stats.deferred||0)+1;return draw()}
   hanStaticRoom(bank,width*height)
   if(!im&&lazyImage)im=lazyImage();
@@ -36869,7 +37198,9 @@ function paintValleyDecorShadows(){
  for(const {id,x,y,w,h} of dawnHutDecorPlan()){
   const phase=dawnDecorHutPhase(id)
   if(!phase)continue
-  if(epoch===1){const hu=hanHutFrame(id,v.a.key,phase);if(hu)shadeHut(hu,hanHutRect(x,y,h));continue}
+  if(epoch===1){const hu=hanHutFrame(id,v.a.key,phase);if(hu)shadeHut(hu,hanHutRect(x,y,h));
+  if(hu&&phase===4&&v.t>.01&&v.a.key!==v.b.key)hanShadowWarmDecorV44(id,v.b.key);
+  continue}
   const mirror=dawnHutMirrored(id)
   if(phase===4&&epoch===0){
    const art=dawnCottageSource(id),frame=valleyAtlas[art],width=h*frame[2]/frame[3]*Math.min(1,aspect)
@@ -44679,12 +45010,13 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
  function snowPathPhotoWeight(){return s.c.world===0&&epoch<2&&!window.iskraSnowPathPhotoOptOut?Math.round(clamp01(winterBlend())*16)/16:0}
  function snowPathPhotoHash(x,y){let v=Math.imul(x|0,374761393)+Math.imul(y|0,668265263)|0;v=Math.imul(v^(v>>>13),1274126177);return ((v^(v>>>16))>>>0)/4294967295}
  function snowPathPhotoNoise(x,y){const X=Math.floor(x),Y=Math.floor(y),fx=x-X,fy=y-Y,s=fx*fx*(3-2*fx),t=fy*fy*(3-2*fy),a=snowPathPhotoHash(X,Y),b=snowPathPhotoHash(X+1,Y),c=snowPathPhotoHash(X,Y+1),d=snowPathPhotoHash(X+1,Y+1);return (a+(b-a)*s)*(1-t)+(c+(d-c)*s)*t}
- function snowPathWinterArt(layer,B,w,h){
+ function* snowPathWinterArtWork(layer,B,w,h,progressive=false){
   if(layer.winterArt)return layer.winterArt
   const src=layer.raw,Wc=B.w,Hc=B.h,c=layer.winterArt=document.createElement('canvas');c.width=Wc;c.height=Hc
-  const p=c.getContext('2d',{willReadFrequently:true}),r=src.getContext('2d').getImageData(0,0,Wc,Hc),v=r.data,n=Wc*Hc
+  const p=c.getContext('2d',{willReadFrequently:true}),r=progressive?p.createImageData(Wc,Hc):src.getContext('2d').getImageData(0,0,Wc,Hc),v=r.data,n=Wc*Hc;
+ if(progressive){const q=src.getContext('2d');for(let y=0;y<Hc;y+=48){const h=Math.min(48,Hc-y);v.set(q.getImageData(0,y,Wc,h).data,y*Wc*4);yield}}
   const a=new Uint8Array(n),horizontal=new Uint8Array(n),peak=new Uint8Array(n)
-  for(let i=0;i<n;i++)a[i]=v[4*i+3]
+  for(let i=0;i<n;i++){a[i]=v[4*i+3];if(progressive&&(i&65535)===65535)yield}
   // The local peak makes faint minor footpaths and strong cart roads use
   // the same natural shoulder profile. It does not create external pixels.
   const rx=Math.max(2,Math.min(10,Math.round(w/W*.85))),ry=Math.max(2,Math.min(10,Math.round(h/H*.85)))
@@ -44692,8 +45024,8 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
   // latest maximum position, visiting each entering sample once until the
   // retained maximum leaves. The common transparent/flat lane scans O(n).
   // Rare falling-alpha fringes rescan at most the small fixed radius (<=10).
-  const maxPass=(src,dst,lines,length,lineStep,step,radius)=>{
-   for(let line=0;line<lines;line++){
+  const maxPass=function*(src,dst,lines,length,lineStep,step,radius){
+   for(let line=0;line<lines;line++){if(progressive&&(line&15)===0)yield;
     const base=line*lineStep;let right=-1,max=-1,mi=-1
     for(let i=0;i<length;i++){
      const stop=Math.min(length-1,i+radius),left=Math.max(0,i-radius)
@@ -44706,12 +45038,12 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
     }
    }
   }
-  maxPass(a,horizontal,Hc,Wc,Wc,1,rx)
-  maxPass(horizontal,peak,Wc,Hc,1,Wc,ry)
+  yield* maxPass(a,horizontal,Hc,Wc,Wc,1,rx)
+ yield* maxPass(horizontal,peak,Wc,Hc,1,Wc,ry)
   const worldX=new Float64Array(Wc)
   for(let x=0;x<Wc;x++)worldX[x]=(B.x+x)*W/w
-  for(let y=0;y<Hc;y++){
-   const Y=(B.y+y)*H/h,depth=clamp01((Y-115)/225),sx=.47+.40*depth,sy=Y/(.38+.31*depth),px=1.20+depth*.85,py=Y/(.86+depth*.55),row=y*Wc,prev=Math.max(0,y-1)*Wc,next=Math.min(Hc-1,y+1)*Wc
+  for(let y=0;y<Hc;y++){if(progressive&&(y&7)===0)yield;
+ const Y=(B.y+y)*H/h,depth=clamp01((Y-115)/225),sx=.47+.40*depth,sy=Y/(.38+.31*depth),px=1.20+depth*.85,py=Y/(.86+depth*.55),row=y*Wc,prev=Math.max(0,y-1)*Wc,next=Math.min(Hc-1,y+1)*Wc
    for(let x=0;x<Wc;x++){
    const i=row+x,k=i*4,alpha=a[i];if(alpha<2)continue
    const X=worldX[x],grain=snowPathPhotoHash(B.x+x,B.y+y),scuff=snowPathPhotoNoise(X/sx,sy),patch=snowPathPhotoNoise(X/px,py)
@@ -44733,15 +45065,16 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
   }
   p.putImageData(r,0,0);snowPathPhoto.bakes++;snowPathPhoto.pixels+=n;return c
  }
- function snowPathPhotoDrop(layer){
+ function snowPathWinterArt(layer,B,w,h){const work=snowPathWinterArtWork(layer,B,w,h),result=work.next();if(result.done)return result.value;let next=result;while(!next.done)next=work.next();return next.value}
+function snowPathPhotoDrop(layer){
   if(!layer)return
-  if(layer.winterArt){layer.winterArt.width=0;layer.winterArt.height=0;layer.winterArt=null}
+  if(layer.winterArt){if(!hanRoadSharedWinter.has(layer.winterArt)){layer.winterArt.width=0;layer.winterArt.height=0}layer.winterArt=null}
   if(layer.winterMix){layer.winterMix.width=0;layer.winterMix.height=0;layer.winterMix=null}
   layer.winterMixWeight=null;layer.photoWeight=null
  }
  function snowPathPhotoSource(layer,B,w,h,weight){
   if(weight<=0)return layer.raw
-  const art=snowPathWinterArt(layer,B,w,h);if(weight>=1)return art
+  const warmed=layer.source?hanRoadPrepared.get(layer.source)?.winterArt:null;if(!layer.winterArt&&warmed?.width)layer.winterArt=warmed;const art=snowPathWinterArt(layer,B,w,h);if(weight>=1)return art
   let c=layer.winterMix;if(!c){c=layer.winterMix=document.createElement('canvas');c.width=B.w;c.height=B.h}
   if(layer.winterMixWeight!==weight){const q=c.getContext('2d');q.clearRect(0,0,B.w,B.h);q.globalAlpha=1-weight;q.drawImage(layer.raw,0,0);q.globalCompositeOperation='lighter';q.globalAlpha=weight;q.drawImage(art,0,0);q.globalAlpha=1;q.globalCompositeOperation='source-over';layer.winterMixWeight=weight;snowPathPhoto.mixes++}
   return c
@@ -44948,12 +45281,12 @@ function snowPathUnion(a,b){if(!b)return a;if(!a)return {...b};return {l:Math.mi
    // Rasterize the authored path art only after its topology/style actually changes.
    const raw=original??document.createElement('canvas'),roi=!original&&name==='paintDawnHutPaths'&&epoch===0?dawnHutRasterROI(w,h):null;
    if(!original){raw.width=roi?.w??w;raw.height=roi?.h??h;const p=raw.getContext('2d');p.setTransform(w/W,0,0,h/H,-(roi?.x??0),-(roi?.y??0));paint(p)}
-   const localBounds=snowPathBounds(raw),bounds=localBounds&&roi?{...localBounds,x:localBounds.x+roi.x,y:localBounds.y+roi.y}:localBounds;
+   const prepared=original?hanRoadPrepared.get(raw):null,localBounds=prepared?prepared.bounds:snowPathBounds(raw),bounds=localBounds&&roi?{...localBounds,x:localBounds.x+roi.x,y:localBounds.y+roi.y}:localBounds;
    d.rasterPixels=(d.rasterPixels||0)+raw.width*raw.height
    layer.prepared=true;layer.w=w;layer.h=h;layer.source=original;layer.artKey=artKey;layer.key=null;layer.bounds=bounds;layer.bareTintSource=null;layer.wetTintSource=null
    // Source or route replacement invalidates the immutable winter variant.
-   snowPathPhotoDrop(layer);snowPathSummerDrop(layer)
-   snowPathOpt.bakes++;d.bakes++
+   snowPathPhotoDrop(layer);snowPathSummerDrop(layer);if(prepared?.winterArt&&prepared.winterArt.width>0)layer.winterArt=prepared.winterArt;
+ snowPathOpt.bakes++;d.bakes++
    if(bounds){
     const B=bounds,c=layer.raw??=document.createElement('canvas');c.width=B.w;c.height=B.h
     c.getContext('2d').drawImage(raw,localBounds.x,localBounds.y,B.w,B.h,0,0,B.w,B.h)

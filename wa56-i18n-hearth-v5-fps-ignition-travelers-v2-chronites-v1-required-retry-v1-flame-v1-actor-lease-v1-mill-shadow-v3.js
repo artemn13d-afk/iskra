@@ -4790,7 +4790,7 @@ window.addEventListener('DOMContentLoaded',()=>{
  };
  // The small historic settlement access lane was previously a flat vector
  // stroke outside valleyRoadPaths(). Preserve its exact quadratic centreline.
- const nativeApproaches=drawValleyApproaches, approachRaster={key:'',c:null};
+ const nativeApproaches=drawValleyApproaches,approachRaster={key:'',c:null,job:null,timer:0,published:0};
  const approachPaths=valleyApproaches.filter(a=>a[0]<=1).map(([,p])=>{
   let start=p[0],out=[start];for(let i=1;i<p.length-1;i++){
    const a=p[i],b=p[i+1],end=[(a[0]+b[0])/2,(a[1]+b[1])/2];
@@ -4807,16 +4807,27 @@ window.addEventListener('DOMContentLoaded',()=>{
  }
  approachPaths.push(Object.assign(shrinePath,{kind:'path',hanHut:true}));
  window.iskraHanTempleApproach=()=>({start:shrinePath[0],end:shrinePath.at(-1),points:shrinePath.length,rasterReady:!!approachRaster.c});
- window.drawValleyApproaches=function(){
+ // Keep the last complete route during weather changes. Use the same
+ // generator, dimensions and season snapshot as the previous synchronous bake.
+ function finishApproach(job){approachRaster.c=job.c;approachRaster.key=job.key;approachRaster.job=null;troddenPathLayers.delete('han-town-access');approachRaster.published++}
+ function scheduleApproach(){if(!approachRaster.timer&&approachRaster.job&&!document.hidden)approachRaster.timer=setTimeout(stepApproach,6)}
+ function stepApproach(){
+  approachRaster.timer=0;const job=approachRaster.job;if(!job)return;
+  if(epoch!==1||s.c.world!==0||job.aspect!==aspect){job.work.return?.();job.c.width=job.c.height=0;approachRaster.job=null;return}
+  if(document.hidden||mobileSettingsOpen())return;
+  if(mobileInputPending()||mobileControlsBusy(performance.now())){scheduleApproach();return}
+  const end=performance.now()+3.0;for(let i=0;i<2;i++){if(job.work.next().done){finishApproach(job);return}if(performance.now()>=end)break}
+  scheduleApproach();
+ }
+ function* buildApproach(c,v,snow,w,h){const q=c.getContext('2d');q.scale(w/W,h/H);yield* paintHanTroddenRoadsWork(q,approachPaths,v,snow);yield* prepareHanRoadRaster(c,v)}
+window.drawValleyApproaches=function(){
   if(epoch!==1||s.c.world!==0||!earthTile()||!approachPaths.length)return nativeApproaches.apply(this,arguments);
   const v=earthVisual(),snow=winterBlend(v),w=Math.min(1920,Math.max(1200,map.width)),h=Math.min(1440,Math.max(1020,map.height));
   const key=[w,h,aspect,v.a.key,Math.round(snow*16)].join('/');
-  if(approachRaster.key!==key){
-   const c=approachRaster.c??=document.createElement('canvas');c.width=w;c.height=h;
-   const q=c.getContext('2d');q.scale(w/W,h/H);drainTerrainRaster(paintHanTroddenRoadsWork(q,approachPaths,v,snow));approachRaster.key=key;
-   troddenPathLayers.delete('han-town-access');
-  }
-  paintSnowPath(ctx,'han-town-access',null,approachRaster.c);
+  if(approachRaster.job&&(approachRaster.job.aspect!==aspect||approachRaster.job.c.width!==w||approachRaster.job.c.height!==h)){const j=approachRaster.job;j.work.return?.();j.c.width=j.c.height=0;approachRaster.job=null;clearTimeout(approachRaster.timer);approachRaster.timer=0}
+ if(approachRaster.key!==key&&!approachRaster.job){const c=Object.assign(document.createElement('canvas'),{width:w,height:h});const j=approachRaster.job={key,c,aspect,work:buildApproach(c,v,snow,w,h)};if(!approachRaster.c&&window.iskraBootPreview){drainTerrainRaster(j.work);finishApproach(j)}else scheduleApproach()}
+ if(approachRaster.job)scheduleApproach();
+ if(approachRaster.c)paintSnowPath(ctx,'han-town-access',null,approachRaster.c);
  };
  window.iskraHanPhotorealTrails=()=>({...diag,active:epoch===1&&s.c.world===0,material:!!material,roadCache:pocketRoad.tiles.size});
  // Discard any raster compiled during synchronous startup, not every frame.
@@ -5826,8 +5837,17 @@ document.addEventListener('DOMContentLoaded',()=>{
  // confirmed 16 GiB desktop; never increase mobile or unknown-device limits.
  // Keep full-page and compressed budgets unchanged. No pixel/material or
  // sampling change, only eviction policy for immutable decoded strips.
- const spaciousHanDesktop=()=>roomyHan()&&!mobileMeadow.matches&&Number(navigator.deviceMemory??0)>=16&&Number(navigator.maxTouchPoints??0)===0&&innerWidth>=1024&&!window.iskraHanShadowPCBudgetOptOut;
- const pageBudget=()=>useStrips()?budget()/3:budget(),stripBudget=()=>spaciousHanDesktop()?48*1048576:budget()*2/3,compressedBudget=()=>mobileMeadow.matches?2*1048576:4*1048576;
+ // ISKRA_HAN_SHADOW_ADAPTIVE_RESIDENCY_V3
+ // A canvas/iframe width is not RAM, and touchscreen laptops can have fine pointers.
+ // Do not increase coarse-pointer, mobile-UA or unknown-memory devices.
+ const hanFinePointer=matchMedia('(pointer:fine)'),hanAnyFinePointer=matchMedia('(any-pointer:fine)'),hanDesktopMemory=Number(navigator.deviceMemory??0),hanMobileUA=navigator.userAgentData?.mobile===true||/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent||'');
+ const hanDesktopStripTier=()=>{
+  if(epoch!==1||s.c.world!==0||mobileMeadow.matches||window.iskraHanShadowPCBudgetOptOut||window.iskraAheadBakeOptOut)return 0;
+  if(hanDesktopMemory<8||hanMobileUA||!hanFinePointer.matches&&!hanAnyFinePointer.matches)return 0;
+  return hanDesktopMemory>=16?48:40
+ };
+ const spaciousHanDesktop=()=>hanDesktopStripTier()>=48;
+ const pageBudget=()=>useStrips()?budget()/3:budget(),stripBudget=()=>{const tier=hanDesktopStripTier();return tier?tier*1048576:budget()*2/3},compressedBudget=()=>mobileMeadow.matches?2*1048576:4*1048576;
  
  // ISKRA_HAN_EXTRA_SOFTNESS_SHEETS_V1 — losslessly repacked existing masks.
  // One decode prepares every appearance/direction/gait at the chosen softness.
@@ -5835,7 +5855,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  const hanExtraSoftRanges=[[0,43698],[43698,117516],[117516,199900],[199900,294754],[294754,389610]],hanExtraSoftLength=389610,hanExtraSoftFile='han-extra-shadow-softness-v4.bin';
  const hanSoftSheets=new Map();let hanSoftBytes=0,hanSoftInFlight=0,hanSoftBlob=null,hanSoftTask=null,hanSoftController=null,hanSoftRetry=0,hanSoftPrepared=-1;
  Object.assign(stats,{extraSheetHit:0,extraSheetMiss:0,extraSheetReady:0,extraSheetEvict:0,extraSheetBytes:0,extraSheetRequests:0,legacyNeighborWarm:0});
- const hanSoftCap=()=>mobileMeadow.matches?2:spaciousHanDesktop()?5:3;
+ const hanSoftCap=()=>mobileMeadow.matches?2:3;
  function clearHanSoftSheets(){
   hanSoftController?.abort();hanSoftController=null;hanSoftBlob=null;hanSoftTask=null;hanSoftRetry=0;hanSoftPrepared=-1;hanSoftInFlight=0;
   for(const p of hanSoftSheets.values())for(const row of p.im||[])row.close?.();
@@ -5886,7 +5906,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   // At most an adjacent weather band on normal desktops/phone; on a
   // confirmed spacious PC gradually fill all five, with two decode jobs.
   if(hanSoftInFlight>=2)return;
-  const sequence=spaciousHanDesktop()?[k,k+1,k-1,k+2,k-2]:mobileMeadow.matches?[k]:[k,k+1,k-1];
+  const sequence=mobileMeadow.matches?[k]:[k,k+1,k-1];
   for(const value of sequence)if(value>=0&&value<=4&&!hanSoftSheets.has(value)){hanExtraSoftSheet(value,false);break}
  }
  window.iskraHanExtraShadowPrepare=()=>{
@@ -5904,6 +5924,8 @@ document.addEventListener('DOMContentLoaded',()=>{
  const legacyShadowWalk=new WeakMap();
  function warmLegacyShadowNeighbors(r,im,y,k){
   if(r.pack.rows!==64||window.iskraHanShadowNeighborOptOut||stripInFlight>=3)return;
+  const expected=r.pack.frames*r.pack.unit[0]*r.pack.unit[1]*4;
+  if(!window.iskraHanShadowPCBudgetOptOut&&stripBytes+(stripInFlight+1)*expected>Math.max(3*1048576,stripBudget()-hanSoftBytes)*.82){stats.legacyNeighborPressureSkip=(stats.legacyNeighborPressureSkip||0)+1;return}
   const now=performance.now(),old=legacyShadowWalk.get(im);
   if(old&&old.y===y&&old.k===k&&now-old.at<140)return;
   const diff=old?((y-old.y+96)%64)-32:0,dir=diff<0?-1:1;
@@ -5913,7 +5935,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const [row,soft] of candidates){
    if(soft<0||soft>4)continue;const q=(row+64)%64,key=shadowStripKey(r,q,soft);
    if(strips.has(key))continue;
-   if(shadowStripDirect(key,r,q,soft)){stats.legacyNeighborWarm++;return}
+   if(shadowStripDirect(key,r,q,soft,true)){stats.legacyNeighborWarm++;return}
   }
  }
 
@@ -5956,11 +5978,25 @@ document.addEventListener('DOMContentLoaded',()=>{
  function retirePage(key,rec){pages.delete(key);if(rec.im){stats.packBytes-=rec.bytes;rec.im.close?.();stats.packEvict++}}
  function trimPages(protectedKey){while(stats.packBytes>pageBudget()&&pages.size>1){let found=false;for(const [k,r] of pages){if(k===protectedKey||!r.im)continue;retirePage(k,r);found=true;break}if(!found)break}}
  function trimSprites(protectedKey){while(stats.frameBytes>spriteBudget()&&spriteLRU.size>1){const it=[...spriteLRU].find(([k,r])=>k!==protectedKey&&r.im);if(!it)break;const [k,r]=it;spriteLRU.delete(k);r.bank.delete(k);stats.frameBytes-=r.bytes;r.im.close?.();stats.frameEvict++}}
- function trimStrips(protectedKey){while(stripBytes>Math.max(3*1048576,stripBudget()-hanSoftBytes)&&strips.size>1){let found=false;for(const [k,r] of strips){if(k===protectedKey||!r.im)continue;strips.delete(k);stripBytes-=r.bytes;r.im.close?.();stats.stripEvict++;found=true;break}if(!found)break}}
+ function trimStrips(protectedKey){
+  const limit=Math.max(3*1048576,stripBudget()-hanSoftBytes);
+  while(stripBytes>limit&&strips.size>1){
+   let candidate=null;
+   for(const [k,r] of strips){
+    if(!r.im)continue;
+    if(!window.iskraHanShadowPCBudgetOptOut&&r.speculative){candidate=[k,r];break}
+    if(k===protectedKey)continue;
+    if(!candidate)candidate=[k,r];
+   }
+   if(!candidate)break;
+   const [key,r]=candidate;strips.delete(key);stripBytes-=r.bytes;r.im.close?.();stats.stripEvict++;
+   if(r.speculative)stats.stripSpeculativeEvict=(stats.stripSpeculativeEvict||0)+1
+  }
+ }
  function compressedGet(key){const b=compressedPages.get(key);if(!b)return null;compressedPages.delete(key);compressedPages.set(key,b);stats.rangeCacheHit++;return b}
  function compressedPut(key,b){if(!useStrips()||b.size>compressedBudget())return;const old=compressedPages.get(key);if(old){compressedPages.delete(key);compressedBytes-=old.size}while(compressedPages.size&&compressedBytes+b.size>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}compressedPages.set(key,b);compressedBytes+=b.size}
  function clear(){generation++;clearHanSoftSheets();jobs=[];queuedMaskWarm=0;queuedProceduralWarm=0;jobKeys.clear();for(const r of pages.values())r.im?.close?.();for(const r of strips.values())r.im?.close?.();for(const r of spriteLRU.values()){r.im?.close?.();r.bank.delete(r.key)}pages.clear();strips.clear();directRetry.clear();compressedPages.clear();stripBytes=compressedBytes=stripInFlight=0;cacheMobile=null;for(const f of files.values())f.bulkController?.abort();files.clear();spriteLRU.clear();stats.packBytes=stats.frameBytes=0}
- window.syncActorMaskEra=function(){if(era!==epoch||world!==s.c.world){era=epoch;world=s.c.world;clear()}const mobile=mobileMeadow.matches;if(cacheMobile!==mobile){cacheMobile=mobile;trimPages(null);trimHanSoftSheets(null);trimStrips(null);while(compressedPages.size&&compressedBytes>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}}return nativeSync.apply(this,arguments)}
+ window.syncActorMaskEra=function(){if(era!==epoch||world!==s.c.world){era=epoch;world=s.c.world;clear()}const mobile=mobileMeadow.matches+':'+stripBudget();if(cacheMobile!==mobile){cacheMobile=mobile;trimPages(null);trimHanSoftSheets(null);trimStrips(null);while(compressedPages.size&&compressedBytes>compressedBudget()){const [k,v]=compressedPages.entries().next().value;compressedPages.delete(k);compressedBytes-=v.size;stats.rangeCacheEvict++}}return nativeSync.apply(this,arguments)}
  const manifest={"han-extra-citizens-v1.webp":{"file":"han-extra-citizens-v1-exact-shadows-v2.bin","sw":112,"sh":112,"frames":31,"rows":8,"group":1,"w":38,"h":38,"unit":[56,56],"pages":[[0,50530],[50530,98666],[98666,149788],[149788,199828],[199828,249848],[249848,299070],[299070,349444],[349444,399700]],"mime":"image/webp"},"han-legacy64-man-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-woman-mobile-v1.webp":{"file":"han-legacy64-man-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74586],[74586,151358],[151358,229358],[229358,307930],[307930,385200],[385200,460600],[460600,534116],[534116,603394],[603394,666554],[666554,737946],[737946,811798],[811798,888356],[888356,965232],[965232,1042764],[1042764,1119336],[1119336,1194008],[1194008,1268118],[1268118,1343684],[1343684,1421306],[1421306,1499020],[1499020,1576262],[1576262,1650970],[1650970,1723474],[1723474,1791764],[1791764,1855030],[1855030,1925396],[1925396,1998848],[1998848,2074988],[2074988,2152128],[2152128,2229778],[2229778,2306516],[2306516,2382430]],"mime":"image/webp"},"han-legacy64-elder-mobile-v1.webp":{"file":"han-legacy64-elder-mobile-v1-exact-shadows-v2.bin","sw":24,"sh":40,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,74048],[74048,149766],[149766,228662],[228662,308116],[308116,387034],[387034,462730],[462730,537308],[537308,607374],[607374,670040],[670040,742004],[742004,816718],[816718,894308],[894308,972490],[972490,1051714],[1051714,1129448],[1129448,1205142],[1205142,1280086],[1280086,1355406],[1355406,1434156],[1434156,1513196],[1513196,1592394],[1592394,1667130],[1667130,1739606],[1739606,1808970],[1808970,1871764],[1871764,1942830],[1942830,2016794],[2016794,2093170],[2093170,2170242],[2170242,2248506],[2248506,2325404],[2325404,2401390]],"mime":"image/webp"},"han-legacy64-man-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-woman-desktop-v1.webp":{"file":"han-legacy64-man-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,69022],[69022,140324],[140324,213300],[213300,286260],[286260,358352],[358352,429114],[429114,498198],[498198,562192],[562192,621412],[621412,688762],[688762,758086],[758086,829634],[829634,901830],[901830,974904],[974904,1046938],[1046938,1117144],[1117144,1186668],[1186668,1257774],[1257774,1330510],[1330510,1403508],[1403508,1475930],[1475930,1545946],[1545946,1613482],[1613482,1677506],[1677506,1736840],[1736840,1803152],[1803152,1871840],[1871840,1942996],[1942996,2015004],[2015004,2087990],[2087990,2160056],[2160056,2230574]],"mime":"image/webp"},"han-legacy64-elder-desktop-v1.webp":{"file":"han-legacy64-elder-desktop-v1-exact-shadows-v2.bin","sw":36,"sh":60,"frames":20,"rows":64,"group":2,"w":23,"h":38,"unit":[41,56],"pages":[[0,68936],[68936,138948],[138948,212386],[212386,286394],[286394,360036],[360036,431046],[431046,500400],[500400,565120],[565120,624188],[624188,692050],[692050,762438],[762438,834978],[834978,908290],[908290,982754],[982754,1056236],[1056236,1127504],[1127504,1197804],[1197804,1268518],[1268518,1342936],[1342936,1417472],[1417472,1491908],[1491908,1562126],[1562126,1630096],[1630096,1695046],[1695046,1754506],[1754506,1820942],[1820942,1890038],[1890038,1961168],[1961168,2032954],[2032954,2106468],[2106468,2178610],[2178610,2249306]],"mime":"image/webp"}};
  // ISKRA_ACTOR_OFFLINE_SHADOW_STRIPS_V25. Losslessly repartitioned from the
  // original prepared shadow pages, indexed by source direction and softness.
@@ -5974,7 +6010,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    // On a spacious device with a fast connection, load the immutable
    // compressed direction pack once. A slow or failed fetch must not block
    // urgent Range requests. Every returned strip is still the exact bytes.
-   const connection=navigator.connection,bulkEligible=roomyHan()&&/^han-actor-shadow-strips-(desktop|mobile)-v3\.bin$/.test(name)&&!connection?.saveData&&!['2g','slow-2g'].includes(connection?.effectiveType)&&!(connection?.downlink>0&&connection.downlink<2);
+   const connection=navigator.connection,bulkEligible=(roomyHan()||hanDesktopStripTier()>0)&&/^han-actor-shadow-strips-(desktop|mobile)-v3\.bin$/.test(name)&&!connection?.saveData&&!['2g','slow-2g'].includes(connection?.effectiveType)&&!(connection?.downlink>0&&connection.downlink<2);
    if(bulkEligible&&!f.full&&!f.bulkStarted){
     f.bulkStarted=true;const controller=f.bulkController=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
     f.bulk=fetch(name,{signal:controller.signal}).then(r=>{if(!r.ok||Number(r.headers.get('content-length'))>8*1048576)throw Error('shadow pack');return r.blob()}).then(b=>{if(b.size!==(name.includes('-mobile-')?6971344:6623084))throw Error('shadow pack size');if(!f.full){f.full=b;stats.hanWholePack=(stats.hanWholePack||0)+1;stats.rangeBytes+=b.size}return f.full}).catch(()=>null).finally(()=>{clearTimeout(timeout);f.bulk=null;f.bulkController=null});
@@ -6020,13 +6056,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   return null
  }
  function shadowStripKey(r,y,k){return r.pack.file+':'+y+':'+k}
- function shadowStripGet(key){const p=strips.get(key);if(!p?.im)return null;strips.delete(key);strips.set(key,p);stats.stripHit++;if(p.direct)stats.directStripHit++;return p.im}
+ function shadowStripGet(key){const p=strips.get(key);if(p)p.speculative=false;if(!p?.im)return null;strips.delete(key);strips.set(key,p);stats.stripHit++;if(p.direct)stats.directStripHit++;return p.im}
  // A new strip is already a complete image: one Range fetch and one
  // decode, no large-page allocation and no createImageBitmap crop.
  // If the new asset cannot be fetched, use the original page path.
- function shadowStripDirect(key,r,y,k){
+ function shadowStripDirect(key,r,y,k,speculative=false){
   const entry=directStripManifest[r.pack.file],info=entry?.ranges[y*5+k];if(!useDirectStrips()||!info)return false
-  if(strips.has(key))return true
+  if(strips.has(key)){if(!speculative)strips.get(key).speculative=false;return true}
   if((directRetry.get(key)??0)>performance.now()){
    // A previous 200/failed Range must not suppress a row when the exact
    // complete file arrived in the meantime. No new HTTP request is needed.
@@ -6034,7 +6070,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    directRetry.delete(key)
   }
   if(stripInFlight>=12)return true
-  const token=generation,p={im:null,bytes:0,direct:true};strips.set(key,p);stats.stripPending++;stats.directStripRequested++;stripInFlight++;
+  const token=generation,p={im:null,bytes:0,direct:true,speculative};strips.set(key,p);stats.stripPending++;stats.directStripRequested++;stripInFlight++;
   const fail=()=>{if(token===generation&&strips.get(key)===p){strips.delete(key);directRetry.set(key,performance.now()+4000);stats.directStripFailed++}}
   requestRange({pack:{file:entry.file,mime:entry.mime}},info).then(async blob=>{
    if(token!==generation||strips.get(key)!==p)return;
@@ -6155,7 +6191,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  };
  window.iskraActorCacheReset=()=>clear();
  window.iskraProceduralWarmStats=()=>({queued:queuedProceduralWarm,queuedMasks:queuedMaskWarm,peak:stats.proceduralWarmQueuePeak,dropped:stats.proceduralWarmDropped,throttled:stats.proceduralWarmThrottled,skippedCached:stats.proceduralWarmSkippedCached,built:stats.proceduralWarm});
- window.iskraActorCacheProfile=()=>({...stats,stripBudget:stripBudget(),pageBudget:pageBudget(),descriptorHits,descriptorBuilds,spaciousHanDesktop:spaciousHanDesktop(),packPages:pages.size,stripBytes,stripEntries:strips.size,stripInFlight,compressedBytes,compressedEntries:compressedPages.size,spriteTiles:spriteLRU.size,queued:jobs.length,queuedMaskWarm,nativeMasks:{...meadowActorMaskProfile,bytes:meadowActorMaskBytes,entries:meadowActorMaskLRU.size}});
+ window.iskraActorCacheProfile=()=>({...stats,stripBudget:stripBudget(),pageBudget:pageBudget(),descriptorHits,descriptorBuilds,spaciousHanDesktop:spaciousHanDesktop(),desktopStripTier:hanDesktopStripTier(),stripEffectiveBudget:Math.max(3*1048576,stripBudget()-hanSoftBytes),packPages:pages.size,stripBytes,stripEntries:strips.size,stripInFlight,compressedBytes,compressedEntries:compressedPages.size,spriteTiles:spriteLRU.size,queued:jobs.length,queuedMaskWarm,nativeMasks:{...meadowActorMaskProfile,bytes:meadowActorMaskBytes,entries:meadowActorMaskLRU.size}});
 },{once:true});
 
 ;/* ISKRA_HAN_MARKET_PLAZA_LIFE_V1
