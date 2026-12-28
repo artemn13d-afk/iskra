@@ -8562,6 +8562,14 @@ const events=[
  ['Северное сияние',iskraInputText('Выработка и клики ×2 · +5% к шансу двойной выплаты'),2,2]]
 // ISKRA_WEATHER_CALAMITIES_V1
 const NORDOST=17, RIDGE_WALKER=18, DROUGHT_EVENT=19, FOREST_FIRE_EVENT=20
+// ISKRA_I_II_EVENT_SCOPE_V1. Keep IDs stable for saves, reports and future
+// eras. The two released eras share natural hazards; local positive events
+// are era-specific. UFO remains a separate mystery, not a random disaster.
+function earlyReleaseEventAllowed(id,era=epoch,world=s.c.world){
+ if(world!==0||era<0||era>1)return true;
+ return id===0||id===1||id===2||id===4||id===5||id===6+era||id===NORDOST||id===DROUGHT_EVENT||id===FOREST_FIRE_EVENT;
+}
+
 // ISKRA_INTRO_CALAMITY_GRACE_V1. Three minutes of actual foreground play
 // before random disasters or a new scripted catastrophe; no calendar change.
 const introCalamityGraceMS=180000
@@ -9590,7 +9598,7 @@ function hanFloodFarmFactor(i,at,era,permanent){
  return !permanent&&i===15&&hanFloodEpoch(era)&&s.weather===0&&at>=s.weatherEnd-eventSeconds(0)*1000&&at<s.weatherEnd?HAN_FLOOD_FARM_FACTOR:1
 }
 function eventAt(now){
- if(!(s.weatherEnd>now))return null
+ if(!(s.weatherEnd>now)||!earlyReleaseEventAllowed(s.weather))return null
  if((s.weather===DROUGHT_EVENT||s.weather===FOREST_FIRE_EVENT)&&!window.iskraDroughtActive?.(now))return null
  if(s.weather===0&&hanFloodEpoch())return now>=s.weatherEnd-eventSeconds(0)*1000?hanFloodEvent:null
  if(s.weather===NORDOST&&window.iskraExtremeNordost?.(now))return window.iskraExtremeNordostEvent();
@@ -9640,6 +9648,7 @@ function tryNaturalBora(at){
 function weatherTick(){
  if(window.iskraPortraitBlocked?.())return
  let now=clockNow()
+ if(s.weatherEnd>now&&!earlyReleaseEventAllowed(s.weather)){tick();s.weather=-1;s.weatherEnd=0;lastEvent=-1;save()}
  iceStoryTick(now)
  if(greatDroughtWeatherTick(now))return;
  const ice=activeFirstIce()
@@ -12628,8 +12637,17 @@ function hanSilkRenderPanel(p,force=false){
   return '<div class="silk-row"><div class="silk-header"><b>'+t(i+1)+'</b><span>'+b.bags+' / '+def.capacity+'</span></div><div class="silk-fill"><i style="width:'+fill+'%"></i></div><p>'+t(6)+': '+hanSilkEta(i,p)+'</p>'+action+'</div>'
  }).join('');
  const trip=p.trip,controls=trip?'<p><b>'+t(12)+'</b> · '+t(13)+': '+hanSilkDuration(HanSilkModel.DURATION-trip.elapsed)+' · +'+window.IskraI18n.t(fmt(trip.reward))+'</p>':'<button data-silk-action="send"'+(!ready.length||!quote||hanSilkBlocked()?' disabled':'')+'>'+t(11)+'</button>';
+ const structure=[document.documentElement.lang,hanSilkBlocked(),timeline().earned>=12,o.confirm?.i??-1,!!trip,!!ready.length&&!!quote,...HanSilkModel.defs.map((def,i)=>hanSilkOpened(i)+':'+(p.stores[i].bags===def.capacity))].join('|');
+ if(!force&&o.structure===structure&&d.querySelector('.silk-rows')){
+  const rs=d.querySelectorAll('.silk-row');
+  for(let i=0;i<rs.length;i++){const def=HanSilkModel.defs[i],b=p.stores[i],r=rs[i],cnt=r.querySelector('.silk-header span'),bar=r.querySelector('.silk-fill i'),eta=r.querySelector('p');if(cnt)cnt.textContent=b.bags+' / '+def.capacity;if(bar)bar.style.width=100*b.bags/def.capacity+'%';if(eta)eta.textContent=t(6)+': '+hanSilkEta(i,p)}
+  const ps=d.querySelectorAll(':scope > p');if(ps[0]?.lastElementChild)ps[0].lastElementChild.textContent=window.IskraI18n.t(fmt(quote));if(ps[1]?.lastElementChild)ps[1].lastElementChild.textContent=window.IskraI18n.t(fmt(maximum));
+  if(trip&&ps[4]){const e=ps[4];e.innerHTML='<b>'+t(12)+'</b> · '+t(13)+': '+hanSilkDuration(HanSilkModel.DURATION-trip.elapsed)+' · +'+window.IskraI18n.t(fmt(trip.reward))}
+  return;
+ }
+ o.structure=structure;
  const html='<button data-silk-action="close" class="silk-close" aria-label="'+t(22)+'">×</button><h2>'+t(0)+'</h2><div class="silk-rows">'+rows+'</div><p>'+t(9)+': <b>'+window.IskraI18n.t(fmt(quote))+'</b></p><p>'+t(10)+': <b>'+window.IskraI18n.t(fmt(maximum))+'</b></p><p>'+t(14)+'</p><p>'+t(21)+'</p>'+controls+' <button data-silk-action="close">'+t(22)+'</button>';
- if(force||o.key!==html){
+ if(force||o.key!==html||!d.querySelector('.silk-rows')){
   const scroll=d.scrollTop,focus=d.contains(document.activeElement)?document.activeElement:null,action=focus?.dataset?.silkAction,idx=focus?.dataset?.i;
   d.innerHTML=html;d.scrollTop=scroll;o.key=html;
   if(action&&focus?.tagName==='BUTTON'){const next=[...d.querySelectorAll('button[data-silk-action]')].find(el=>el.dataset.silkAction===action&&el.dataset.i===idx);if(next&&!next.disabled)next.focus({preventScroll:true})}
@@ -35755,7 +35773,7 @@ function drawHanTemple(v,flood,base,alt){
  
 // ISKRA_HAN_BAMBOO_GROVE_V2: seven cells, five seasonal groves and two
 // low-resolution contact/projected shadow silhouettes. No per-frame masks.
-const hanBambooGrove={im:null,retry:0,x:374,y:323,w:34,h:33,draws:0,shadows:0,lastSeason:'',lastTone:''};
+const hanBambooGrove={im:null,retry:0,x:374,y:323,w:30,h:37,draws:0,shadows:0,lastSeason:'',lastTone:''};
 const hanBambooCellW=192,hanBambooCellH=208,hanBambooAtlasW=1344;
 function hanBambooImage(){
  const o=hanBambooGrove;
@@ -35776,31 +35794,57 @@ function hanBambooBlend(v,dry=hanBambooDry()){
  if(a===3||b===3||snow>.001)return {a:a===3?(b===3?2:b):a,b:3,t:snow};
  return {a,b,t};
 }
-function hanBambooTone(cycle=mapDayCycle(),night=darkness){
- // The valley-wide lighting already darkens all objects. These very modest
- // cached local tints add morning/evening colour and moonlit coolness without
- // double-darkening or keeping a second full atlas in memory.
- if(night>.54)return 'brightness(.94) saturate(.78) hue-rotate(7deg)';
- if(cycle.evening>.33&&cycle.evening>=cycle.morning)return 'brightness(1.025) sepia(.12) saturate(1.04)';
- if(cycle.morning>.33)return 'brightness(1.045) sepia(.08) saturate(.98)';
- return 'none';
+
+// ISKRA_HAN_BAMBOO_GROUNDED_V4 — match the valley's tree/weather exposure.
+// Eight bounded immutable material profiles, not continuously changing filters.
+const hanBambooTones=Object.freeze({
+ clear:'brightness(.92) saturate(.77)',
+ dawn:'brightness(.91) saturate(.75) sepia(.055)',
+ dusk:'brightness(.90) saturate(.73) sepia(.09)',
+ overcast:'brightness(.86) saturate(.70)',
+ storm:'brightness(.79) saturate(.60)',
+ twilight:'brightness(.80) saturate(.62) hue-rotate(8deg)',
+ night:'brightness(.73) saturate(.53) hue-rotate(12deg)',
+ nightStorm:'brightness(.68) saturate(.48) hue-rotate(12deg)'
+});
+function hanBambooTone(cycle=mapDayCycle(),night=darkness,clear=skyWeatherVisibility(),cover=solarCloudCoverAt(374,323)){
+ // Sky transmission already has the engine's eased five-second weather
+ // transition. The quantized material profiles avoid new mask work each frame.
+ // Local canopy grade supplements, not replaces, the world night multiplication.
+ const light=clamp01(clear*(1-.33*clamp01(cover)));
+ if(night>.54)return light<.43?hanBambooTones.nightStorm:hanBambooTones.night;
+ if(night>.28)return light<.38?hanBambooTones.storm:hanBambooTones.twilight;
+ if(light<.38)return hanBambooTones.storm;
+ if(light<.72)return hanBambooTones.overcast;
+ if(cycle.evening>.33&&cycle.evening>=cycle.morning)return hanBambooTones.dusk;
+ if(cycle.morning>.33)return hanBambooTones.dawn;
+ return hanBambooTones.clear;
 }
 function hanBambooCut(im,id,tone){
  const cut=tone==='none'?null:sceneTone(im,tone,id*hanBambooCellW,0,hanBambooCellW,hanBambooCellH);
  return cut?[cut,0,0,hanBambooCellW,hanBambooCellH]:[im,id*hanBambooCellW,0,hanBambooCellW,hanBambooCellH]
 }
+
 function paintHanBambooShadow(v,skyLights,opacity=ctx.globalAlpha){
- const im=hanBambooReady();if(!im)return;const o=hanBambooGrove,x=o.x,y=o.y,w=o.w;
- const dry=seasonEase(clamp01(hanBambooDry()));
+ const im=hanBambooReady();if(!im)return;const o=hanBambooGrove,x=o.x,y=o.y,w=o.w,h=o.h;
+ const frame=5+(hanBambooDry()>.55?1:0),sx=frame*hanBambooCellW;
  let light=null;for(const ray of skyLights)if(!light||ray.alpha>light.alpha)light=ray;
- const dx=light?Math.max(-7,Math.min(7,(x-light.x)*.044)):0,dy=light?Math.max(-3,Math.min(3,(y-light.y)*.019)):0;
- const old=ctx.globalAlpha,frame=5+(dry>.5?1:0);
- // Baked diffuse/contact mask anchored to the stalks, not an oval or runtime readback.
- ctx.globalAlpha=opacity*(.33-.10*darkness);
- ctx.drawImage(im,frame*hanBambooCellW,160,hanBambooCellW,48,x-w*.5,y-3,w,4);
- ctx.globalAlpha=opacity*(.18+Math.min(.22,(light?.alpha??0)*.35))*(1-.18*darkness);
- ctx.drawImage(im,frame*hanBambooCellW,160,hanBambooCellW,48,x-w*.5+dx,y-6+dy,w,8);
- ctx.globalAlpha=old;o.shadows++;
+ const cover=solarCloudCoverAt(x,y),direct=seasonEase(clamp01((light?.alpha??0)/.26)),night=clamp01(darkness),soft=(1-direct)+cover*.4;
+ const ray=light?dawnShadowDirection(light,x,y,1,1):{x:0,y:.24};
+ const len=Math.max(5,Math.min(14,h*(.18+Math.max(0,ray.y)*.55))),shift=Math.max(-11,Math.min(11,ray.x*h*.46))*direct;
+ const spread=w*(.77+.09*clamp01(soft));
+ ctx.save();ctx.translate(x,y);
+ // The shadow begins at the actual root baseline, extending away from the sky.
+ // Project the existing baked silhouette (one draw) and use a diffuse strength
+ // in rain or cloud; no canvas filter, readback or per-frame rasterization.
+ ctx.save();ctx.transform(1,0,shift/len,1,0,0);
+ ctx.globalAlpha=opacity*(.23+.14*direct)*(1-.18*night);
+ ctx.drawImage(im,sx,160,hanBambooCellW,48,-spread*.5,-.9,spread,len);
+ ctx.restore();
+ // Small dense root contact under the foot of the culms, independent of sun.
+ ctx.globalAlpha=opacity*(.49-.09*night+.04*clamp01(cover));
+ ctx.drawImage(im,sx+30,160,hanBambooCellW-60,48,-w*.31,-2.15,w*.62,4.35);
+ ctx.restore();o.shadows++;
 }
 function queueHanBamboo(v,flood,add){
  const im=hanBambooReady();if(!im)return;const o=hanBambooGrove;
@@ -53460,7 +53504,7 @@ function rollEvent(excludeBora=false){
  let pool=[winter?NORDOST:0,1,2,4,6+Math.min(10,epoch)]
  if(night())pool.push(5)
  if(epoch===7&&!s.l[28])pool.splice(4,1)
- let valid=pool.filter(x=>x!==s.weather&&!(x===0&&!floodMayStart())&&!(x===NORDOST&&(excludeBora||!naturalBoraAvailable()))&&!(x===13&&!s.l[28])&&!(x===0&&calendarClimate()===1&&firstIceLevelsReady()&&requiredIceAttempt()))
+ let valid=pool.filter(x=>earlyReleaseEventAllowed(x)&&x!==s.weather&&!(x===0&&!floodMayStart())&&!(x===NORDOST&&(excludeBora||!naturalBoraAvailable()))&&!(x===13&&!s.l[28])&&!(x===0&&calendarClimate()===1&&firstIceLevelsReady()&&requiredIceAttempt()))
  return valid[Math.floor(Math.random()*valid.length)]
 }
 const holidays=['Праздник первых цветов','День солнца','Праздник урожая','Ночь огней']
@@ -56624,7 +56668,7 @@ async function startIskra(){
  archive().ridgeReward=mergeRidgeReward(ridgeRecord(),ridgeJournal())
  if(archive().meteorImpact?.stage)prepareMeteor()
  studies.forEach(im=>im.addEventListener('load',()=>{techCache.clear();signature='';updateTech()}))
- if(s.weather===3||s.weather>=6&&s.weather<NORDOST&&s.weather!==6+Math.min(10,epoch)||s.weather===RIDGE_WALKER&&(s.c.world!==0||epoch<5))s.weatherEnd=0
+ if(!earlyReleaseEventAllowed(s.weather)||s.weather===3||s.weather>=6&&s.weather<NORDOST&&s.weather!==6+Math.min(10,epoch)||s.weather===RIDGE_WALKER&&(s.c.world!==0||epoch<5)){s.weatherEnd=0;s.weather=-1;lastEvent=-1}
  const prev=s.e,away=clockNow()-s.time
  offlineTick=true;tick();offlineTick=document.hidden||vkHidden||rotatePhone.matches;render()
  booted=false
@@ -56822,11 +56866,13 @@ function setEra(n){
  plotKey='';advance();s.e=Math.max(1e7,Math.min(1e250,steady()*3600));return apply()
 }
 function disaster(id){
- safe();id=String(id);stopEvents()
- if(['drought','fire','front','gale','ice','meteor'].includes(id)){
+ safe();id=String(id);const special=['drought','fire','front','gale','ice','great-drought'];
+ if(!special.includes(id)){const k=Number(id);if(!Number.isInteger(k)||!events[k]||epoch<0||epoch>1||s.c.world!==0||!earlyReleaseEventAllowed(k)||[NORDOST,DROUGHT_EVENT,FOREST_FIRE_EVENT].includes(k))throw Error('Это событие недоступно в текущей эпохе')}
+ if(special.includes(id)&&id!=='ice'&&id!=='great-drought'&&(epoch<0||epoch>1||s.c.world!==0))throw Error('Выберите I или II эпоху');
+ stopEvents()
+ if(['drought','fire','front','gale','ice'].includes(id)){
   if(id==='ice'&&epoch!==0)setEra(0)
   if(['drought','fire','front','gale'].includes(id)&&epoch>1)setEra(1)
-  if(id==='meteor'&&epoch<4)setEra(4)
  }
  closePanels();archive().introSafeMS=180000
  if(id==='great-drought'){
@@ -57098,7 +57144,7 @@ function menu(label,items,fn){
 }
 const btn=(text,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=labRussian(text);b.onclick=()=>run(fn);body.append(b);return b}
 let lastFrameCount=null,lastFrameTime=performance.now(),realFPS=null
-function update(){if(!booted)return;const n=window.iskraDepthSortStats?.frames,now=performance.now();if(Number.isFinite(n)&&lastFrameCount!==null&&now-lastFrameTime>=1800){realFPS=Math.max(0,Math.round((n-lastFrameCount)*1000/(now-lastFrameTime)));lastFrameCount=n;lastFrameTime=now}else if(Number.isFinite(n)&&lastFrameCount===null){lastFrameCount=n;lastFrameTime=now}const x=status();statusEl.textContent=labRussian('Эпоха '+x.epoch+' · '+seasonWords[x.season]+' · '+dayPartNames[x.part]+' · '+clouds[x.weather]+(x.event>=0?' · '+(events[x.event]?.[0]??''):'')+(realFPS===null?'':' · '+realFPS+' FPS'))}
+function update(){if(!booted)return;refreshReleaseLabEventMenu();const n=window.iskraDepthSortStats?.frames,now=performance.now();if(Number.isFinite(n)&&lastFrameCount!==null&&now-lastFrameTime>=1800){realFPS=Math.max(0,Math.round((n-lastFrameCount)*1000/(now-lastFrameTime)));lastFrameCount=n;lastFrameTime=now}else if(Number.isFinite(n)&&lastFrameCount===null){lastFrameCount=n;lastFrameTime=now}const x=status();statusEl.textContent=labRussian('Эпоха '+x.epoch+' · '+seasonWords[x.season]+' · '+dayPartNames[x.part]+' · '+clouds[x.weather]+(x.event>=0?' · '+(events[x.event]?.[0]??''):'')+(realFPS===null?'':' · '+realFPS+' FPS'))}
 async function run(fn){try{safe();statusEl.textContent=labRussian('Запуск…');await fn();update()}catch(e){statusEl.textContent=labRussian('⚠ '+e.message)}}
 menu('Эпоха',Array.from({length:21},(_,i)=>[i,(i+1)+' · '+(i===0?'Доисторическая':epochs[i]??'Эпоха цивилизации')]),setEra)
 btn('Престиж: показать выбор',()=>{safe();if(epoch>1)throw Error('Выберите I или II эпоху');stopEvents();closePanels();s.sum=Math.max(earlyPrestigeEarnedTarget(),s.sum);s.e=Math.max(1000,s.e);advance();economy();return showEarlyPrestigeOffer()});
@@ -57118,7 +57164,21 @@ btn('Престиж: показать выбор',()=>{safe();if(epoch>1)throw E
  menu('Сезон',seasonWords.map((x,i)=>[i,x]),season)
 menu('Время суток',[['natural','Естественное'],['morning','Утро'],['day','День'],['evening','Вечер'],['night','Ночь']],daytime)
 menu('Погода',[['natural','Естественная'],...clouds.map((x,i)=>[i,x])],weather)
-menu('Событие',[...events.map((x,i)=>[i,x[0]]).filter(x=>![17,19,20].includes(x[0])),['front','Бора: облачный фронт'],['gale','Бора: ураган'],['drought','Засуха'],['great-drought','Великая засуха · II эпоха'],['fire','Лесной пожар'],['ice','Ледниковый период'],['meteor','Падение метеорита']],disaster)
+function releaseLabEventItems(era=epoch){
+ if(era!==0&&era!==1)return [];
+ const rows=[0,1,2,4,5,6+era].filter(id=>earlyReleaseEventAllowed(id,era,0)).map(id=>[id,events[id][0]]);
+ rows.push(['front','Бора: облачный фронт'],['gale','Бора: ураган'],['drought','Засуха'],['fire','Лесной пожар']);
+ rows.push(era===0?['ice','Ледниковый период']:['great-drought','Великая засуха · II эпоха']);return rows
+}
+let releaseLabEventsEra=epoch;
+const releaseLabEventSelect=menu('Событие',releaseLabEventItems(),disaster);
+function refreshReleaseLabEventMenu(){
+ if(releaseLabEventsEra===epoch)return;releaseLabEventsEra=epoch;
+ releaseLabEventSelect.replaceChildren();for(const [id,title] of releaseLabEventItems()){const o=document.createElement('option');o.value=id;o.textContent=labRussian(title);releaseLabEventSelect.append(o)}
+ releaseLabEventSelect.disabled=!releaseLabEventSelect.options.length;
+}
+releaseLabEventSelect.disabled=!releaseLabEventSelect.options.length;
+
 btn('Завершить событие',stopEvents);btn('Вернуть естественную погоду / время',natural)
 menu('Бонус',[[0,'Энергия'],[1,'Усиление тапа'],[2,'Усиление выработки'],...Object.entries(rareStarTypes).map(([k,v])=>[k,v.name])],bonus)
 menu('Путешественники во времени',guests.map((x,i)=>[i,x]).filter(([i])=>guestEnabled(i)&&guestCanVisit(i)),guest)

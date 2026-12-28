@@ -3246,17 +3246,39 @@ document.addEventListener('DOMContentLoaded',()=>{
   }).catch(()=>{if(atlas===im){atlas=null;ready=false;nextRetry=performance.now()+Math.min(30000,500*2**Math.min(6,n))}}).finally(()=>{if(atlas===im||atlas===null)loading=false});
   return false
  }
- function draw(p,x,y,h,bearing){
+ 
+ // ISKRA_HAN_FAR_ROAD_GAIT_LOD_V1. Surveyed red box (128..188 logical
+ // depth), only the painted central gate-to-fork curve. Keep full gait
+ // for nearby actors, special workers, interactions and traffic dodges.
+ const hanFarRoadLOD={draws:0,animated:0,mask:0,frame:12};
+ function hanFarRoadStaticGait(p,x,y,moving,action){
+  if(window.iskraHanFarRoadLODOptOut||!moving||action||!p.onValleyRoute||
+    p.weapon||p.farmCargo||p.cargo||p.camper||p.expeditionPose||p.trailShelter||
+    y<128.1||y>187.8||x<179||x>210)return false;
+  let left=188,right=199,lo=128.1,hi=143;
+  if(y>=185){left=194;right=196;lo=185;hi=201}
+  else if(y>=166){left=196;right=194;lo=166;hi=185}
+  else if(y>=154){left=202;right=196;lo=154;hi=166}
+  else if(y>=143){left=199;right=202;lo=143;hi=154}
+  const t=(y-lo)/(hi-lo),center=left+(right-left)*t*t*(3-2*t);
+  // Same cubic easeX as roadLink(), with enough room for both shoulders.
+  return Math.abs(x-center)<=5;
+ }
+ window.iskraHanFarRoadLODStats=()=>({draws:hanFarRoadLOD.draws,animated:hanFarRoadLOD.animated,phaseCalculationsSkipped:hanFarRoadLOD.draws,staticFrame:hanFarRoadLOD.frame,distinctPoseCells:hanFarRoadLOD.mask.toString(2).replace(/0/g,'').length,zone:[128.1,187.8],enabled:!window.iskraHanFarRoadLODOptOut});
+
+function draw(p,x,y,h,bearing){
   if(!active()||!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(h)||h<=0)return false;
   if(!load()){missing++;return false}
   const direction=[3,0,1,2][Math.round((((bearing??p.yaw64??32)%64)+64)%64/16)%4];
   const appearance=(p.hanExtraAppearance??p.j??0)&1;
-  const phase=Number.isFinite(p.trailStep)?p.trailStep:Number.isFinite(p.walk)?p.walk*2.7/16:performance.now()/1000;
+  
   const moving=!!p.moving&&!calamityReduced(),action=p.fall?'fall':p.attack?'attack':p.greet?'greet':null,act=!!(action&&actionBank?.ready);
+  const far=hanFarRoadStaticGait(p,x,y,moving,action);
+  const phase=far?0:Number.isFinite(p.trailStep)?p.trailStep:Number.isFinite(p.walk)?p.walk*2.7/16:performance.now()/1000;
   if(action&&!act)actionStats.waiting++;
   const falling=act&&action==='fall',idle=!moving&&!act;
   const idleAtlas=idle?window.iskraHanIdlePose?.(0):null;if(idle&&!idleAtlas){missing++;return false}
-  const frame=falling?Math.round(clamp01(p.fallProgress??0)*(actionFrames-1)):act?((Math.floor((p.gait??phase*20)*.50)%actionFrames)+actionFrames)%actionFrames:moving?((Math.floor(phase*30)%30)+30)%30:30;
+  const frame=falling?Math.round(clamp01(p.fallProgress??0)*(actionFrames-1)):act?((Math.floor((p.gait??phase*20)*.50)%actionFrames)+actionFrames)%actionFrames:moving?(far?hanFarRoadLOD.frame:((Math.floor(phase*30)%30)+30)%30):30;
   const poseAtlas=idle?idleAtlas:falling?actionBank.falling:act?actionBank.poses:atlas,poseRow=idle?appearance:appearance*4+direction+(act&&action==='attack'?8:0);
   const height=h*1.14,sw=falling?fallW:S,sh=falling?fallH:S,w=height*aspect*sw/S,bodyH=height*sh/S,dx=-w*.5,dy=-height*.927,sx=(idle?direction:frame)*sw,sy=poseRow*sh;
   const manual=window.iskraHanWarStateOptOut!==true&&mobileMeadow.matches&&!!p.weapon&&!p.farmCargo&&!(p.social>21),oldAlpha=ctx.globalAlpha;
@@ -3269,7 +3291,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(p.farmCargo){ctx.save();ctx.translate(x,y);ctx.scale(h*aspect,h);drawFarmCarry(ctx,p);ctx.restore()}
   if(p.social>21)oval(x+h*.12*aspect,y-h*1.12,h*.115*aspect,h*.10,'#fff5d5');
   if(manual)ctx.globalAlpha=oldAlpha;else ctx.restore();draws++;if(moving)walking++;else standing++;
-  recent.set(p.j??0,{frame,moving,idle,direction,appearance,x,y,action:act?action:null});return true
+  if(far){hanFarRoadLOD.draws++;hanFarRoadLOD.mask|=1<<(appearance*4+direction)}else if(moving&&!act)hanFarRoadLOD.animated++;
+ recent.set(p.j??0,{frame,moving,idle,direction,appearance,x,y,farLOD:far,action:act?action:null});return true
  }
  window.iskraHanExtraWalker=draw;
  window.iskraFirstPoseFrame=(role,yaw,col,frames)=>{if(!/^(man|woman|wait|idle|elder|keeper|basket|grain|water|bread|wood|pot|smith|build|chop)$/.test(role))return;let a=firstFrames.get(role);if(!a){a={frames,used:new Set()};firstFrames.set(role,a)}a.used.add(col)};
