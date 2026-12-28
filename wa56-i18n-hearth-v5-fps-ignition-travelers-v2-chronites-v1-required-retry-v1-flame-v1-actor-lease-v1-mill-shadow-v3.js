@@ -4610,7 +4610,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   // the exact selected photo plate, not an old schematic or separate oval.
   const v=earthVisual(),s=scene(v);return crop(0,s.t>.5?s.b:s.a,j)||oldFrame.apply(this,arguments)
  };
- function pair(kind,s,j,dst){const a=crop(kind,s.a,j),b=crop(kind,s.b,j);if(!a)return null;hanStaticPair(kind===0?hanDroughtHomeWear(a):a,kind===0?hanDroughtHomeWear(b):b,s.t,dst);return s.t>.5?b:a}
+ function pair(kind,s,j,dst,bright=false){const a=crop(kind,s.a,j),b=crop(kind,s.b,j);if(!a)return null;
+  const aa=kind===1&&bright?hanHighlightedHutGlow(a):a,bb=kind===1&&bright?hanHighlightedHutGlow(b):b;
+  hanStaticPair(kind===0?hanDroughtHomeWear(aa):aa,kind===0?hanDroughtHomeWear(bb):bb,s.t,dst);return s.t>.5?bb:aa}
  function rims(j,s,x,y,dst){const cover=solarCloudCoverAt(x,y),opacity=ctx.globalAlpha,lights=hanHutRearLights(),parts=[];ctx.save();ctx.globalCompositeOperation='screen';
   for(const l of lights){const strength=hanHutRimLighting(l,cover)*(l.lunar?.68:.84);if(strength<.012)continue;const side=hanRearDirection(l,x),d=Math.min(1,Math.floor(side)),f=side-d;
    for(const [sn,mix] of s.a===s.b?[[s.a,1]]:[[s.a,1-s.t],[s.b,s.t]])for(const [dir,blend] of [[d,1-f],[d+1,f]]){
@@ -4622,10 +4624,10 @@ document.addEventListener('DOMContentLoaded',()=>{
   const s=scene(v),dst=hanHutRect(x,y,h),im=crop(0,s.a,j);if(!im)return false;
   if(flood)floodDecorRipples(flood,x,y,dst,im,null,17);
   ctx.save();clipFloodBuilding(flood,y,x,17);pair(0,s,j,dst);rims(j,s,x,y,dst);if(!flood)paintLocalGlazeSprite(im,dst);
-  const mix=seasonEase(clamp01((darkness-.17)/.67))*hanDroughtWindowPresence(id);if(mix>.005){
-   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha*=mix;pair(1,s,j,dst);if(!uncovered&&(id===4||id===11))pair(1,s,j,dst);ctx.restore();
+  const bright=hanHutIsHighlighted(id,x,y),mix=seasonEase(clamp01((darkness-.17)/.67))*hanDroughtWindowPresence(id);if(mix>.005){
+   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha*=mix;pair(1,s,j,dst,bright);if(!uncovered&&(id===4||id===11))pair(1,s,j,dst,bright);ctx.restore();
    // Only uncovered windows enter native after-dark emission, as previously.
-   if(uncovered){const glow=crop(1,s.t>.5?s.b:s.a,j),rec=hanHutEmissionRecords[hanHutEmissionCount]??(hanHutEmissionRecords[hanHutEmissionCount]={});hanHutEmissionCount++;rec.glow=glow;rec.x=x;rec.y=y;rec.dest=dst;rec.alpha=mix}
+   if(uncovered){const raw=crop(1,s.t>.5?s.b:s.a,j),glow=bright?hanHighlightedHutGlow(raw):raw,rec=hanHutEmissionRecords[hanHutEmissionCount]??(hanHutEmissionRecords[hanHutEmissionCount]={});hanHutEmissionCount++;rec.glow=glow;rec.x=x;rec.y=y;rec.dest=dst;rec.alpha=mix}
    diag.windows++;
   }
   ctx.restore();diag.draws++;diag.ids[id]=(diag.ids[id]??0)+1;diag.night=darkness;return true;
