@@ -11942,7 +11942,7 @@ function addProducedEnergy(x,onlinePart=x,isTap=false){
 const doubleIncomeRelics=Object.freeze([0,10,20])
 const doubleIncomeGuests=Object.freeze([2,5])
 const doubleIncomeGuestMs=90000
-const doubleIncomeVfx=new Map()
+const doubleIncomeVfx=new Map(),lateNormalIncomeVfx=new Map()
 const doubleLateEarned=new Float64Array(30)
 let doubleLateSeconds=0,doubleLateState=null,doubleLateEra=-1
 function canDoubleIncome(){return !offlineTick&&!document.hidden&&!vkHidden&&!overlayPause&&!rotatePhone.matches}
@@ -11964,7 +11964,7 @@ function recordDoubleIncome(i,amount){
  doubleIncomeVfx.set(i,{at:performance.now(),amount,critical:true})
 }
 function clearDoubleIncome(){
- doubleIncomeVfx.clear();doubleLateEarned.fill(0);doubleLateSeconds=0;doubleLateState=null
+ doubleIncomeVfx.clear();lateNormalIncomeVfx.clear();doubleLateEarned.fill(0);doubleLateSeconds=0;doubleLateState=null
 }
 function settleDoubleLate(at,dt,scale,passive,hearth){
  passive*=nightRestFactor(at+dt*500)
@@ -11990,8 +11990,9 @@ function settleDoubleLate(at,dt,scale,passive,hearth){
   if(!completed)continue
   if(i===5&&doubleLateEarned[i]>0)mineGemRecordPaid(3000)
 const extra=doubleIncomeRoll(doubleLateEarned[i],artCrit(i,at+seconds*1000,chance))
-  if(extra){add(extra);recordDoubleIncome(i,extra*2)}
-  doubleLateEarned[i]=rate*left
+  if(extra){add(extra);recordDoubleIncome(i,extra*2);lateNormalIncomeVfx.delete(i)}
+else if(doubleLateEarned[i]>0)lateNormalIncomeVfx.set(i,{at:performance.now(),amount:doubleLateEarned[i]})
+doubleLateEarned[i]=rate*left
  }
  doubleLateSeconds=completed?left:doubleLateSeconds+seconds
  return dt*scale*(passiveBase*passive+hearth)
@@ -40338,8 +40339,8 @@ const worldHudCanvas=document.getElementById('worldHudCanvas')
 const worldHudLayer={q:null,camera:null,owner:null,era:-1,mode:0,at:-Infinity,dirty:null}
 function paintWorldHud(q,ms,mode){
  if(mode===1){paintSparkSources(ms,q);paintFirstHearthArrow(ms,q);paintDoubleIncomeLabels(ms,q,mode);paintLaterDoubleTaps(ms,q)}
- else if(mode===2){paintLateSourceHud(q);paintDoubleIncomeLabels(ms,q,mode);paintLaterDoubleTaps(ms,q)}
- else{paintLateSourceHud(q);paintLaterDoubleTaps(ms,q);paintDoubleIncomeLabels(ms,q,mode)}
+ else if(mode===2){paintLateSourceHud(q);paintLateSourceIncomeLabels(ms,q);paintDoubleIncomeLabels(ms,q,mode);paintLaterDoubleTaps(ms,q)}
+ else{paintLateSourceHud(q);paintLateSourceIncomeLabels(ms,q);paintLaterDoubleTaps(ms,q);paintDoubleIncomeLabels(ms,q,mode)}
 }
 function worldHudNeedsWorldOrder(){
  // The cinematic grades over both the map and its HUD, by design.
@@ -40382,8 +40383,8 @@ function worldHudBounds(m,ms,mode){
   if(mode===1){
    const base=y-h*.80*z-5,manual=i===0&&tapHudActive(ms),payout=sparkVfx.get(i);
    if(!doubleIncomeVfx.has(i))label(payout,base,payout?.first?1500:850,13,y);
-   
-  }
+
+}else label(lateNormalIncomeVfx.get(i),lateSourceIncomeBase(i,y,h,ms),850,13);
   if(!i)markTapHudBounds(ms,mark)
  const paid=doubleIncomeVfx.get(i);if(paid&&ms>=paid.at&&ms-paid.at<criticalTapLifetime){
   const lane=criticalSourceLane(i,y,h,ms,mode),a=Math.max(29,lane-22*tapHudPixelY())-42,b=lane+40;
@@ -40415,7 +40416,12 @@ function worldHudBoundsNative(m,ms,mode){
   if(mode===1&&sparkVfx.has(i)){
    const b=y-h*.80*z-5
    mark(y+(Math.max(13,b-65)-y-12)/z,y+(Math.max(13,b)-y+12)/z)
-  }
+}else if(mode!==1){
+const paid=lateNormalIncomeVfx.get(i);
+if(paid&&ms>=paid.at&&ms-paid.at<850){
+const b=lateSourceIncomeBase(i,y,h,ms);mark(Math.max(13,b-13)-15,Math.max(13,b)+15)
+}
+}
   if(!i)markTapHudBounds(ms,mark)
  const paid=doubleIncomeVfx.get(i);if(paid&&ms>=paid.at&&ms-paid.at<criticalTapLifetime){
   const lane=criticalSourceLane(i,y,h,ms,mode),a=Math.max(29,lane-22*tapHudPixelY())-42,b=lane+40;
@@ -43757,6 +43763,20 @@ function paintLateSourceHud(pen=ctx){
   pen.fillStyle='#ebba70';pen.beginPath()
   for(let j=0;j<bars.length;j+=3){pen.moveTo(bars[j]+.69,bars[j+1]);pen.arc(bars[j],bars[j+1],.69,0,Math.PI*2)}
   pen.fill()
+ }
+ pen.restore()
+}
+// Render the measured, already-credited normal production window, not a second credit.
+function lateSourceIncomeBase(i,y,h,ms){return y-h*.80-5-(i===0&&tapHudActive(ms)?6*tapHudPixelY():0)}
+function paintLateSourceIncomeLabels(ms,pen=ctx){
+ if(!lateNormalIncomeVfx.size)return;
+ pen.save();pen.textAlign='center';pen.textBaseline='middle';pen.lineJoin='round';
+ const quiet=calamityReduced()||criticalMotionPreference.matches;
+ for(const [i,p] of lateNormalIncomeVfx){
+  const age=ms-p.at;if(age>=850){lateNormalIncomeVfx.delete(i);continue}
+  const a=targets[i];if(age<0||!a||!s.l[i])continue;
+  const [x,y,,h]=a,manual=i===0&&tapHudActive(ms),u=Math.max(17,Math.min(W-17,x+(manual?24:0)));
+  paintSparkIncomeLabel(p,ms,u,lateSourceIncomeBase(i,y,h,ms),quiet,850,13,pen);
  }
  pen.restore()
 }
@@ -50461,15 +50481,21 @@ function tribeTapSpeechChoose(weights,state,seed){
  if(candidates.length)return candidates.reduce((a,b)=>(ranks.get(a[0])??-1)<(ranks.get(b[0])??-1)?a:b)[0];
  return (state.last??-1)+1<tribeTapSpeechCount?(state.last??-1)+1:0;
 }
+const tribeTapSpeechDisplay={owner:null,serial:-1,until:0,timer:null};
 function tribeFaceSpeakTap(d,p,plan){
  const state=d.faceSpeechV2??=(tribeTapSpeechRestore());
  const id=tribeTapSpeechChoose(tribeTapSpeechWeights(d,p,plan),state,p.seed||1),old=state.used.indexOf(id);
  if(old>=0)state.used.splice(old,1);
  state.used.push(id);state.last=id;state.serial=(state.serial+1)%1e9;
+ const display=tribeTapSpeechDisplay;display.owner=state;display.serial=state.serial;display.until=performance.now()+5000;
+ if(display.timer!==null)clearTimeout(display.timer);
+ const serial=state.serial;
+ display.timer=setTimeout(()=>{if(display.owner===state&&display.serial===serial){display.timer=null;display.until=0;tribeFaceTapPaintWarning(d)}},5000);
  return id;
 }
 function tribeFaceSpokenTap(d){
- return tribeTapSpeechText(d.faceSpeechV2?.last??null);
+ const state=d.faceSpeechV2,display=tribeTapSpeechDisplay;
+ return state&&display.owner===state&&display.serial===state.serial&&performance.now()<display.until?tribeTapSpeechText(state.last):'';
 }
 
 function tribeFaceTapPaintWarning(d){
