@@ -4935,7 +4935,7 @@ html body #mobileDevelopment #eventTray :is(h3,p,li){font-size:var(--read-body)!
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-rotor-bitmap-lab-v1.js?v=1"></script>
-<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=33"></script>
+<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=34"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -9095,10 +9095,56 @@ function droughtResidentPresence(j,share=droughtLifeShare()){
  return 1-droughtLifeEase(share,first,first+.22)
 }
 function hanDroughtAbandonBand(id,share=droughtLifeShare()){
- const limits=id==='mill'?[.18,.52]:id==='saw'?[.31,.67]:id==='farm'?[.42,.84]:null;
+ const limits=id==='mill'?[.18,.52]:id==='saw'?[.31,.67]:id==='farm'?[.42,.84]:id==='forge'?[.39,.79]:id==='mine'?[.45,.85]:null;
  return limits?Math.round(droughtLifeEase(share,...limits)*60):0
 }
 function droughtBirdPresence(share=droughtLifeShare()){return 1-droughtLifeEase(share,.07,.53)}
+// ISKRA_HAN_DROUGHT_HOUSE_WEAR_V1 — shared, bounded per-original facade
+// grading; no per-frame filters, no source changes, no new texture downloads.
+const hanDroughtHomeVariants=new WeakMap();
+function hanDroughtWindowPresence(id,share=droughtLifeShare()){
+ const n=((Number(id)||0)%7+7)%7;
+ return 1-droughtLifeEase(share,.25+n*.027,.74+n*.028)
+}
+function hanDroughtHomeWear(im,share=droughtLifeShare()){
+ const band=Math.round(droughtLifeEase(share,.10,.92)*8);if(!im||!band)return im;
+ const old=hanDroughtHomeVariants.get(im);if(old?.band===band)return old.image;
+ const w=im.naturalWidth||im.width,h=im.naturalHeight||im.height;
+ if(!w||!h)return im;
+ const c=Object.assign(document.createElement('canvas'),{width:w,height:h}),q=c.getContext('2d'),f=band/8;
+ q.filter='saturate('+(1-.57*f)+') sepia('+(.36*f)+') brightness('+(1-.13*f)+') contrast('+(1+.09*f)+')';q.drawImage(im,0,0,w,h);q.filter='none';
+ q.globalCompositeOperation='source-atop';q.fillStyle='rgba(181,142,92,'+(.15*f)+')';q.fillRect(0,0,w,h);
+ // Faint pale dust and hairline timber/plaster marks, on the original alpha.
+ // Deterministic grain preserves the silhouette and never changes hit areas.
+ const rnd=n=>{let v=Math.imul(n+31,1664525);v^=v>>>13;return(v>>>0)/4294967296};
+ for(let j=0;j<20;j++){
+  const x=w*(.12+.76*rnd(j*7)),y=h*(.24+.64*rnd(j*7+1));
+  q.fillStyle='rgba(230,197,143,'+(.065*f+.08*f*rnd(j*7+2))+')';q.beginPath();q.ellipse(x,y,w*(.02+.063*rnd(j*7+3)),h*(.006+.012*rnd(j*7+4)),(.5-rnd(j*7+5))*.6,0,Math.PI*2);q.fill()
+ }
+ q.lineCap='round';q.lineJoin='round';
+ for(let j=0;j<8;j++){
+  const u=w*(.18+.65*rnd(j*11+45)),v=h*(.52+.32*rnd(j*11+46)),len=h*(.018+.046*rnd(j*11+47));
+  q.strokeStyle='rgba(61,43,29,'+(.30*f)+')';q.lineWidth=Math.max(.55,w*.005);q.beginPath();q.moveTo(u,v);q.lineTo(u-w*.008,v+len*.34);q.lineTo(u+w*.018,v+len*.68);q.lineTo(u+w*.012,v+len);q.stroke()
+ }
+ q.globalCompositeOperation='source-over';hanDroughtHomeVariants.set(im,{band,image:c});return c
+}
+
+// ISKRA_HAN_DROUGHT_EMPTY_V1 — visual evacuation only. Authoritative jobs,
+// quest/war state, currency, sources and timers continue unchanged.
+function hanDroughtVillagePresence(share=droughtLifeShare()){return 1-droughtLifeEase(share,.58,.94)}
+function hanDroughtMarketPresence(share=droughtLifeShare()){return 1-droughtLifeEase(share,.58,.75)}
+function hanDroughtMarketClosing(){return droughtLifeShare()>=.58}
+function hanDroughtDepthPresence(o,share=droughtLifeShare()){
+ if(!share)return 1;
+ if(o.kind===3||o.kind===4||o.kind===10||o.kind===13)return hanDroughtVillagePresence(share);
+ const id=typeof o.id==='string'?o.id:'';
+ if(/^(shop-person-|han-market-visitor-)/.test(id))return hanDroughtMarketPresence(share);
+ if(/^(han-temple-monk-|han-barracks-training-|tree-woodcutter-haul|farm-worker-|historical-guest-|time-guest-echo|guest-|quest-actor-|quest-(?!prop-)|builder-|trade-|camp-keeper-)/.test(id))return hanDroughtVillagePresence(share);
+ return 1;
+}
+let hanDroughtRenderShare=0;
+const hanDroughtEmptyClip=new Path2D();hanDroughtEmptyClip.rect(-20,-20,1,1);
+
 
 function greatDroughtRemain(p=activeGreatDrought()){return Math.max(0,GREAT_DROUGHT_MS-(p?.elapsed??0))}
 function greatDroughtBudget(balance=s.e,rate=iceCurrentIncome(),prestige=earlyClimateCycle(1)>0?Math.max(1,prestigeMultiplier(s.m,1)):1){return Math.max(1,Math.ceil(Math.min(1e300,Math.max(0,balance)+Math.max(0,rate)*GREAT_DROUGHT_RESERVE/Math.max(1,prestige))))}
@@ -9114,7 +9160,7 @@ function greatDroughtNotices(){
  if(!greatDroughtCanPlay())return;
  const p=archive().greatDroughtV1;if(!p)return;
  if(activeGreatDrought()&&!p.briefSeen){
-  p.briefSeen=true;greatDroughtClock.brief=p;save();show('Великая засуха','<p>Река и рисовые поля высыхают. За 5 минут активной игры накопите запас энергии, чтобы наполнить водохранилище и спасти поселение.</p><p><b>'+fmt(p.goal,true)+' ϟ</b> — необходимый запас для спасения долины. В первом цикле собрать его очень сложно.</p><p>Развивайте источники и используйте их способности. Событие не движется в закрытой игре.</p>');return
+  p.briefSeen=true;greatDroughtClock.brief=p;save();show('Великая засуха','<p>Река и рисовые поля высыхают. За 5 минут активной игры накопите запас энергии, чтобы наполнить водохранилище и спасти поселение.</p><p><b>'+fmt(p.goal,true)+' ϟ</b> — необходимый запас для спасения долины. В первом цикле собрать его очень сложно.</p><p>Развивайте источники и используйте их способности. Событие не движется в закрытой игре.</p><p>'+esc(fuelBurnClimateWord())+'</p>');return
  }
  if(weeklyReleaseWon()){
   const snap=weeklyReleaseSnapshot(p);if(!p.receiptSeen){showWeeklyReleasePanel();return}
@@ -9202,7 +9248,7 @@ function showEarlyPrestigeOffer(){
  const era=epoch,run=s.c.runs,name=era===0?'Ледниковый период':'Великая засуха';
  const same=()=>earlyPrestigeEligible()&&epoch===era&&s.c.runs===run;
  const mul=ru.format(prestigeMultiplier(s.m+Math.max(1,bonus()),era));
- show('Престиж доступен','<div id="earlyPrestigeCopy"><p>Престиж не обязателен. Вы можете закрыть окно, продолжить копить энергию и подготовиться. Бонус престижа: <b>×'+mul+'</b>.</p><p>Если продолжите, начнётся <b>'+name+'</b>. Попробуйте выжить за <b>5 минут</b>. Потребуется очень большая сумма энергии, которую в первом цикле накопить очень сложно.</p><p>'+(earlyClimateCycle(era)===0?'Победа именно в первом цикле даст уникальный артефакт. Новый шанс получить его будет только после полного сброса игры.':'Шанс получить уникальный артефакт был только в первом цикле. Повторный шанс — только после полного сброса игры.')+'</p><p>Неудача или отказ: новый цикл в этой эпохе.</p><div id="earlyPrestigeActions"><button type="button" class="trail" id="earlyPrestigeContinue">Продолжить</button><button type="button" class="trail" id="earlyPrestigeReset">Выполнить сброс без '+(era===0?'ледникового периода':'засухи')+'</button></div></div>');
+ show('Престиж доступен','<div id="earlyPrestigeCopy"><p>Престиж не обязателен. Вы можете закрыть окно, продолжить копить энергию и подготовиться. Бонус престижа: <b>×'+mul+'</b>.</p><p>Если продолжите, начнётся <b>'+name+'</b>. Попробуйте выжить за <b>5 минут</b>. Потребуется очень большая сумма энергии, которую в первом цикле накопить очень сложно.</p><p>'+esc(fuelBurnClimateWord())+'</p><p>'+(earlyClimateCycle(era)===0?'Победа именно в первом цикле даст уникальный артефакт. Новый шанс получить его будет только после полного сброса игры.':'Шанс получить уникальный артефакт был только в первом цикле. Повторный шанс — только после полного сброса игры.')+'</p><p>Неудача или отказ: новый цикл в этой эпохе.</p><div id="earlyPrestigeActions"><button type="button" class="trail" id="earlyPrestigeContinue">Продолжить</button><button type="button" class="trail" id="earlyPrestigeReset">Выполнить сброс без '+(era===0?'ледникового периода':'засухи')+'</button></div></div>');
  const firstShow=!earlyPrestigeOfferSeen();
  archive().earlyPrestigeOfferV1={era,run};
  earlyPrestigeHudRefresh();
@@ -11186,10 +11232,10 @@ function productionNightEdges(start,end){
  }
  return edges
 }
-function mysticFound(i){return (archive()?.mystic?.[i]?.[0]||0)>0}
+function mysticFound(i){return i!==14&&(archive()?.mystic?.[i]?.[0]||0)>0}
 function mysticBoostRemaining(at=clockNow()){
  const v=archive()?.mysticBoost
- return v&&v.run===s.c.runs&&at>=v.from?Math.max(0,v.until-at):0
+ return v&&v.id!==14&&v.run===s.c.runs&&at>=v.from?Math.max(0,v.until-at):0
 }
 function mysticProductionFactor(i,at=clockNow()){
  let f=mysticBoostRemaining(at)>0?1.20:1
@@ -11671,6 +11717,19 @@ function offlineFuelNumber(v){return v.toLocaleString(offlineFuelLang(),{maximum
 function offlineFuelTime(ms){const mins=Math.floor(ms/60000);return Math.floor(mins/60)+' '+offlineFuelWord(12)+' '+mins%60+' '+offlineFuelWord(13)}
 // ISKRA_FUEL_BURN_V1: explicit, one-shot conversion, not simulated elapsed time.
 const fuelBurnCost=100;
+/* ISKRA_FUEL_CLIMATE_LOCK_V1 */
+const fuelBurnClimateCopy={
+ ru:'Во время испытания мгновенное сжигание запаса дров за хрониты недоступно.',
+ en:'During the challenge, you cannot instantly burn your firewood reserve for chronites.',
+ de:'Während der Prüfung kannst du den Brennholzvorrat nicht sofort für Chroniten verbrennen.',
+ fr:'Pendant l’épreuve, vous ne pouvez pas brûler instantanément la réserve de bois contre des chronites.',
+ it:'Durante la prova non puoi bruciare istantaneamente la riserva di legna usando i croniti.',
+ zh:'挑战期间，无法消耗时晶立即烧掉柴火储备。',
+ tr:'Sınav sırasında kronit harcayarak odun stoğunu anında yakamazsın.'
+};
+function fuelBurnClimateWord(){return fuelBurnClimateCopy[offlineFuelLang()]||fuelBurnClimateCopy.ru}
+function fuelBurnClimateBlocked(){return !!(activeFirstIce()||activeGreatDrought())}
+
 const fuelBurnCopy={
  ru:['Сжечь все дрова за 100 хронитов','Сжечь весь запас?','Вы получите сейчас:','Списано будет 100 хронитов. Все доставленные вязанки сгорят. Ожидающая доставки вязанка останется. Расчёт по устойчивой выработке без временных усилений, за вычетом финансирования войны и чуда.','Подтвердить за 100 хронитов','Назад','Условия изменились. Проверьте сумму ещё раз.','Не удалось сохранить. Дрова и хрониты сохранены.','Получено энергии:','Выработка:','На баланс поступит не меньше:'],
  en:['Burn all firewood for 100 chronites','Burn the whole reserve?','You will receive now:','100 chronites will be spent. All delivered bundles will burn; the bundle awaiting delivery remains. Based on sustainable production without temporary boosts, less war and wonder funding.','Confirm for 100 chronites','Back','Conditions changed. Check the amount again.','Could not save. Your firewood and chronites are unchanged.','Energy received:','Energy generated:','Your balance will receive at least:'],
@@ -11681,7 +11740,7 @@ const fuelBurnCopy={
  tr:['Tüm odunu 100 kronit karşılığında yak','Tüm stok yakılsın mı?','Hemen alacağın enerji:','100 kronit harcanacak. Teslim edilmiş tüm demetler yanacak; teslimat bekleyen demet kalacak. Geçici takviyeler hariç sürdürülebilir üretimden savaş ve harika finansmanı düşülür.','100 kronit karşılığında onayla','Geri','Koşullar değişti. Tutarı yeniden kontrol et.','Kaydedilemedi. Odunun ve kronitlerin korundu.','Alınan enerji:','Üretilen enerji:','Bakiyene en az şu tutar eklenir:']
 };
 function fuelBurnWord(i){return (fuelBurnCopy[offlineFuelLang()]||fuelBurnCopy.ru)[i]}
-function fuelBurnEligible(){return booted&&saveOK&&clockTrusted&&offlineFuelEra()&&s.c.world===0&&!window.iskraBootPreview&&!offlineTick&&!document.hidden&&!vkHidden&&!overlayPause&&!rotatePhone.matches&&!firstHearthUnlit()&&!activeFirstIce()&&!activeGreatDrought()&&comfortTutorialDone()&&offlineFuelCanGenerate()&&timeline().earned>=fuelBurnCost}
+function fuelBurnEligible(){return booted&&saveOK&&clockTrusted&&offlineFuelEra()&&s.c.world===0&&!window.iskraBootPreview&&!offlineTick&&!document.hidden&&!vkHidden&&!overlayPause&&!rotatePhone.matches&&!firstHearthUnlit()&&!fuelBurnClimateBlocked()&&comfortTutorialDone()&&offlineFuelCanGenerate()&&timeline().earned>=fuelBurnCost}
 function fuelBurnRate(at){
  const {factors:f}=economicModel(true,epoch);let rate=0;
  const result=tribeCampaignOutcome(),warResult=result>0?1.5:result<0?.5:1;
@@ -11710,8 +11769,10 @@ function fuelBurnPersist(){
 function fuelBurnCommit(q){
  // The caller must re-quote after its ordinary active tick. Keep the
  // durable update free of income-side effects until all fields are stored.
- const current=fuelBurnQuote();if(!fuelBurnSame(q,current))return 'changed';
+ if(fuelBurnClimateBlocked())return 'changed';
+ const current=fuelBurnQuote();if(fuelBurnClimateBlocked()||!fuelBurnSame(q,current))return 'changed';
  const {t,f,campaign,build,gross,war,wonder,credited}=current,old={e:s.e,sum:s.sum,wallet:t.earned,free:f.freeMs,paid:f.paidMs,spent:f.spentChronites,campaign:campaign?.ownFunded,build:build?.funded};
+ if(fuelBurnClimateBlocked())return 'changed';
  t.earned-=fuelBurnCost;f.freeMs=0;f.paidMs=0;f.spentChronites+=fuelBurnCost;s.e+=credited;s.sum+=gross;
  if(campaign)campaign.ownFunded=Math.min(1e85,campaign.ownFunded+war);
  if(build)build.funded=Math.min(build.goal,build.funded+wonder);
@@ -11727,11 +11788,11 @@ function fuelBurnCommit(q){
 function fuelBurnAmount(n){return n.toLocaleString(offlineFuelLang(),{maximumFractionDigits:20})+' ϟ'}
 function fuelBurnConfirm(q,changed=false){
  if(!modal.open)return;
- if(!q){offlineFuelPanel(true);return}
+ if(fuelBurnClimateBlocked()||!q){offlineFuelPanel(true);return}
  title.textContent=fuelBurnWord(1);
  info.innerHTML=(changed?'<p>'+esc(fuelBurnWord(6))+'</p>':'')+'<p>'+esc(fuelBurnWord(q.build?10:2))+' <b>'+esc(fuelBurnAmount(q.credited))+'</b>'+(q.gross!==q.credited?'<br>'+esc(fuelBurnWord(9))+' <b>'+esc(fuelBurnAmount(q.gross))+'</b>':'')+'</p><p>'+esc(fuelBurnWord(3))+'</p><p><button id="fuelBurnConfirm" type="button">'+esc(fuelBurnWord(4))+'</button> <button id="fuelBurnBack" type="button">'+esc(fuelBurnWord(5))+'</button></p>';
  const b=document.getElementById('fuelBurnConfirm');document.getElementById('fuelBurnBack').onclick=()=>offlineFuelPanel(true);
- b.onclick=ev=>{if(!ev.isTrusted||b.disabled||!modal.open||document.getElementById('fuelBurnConfirm')!==b)return;b.disabled=true;tick();const latest=fuelBurnQuote();if(!fuelBurnSame(q,latest)){fuelBurnConfirm(latest,true);return}const result=fuelBurnCommit(latest);if(result==='changed'){fuelBurnConfirm(fuelBurnQuote(),true);return}offlineFuelPanel(true);const p=document.createElement('p');p.textContent=result==='ok'?fuelBurnWord(8)+' '+fuelBurnAmount(latest.credited):fuelBurnWord(7);info.prepend(p)}
+ b.onclick=ev=>{if(!ev.isTrusted||b.disabled||!modal.open||document.getElementById('fuelBurnConfirm')!==b)return;if(fuelBurnClimateBlocked()){offlineFuelPanel(true);return}b.disabled=true;tick();if(fuelBurnClimateBlocked()){offlineFuelPanel(true);return}const latest=fuelBurnQuote();if(!fuelBurnSame(q,latest)){fuelBurnConfirm(latest,true);return}const result=fuelBurnCommit(latest);if(result==='changed'){fuelBurnConfirm(fuelBurnQuote(),true);return}offlineFuelPanel(true);const p=document.createElement('p');p.textContent=result==='ok'?fuelBurnWord(8)+' '+fuelBurnAmount(latest.credited):fuelBurnWord(7);info.prepend(p)}
 }
 
 // ISKRA_FUEL_RESERVE_SIMPLE_V1: one actual reserve, one next delivery, one option.
@@ -11746,10 +11807,10 @@ const fuelReservePanelCopy={
 };
 function fuelReservePanelWord(i){return (fuelReservePanelCopy[offlineFuelLang()]||fuelReservePanelCopy.ru)[i]}
 function offlineFuelPanel(refresh=false){
- const f=offlineFuelState(),stock=f.freeMs+f.paidMs;
- const html='<p>'+esc(fuelReservePanelWord(0))+': <b id="fuelReserveCurrent">'+esc(offlineFuelTime(stock))+'</b></p><p id="fuelDeliveryStatus">'+esc(fuelDeliveryStatus(f))+'</p><p>'+esc(fuelReservePanelWord(2))+'</p><p><button id="fuelBurnOpen" type="button" '+(fuelBurnQuote()?'':'disabled')+'>'+esc(fuelBurnWord(0))+'</button></p>';
+ const f=offlineFuelState(),stock=f.freeMs+f.paidMs,locked=fuelBurnClimateBlocked();
+ const html='<p>'+esc(fuelReservePanelWord(0))+': <b id="fuelReserveCurrent">'+esc(offlineFuelTime(stock))+'</b></p><p id="fuelDeliveryStatus">'+esc(fuelDeliveryStatus(f))+'</p><p id="fuelBurnClimateNote">'+esc(locked?fuelBurnClimateWord():fuelReservePanelWord(2))+'</p><p><button id="fuelBurnOpen" type="button" data-climate-locked="'+String(locked)+'" '+(!locked&&fuelBurnQuote()?'':'disabled')+'>'+esc(fuelBurnWord(0))+'</button></p>';
  if(refresh){title.textContent=offlineFuelWord(1);info.innerHTML=html}else show(offlineFuelWord(1),html);
- const burnBtn=document.getElementById('fuelBurnOpen');if(burnBtn)burnBtn.onclick=ev=>{if(!ev.isTrusted||!modal.open)return;tick();fuelBurnConfirm(fuelBurnQuote())};
+ const burnBtn=document.getElementById('fuelBurnOpen');if(burnBtn)burnBtn.onclick=ev=>{if(!ev.isTrusted||burnBtn.disabled||!modal.open||document.getElementById('fuelBurnOpen')!==burnBtn)return;if(fuelBurnClimateBlocked()){offlineFuelPanel(true);return}tick();if(fuelBurnClimateBlocked()){offlineFuelPanel(true);return}fuelBurnConfirm(fuelBurnQuote())};
 }
 function offlineFuelPaint(){
  if(!booted)return
@@ -11757,7 +11818,14 @@ function offlineFuelPaint(){
  const on=offlineFuelEra()&&!firstHearthUnlit();if(b.hidden===on)b.hidden=!on
  if(!on)return
  const f=offlineFuelState(),c=offlineFuelConfig(),cap=offlineFuelCapacity(s.l[4]||0,f),stock=f.freeMs+f.paidMs,lang=offlineFuelLang()
- if(modal.open){const node=document.getElementById('fuelDeliveryStatus');if(node){const status=fuelDeliveryStatus(f);if(node.textContent!==status)node.textContent=status}const current=document.getElementById('fuelReserveCurrent');if(current){const value=offlineFuelTime(stock);if(current.textContent!==value)current.textContent=value}}
+ if(modal.open){const node=document.getElementById('fuelDeliveryStatus');if(node){const status=fuelDeliveryStatus(f);if(node.textContent!==status)node.textContent=status}const current=document.getElementById('fuelReserveCurrent');if(current){const value=offlineFuelTime(stock);if(current.textContent!==value)current.textContent=value}
+  const locked=fuelBurnClimateBlocked(),burn=document.getElementById('fuelBurnOpen'),note=document.getElementById('fuelBurnClimateNote');
+  if(burn&&burn.dataset.climateLocked!==String(locked)){
+   burn.dataset.climateLocked=String(locked);burn.disabled=locked||!fuelBurnQuote();
+  }
+  if(note){const text=locked?fuelBurnClimateWord():fuelReservePanelWord(2);if(note.textContent!==text)note.textContent=text}
+  if(locked&&document.getElementById('fuelBurnConfirm'))offlineFuelPanel(true);
+ }
  const key=lang+':'+Math.floor(stock/36000)+':'+Math.floor(cap.effective/36000)
  if(b.dataset.key!==key){b.dataset.key=key;b.textContent='🪵 '+offlineFuelWord(0)+' · '+offlineFuelTime(stock);b.title=offlineFuelWord(0)+' '+offlineFuelNumber(Math.floor(stock/36000)/100)+'/'+offlineFuelNumber(cap.effective/c.bundleMs)+' · '+offlineFuelWord(5)+': '+offlineFuelTime(stock);b.setAttribute('aria-label',b.title)}
 }
@@ -19227,11 +19295,20 @@ self.onmessage=e=>{const d=e.data;
   tick:-Infinity,season:'',night:NaN,frame:null,options:{sceneOwnsNight:true}
  }),v=>{v.img=v.geometry=v.groundClip=v.bodyClip=v.frame=null;v.tick=-Infinity},8)
  let hanSunFrame=-1,hanSunX=0
+ let hanDroughtForgeImage=null,hanDroughtForgeRetry=0;
+ function hanDroughtForgePlate(){
+  if(!hanDroughtForgeImage&&performance.now()>=hanDroughtForgeRetry){
+   const im=new Image();im.decoding='async';hanDroughtForgeImage=im;
+   const fail=()=>{if(hanDroughtForgeImage===im){hanDroughtForgeImage=null;hanDroughtForgeRetry=performance.now()+8000}};
+   im.onerror=fail;im.onload=()=>{if(im.naturalWidth!==320||im.naturalHeight!==352)fail()};im.src='./han-forge-abandoned-v1.webp'
+  }
+  const im=hanDroughtForgeImage;return im?.naturalWidth===320&&im?.naturalHeight===352?im:null;
+ }
  function hanDroughtAbandonedPlate(id,season,snow,rec){
-  const original=id==='mill'?(hanDroughtOriginalMill||art.mill):id==='saw'?(sawBake.still(season,snow)||art.saw):id==='farm'?art.farm:null;
+  const original=id==='mill'?(hanDroughtOriginalMill||art.mill):id==='saw'?(sawBake.still(season,snow)||art.saw):id==='farm'?art.farm:id==='mine'?art.mine:id==='forge'?hanDroughtForgePlate():null;
   if(!original)return null
   // Saw plate is assembled from its clean seasonal base; old mill body has no actor.
-  if(id!=='farm'&&id!=='mill')return original
+  if(id==='saw')return original
   const green=hanWorkerImages?.[id+'-green.png'],ice=hanWorkerImages?.[id+'-snow.png'];
   const key=season+':'+Math.round(snow*16),old=rec.hanAbandonedPlate;
   if(old?.key===key&&old.original===original&&old.green===green&&old.ice===ice)return old.canvas;
@@ -24226,7 +24303,7 @@ function workTreePine(i,level,time=seasonTime()){
 // day/night art off the UI thread. Only transfer finished images. Keep the
 // last finished crown while seasons advance; do not lower resolution or
 // alter wind, depth, contact, lighting, or hit detection.
-const pocketTrees={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),sent:new Set(),flight:null,queued:new Map(),baked:new Map(),bakedBytes:0,lead:new Map()}
+const pocketTrees={worker:null,failed:false,owner:null,era:null,pending:new Map(),ready:new Map(),sent:new Set(),flight:null,queued:new Map(),baked:new Map(),bakedBytes:0,lead:new Map(),targets:new Map()}
 const nativeTreePrepFns=()=>[stripTreeGroundScraps,leafCycleTileNative,leafCycleField,leafSheddingField,leafBareWood,workTreeFit,workTreeFitCanopy,workTreeSpecies,mainTrailLeafReadability,cleanAlpineAtlasCell,workAlpineTile,leafSeasonPhotoBlend,workAlpineLeaf,workTreeLeaves,seasonalSprite,cleanTreeMatteNative,sculptTreeVolume,gradeTreeMoonPixel,treeLight]
 function pocketTreeWorker(){
  const j=pocketTrees
@@ -24253,7 +24330,7 @@ function pocketTreeWorker(){
    const im=data.raw
    treeMatteClean.add(im)
    treeCrops.set(im,new Map([[('0,0,'+im.width+','+im.height+',1'),[data.day,data.night]]]))
-   const frame={key:job.key,im,day:data.day,night:data.night,bytes:im.width*im.height*12}
+   const frame={key:job.key,im,day:data.day,night:data.night,bytes:im.width*im.height*12,serial:job.serial??0,drought:!!job.p.drought}
    const identity='leaf:'+job.key
    bakedTreeTag(im,identity);bakedTreeTag(data.day,identity+':day',identity+':light');bakedTreeTag(data.night,identity+':night',identity+':light')
    if(job.ahead){
@@ -24262,7 +24339,12 @@ function pocketTreeWorker(){
     }
     if(frame.bytes<=leafBakeBudget){j.baked.set(job.key,frame);j.bakedBytes+=frame.bytes}
     else for(const asset of [im,data.day,data.night])asset.close()
-   }else j.ready.set(job.a.id,frame)
+   }else{
+    const previous=j.ready.get(job.a.id),target=j.targets.get(job.a.id);
+    // A delayed worker may not overwrite a newer visible drought crown.
+    if((job.p.drought||target?.drought||previous?.drought)&&previous&&previous.serial>frame.serial){for(const asset of [im,data.day,data.night])asset.close()}
+    else j.ready.set(job.a.id,frame);
+   }
    pumpPocketTrees()
   }
   j.worker=worker;return worker
@@ -24278,7 +24360,7 @@ function discardLeafBake(j,key){
 }
 function seasonLeafBakeKey(a,p){
  const art=workAlpineReady()?8:p.s===2?Number(!!workTreePhoto('summer'))*2:p.s<=1?Number(!!workTreePhoto(p.s===0?'spring':'summer')):0
- return [a.id,p.s,Math.round(p.green*112),Math.round(p.gold*112),Math.round(p.snow*112),Math.round((p.summerMix??0)*112),art].join('/')
+ return [a.id,p.s,Math.round(p.green*112),Math.round(p.gold*112),Math.round(p.snow*112),Math.round((p.summerMix??0)*112),art,...(p.drought?['dry']:[])].join('/')
 }
 function queueLeafBake(j,a,p,key,info){
  const last=j.lead.get(a.id)
@@ -24286,6 +24368,7 @@ function queueLeafBake(j,a,p,key,info){
  for(const k of last?.keys??[]){
   j.queued.delete(k)
  }
+ if(p.drought){j.lead.set(a.id,{key,keys:[]});return}
  const now=p.s+p.k,next=[]
  const candidates=[...Array.from({length:24},(_,i)=>(i+1)/1008),10/336,12/336,16/336,21/336,28/336,40/336,56/336]
  // Skip stable parts of the season, but prepare the first frame across
@@ -24302,7 +24385,7 @@ function queueLeafBake(j,a,p,key,info){
 }
 function resetPocketTrees(){
  const j=pocketTrees
- j.worker?.terminate();j.worker=null;j.pending.clear();j.queued.clear();j.lead.clear();for(const key of j.baked.keys())discardLeafBake(j,key);j.ready.clear();j.sent.clear();j.flight=null;j.owner=null
+ j.worker?.terminate();j.worker=null;j.pending.clear();j.queued.clear();j.lead.clear();j.targets.clear();for(const key of j.baked.keys())discardLeafBake(j,key);j.ready.clear();j.sent.clear();j.flight=null;j.owner=null
 }
 function pumpPocketTrees(){
  const j=pocketTrees,w=j.worker
@@ -24342,11 +24425,14 @@ function leafCycleTile(a,p){
  if(j.owner!==s.c||j.era!==epoch){resetPocketTrees();j.owner=s.c;j.era=epoch}
  const w=pocketTreeWorker();if(!w)return leafCycleTileNative(a,p)
  const key=seasonLeafBakeKey(a,p),info={id:a.id,index:a.index,source:a.source,foot:a.foot,tiles:a.tiles}
+ const wanted=j.targets.get(a.id);
+ const serial=wanted?.key===key?wanted.serial:(wanted?.serial??0)+1;
+ j.targets.set(a.id,{key,serial,drought:!!p.drought});
  const ready=j.baked.get(key)
- if(ready){j.baked.delete(key);j.bakedBytes-=ready.bytes;j.ready.set(a.id,ready)}
+ if(ready){j.baked.delete(key);j.bakedBytes-=ready.bytes;j.ready.set(a.id,{...ready,serial,drought:!!p.drought})}
  const done=j.ready.get(a.id)
  if(done?.key===key)j.pending.delete(a.id)
- else if(j.flight?.key!==key){j.queued.delete(key);j.pending.set(a.id,{a:info,p,key})}
+ else if(j.flight?.key!==key){j.queued.delete(key);j.pending.set(a.id,{a:info,p,key,serial})}
  queueLeafBake(j,a,p,key,info)
  pumpPocketTrees()
  if(done){const parts=done.key?.split('/');if(p.s===3&&(parts?.[1]!=='3'||parts?.[2]!=='0')){const native=leafCycleTileNative(a,p);registerBakedTreeOwner(native,a.id);return native}registerBakedTreeOwner(done.im,a.id);return done.im}
@@ -24360,7 +24446,7 @@ function leafCycleTile(a,p){
  stripTreeGroundScraps(q,a)
  treeMatteClean.add(c)
  treeCrops.set(c,new Map([[('0,0,'+width+','+height+',1'),[c,c]]]))
- j.ready.set(a.id,{key:null,im:c})
+ j.ready.set(a.id,{key:null,im:c,serial:0,drought:!!p.drought})
  registerBakedTreeOwner(c,a.id);return c
 }
 
@@ -24591,6 +24677,49 @@ function growthArtFailed(species){
 window.iskraGrowthBootStats=()=>({...growthBootLoadStats,warmSpecies:[...growthBootLoadStats.warmSpecies],entries:[...growthArtLoads.values()].map(r=>({species:r.species,requested:r.mobile?'mobile':'desktop',actual:r.im?.iskraGrowthMobile?'mobile':'desktop',path:r.path,ready:r.im?.iskraGrowthDecoded===true,failed:r.failed,attempt:r.cursor+1,readyAt:r.readyAt}))});
 function growthActiveOverride(a){return growthOverrides.get(a.id)||treeLifeVisualOverride(a)}
 function growthHasStage(a){const v=growthActiveOverride(a);return !!v&&v.stage!=='mature'}
+
+// ISKRA_GROWTH_WHITE_MATTE_V1 — one tiny readback per cached native crop,
+// never per frame. Only bright, nearly neutral edge RGBs can be replaced;
+// alpha, snow, and all opaque interior bark/foliage remain intact.
+const growthMatteStats={checks:0,corrected:0,pixels:0,ms:0};
+function growthCleanWhiteMatte(q){
+ const start=performance.now(),w=q.canvas.width,h=q.canvas.height;
+ const frame=q.getImageData(0,0,w,h),d=frame.data,raw=new Uint8ClampedArray(d);
+ const Y=(r,g,b)=>.26*r+.61*g+.13*b;
+ let changed=0;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=(y*w+x)*4,A=raw[i+3];
+  if(A<=7||A>=253)continue;
+  const r=raw[i],g=raw[i+1],b=raw[i+2],bright=Y(r,g,b),c=Math.max(r,g,b)-Math.min(r,g,b);
+  if(Math.min(r,g,b)<=100||bright<=135||c>=64)continue;
+  let edge=false;
+  for(let v=Math.max(0,y-1);v<=Math.min(h-1,y+1)&&!edge;v++)for(let u=Math.max(0,x-1);u<=Math.min(w-1,x+1);u++){
+   if(raw[(v*w+u)*4+3]<A-16){edge=true;break}
+  }
+  if(!edge)continue;
+  let R=0,G=0,B=0,total=0;
+  for(let v=Math.max(0,y-3);v<=Math.min(h-1,y+3);v++)for(let u=Math.max(0,x-3);u<=Math.min(w-1,x+3);u++){
+   const j=(v*w+u)*4,D=(u-x)**2+(v-y)**2;
+   if(!D||D>10||raw[j+3]<235)continue;
+   const nr=raw[j],ng=raw[j+1],nb=raw[j+2],dark=Y(nr,ng,nb),chroma=Math.max(nr,ng,nb)-Math.min(nr,ng,nb);
+   if(dark>=185||bright-dark<=24||chroma+12<c)continue;
+   let interior=true;
+   for(let yy=Math.max(0,v-1);yy<=Math.min(h-1,v+1)&&interior;yy++)for(let xx=Math.max(0,u-1);xx<=Math.min(w-1,u+1);xx++){
+    if(raw[(yy*w+xx)*4+3]<96){interior=false;break}
+   }
+   if(!interior)continue;
+   const weight=1/D;R+=nr*weight;G+=ng*weight;B+=nb*weight;total+=weight;
+  }
+  if(!total)continue;
+  R/=total;G/=total;B/=total;
+  const amt=Math.min(.96,Math.max(.25,(bright-Y(R,G,B)-20)/45))*Math.min(1,Math.max(.2,(255-A)/65));
+  d[i]=r+(R-r)*amt;d[i+1]=g+(G-g)*amt;d[i+2]=b+(B-b)*amt;changed++;
+ }
+ if(changed){q.putImageData(frame,0,0);growthMatteStats.corrected++;growthMatteStats.pixels+=changed}
+ growthMatteStats.checks++;growthMatteStats.ms+=performance.now()-start;
+}
+window.iskraGrowthMatteStats=()=>({...growthMatteStats});
+
 function growthCropFrame(frame,mask=false){
  const bank=mask?growthMasks:growthTiles,key=mask?frame.maskKey:frame.tileKey
  if(bank.has(key))return bank.get(key)
@@ -24606,6 +24735,7 @@ function growthCropFrame(frame,mask=false){
   q.globalCompositeOperation='lighter';q.globalAlpha=frame.night/4
   q.drawImage(frame.image,x,y+treeGrowthManifest.rowStride*frame.factor,w,h,0,0,w,h)
  }
+ if(!mask&&frame.cleanMatte)growthCleanWhiteMatte(q);
  if(bank.size>=72)bank.delete(bank.keys().next().value)
  bank.set(key,c);return c
 }
@@ -24658,7 +24788,7 @@ function growthFrame(a,explicit=null){
  const [,,ow,oh]=src,[fx,fy]=foot,h=oh*scale,w=h*cell[2]/cell[3]
  const rect=[fx-rootRatio[0]*w,fy-rootRatio[1]*h,w,h]
  const tileKey=[species,stage,season,night,profile,+legacy].join('/'),maskKey=[species,stage,season,profile,+legacy].join('/')
- const frame={image:im,cell,dayCell,rect,species,stage,rootRatio,factor,legacy,night,tileKey,maskKey,ow,oh,fx,fy,
+ const frame={image:im,cell,dayCell,rect,species,stage,rootRatio,factor,legacy,night,cleanMatte:season!=='winter',tileKey,maskKey,ow,oh,fx,fy,
   get tile(){return growthCropFrame(this,false)},get mask(){return growthCropFrame(this,true)}}
  if(bank.size>=4)bank.delete(bank.keys().next().value)
  bank.set(fullKey,frame);return useHot?rememberGrowthFrame(hot,a,context,override,species,stage,index,frame):frame
@@ -24688,7 +24818,7 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean){
  const left=Math.floor(Math.min(x0,x1,x2,x3))-2,right=Math.ceil(Math.max(x0,x1,x2,x3))+2,top=Math.floor(dy*y+ey)-2,bottom=Math.ceil(dy*(y+h)+ey)+2;
  const width=right-left,height=bottom-top,bytes=width*height*4;
  if(width<1||height<1||bytes>1048576)return false;
- const art=v.legacy?v.tile:v.image,cell=v.legacy?null:v.cell;
+ const art=(v.legacy||v.cleanMatte)?v.tile:v.image,cell=(v.legacy||v.cleanMatte)?null:v.cell;
  let id=b.ids.get(art);if(!id){id=++b.next;b.ids.set(art,id)}
  // Translation is part of the key only to fractional backing-pixel precision.
  const qn=n=>Math.round(n*1e8)/1e8,key=[id,cell?.join(',')||'',qn(ax*w),qn(cx*h),qn(dy*h),qn(x0-left),qn(dy*y+ey-top),width,height,+ctx.imageSmoothingEnabled,ctx.imageSmoothingQuality].join('|');
@@ -24738,20 +24868,20 @@ function paintTreeGrowthStage(a,flood,city=false,reflection=false){
  const [x,y,w,h]=v.rect,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
  const [fx,fy]=uxy(a.foot),cut=floodCutY(flood,fy)
  if(cut!==null&&cut<=to[1])return true
- if(flood)floodDecorRipples(flood,fx,fy,to,v.legacy?v.tile:v.image,v.legacy?null:v.cell,31,fx,a.flip)
+ if(flood)floodDecorRipples(flood,fx,fy,to,(v.legacy||v.cleanMatte)?v.tile:v.image,(v.legacy||v.cleanMatte)?null:v.cell,31,fx,a.flip)
  const stump=v.stage==='broken'||v.stage==='sawn',bora=stump?0:boraTreeLean(fx,fy)*(a.flip?-1:1),lean=stump||bora?0:growthWind(a,v,fx),state=!!flood||!!a.flip||lean!==0||bora!==0
- const droughtArt=!stump&&hanDroughtTreeTint(v.legacy?v.tile:v.image,v.legacy?null:v.cell);
+ const droughtArt=!stump&&hanDroughtTreeTint((v.legacy||v.cleanMatte)?v.tile:v.image,(v.legacy||v.cleanMatte)?null:v.cell);
  if(!droughtArt&&!flood&&!bora&&grownPhysicalDraw(a,v,to,fx,fy,lean)){if(!reflection&&!stump)paintRootSnowBank(fx,fy,to[2]*.42,to[3]*.26,flood);return true}
  // Unflooded growth draws only change the affine transform, never the clip or color.
  const manual=state&&!flood&&epoch===1&&!!bora&&!s.c.world&&!window.iskraGrowthTransformOptOut,matrix=manual?ctx.getTransform():null;
  if(state&&!manual)ctx.save();if(flood)clipFloodBuilding(flood,fy,fx)
  if(a.flip){ctx.translate(2*fx,0);ctx.scale(-1,1)}
  if(bora){
-  const im=droughtArt||(v.legacy?v.tile:v.image),cell=droughtArt||v.legacy?[0,0,im.width,im.height]:v.cell;
+  const im=droughtArt||((v.legacy||v.cleanMatte)?v.tile:v.image),cell=droughtArt||v.legacy||v.cleanMatte?[0,0,im.width,im.height]:v.cell;
   boraFlexDraw(ctx,im,...cell,...to,fy,to[3],bora,to[3]<8)
  }else{
   if(lean)ctx.transform(1,0,lean,1,-lean*fy,0)
-  if(droughtArt)ctx.drawImage(droughtArt,...to);else if(v.legacy)ctx.drawImage(v.tile,...to);else ctx.drawImage(v.image,...v.cell,...to)
+  if(droughtArt)ctx.drawImage(droughtArt,...to);else if(v.legacy||v.cleanMatte)ctx.drawImage(v.tile,...to);else ctx.drawImage(v.image,...v.cell,...to)
  }
  if(manual)ctx.setTransform(matrix);else if(state)ctx.restore()
  if(!reflection&&v.stage!=='broken'&&v.stage!=='sawn')paintRootSnowBank(fx,fy,to[2]*.42,to[3]*.26,flood)
@@ -27215,11 +27345,11 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
   if(uncovered)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright,-1,false,shadowHutId)
   else if(bright&&visibleWindows)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,true,visibleWindows,true,shadowHutId)
  }else if(band){
-  const tile=set=>{const im=sceneTone(set.village,'archMoon:'+band*(epoch===1&&s.c.world===0?.45:.63),...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
+  const drying=droughtLifeShare(),tile=set=>{const im=drying&&hanDroughtWindowPresence(id,drying)<=.004?shadowableDecorCrop(set.village,frame):sceneTone(set.village,'archMoon:'+band*(epoch===1&&s.c.world===0?.45:.63),...frame);return drying?wholeSeasonSprite(hanDroughtHomeWear(im||shadowableDecorCrop(set.village,frame),drying)):im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else if(epoch===1&&s.c.world===0){
   const tone=hanStaticMeadowTone(true)
-  const tile=set=>{const im=tone!=='none'&&sceneTone(set.village,tone,...frame);return im?wholeSeasonSprite(im):[set.village,...frame]}
+  const drying=droughtLifeShare(),tile=set=>{const im=tone!=='none'&&sceneTone(set.village,tone,...frame);return drying?wholeSeasonSprite(hanDroughtHomeWear(im||shadowableDecorCrop(set.village,frame),drying)):im?wholeSeasonSprite(im):[set.village,...frame]}
   seasonalSprite(ctx,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t,dst)
  }else paintSeasonRole(ctx,'village',frame,dst,v)
  const decorCrop=set=>{const im=dawnCottagePerspectiveCrop(set.village,frame,id,shadowHutId);return mirror?dawnHutReflected(im):im}
@@ -29699,20 +29829,26 @@ function hanDroughtLeafProfile(time,seed){
  const die=clamp01((f-stagger*.55)/(.90+stagger*.10));
  // Use the ordinary progressive leaf-shedding geometry, without changing
  // the saved calendar, growth age or weather. Stagger crowns by tree ID.
- return leafCycleProfile(2+Math.min(.999,die),seed);
+ return {...leafCycleProfile(2+Math.min(.999,die),seed),drought:true};
 }
 function hanDroughtTreeTint(im,cell=null){
  const f=hanDroughtVisualShare(),band=Math.round(f*8);
  if(!im||!band)return null;
- const n=band/8,filter='saturate('+(1-.62*n)+') sepia('+(.39*n)+') brightness('+(1-.075*n)+')';
- return cell?sceneTone(im,filter,...cell):sceneTone(im,filter);
+ const n=band/8,filter='saturate('+(1-.78*n)+') sepia('+Math.min(1,n*1.14)+') brightness('+(1-.10*n)+')';
+ const tinted=cell?sceneTone(im,filter,...cell):sceneTone(im,filter);
+ if(tinted&&!cell){
+  bakedTreeTag(tinted,'han-dry:'+bakedTreeArtKey(im)+':'+band,bakedTreeShapeKey(im));
+  const owner=bakedTreeOwnerByImage.get(im);
+  if(owner)bakedTreeOwnerByImage.set(tinted,owner);
+ }
+ return tinted;
 }
 function hanDroughtTerrainImage(){
  const o=hanDryTerrain;
  if(!o.im&&performance.now()>=o.retry){
   const im=o.im=new Image();im.decoding='async';
   im.onerror=()=>{if(o.im===im){o.im=null;o.retry=performance.now()+8000}};
-  im.src='meadow-wide-v1/han-drought-ground-v1.webp';
+  im.src='meadow-wide-v1/han-drought-ground-v1.webp?rev=forest-v2';
  }
  return o.im?.naturalWidth===1536&&o.im.naturalHeight===1024?o.im:null;
 }
@@ -31126,6 +31262,7 @@ function bakedTreePump(){
  },0)
 }
 function drawBakedTree(q,owner,im,dst,rx,ry,lean,leafless,point,prepared=null){
+ const drought=hanDroughtVisualShare()>.015;
  const b=bakedTreeBank
  if(b.owner!==s.c||b.era!==epoch){bakedTreeReset();b.owner=s.c;b.era=epoch}
  const worker=bakedTreeWorker()
@@ -31167,11 +31304,11 @@ function drawBakedTree(q,owner,im,dst,rx,ry,lean,leafless,point,prepared=null){
    if(b.pending.size>72)b.pending.delete(b.pending.keys().next().value)
   }
   bakedTreePump()
-  clip=b.lastColor.get(colorFamily)??(Math.floor(seasonTime())%4===3?null:b.last.get(family))
+  clip=b.lastColor.get(colorFamily)??(drought||Math.floor(seasonTime())%4===3?null:b.last.get(family))
  }
  const rootKey=point?bakedTreeRootKey(point.x,point.y):null
  let leased=rootKey?bakedTreeShadowLeases.get(rootKey):null;
- if(Math.floor(seasonTime())%4===3&&leased?.clip&&leased.clip.colorFamily!==colorFamily)leased=bakedTreeStaticLease;
+ if((drought||Math.floor(seasonTime())%4===3)&&leased?.clip&&leased.clip.colorFamily!==colorFamily)leased=bakedTreeStaticLease;
  if((!clip||clip.closed)&&leased?.clip&&!leased.clip.closed)clip=leased.clip
  if(!clip||clip.closed){if(prepared)detachedPreparedStats.fallback++;landscapeTreeWeatherDraw(q,prepared?detachedVariantImage(prepared.item):im,...dst);return true}
  // Same wind loop, different starting phase for adjacent trees. Speed
@@ -31434,7 +31571,7 @@ function drawTreeLight(frame,alt,mix,dest,level=darkness,rig=null){
  if(!day2&&!mix&&level<=.53126)bakedTreePaletteTag(im,day,night,Math.round(level*32),32,17,.53,'leaf')
  if(bakedTreeOwnerByImage.has(frame[0]))bakedTreeOwnerByImage.set(day,bakedTreeOwnerByImage.get(frame[0]))
  if(rig)paintAtlasTreeLayers(ctx,day,im,dest,...rig)
- else ctx.drawImage(im,...dest)
+ else ctx.drawImage(hanDroughtTreeTint(im)||im,...dest)
 }
 function paintCityDepthProp(pack,prop,visual,flood){
  if(!pack.im.naturalWidth)return
@@ -35221,40 +35358,68 @@ function drawHanTemple(v,flood,base,alt){
  }
  window.iskraHanMonksStats=()=>({ready:!!hanTempleMonks.image?.naturalWidth,draws:hanTempleMonks.draws,frame:hanTempleMonks.frame,alpha:hanTempleMonkAlpha(),error:hanTempleMonks.error,spots:hanTempleMonkSpots.map(p=>p.slice(0,2))});
 
- // ISKRA_HAN_BAMBOO_GROVE_V1: one compact seasonal atlas, no per-frame masks.
-const hanBambooGrove={im:null,retry:0,x:374,y:323,w:34,h:33,draws:0,shadows:0};
+ 
+// ISKRA_HAN_BAMBOO_GROVE_V2: seven cells, five seasonal groves and two
+// low-resolution contact/projected shadow silhouettes. No per-frame masks.
+const hanBambooGrove={im:null,retry:0,x:374,y:323,w:34,h:33,draws:0,shadows:0,lastSeason:'',lastTone:''};
+const hanBambooCellW=192,hanBambooCellH=208,hanBambooAtlasW=1344;
 function hanBambooImage(){
  const o=hanBambooGrove;
  if(epoch!==1||s.c.world!==0){if(o.im){o.im.onload=o.im.onerror=null;o.im.removeAttribute('src');o.im=null}return null}
- if(!o.im&&performance.now()>=o.retry){const im=o.im=new Image();im.decoding='async';im.onerror=()=>{if(o.im===im){o.im=null;o.retry=performance.now()+8000}};im.src='han-bamboo-grove-v1.webp'}
+ if(!o.im&&performance.now()>=o.retry){const im=o.im=new Image();im.decoding='async';im.onerror=()=>{if(o.im===im){o.im=null;o.retry=performance.now()+8000}};im.src='han-bamboo-grove-v2.webp'}
  return o.im;
 }
-function hanBambooReady(){const im=hanBambooImage();return im?.naturalWidth===960&&im.naturalHeight===208?im:null}
+function hanBambooReady(){const im=hanBambooImage();return im?.naturalWidth===hanBambooAtlasW&&im.naturalHeight===hanBambooCellH?im:null}
 function hanBambooDry(){return typeof hanDroughtVisualShare==='function'?hanDroughtVisualShare():0}
+function hanBambooBlend(v,dry=hanBambooDry()){
+ const keys=['spring','summer','autumn','winter'];
+ const a=Math.max(0,keys.indexOf(v.a.key)),b=Math.max(0,keys.indexOf(v.b.key)),t=a===b?0:clamp01(v.t??0);
+ // Winter art has snow on its branches; blend it only as snow actually settles.
+ // Snow is absent from the drought appearance and the drought always wins.
+ if(dry>.001)return {a:dry>=.999?4:(t<.5?a:b),b:4,t:seasonEase(clamp01(dry))};
+ const snow=clamp01(winterBlend(v));
+ if(snow>=.999)return {a:3,b:3,t:0};
+ if(a===3||b===3||snow>.001)return {a:a===3?(b===3?2:b):a,b:3,t:snow};
+ return {a,b,t};
+}
+function hanBambooTone(cycle=mapDayCycle(),night=darkness){
+ // The valley-wide lighting already darkens all objects. These very modest
+ // cached local tints add morning/evening colour and moonlit coolness without
+ // double-darkening or keeping a second full atlas in memory.
+ if(night>.54)return 'brightness(.94) saturate(.78) hue-rotate(7deg)';
+ if(cycle.evening>.33&&cycle.evening>=cycle.morning)return 'brightness(1.025) sepia(.12) saturate(1.04)';
+ if(cycle.morning>.33)return 'brightness(1.045) sepia(.08) saturate(.98)';
+ return 'none';
+}
+function hanBambooCut(im,id,tone){
+ const cut=tone==='none'?null:sceneTone(im,tone,id*hanBambooCellW,0,hanBambooCellW,hanBambooCellH);
+ return cut?[cut,0,0,hanBambooCellW,hanBambooCellH]:[im,id*hanBambooCellW,0,hanBambooCellW,hanBambooCellH]
+}
 function paintHanBambooShadow(v,skyLights,opacity=ctx.globalAlpha){
  const im=hanBambooReady();if(!im)return;const o=hanBambooGrove,x=o.x,y=o.y,w=o.w;
- const dry=hanBambooDry(),frame=dry>.60?4:3;
+ const dry=seasonEase(clamp01(hanBambooDry()));
  let light=null;for(const ray of skyLights)if(!light||ray.alpha>light.alpha)light=ray;
  const dx=light?Math.max(-7,Math.min(7,(x-light.x)*.044)):0,dy=light?Math.max(-3,Math.min(3,(y-light.y)*.019)):0;
- const old=ctx.globalAlpha;ctx.globalAlpha=opacity*(.33-.10*darkness);
- ctx.drawImage(im,frame*192,160,192,48,x-w*.5,y-3,w,4);
+ const old=ctx.globalAlpha,frame=5+(dry>.5?1:0);
+ // Baked diffuse/contact mask anchored to the stalks, not an oval or runtime readback.
+ ctx.globalAlpha=opacity*(.33-.10*darkness);
+ ctx.drawImage(im,frame*hanBambooCellW,160,hanBambooCellW,48,x-w*.5,y-3,w,4);
  ctx.globalAlpha=opacity*(.18+Math.min(.22,(light?.alpha??0)*.35))*(1-.18*darkness);
- ctx.drawImage(im,frame*192,160,192,48,x-w*.5+dx,y-6+dy,w,8);
+ ctx.drawImage(im,frame*hanBambooCellW,160,hanBambooCellW,48,x-w*.5+dx,y-6+dy,w,8);
  ctx.globalAlpha=old;o.shadows++;
 }
 function queueHanBamboo(v,flood,add){
  const im=hanBambooReady();if(!im)return;const o=hanBambooGrove;
- add(o.y,'han-bamboo-grove-v1',()=>{
-  const dry=hanBambooDry(),winter=winterBlend(v),mixed=dry>.001&&dry<.999;
-  const a= winter>.5?1:0,dst=[o.x-o.w*.5,o.y-o.h,o.w,o.h];
+ add(o.y,'han-bamboo-grove-v2',()=>{
+  const blend=hanBambooBlend(v),tone=hanBambooTone(),dst=[o.x-o.w*.5,o.y-o.h,o.w,o.h];
+  o.lastSeason=blend.a+':'+blend.b+':'+Math.round(blend.t*100);o.lastTone=tone;
+  const left=hanBambooCut(im,blend.a,tone),right=blend.a!==blend.b&&blend.t>.00001?hanBambooCut(im,blend.b,tone):null;
   ctx.save();if(flood)clipFloodBuilding(flood,o.y,o.x,o.w*.44);
-  if(dry>=.999)ctx.drawImage(im,384,0,192,208,...dst);
-  else if(mixed)seasonalSprite(ctx,[im,a*192,0,192,208],[im,384,0,192,208],seasonEase(clamp01(dry)),dst);
-  else seasonalSprite(ctx,[im,0,0,192,208],[im,192,0,192,208],winter,dst);
+  seasonalSprite(ctx,left,right,blend.t,dst);
   ctx.restore();o.draws++;
  },3);
 }
-window.iskraHanBambooV1=()=>({ready:!!hanBambooReady(),draws:hanBambooGrove.draws,shadows:hanBambooGrove.shadows,drought:hanBambooDry(),atlasBytes:960*208*4});
+window.iskraHanBambooV1=()=>({ready:!!hanBambooReady(),draws:hanBambooGrove.draws,shadows:hanBambooGrove.shadows,drought:hanBambooDry(),season:hanBambooGrove.lastSeason,tone:hanBambooGrove.lastTone,atlasBytes:hanBambooAtlasW*hanBambooCellH*4});
 function queueHanTemple(v,flood,add){
  const base=hanTempleTile(v.a.key);if(!base)return;
  const alt=isEarthBlend(v)?hanTempleTile(v.b.key):null;
@@ -35538,13 +35703,34 @@ function createHanShops(g,image,ground,people){
  floorTile(shadow,1-.48*shade-.22*night)
  
  }
+ const droughtShutters=[];
+ function droughtMarketShutter(k){
+  if(droughtShutters[k])return droughtShutters[k];
+  const boxes=[[[34,43],[81,38],[81,66],[31,70]],[[14,44],[55,45],[55,70],[14,67]],[[31,39],[78,36],[78,69],[30,71]],[[15,36],[59,34],[59,70],[15,66]]];
+  const [a,b,c,d]=boxes[k]??boxes[0],canvas=Object.assign(document.createElement('canvas'),{width:92,height:88}),q=canvas.getContext('2d');
+  q.beginPath();q.moveTo(...a);q.lineTo(...b);q.lineTo(...c);q.lineTo(...d);q.closePath();q.clip();
+  const at=(u,v)=>[a[0]*(1-u)*(1-v)+b[0]*u*(1-v)+c[0]*u*v+d[0]*(1-u)*v,a[1]*(1-u)*(1-v)+b[1]*u*(1-v)+c[1]*u*v+d[1]*(1-u)*v];
+  const grad=q.createLinearGradient(22,39,71,72);grad.addColorStop(0,'#705a3c');grad.addColorStop(.52,'#867252');grad.addColorStop(1,'#594630');q.fillStyle=grad;q.fillRect(0,0,92,88);
+  for(let n=0;n<10;n++){const u=n/10,p=at(u,0),r=at(u,1);q.strokeStyle=n%2?'#362a1d9e':'#bfad8055';q.lineWidth=.85;q.beginPath();q.moveTo(...p);q.lineTo(...r);q.stroke()}
+  for(const z of [.12,.78]){const p=at(0,z),r=at(1,z);q.strokeStyle='#51412d';q.lineWidth=2.3;q.beginPath();q.moveTo(...p);q.lineTo(...r);q.stroke();q.strokeStyle='#bba278';q.lineWidth=.7;q.beginPath();q.moveTo(p[0],p[1]-.7);q.lineTo(r[0],r[1]-.7);q.stroke()}
+  return droughtShutters[k]=canvas
+ }
+ const droughtMarketCrops=new Map();
+ function droughtMarketTile(k,season){
+  const key=k+':'+season;let c=droughtMarketCrops.get(key);
+  if(!c){c=Object.assign(document.createElement('canvas'),{width:92,height:88});c.getContext('2d').drawImage(image,k*96+2,season*276+2,92,88,0,0,92,88);droughtMarketCrops.set(key,c)}
+  return wholeSeasonSprite(hanDroughtHomeWear(c))
+ }
  function stall(s){stallDraws++;
  let [x,y,w,h,k]=s
  g.save();g.translate(x0+x-w/2,y0+y-h)
  let a=g.globalAlpha
- seasonalSprite(g,[image,k*96+2,seasonA*276+2,92,88],seasonA===seasonB?null:[image,k*96+2,seasonB*276+2,92,88],seasonMix,[0,0,w,h])
+ if(droughtLifeShare()>.10)seasonalSprite(g,droughtMarketTile(k,seasonA),seasonA===seasonB?null:droughtMarketTile(k,seasonB),seasonMix,[0,0,w,h]);else seasonalSprite(g,[image,k*96+2,seasonA*276+2,92,88],seasonA===seasonB?null:[image,k*96+2,seasonB*276+2,92,88],seasonMix,[0,0,w,h])
  if(night>0){g.globalAlpha=a*night*.33;seasonalSprite(g,[image,k*96+2,seasonA*276+94,92,88],seasonA===seasonB?null:[image,k*96+2,seasonB*276+94,92,88],seasonMix,[0,0,w,h])}
  if(shade>.01){g.globalAlpha=a*shade*.33;g.drawImage(image,k*96+2,1106,92,88,0,0,w,h)}
+ const shut=1-hanDroughtMarketPresence();
+ if(shut>.004){g.globalAlpha=a*shut;g.drawImage(droughtMarketShutter(k),0,0,w,h)}
+ 
  
  g.restore()
  }
@@ -35562,10 +35748,11 @@ function createHanShops(g,image,ground,people){
  function queue(add,x,y,time,key,n,cloud,light,closed,phase){
  x0=x;y0=y;season=key==='spring'?0:key==='autumn'?2:key==='winter'?3:1
  night=clamp(n);shade=clamp(cloud);clock=time;shadow=3+Math.round(10*clamp(light));seasonA=phase?.a??season;seasonB=phase?.b??season;seasonMix=phase?.t??0
- let dt=last<0?0:Math.min(.25,Math.max(0,time-last));frames++;visible=0
+ let dt=last<0?0:Math.min(.25,Math.max(0,time-last));frames++;visible=0;const empty=hanDroughtMarketPresence()<=.004
  add(y-31,'shop-square',floor,1)
  for(let s of shops)add(y+s[1],s.id,s.paint,3)
  for(let p of actors){
+ if(empty){p.t=p.period;p.alpha=0;continue}
  let j=p.j
  if(last<0)p.t=closed?p.period:[6.5,6.1,6.8,2.2,2.1,1.2,.3][j]
  else if(closed){if(p.t>=p.period)p.t=p.period;else p.t=Math.min(p.period,p.t+dt*1.25)}
@@ -35586,8 +35773,8 @@ function createHanShops(g,image,ground,people){
  }
  last=time;open=!closed
  }
- function nightGlow(){if(night<.05)return;
-  g.save();g.globalCompositeOperation='screen';g.globalAlpha*=night;
+ function nightGlow(){const inhabited=hanDroughtMarketPresence();if(night<.05||inhabited<=.004)return;
+  g.save();g.globalCompositeOperation='screen';g.globalAlpha*=night*inhabited;
   floorTile(2,.78);for(const [x,y,w,h,k] of shops)seasonalSprite(g,[image,k*96+2,seasonA*276+186,92,88],seasonA===seasonB?null:[image,k*96+2,seasonB*276+186,92,88],seasonMix,[x0+x-w/2,y0+y-h,w,h]);g.restore()
  }
  return {queue,actors,shops,nightGlow,stats:()=>({ready:true,frameDraws:frames,open,visible,walking,standing,stallDraws,personDraws,distinctPoses:poses.size,season,seasonA,seasonB,seasonMix,night,shade,shadow,positions:actors.map(p=>({x:p.x,y:p.y,moving:p.moving,alpha:p.alpha,col:p.col,row:p.row}))})}
@@ -35618,9 +35805,9 @@ function queueHanMarket(v,flood,add,ms){
  if(!hanMarketNewActive()){shopBlock=null;hanMarketImages=[];hanMarketActorMaskEntries.length=0;return}
  preloadHanMarketNew();
  if(!shopBlock&&hanMarketNewReady()){shopBlock=createHanShops(ctx,...hanMarketImages.slice(0,3));marketReadyAt=performance.now()}
- if(shopBlock&&!flood){
+ if(shopBlock&&(!flood||activeGreatDrought())){
   const sky=skyObjectPose(clockNow()),light=darkness>.5?sky.moon:sky.sun;
-  const weather=visibleAir(),closed=darkness>.29||streetSheltering()||weather>=3&&weather<=5||weather>=8&&weather!==11&&weather!==12;
+  const weather=visibleAir(),closed=hanDroughtMarketClosing()||darkness>.29||streetSheltering()||weather>=3&&weather<=5||weather>=8&&weather!==11&&weather!==12;
   const physical=physicalBuildingBlend(v),keys=['spring','summer','autumn','winter'],key=keys[physical.t<.5?physical.a:physical.b]||v.a.key;
   shopBlock.queue(add,hanMarket.x,hanMarket.y,(Number.isFinite(ms)?ms:performance.now())/1000,key,darkness,solarCloudCoverAt(hanMarket.x,hanMarket.y),.5+(hanMarket.x-light.x)/400,closed,physical);
   return;
@@ -37920,7 +38107,7 @@ function hanHutWindowGlow(id,key,day){
 const hanHutEmissionRecords=[]
 let hanHutEmissionCount=0
 function paintHanHutNightWindows(flood){
- if(epoch!==1||s.c.world||darkness<.18)return
+ if(epoch!==1||s.c.world||darkness<.18||droughtLifeShare()>=.94)return
  const batch=!flood&&hanStaticRunsReady()&&hanHutEmissionCount>=3?hanStaticWindowBegin():0;if(batch===2)return;
  ctx.save();ctx.globalCompositeOperation='screen'
  for(let i=0;i<hanHutEmissionCount;i++){
@@ -37960,10 +38147,10 @@ function drawHanHut(v,flood,id,x,y,h,phase,uncovered=false){
  const key=groundBuildingSeason(v),day=hanHutFrame(id,key,phase)
  if(!day)return
  const dest=hanHutRect(x,y,h)
- const nightMix=phase===4?seasonEase(clamp01((darkness-.17)/.67)):0
+ const nightMix=phase===4?seasonEase(clamp01((darkness-.17)/.67))*hanDroughtWindowPresence(id):0
  if(flood)floodDecorRipples(flood,x,y,dest,day,null,17)
  ctx.save();clipFloodBuilding(flood,y,x,17)
- ctx.drawImage(hanRelightBody(hanCottageSurface(id,key,phase,day,darkness),day,x,y,true),...dest)
+ ctx.drawImage(hanRelightBody(hanDroughtHomeWear(hanCottageSurface(id,key,phase,day,darkness*hanDroughtWindowPresence(id))),day,x,y,true),...dest)
  drawHanHutRims(id,key,phase,x,y,dest)
  if(!flood)paintLocalGlazeSprite(day,dest)
  const glow=nightMix>.005?hanHutWindowGlow(id,key,day):null
@@ -38653,7 +38840,17 @@ function pushMeadowTypedDepth(y,id,kind,payload,rank=6){
  const o=meadowDepthRecords.take()
  o.y=y;o.id=id;o.rank=rank;o.sequence=meadowDepthQueue.length;o.draw=null;o.kind=kind;o.payload=payload;meadowDepthQueue.push(o)
 }
-function dispatchMeadowDepth(o,t,ms,flood,historic,scene){
+function dispatchMeadowDepth(o,t,ms,flood,historic,scene,droughtShare=hanDroughtRenderShare){
+ const presence=hanDroughtDepthPresence(o,droughtShare);
+ if(presence>=.9999)return dispatchMeadowDepthNative(o,t,ms,flood,historic,scene);
+ if(presence<=.004&&o.kind!==13)return;
+ ctx.save();try{
+  if(presence<=.004)ctx.clip(hanDroughtEmptyClip);
+  else ctx.globalAlpha*=presence;
+  return dispatchMeadowDepthNative(o,t,ms,flood,historic,scene)
+ }finally{ctx.restore()}
+ }
+ function dispatchMeadowDepthNative(o,t,ms,flood,historic,scene){
  const p=o.payload
  switch(o.kind){
   case 1:return paintPhenologyTree(p.leaf,p.flood)
@@ -39286,6 +39483,7 @@ function queueTribeTowers(v,flood,add){
 }
 function paintTribeTowerFire(flood){
  tribeTowerRenderStats.arrows=0;tribeTowerRenderStats.shots=0;tribeTowerRenderStats.damage=0;
+ if(hanDroughtVillagePresence()<=.004)return;
  if(flood||epoch>=2||s.c.world||!tribeKnown()||streetSheltering()||calamityReduced()||tribeWarRender.queued!==20)return;
  const fight=life().tribe?.war?.fight;
  if(!fight||fight.mode!==0)return;
@@ -39641,6 +39839,7 @@ function queueTribeWarActors(t,ms,flood,enqueue=null){
 }
 function paintTribeRangedFire(flood){
  tribeWarRender.projectiles=0;
+ if(hanDroughtVillagePresence()<=.004)return;
  if(flood||epoch!==1||s.c.world||streetSheltering()||calamityReduced()||tribeWarRender.queued!==20)return
  const f=life().tribe?.war?.fight;
  if(!f||tribeWarRender.motionAge<tribeEngageAt||tribeWarRender.motionAge>=tribeRetreatAt)return;
@@ -39912,6 +40111,7 @@ function dispatchWarPlane(records,t,ms,flood,historic,scene){
 }
 
 function paintGroundDepth(t,ms,flood,historic){
+ hanDroughtRenderShare=historic?droughtLifeShare():0;
  mammothTapTargets.length=0
  dawnTick=Math.floor(ms/50);dawnSun=historic&&!epoch?firstSun():null
  const queue=meadowDepthQueue;queue.length=0;meadowDepthRecords.reset()
@@ -40986,10 +41186,10 @@ function migrate(c,b,raw,local){
  }
  if(a.nextUfo>0)h.nextUfo=capNumber(a.nextUfo,180000)
  h.after=capNumber(a.after,180)
- h.mystic=h.mystic.map((_,j)=>[capNumber(a.mystic?.[j]?.[0]),capNumber(a.mystic?.[j]?.[1],clockNow())])
- h.mysticRuns=h.mystic.map((v,j)=>Number.isInteger(a.mysticRuns?.[j])?Math.max(-1,Math.min(c.runs,a.mysticRuns[j])):v[0]?c.runs:-1)
+ h.mystic=h.mystic.map((_,j)=>j===14?[0,0]:[capNumber(a.mystic?.[j]?.[0]),capNumber(a.mystic?.[j]?.[1],clockNow())])
+ h.mysticRuns=h.mystic.map((v,j)=>j===14?-1:Number.isInteger(a.mysticRuns?.[j])?Math.max(-1,Math.min(c.runs,a.mysticRuns[j])):v[0]?c.runs:-1)
  const mb=a.mysticBoost
- if(mb&&Number.isInteger(mb.run)&&mb.run===c.runs&&Number.isFinite(mb.from)&&Number.isFinite(mb.until)&&mb.until-mb.from===180000)h.mysticBoost={run:mb.run,from:mb.from,until:mb.until,id:Math.max(0,Math.min(15,Number(mb.id)||0))}
+ if(mb&&Number(mb.id)!==14&&Number.isInteger(mb.run)&&mb.run===c.runs&&Number.isFinite(mb.from)&&Number.isFinite(mb.until)&&mb.until-mb.from===180000)h.mysticBoost={run:mb.run,from:mb.from,until:mb.until,id:Math.max(0,Math.min(15,Number(mb.id)||0))}
  if(l.rail===1)x.rail=1
  h.watts=capNumber(a.watts,1e38);h.stage=capNumber(a.stage,3);h.ring=capNumber(a.ring,12);h.stars=capNumber(a.stars,100)
 }
@@ -50603,6 +50803,7 @@ function paintGuestPhoto(id,x,y,h,t){
 
 function animateGuest(t,add=null){
  const id=life().guest;guestPoint=null
+ if(hanDroughtVillagePresence()<=.004){guestButton.hidden=true;return}
  if(streetSheltering()){guestButton.hidden=true;return}
  const echo=timeGuestEcho,age=echo?(performance.now()-echo.at)/560:2
  if(echo&&age>=1)timeGuestEcho=null
@@ -52729,10 +52930,11 @@ function lamps(t,flood){
  if(cut!==null)ctx.restore()
  }
 }
-const tales=['Лесной дух','Ведьма','Серебряный след','Призрачный всадник','Алхимик','Снежный человек','Призрак реки','Хранитель времени','Человек в чёрном','Путешественник во времени','Двойник','Свет над перевалом','Нефритовый дракон','Загадочный небесный фонарь','Призрачная процессия императора','Мираж']
-const secretsLore=['В тумане между соснами проступил хранитель леса.','При полной луне на лугу собирали травы.','На первом снегу вспыхнул серебряный узор. У самой тропы он растаял.','Гром заглушил стук копыт.','На закате путник оставил золотую колбу.','Метель скрыла огромные следы.','На воде дрожал силуэт без отражения.','На границе лет остановились все часы.','После странного света пришёл незнакомец.','Гость назвал дату следующего открытия.','На дороге встретился знакомый из прошлой жизни.','Над перевалом беззвучно проплыл светящийся диск.','После сильного дождя горы окутало туманом. На несколько мгновений между облаками проступило длинное змеевидное тело. Осталось только свидетельство очевидца.','В ночь полнолуния над рисовыми ступенями проплыл золотистый фонарь. Он двигался против ветра, хотя на земле не было видно ни одного человека.','В осеннем тумане на Великой стене показался одинокий факел. За его предводителем возникла цепочка древних штандартов. У башни призрачный караван остановился и растворился.','В жарком полуденном воздухе над травой засияло озеро. В воде отражались деревья, которых там никогда не было. Когда путник подошёл ближе, от оазиса остался только зной. Видел ли он другое место — или это игра света?']
-const mysticEffects=['+8% выработка лесных источников (дровосек и его развитие).','+6% выработка источников ночью.','+6% выработка источников зимой.','−5% длительность новых экспедиций.','+8% выработка кузницы, гончарной печи и литейной.','+10% выработка источников во время снегопада и метели.','+8% выработка водяной мельницы, колодца, акведука и приливной турбины.','+4% постоянная автоматическая выработка всех источников.','+1% шанс двойной выплаты.','+2% шанс более редкого артефакта.','+5% энергия от костра и его развития.','+8% выработка научных источников.','+6% выработка фермы и водяной мельницы в туман и сильный дождь.','+8% выработка автоматических источников в ночь полнолуния.','+5% выработка всех автоматических источников осенью.','+4% автоматическая выработка летом.']
+const tales=['Лесной дух','Ведьма','Серебряный след','Призрачный всадник','Алхимик','Снежный человек','Призрак реки','Хранитель времени','Человек в чёрном','Путешественник во времени','Двойник','Свет над перевалом','Нефритовый дракон','Загадочный небесный фонарь','','Мираж']
+const secretsLore=['В тумане между соснами проступил хранитель леса.','При полной луне на лугу собирали травы.','На первом снегу вспыхнул серебряный узор. У самой тропы он растаял.','Гром заглушил стук копыт.','На закате путник оставил золотую колбу.','Метель скрыла огромные следы.','На воде дрожал силуэт без отражения.','На границе лет остановились все часы.','После странного света пришёл незнакомец.','Гость назвал дату следующего открытия.','На дороге встретился знакомый из прошлой жизни.','Над перевалом беззвучно проплыл светящийся диск.','После сильного дождя горы окутало туманом. На несколько мгновений между облаками проступило длинное змеевидное тело. Осталось только свидетельство очевидца.','В ночь полнолуния над рисовыми ступенями проплыл золотистый фонарь. Он двигался против ветра, хотя на земле не было видно ни одного человека.','','В жарком полуденном воздухе над травой засияло озеро. В воде отражались деревья, которых там никогда не было. Когда путник подошёл ближе, от оазиса остался только зной. Видел ли он другое место — или это игра света?']
+const mysticEffects=['+8% выработка лесных источников (дровосек и его развитие).','+6% выработка источников ночью.','+6% выработка источников зимой.','−5% длительность новых экспедиций.','+8% выработка кузницы, гончарной печи и литейной.','+10% выработка источников во время снегопада и метели.','+8% выработка водяной мельницы, колодца, акведука и приливной турбины.','+4% постоянная автоматическая выработка всех источников.','+1% шанс двойной выплаты.','+2% шанс более редкого артефакта.','+5% энергия от костра и его развития.','+8% выработка научных источников.','+6% выработка фермы и водяной мельницы в туман и сильный дождь.','+8% выработка автоматических источников в ночь полнолуния.','','+4% автоматическая выработка летом.']
 function mysticArt(i,large=false){
+ if(i===14)return '';
  if(i===15)return window.iskraMirageArt?.(large)??'<span class="mystic-art">Мираж</span>';
  const v=[32,33,32,33,3,35,32,31,34,5,eraSkin()][i],size=large?' mystic-art-large':''
  if(i===2)return '<span class="mystic-art'+size+'"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#d9fff0" stroke="#81f3d9" stroke-width="2" d="M32 5 41 23 59 32 41 41 32 59 23 41 5 32 23 23Z"/></svg></span>'
@@ -52742,7 +52944,7 @@ function mysticArt(i,large=false){
 function mysticLastRun(i){
  const a=archive();return a.mysticRuns?.[i]??(mysticFound(i)?s.c.runs:-1)
 }
-function mysticEligible(i){return mysticLastRun(i)!==s.c.runs}
+function mysticEligible(i){return i!==14&&mysticLastRun(i)!==s.c.runs}
 function openMysticCollection(){
  if(modal.open)modal.close()
  if(encyclopediaAvailable()){pageType=7;inspect=-1;book(11)}else{museumTab=0;book(6)}
@@ -52750,7 +52952,7 @@ function openMysticCollection(){
 let apparition=null,visitDelay=40
 function secretsPanel(){
  let a=archive().mystic
- return '<details open><summary>Книга тайн · '+a.filter(r=>r[0]).length+' / '+tales.length+'</summary><div class="exhibits">'+tales.map((v,i)=>[v,i]).sort((x,y)=>Number(!!a[y[1]][0])-Number(!!a[x[1]][0])).map(([v,i])=>a[i][0]?'<div class="found">'+mysticArt(i)+v+'<br>'+secretsLore[i]+'<br><b>'+mysticEffects[i]+'</b><br>Встреч: '+a[i][0]+' · '+(mysticEligible(i)?'Возможна новая встреча':'Следующая встреча после престижа')+'</div>':'<div style="font:24px Georgia;text-align:center">?</div>').join('')+ridgeCollectionEntry()+'</div></details>'
+ return '<details open><summary>Книга тайн · '+a.filter((r,i)=>i!==14&&r[0]).length+' / '+(tales.length-1)+'</summary><div class="exhibits">'+tales.map((v,i)=>[v,i]).filter(([_,i])=>i!==14).sort((x,y)=>Number(!!a[y[1]][0])-Number(!!a[x[1]][0])).map(([v,i])=>a[i][0]?'<div class="found">'+mysticArt(i)+v+'<br>'+secretsLore[i]+'<br><b>'+mysticEffects[i]+'</b><br>Встреч: '+a[i][0]+' · '+(mysticEligible(i)?'Возможна новая встреча':'Следующая встреча после престижа')+'</div>':'<div style="font:24px Georgia;text-align:center">?</div>').join('')+ridgeCollectionEntry()+'</div></details>'
 }
 function secretTick(dt){
  let a=archive()
@@ -52770,7 +52972,7 @@ function secretTick(dt){
  apparition={i,x:i===6?48:50+Math.random()*300,y:i===5?177:203,life:14}
 }
 function drawMystic(t){
- if(!apparition)return
+ if(!apparition||apparition.i===14)return
  let {i,x,y}=apparition
  if(i===11){
   x=apparition.x=200+105*Math.sin(t*.37)
@@ -54212,7 +54414,13 @@ function weatherHudText(el,value,hint){
  const label=el.firstElementChild;if(label.textContent!==window.IskraI18n.t(value))label.textContent=window.IskraI18n.t(value);
  if(el.title!==window.IskraI18n.t(hint))el.title=window.IskraI18n.t(hint);
 }
+// ISKRA_CATASTROPHE_HUD_V1 — catastrophe name has priority only in the HUD; underlying weather physics/forecast stay intact.
+function weatherCatastropheHudName(){
+ const d=activeGreatDrought(),i=activeFirstIce();if(!d&&!i)return '';
+ const lang=window.IskraI18n.lang||'ru',words={ru:['Засуха','Оледенение'],en:['Drought','Glaciation'],tr:['Kuraklık','Buzullaşma'],de:['Dürre','Vereisung'],fr:['Sécheresse','Glaciation'],it:['Siccità','Glaciazione'],zh:['干旱','冰封']};return (words[lang]||words.ru)[d?0:1];
+}
 function weatherHudConditionName(shown,brief,d,fog,flood,dry,hot,wet,solid,rate){
+const catastrophe=weatherCatastropheHudName();if(catastrophe)return catastrophe;
  if(flood)return 'Наводнение';
  if(dry)return 'Сухая гроза';
  if(fog&&shown===2)return fog.short||fog.name;
@@ -54444,7 +54652,7 @@ function paintFixedMapStatus(){
  const glyph=flood?'flood':dry?'dryThunder':fogId>=0?'fog'+fogId:hot?'heat':shown===5?'thunder':wet?rainKey:solid?snowKey:shown===17?'iceRain':shown===18?'grain':(conditions[shown]??'overcast');
  const density=fogId>=0?['1–9км','<1км','<1км','<1км'][fogId]:shown===0?'':shown===1?(brief?.cloudShort?.match(/\d+%/)?.[0]??''):'';
  const hudValues=[labels[0],(brief?.windHud?.replace(/^Ветер\s*/,'')??'—').replace(' м/с','м/с'),density,labels[3].replace(' мм/ч','мм/ч')];
- const keys=['temperature','wind',glyph,wet&&!dry?rainKey:solid?snowKey:shown===17?'iceRain':shown===18?'grain':'precipitation'];hints[2]=fog?fog.name+' · '+fog.visibility: d.full;
+ const keys=['temperature','wind',glyph,wet&&!dry?rainKey:solid?snowKey:shown===17?'iceRain':shown===18?'grain':'precipitation'];hints[2]=weatherCatastropheHudName()|| (fog?fog.name+' · '+fog.visibility:d.full);
  hudValues.forEach((v,i)=>{
   if(i===2)weatherHudText(weatherHudMetaParts[i],weatherHudConditionName(shown,brief,d,fog,flood,dry,hot,wet,solid,rate),hints[i]);
   else weatherHudGlyph(weatherHudMetaParts[i],keys[i],v,hints[i]);
@@ -54452,7 +54660,7 @@ function paintFixedMapStatus(){
  if(pocketLayout.matches){
   const summary=document.getElementById('pocketWeatherSummary')
   const compactPrecip=({'Сильный дождь':'Ливень','Мощный ливень':'Ливень','Сильная гроза':'Гроза','Сильная метель':'Метель','Ливневый снег':'Снегопад','Ледяной дождь':'Лед. дождь','Небольшой снег':'Мелкий снег'})[brief?.precipHud]??brief?.precipHud
-  const condition=!brief||brief.rate==='0 мм/ч'?(shown===2?d.compact:(clouds[shown]??d.compact)):compactPrecip
+  const condition=weatherCatastropheHudName()||(!brief||brief.rate==='0 мм/ч'?(shown===2?d.compact:(clouds[shown]??d.compact)):compactPrecip)
   const summaryText=brief?brief.temp+' · '+brief.windHud.replace(/^Ветер | (?=м\/с$)/g,'')+' · '+condition:condition
   if(summary.textContent!==window.IskraI18n.t(summaryText))summary.textContent=window.IskraI18n.t(summaryText)
  }
@@ -54958,6 +55166,10 @@ function showIceSummary(ice=activeFirstIce(),r=archive().iceResetReceipt){
  iceSummary.dataset.ice=iceSummaryShown.kind
  iceSummaryText('iceSummaryKind',ice?'Ледниковый период · предупреждение':'Ледниковый период · принудительный сброс')
  iceSummaryText('iceSummaryTitle',ice?'Холодный фронт над долиной':'Долина замёрзла')
+ 
+ let fuelNote=document.getElementById('iceSummaryFuelWarning');
+ if(!fuelNote){fuelNote=document.createElement('p');fuelNote.id='iceSummaryFuelWarning';document.getElementById('iceSummaryCopy').after(fuelNote)}
+ fuelNote.hidden=!ice;fuelNote.textContent=ice?fuelBurnClimateWord():'';
  iceSummaryText('iceSummaryCopy',ice?'С гор идёт холодный фронт. Река и тропы постепенно замерзают. '+(firstIceTimed(ice)?'Обледенение длится ровно пять минут активной игры. '+firstIceEntryFormula(ice)+' Исход решится на 100%.':'Шкала обледенения растёт по мере выработки энергии, а не по таймеру.')+' По мере замерзания выработка снижается до −80% дополнительно к погодным штрафам.':'Обледенение достигло 100%. Энергии на обогрев не хватило, и поселение пришлось начать заново.')
  if(ice){
   paintIceSummaryReserve(ice)
