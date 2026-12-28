@@ -21,7 +21,7 @@ function create(images,canvas){
  function clearedPath(n){
   return layer('path:'+n,q=>{
    const w=98,h=108,l=86,top=196;
-   q.drawImage(base,l,top,w,h,0,0,w,h);
+   q.filter='saturate(.18)';q.drawImage(base,l,top,w,h,0,0,w,h);q.filter='none';
    const mask=canvas(w,h),g=mask.getContext('2d');
    function trace(scale,alpha){
     g.beginPath();
