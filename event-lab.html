@@ -9930,6 +9930,7 @@ function floodRippleOrigin(flood,x,y,width,shoreX,body,maxDepth=31){
  // before the clipped building. The roof can hide the arc behind it, not
  // arbitrarily cut out the whole back half of the wave.
 function floodBuildingRipples(flood,t,x,y,width,key,shoreX=x,body=null,maxDepth=31){
+ if(body)treeFloodObstacleRecord(flood,x,y,key,shoreX,body,maxDepth);
  const origin=floodRippleOrigin(flood,x,y,width,shoreX,body,maxDepth)
  if(!origin)return
  const {x:ox,y:oy,baseWidth,contactHalf,wet,shore}=origin
@@ -17075,6 +17076,175 @@ function treeFallStatic(a,r,now,c){
  const angle=sign*(Math.PI*.465*f+Math.max(0,1-(now-r.fellAt-1800)/450)*Math.sin(Math.max(0,now-r.fellAt-1800)/90)*.024)
  return {x:foot[0],y:foot[1]-c.cutHeight*(1-f),theta:angle,ground:treeHaulSettle(f),sign,scale:1,spring:sign*treeFallSpring(now-r.fellAt)}
 }
+/* ISKRA_FLOOD_LOG_AVOIDANCE_V2 — plan the floating crown around the
+ * visible, protruding silhouettes; sample by arc length with safe corner
+ * rounding. The original sprite projection and depth order are untouched. */
+const treeFloodObstacles={owner:null,era:-1,event:null,items:new Map()};
+const treeFloodRoutes=new WeakMap();
+function treeFloodObstacleRecord(flood,x,y,key,shoreX,body,maxDepth){
+ if(!body?.p?.rows||!flood||s.c.world!==0||epoch>1)return;
+ const b=treeFloodObstacles;
+ if(b.owner!==s.c||b.era!==epoch||b.event!==s.weatherEnd){b.owner=s.c;b.era=epoch;b.event=s.weatherEnd;b.items.clear()}
+ const id=[key,Math.round(x*4),Math.round(y*4)].join('/');
+ const old=b.items.get(id);
+ if(old){old.body=body;old.x=x;old.y=y;old.shoreX=shoreX;old.maxDepth=maxDepth;old.at=last}
+ else{b.items.set(id,{body,x,y,shoreX,maxDepth,at:last});if(b.items.size>180)b.items.delete(b.items.keys().next().value)}
+}
+function treeFloodObstacleRect(record,flood){
+ const {body,x,y,shoreX,maxDepth}=record,{p,left,top,w,h,mirror}=body;
+ if(!p||!(w>0&&h>0))return null;
+ const shore=floodShoreY(flood,shoreX),cut=floodCutY(flood,y,shoreX,maxDepth);
+ if(cut===null||y<=shore||top+p.crown*h>=cut-.2)return null;
+ // Include the visible silhouette above the contact line plus a small
+ // recession margin, never the fully submerged sprite or transparent tile. Rows come from actual alpha,
+ // so transparent padding does not turn a whole sprite tile into a wall.
+ let lo=1,hi=0,first=1,bottom=0;
+ const limit=Math.min(p.rows.length,Math.ceil((cut-top+Math.min(5,Math.max(0,y-cut)*.35))/h*p.h));
+ for(let j=0;j<limit;j++){
+  const row=p.rows[j];if(!row)continue;const center=mirror?1-row[0]:row[0],half=row[1]/2;
+  lo=Math.min(lo,center-half);hi=Math.max(hi,center+half);first=Math.min(first,j/p.h);bottom=Math.max(bottom,(j+1)/p.h)
+ }
+ if(!(hi>lo&&bottom>first))return null;
+ return [left+w*lo,top+h*first,left+w*hi,top+h*bottom]
+}
+function treeFloodLogBounds(c,flat,flip){
+ let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+ for(const angle of [flat-.085,flat,flat+.085]){
+  const sn=Math.sin(angle),cs=Math.cos(angle);
+  for(const x of [c.dx,c.dx+c.dw])for(const y of [c.dy,c.dy+c.dh]){
+   const xx=1.10*(cs*x*(flip?-1:1)-sn*y),yy=1.10*.68*(sn*x*(flip?-1:1)+cs*y);
+   l=Math.min(l,xx);r=Math.max(r,xx);t=Math.min(t,yy);b=Math.max(b,yy)
+  }
+ }
+ return [l-2,t-2,r+2,b+2]
+}
+function treeFloodHitPoint(p,r){return p[0]>r[0]&&p[0]<r[2]&&p[1]>r[1]&&p[1]<r[3]}
+function treeFloodHitSegment(a,b,r){
+ let lo=0,hi=1;
+ for(let i=0;i<2;i++){
+  const p=a[i],d=b[i]-p,min=r[i],max=r[i+2];
+  if(Math.abs(d)<1e-8){if(p<=min||p>=max)return false;continue}
+  let l=(min-p)/d,h=(max-p)/d;if(l>h){const k=l;l=h;h=k}lo=Math.max(lo,l);hi=Math.min(hi,h);
+  if(hi-lo<=1e-7)return false
+ }
+ return hi>0&&lo<1
+}
+function treeFloodClearSegment(a,b,rects){return !rects.some(r=>treeFloodHitSegment(a,b,r))}
+function treeFloodWetSegment(a,b,shoreY,width,height){
+ const n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/4));
+ for(let k=0;k<=n;k++){const f=k/n,x=a[0]+(b[0]-a[0])*f,y=a[1]+(b[1]-a[1])*f;
+  if(x>=0&&x<=width&&y<=height&&y<shoreY(x)+1.4)return false}
+ return true
+}
+function treeFloodPlan(start,goal,rects,width,height,shoreY=()=>-Infinity){
+ // The fallen log may naturally overlap its own stump on the first frame.
+ // Permit leaving that initial overlap only; all subsequent edges are
+ // tested against the complete inflated set, including that same stump.
+ const clear=(a,b,rs)=>treeFloodClearSegment(a,b,rs)&&treeFloodWetSegment(a,b,shoreY,width,height);
+ const allowed=rects.filter(r=>!treeFloodHitPoint(start,r)),step=5;
+ const left=Math.min(-90,goal[0]-15),top=Math.max(-20,Math.min(start[1],goal[1])-65),
+  right=Math.max(width+40,goal[0]+15),bottom=Math.max(height+90,goal[1]+15);
+ const nx=Math.ceil((right-left)/step)+1,ny=Math.ceil((bottom-top)/step)+1,N=nx*ny;
+ const xy=k=>[left+(k%nx)*step,top+Math.floor(k/nx)*step],idx=p=>Math.max(0,Math.min(nx-1,Math.round((p[0]-left)/step)))+Math.max(0,Math.min(ny-1,Math.round((p[1]-top)/step)))*nx;
+ const blocked=new Uint8Array(N);
+ for(const r of rects){
+  // Occupy whole cells touching the hull. With this additional clearance
+  // connecting adjacent free grid centres is always outside the real rect.
+  const pad=step*.72,x0=Math.max(0,Math.floor((r[0]-pad-left)/step)+1),x1=Math.min(nx-1,Math.ceil((r[2]+pad-left)/step)-1),y0=Math.max(0,Math.floor((r[1]-pad-top)/step)+1),y1=Math.min(ny-1,Math.ceil((r[3]+pad-top)/step)-1);
+  for(let y=y0;y<=y1;y++)blocked.fill(1,y*nx+x0,y*nx+x1+1)
+ }
+ for(let k=0;k<N;k++){const p=xy(k);if(p[0]>=0&&p[0]<=width&&p[1]<=height&&p[1]<shoreY(p[0])+2)blocked[k]=1}
+ // Find a genuine free start grid point reachable without crossing any
+ // obstacle other than the original overlap. Prefer short downstream exit.
+ let from=-1,best=Infinity;
+ for(let k=0;k<N;k++){
+  if(blocked[k])continue;const p=xy(k),d=Math.hypot(p[0]-start[0],p[1]-start[1]);
+  if(d>best||d>Math.max(100,width*.55))continue;
+  if(!clear(start,p,allowed))continue;
+  const cost=d+Math.max(0,start[1]-p[1])*.35;if(cost<best){best=cost;from=k}
+ }
+ const end=idx(goal);if(from<0||blocked[end])return null;
+ const cost=new Float64Array(N),prev=new Int32Array(N),closed=new Uint8Array(N);cost.fill(Infinity);prev.fill(-1);cost[from]=0;
+ const heap=[],heuristic=k=>{const p=xy(k);return Math.hypot(goal[0]-p[0],goal[1]-p[1])};
+ function push(k,f){const a={k,f};heap.push(a);let j=heap.length-1;while(j){const p=(j-1)>>1;if(heap[p].f<=f)break;heap[j]=heap[p];j=p}heap[j]=a}
+ function pop(){const a=heap[0],v=heap.pop();if(heap.length){let i=0;while(i*2+1<heap.length){let j=i*2+1;if(j+1<heap.length&&heap[j+1].f<heap[j].f)j++;if(heap[j].f>=v.f)break;heap[i]=heap[j];i=j}heap[i]=v}return a}
+ push(from,heuristic(from));let found=false;
+ const moves=[[-1,0],[0,1],[-1,1],[1,1],[1,0],[0,-1],[-1,-1],[1,-1]];
+ while(heap.length){
+  const {k}=pop();if(closed[k])continue;closed[k]=1;if(k===end){found=true;break}
+  const x=k%nx,y=Math.floor(k/nx),p=xy(k);
+  for(const [dx,dy] of moves){
+   const X=x+dx,Y=y+dy;if(X<0||X>=nx||Y<0||Y>=ny)continue;
+   const n=Y*nx+X;if(blocked[n]||closed[n])continue;
+   if(dx&&dy&&(blocked[y*nx+X]||blocked[Y*nx+x]))continue;
+   const g=cost[k]+step*Math.hypot(dx,dy)*(1+(dy<0?.45:0)+(dx>0?.16:0));
+   if(g>=cost[n])continue;cost[n]=g;prev[n]=k;push(n,g+heuristic(n))
+  }
+ }
+ if(!found)return null;
+ const raw=[];for(let k=end;k>=0;k=prev[k]){raw.push(xy(k));if(k===from)break}raw.reverse();
+ if(clear(raw[raw.length-1],goal,rects))raw.push(goal);else return null;
+ const simple=[start,raw[0]];
+ for(let i=0;i<raw.length-1;){let j=raw.length-1;while(j>i+1&&!clear(raw[i],raw[j],rects))j--;simple.push(raw[j]);i=j}
+ // Round each corner, but admit the rounded arc only if every small segment
+ // is collision-free. The same margin protects the entire tree projection.
+ const path=[simple[0]];
+ const point=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+ for(let i=1;i<simple.length-1;i++){
+  const a=simple[i-1],b=simple[i],c=simple[i+1],d1=Math.hypot(b[0]-a[0],b[1]-a[1]),d2=Math.hypot(c[0]-b[0],c[1]-b[1]);
+  if(i===1||!d1||!d2){path.push(b);continue}
+  const radius=Math.min(10,d1*.28,d2*.28),s=point(b,a,radius/d1),e=point(b,c,radius/d2),arc=[s];
+  for(let j=1;j<=6;j++){const t=j/6,u=1-t;arc.push([u*u*s[0]+2*u*t*b[0]+t*t*e[0],u*u*s[1]+2*u*t*b[1]+t*t*e[1]])}
+  const safe=clear(path[path.length-1],s,rects)&&arc.every((p,j)=>j===0||clear(arc[j-1],p,rects));
+  if(safe)path.push(...arc);else path.push(b)
+ }
+ path.push(simple[simple.length-1]);return path
+}
+function treeFloodRoute(a,r,c,flood,start,flat,lane){
+ const old=treeFloodRoutes.get(r);
+ if(old&&old.width===W&&old.height===H&&old.aspect===aspect)return old;
+ const hull=treeFloodLogBounds(c,flat,a.flip),records=[...treeFloodObstacles.items.values()].filter(v=>last-v.at<600);
+ // Include real source footprints even when a newly flooded object did not
+ // yet emit its first ripple/alpha profile. It uses the same art placement.
+ for(let i=0;i<s.l.length;i++)if(sourceOnField(i)){
+  const [x,y]=worldSourceFoot(i),side=groundSourceSide(i,stage(i),historicalEarth()),art=buildingArt(i),body=art&&floodSourceContact(i,art,x,y,side);
+  if(body)records.push({x,y,shoreX:x,body,maxDepth:31})
+ }
+ const water=flood||floodState(11),rects=[];
+ if(water)for(const record of records){
+  const b=treeFloodObstacleRect(record,water);if(!b)continue;
+  const q=[b[0]-hull[2]-2,b[1]-hull[3]-2,b[2]-hull[0]+2,b[3]-hull[1]+2];
+  if(q[2]<-50||q[0]>W+50||q[3]<0||q[1]>H+35)continue;
+  if(!rects.some(z=>z.every((v,i)=>Math.abs(v-q[i])<1.5)))rects.push(q)
+ }
+ const shoreY=x=>water?floodShoreY(water,x):-Infinity;
+ // Prefer the nearest safe lower-left/downstream exit instead of an
+ // unnecessarily long loop past the edge. The entire log clears the frame.
+ const bottom=H+Math.max(10,-hull[1]+6),left=-Math.max(10,hull[2]+6);
+ const goals=[[Math.max(W*.04,start[0]-W*(.18+lane*.05)),bottom],
+  [left,Math.max(start[1]+20,H*.86)],
+  [Math.max(8,Math.min(W*.92,start[0])),bottom],
+  [W*.12,bottom],[W*.88,bottom]];
+ let points=null,len=Infinity;
+ for(const goal of goals){
+  let p;if(treeFloodClearSegment(start,goal,rects)&&treeFloodWetSegment(start,goal,shoreY,W,H)&&goal[1]>=start[1])p=[start,goal];
+  else p=treeFloodPlan(start,goal,rects,W,H,shoreY);
+  if(!p)continue;
+  const d=p.slice(1).reduce((n,v,i)=>n+Math.hypot(v[0]-p[i][0],v[1]-p[i][1]),0);
+  if(d<len){len=d;points=p;break}
+ }
+ const escape=!!points;
+ if(!points)points=[start]; // blocked float stays put, never traverses a roof
+ const distance=[0];for(let i=1;i<points.length;i++)distance.push(distance[i-1]+Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]));
+ const result={points,distance,len:distance[distance.length-1],escape,width:W,height:H,aspect};
+ treeFloodRoutes.set(r,result);return result
+}
+function treeFloodRoutePoint(route,u){
+ const {points,distance,len}=route;if(!len||points.length<2)return points[0];
+ const d=clamp01(u)*len;let i=1;while(i<distance.length-1&&distance[i]<d)i++;
+ const a=points[i-1],b=points[i],f=clamp01((d-distance[i-1])/Math.max(.0001,distance[i]-distance[i-1]));
+ return [a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]
+}
 function treeFallFlood(a,r,now,c,flood){
  const m=r.floodMotion;
  if(m&&Number.isFinite(m.finish)&&Number.isFinite(m.fall)&&Number.isFinite(m.lift)){
@@ -17084,25 +17254,20 @@ function treeFallFlood(a,r,now,c,flood){
   const surface=(x,y)=>{const shore=flood?floodShoreY(flood,x):-Infinity,cut=floodCutY(flood,y,x,31);return Math.max(shore+2,cut??y)};
   const rising=treeHaulSettle(clamp01((alive-fall)/lift));
   if(alive<fall+lift){const sy=surface(foot[0],foot[1]);return {x:foot[0],y:foot[1]+(sy-foot[1])*rising,theta:flat+Math.sin(rising*Math.PI)*.035,ground:1,sign,scale:1,floating:true,alpha:1,spring:sign*treeFallSpring(alive,fall)};}
-  // Two parallel but distinct downstream lanes. A smooth quadratic bends
-  // from the original root into the real lower-left river exit. Y increases
-  // monotonically so the receding water cannot overtake the floating log.
-  const u=clamp01((alive-fall-lift)/Math.max(1,m.finish-r.fellAt-fall-lift)),lane=m.lane===1?1:0;
-  const start=[foot[0],foot[1]],way=[W*(.10+lane*.035),Math.max(foot[1]+H*.14,H*(.80+lane*.04))],end=[-W*(.26+lane*.04),H*(1.22+lane*.045)];
-  const t=u<.06?.06*treeHaulSettle(u/.06):u;
-  const v=1-t,x=v*v*start[0]+2*v*t*way[0]+t*t*end[0],y=v*v*start[1]+2*v*t*way[1]+t*t*end[1];
-  const base=(x>=0&&x<=W&&y<=H)?surface(x,y):y;
-  const tilt=Math.sin(t*7.5+lane*1.1)*.075*treeHaulSettle(t/.16);
-  return {x,y:base,theta:flat+tilt,ground:1,sign,scale:1+.10*t,floating:true,drifting:true,alpha:1};
+    const u=clamp01((alive-fall-lift)/Math.max(1,m.finish-r.fellAt-fall-lift)),lane=m.lane===1?1:0;
+  const route=treeFloodRoute(a,r,c,flood,[foot[0],surface(foot[0],foot[1])],flat,lane);
+  const time=u<.06?.06*treeHaulSettle(u/.06):u;
+  const pt=treeFloodRoutePoint(route,time);
+  const tilt=Math.sin(time*7.5+lane*1.1)*.075*treeHaulSettle(time/.16);
+  return {x:pt[0],y:pt[1],theta:flat+tilt,ground:1,sign,scale:1+.10*time,floating:true,drifting:true,alpha:1};
  }
- const p=treeFallStatic(a,r,now,c),time=Math.max(0,now-r.fellAt-1300)
- if(time<=0)return p
- // Floodwaters sweep the floating crown toward the brook and then follow its
- // downstream course. In native plate coordinates the river exits lower-left.
- const u=clamp01(time/11500),foot=uxy(a.foot)
- const x=u<.56?treeHaulLerp(foot,[W*.115,Math.max(foot[1]+H*.115,H*.78)],treeHaulSettle(u/.56)):
-  treeHaulLerp([W*.115,Math.max(foot[1]+H*.115,H*.78)],[-W*.10,H*1.14],treeHaulSettle((u-.56)/.44))
- return {...p,x:x[0],y:x[1],theta:p.theta+Math.sin(u*7.5)*.10,ground:1,floating:true,scale:1-.08*u,alpha:1-clamp01((u-.96)/.04)}
+ // Legacy saved records without a versioned motion keep their old deadline,
+ // but use the same obstacle-aware drift path rather than snap to a lane.
+ const p=treeFallStatic(a,r,now,c),time=Math.max(0,now-r.fellAt-1300);
+ if(time<=0)return p;
+ const foot=uxy(a.foot),flat=(r.sign===-1?-1:1)*Math.PI*.465,shore=flood?floodShoreY(flood,foot[0]):-Infinity;
+ const route=treeFloodRoute(a,r,c,flood,[foot[0],Math.max(foot[1],shore+2)],flat,0),u=clamp01(time/11500),pt=treeFloodRoutePoint(route,u);
+ return {...p,x:pt[0],y:pt[1],theta:flat+Math.sin(u*7.5)*.075,ground:1,floating:true,drifting:true,scale:1+.10*u,alpha:1};
 }
 function treeHaulProgress(a,r,now,c){
  const h=r.hauling
@@ -25947,9 +26112,10 @@ function treeLifeFloodPair(z,year,now,candidates,flood){
   if(remaining<950)continue;
   if(!treeLifeRecordCut(a,z,year,'flood',now,-1))continue;
   plan.broken.push(id);
-  const finish=Math.min(end-300,now+(i===0?12900:13600));
-  const duration=Math.max(550,finish-now),fall=Math.min(1800,duration*.18),lift=Math.min(1000,duration*.12);
-  z.trees[id].floodMotion={eventEnd:end,finish:now+duration,fall,lift,lane:i};
+  const oldSpan=Math.max(550,Math.min(end-300-now,i===0?12900:13600));
+  const fall=Math.min(1800,oldSpan*.18),lift=Math.min(1000,oldSpan*.12);
+  const desired=fall+lift+2*(oldSpan-fall-lift),duration=Math.max(550,Math.min(end-300-now,desired));
+  z.trees[id].floodMotion={eventEnd:end,finish:now+duration,fall,lift,lane:i,version:2};
  }
 }
 // Severe storms have a bounded separate quota. Existing queued timber is
@@ -36714,6 +36880,7 @@ function hanReservoirTile(row){
 }
 // ISKRA_RESERVOIR_CAST_V2: one stable, baked silhouette for the shallow masonry.
 function paintHanReservoirGroundShadow(skyLights,opacity=ctx.globalAlpha,snow=shadowSnowStrength()){
+ if(activeFlood())return; // Basin and its ground cast are beneath the flood.
  if(!hanReservoirActive()||s.l[16]<75)return;
  const r=archive().hanReservoirV2;if(!r||r.run!==s.c.runs||r.build<120000)return;
  const atlas=preloadHanReservoir();if(atlas?.naturalWidth!==512||atlas.naturalHeight!==1100)return;
@@ -36728,18 +36895,18 @@ function paintHanReservoirGroundShadow(skyLights,opacity=ctx.globalAlpha,snow=sh
  }
  const blend=seasonEase(clamp01(weight/.28)),pad=.85;
  if(weight>.002){dx=dx/weight*blend;dy=dy/weight*blend+(1-blend)*.35}else dy=.35
- const alpha=(.14+.055*snow)*(1-.18*darkness)+weight*.56*blend;
+ const frozen=r.fill>=30000&&hanReservoirFrozen(),alpha=((frozen?.19:.14)+(frozen?.075:.055)*snow)*(1-.18*darkness)+weight*.56*blend;
  ctx.globalAlpha=opacity*clamp01(alpha);
  // One immutable atlas sample, no surface copy, no context save/restore.
  decorGLShadowDraw(ctx,atlas,0,880,512,220,x+dx-pad,y+dy-pad*.6,w+pad*2,h+pad*1.2);
  ctx.globalAlpha=opacity;
  hanReservoir.castDraws=(hanReservoir.castDraws||0)+1;
 }
-function hanReservoirContact(base,dst){
+function hanReservoirContact(base,dst,frozen=false){
  // This is a shallow earthwork, not a tall house. Only cast the registered
  // narrow contact contour; the water is never a tall shadow caster itself.
  const m=dawnSeatedShadowMask(base),foot=buildingContact(base),[x,y,w,h]=dst;
- const a=.15+.045*shadowSnowStrength(),cx=x+w*foot.x/base.width,cy=y+h*foot.y/base.height;
+ const a=(frozen?.21:.15)+(frozen?.055:.045)*shadowSnowStrength(),cx=x+w*foot.x/base.width,cy=y+h*foot.y/base.height;
  ctx.save();ctx.translate(cx,cy);
  paintDawnShadowJoin(ctx,m.contactEdge,{x:x-cx,y:y-cy,w,h},null,valleyBuildingContactFill(0,a));
  ctx.restore();hanReservoir.contacts++;
@@ -36816,43 +36983,84 @@ function hanReservoirDrySeason(raw,season){
  hanReservoirDryCache.set(key,c);return c;
 }
 
-// ISKRA_HAN_RESERVOIR_ICE_NIGHT_V2: high-albedo frost and fissures remain readable through the shared night multiply.
-function hanReservoirNaturalIce(raw,night=0){
- const band=Math.max(0,Math.min(3,Math.round(night*3))),n=band/3;
- const key='ice/natural/'+band;if(hanReservoirDryCache.has(key))return hanReservoirDryCache.get(key);
+// ISKRA_HAN_RESERVOIR_GROUNDED_V3: remove the matte halo only at the sprite perimeter.
+const hanReservoirGroundedCache=new WeakMap();
+function hanReservoirGrounded(raw,snow=0){
+ if(!raw?.width||!raw.height)return raw;
+ const snowBand=Math.round(clamp01(snow)*2),key=snowBand;
+ let bank=hanReservoirGroundedCache.get(raw);if(!bank)hanReservoirGroundedCache.set(raw,bank=new Map());
+ if(bank.has(key))return bank.get(key);
+ const W=raw.width,H=raw.height,c=document.createElement('canvas');c.width=W;c.height=H;
+ const q=c.getContext('2d');q.drawImage(raw,0,0);const im=q.getImageData(0,0,W,H),d=im.data;
+ const dist=new Uint16Array(W*H),ease=x=>{x=clamp01(x);return x*x*(3-2*x)};
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){let k=y*W+x;dist[k]=d[k*4+3]<140||x===0||y===0||x===W-1||y===H-1?0:255;}
+ for(let y=1;y<H;y++)for(let x=1;x<W;x++){let k=y*W+x;dist[k]=Math.min(dist[k],dist[k-1]+1,dist[k-W]+1);}
+ for(let y=H-2;y>=0;y--)for(let x=W-2;x>=0;x--){let k=y*W+x;dist[k]=Math.min(dist[k],dist[k+1]+1,dist[k+W]+1);}
+ const ground=snowBand?[133,143,147]:[107,104,86];
+ for(let k=0;k<dist.length;k++){
+  const i=k*4,a=d[i+3];if(!a||dist[k]>=13)continue;
+  const y=Math.floor(k/W),near=1-ease((dist[k]-1)/10),skirt=ease((y/H-.61)/.30);
+  const shade=near*(.15+.28*skirt),lum=d[i]*.299+d[i+1]*.587+d[i+2]*.114;
+  for(let j=0;j<3;j++)d[i+j]=d[i+j]*(1-shade)+Math.min(d[i+j],ground[j]+(lum-128)*.20)*shade;
+  d[i+3]=a*(.48+.52*ease((dist[k]+a/255)/4.2));
+ }
+ q.putImageData(im,0,0);c.cityGeneratorFoot=raw.cityGeneratorFoot;bank.set(key,c);return c;
+}
+// ISKRA_HAN_RESERVOIR_INNER_CONTOUR_V4 — traced interior of the actual stone rim; no inset.
+// This path matches the user's marked contour, with a notch preserving the raised sluice.
+const hanReservoirActualInnerPath=new Path2D('M32 94 C32 74 47 49 67 41 C90 33 125 30 157 30 L432 30 Q455 31 469 49 Q486 70 486 105 Q488 119 477 130 Q467 138 441 143 C418 146 397 148 376 148 L300 150 Q277 151 248 150 L158 150 Q135 149 117 144 L114 138 L82 130 L74 129 C50 121 30 112 32 94 Z');
+let hanReservoirInnerMask=null;
+function hanReservoirInnerCoverage(){
+ if(hanReservoirInnerMask)return hanReservoirInnerMask;
+ const c=document.createElement('canvas');c.width=512;c.height=220;const q=c.getContext('2d');q.fill(hanReservoirActualInnerPath);
+ return hanReservoirInnerMask=q.getImageData(0,0,512,220).data;
+}
+const hanReservoirIceV3Cache=new Map();
+function hanReservoirIceNoiseGrid(step){
+ const w=Math.ceil(512/step)+2,h=Math.ceil(220/step)+2,values=new Float32Array(w*h);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let z=Math.imul(x+971*step,1597334677)^Math.imul(y+311,3812015801);z=Math.imul(z^(z>>>15),2246822507);values[y*w+x]=((z^(z>>>13))>>>0)/4294967295;}
+ return {values,w,step};
+}
+function hanReservoirIceNoise(g,x,y){const X=x/g.step,Y=y/g.step,i=Math.floor(X),j=Math.floor(Y),u=X-i,v=Y-j,a=u*u*(3-2*u),b=v*v*(3-2*v),p=j*g.w+i,q=p+g.w;return (g.values[p]*(1-a)+g.values[p+1]*a)*(1-b)+(g.values[q]*(1-a)+g.values[q+1]*a)*b;}
+function hanReservoirNaturalIce(raw,night=0,snow=1){
+ const nBand=Math.max(0,Math.min(3,Math.round(night*3))),n=nBand/3,snowShare=snow>.5?1:0,key=nBand+'/'+snowShare;
+ if(hanReservoirIceV3Cache.has(key))return hanReservoirIceV3Cache.get(key);
+ const rim=hanReservoirTile(snowShare?1:0);if(!rim)return raw;
  const c=document.createElement('canvas');c.width=512;c.height=220;const q=c.getContext('2d');
- q.drawImage(raw,0,0);
- const out=q.getImageData(0,0,512,220),d=out.data;
- const clamp=x=>Math.max(0,Math.min(1,x)),ease=x=>{x=clamp(x);return x*x*(3-2*x)};
- // Strengthen existing cloudy ice rather than drawing a solid blue ellipse.
- // Fade the grade on the stone and leave the actual snow/ice edge unchanged.
+ q.drawImage(rim,0,0);const out=q.getImageData(0,0,512,220),d=out.data,orig=raw.getContext('2d').getImageData(0,0,512,220).data,mask=hanReservoirInnerCoverage();
+ const ease=x=>{x=clamp01(x);return x*x*(3-2*x)},grids=[hanReservoirIceNoiseGrid(43),hanReservoirIceNoiseGrid(13),hanReservoirIceNoiseGrid(5)];
  for(let y=0;y<220;y++)for(let x=0;x<512;x++){
-  const i=(y*512+x)*4,r=d[i],g=d[i+1],b=d[i+2];if(!d[i+3])continue;
-  const ice=ease((b-r-10)/22)*ease((g-r-5)/18)*ease((r-42)/35);
-  if(ice<.002)continue;
-  const l=r*.299+g*.587+b*.114;
-  const cloud=Math.sin(x*.035+y*.092)*Math.sin(x*.021-y*.071)*4+Math.sin(x*.085+y*.051)*2.5;
-  const glow=(l-133)*.13+9+cloud+n*(13+cloud*.7+(l-133)*.21);
-  d[i]=r+ice*(glow+3);d[i+1]=g+ice*(glow+1);d[i+2]=b+ice*(glow-2);
+  const i=(y*512+x)*4,ice=mask[i+3]/255;if(!ice)continue;
+  // Reproject only the clean ice interior to the exact bowl shape; edge pixels
+  // never sample the original dark green gap or the surrounding masonry.
+  const sx=Math.max(47,Math.min(465,Math.round(256+(x-256)*.90))),sy=Math.max(42,Math.min(138,Math.round(87+(y-87)*.82))),j=(sy*512+sx)*4;
+  const r=orig[j],g=orig[j+1],b=orig[j+2],l=r*.299+g*.587+b*.114;
+  const xx=(x-256)/244,yy=(y-93)/72;
+  const m=hanReservoirIceNoise(grids[0],x,y),f=hanReservoirIceNoise(grids[1],x,y),grain=hanReservoirIceNoise(grids[2],x,y);
+  const frost=ease((m*.68+f*.32-.34)/.50),skirt=ease((xx*xx+yy*yy-.48)/.40)*snowShare;
+  const cloudy=(frost-.34)*57+(f-.5)*12+(grain-.5)*8+skirt*(10+f*10);
+  const grade=cloudy+12+n*(15+(l-125)*.20)+(l-140)*.15;
+  d[i]=d[i]*(1-ice)+ice*(r+grade+5+frost*4);d[i+1]=d[i+1]*(1-ice)+ice*(g+grade+2);d[i+2]=d[i+2]*(1-ice)+ice*(b+grade-3-frost*5);
  }
  q.putImageData(out,0,0);
- // Broken, branching hairlines in the deeper ice; double-stroke softly at
- // native size, so the fine cracks remain readable on mobile and at night.
- const cracks=[[[60,98],[94,105],[114,94],[142,100],[181,86],[213,89],[250,104],[280,98]],[[114,94],[128,80],[153,73]],[[213,89],[230,70],[231,48]],[[254,104],[242,120],[260,132]],[[283,62],[305,74],[339,67],[367,82],[395,69],[424,73],[451,65]],[[340,67],[337,52],[354,39]],[[395,69],[398,92],[420,109]],[[315,116],[340,107],[358,120],[384,116],[414,128]]];
- q.save();q.clip(hanReservoirWaterPath);q.lineJoin='round';q.lineCap='round';
+ // Narrow inner contact shade is on the ice, not a hollow outline or gap.
+ q.save();q.clip(hanReservoirActualInnerPath);q.lineJoin='round';q.lineWidth=7;q.strokeStyle='rgba(35,51,55,.15)';q.stroke(hanReservoirActualInnerPath);q.restore();
+ const cracks=[[[54,98],[94,105],[114,94],[142,100],[181,86],[213,89],[250,104],[280,98]],[[114,94],[128,80],[153,73]],[[213,89],[230,70],[231,48]],[[254,104],[242,120],[260,132]],[[283,62],[305,74],[339,67],[367,82],[395,69],[424,73],[451,65]],[[340,67],[337,52],[354,39]],[[395,69],[398,92],[420,109]],[[315,116],[340,107],[358,120],[384,116],[414,128]],[[148,45],[166,55],[176,69]],[[429,116],[455,105],[466,96]]];
+ q.save();q.clip(hanReservoirActualInnerPath);q.lineJoin='round';q.lineCap='round';
  for(let k=0;k<cracks.length;k++){
   const points=cracks[k];q.beginPath();q.moveTo(...points[0]);
   for(let j=1;j<points.length;j++){
-   const [x0,y0]=points[j-1],[x1,y1]=points[j],dx=x1-x0,dy=y1-y0,len=Math.hypot(dx,dy),n=Math.max(2,Math.ceil(len/6));
-   for(let h=1;h<n;h++){
-    const t=h/n,s=Math.sin(Math.PI*t)*Math.sin((k+1)*29.3+j*17.1+h*24.6)*2.1;
-    q.lineTo(x0+dx*t-dy/len*s,y0+dy*t+dx/len*s);
-   }
-   q.lineTo(x1,y1);
+   const[x0,y0]=points[j-1],[x1,y1]=points[j],dx=x1-x0,dy=y1-y0,len=Math.hypot(dx,dy),steps=Math.max(2,Math.ceil(len/5));
+   for(let h=1;h<steps;h++){const t=h/steps,s=Math.sin(Math.PI*t)*Math.sin((k+1)*29.3+j*17.1+h*24.6)*2.5;q.lineTo(x0+dx*t-dy/len*s,y0+dy*t+dx/len*s)}q.lineTo(x1,y1);
   }
-  q.lineWidth=2.15+n*.82;q.strokeStyle='rgba(65,91,111,'+(.15+n*.09)+')';q.stroke();q.lineWidth=1.1+n*1.10;q.strokeStyle='rgba(220,235,239,'+(.53+n*.33)+')';q.stroke();
+  q.lineWidth=4.9+n*.8;q.strokeStyle='rgba(185,211,221,.18)';q.stroke();
+  q.lineWidth=3.0+n*.72;q.strokeStyle='rgba(64,88,103,'+(.35+n*.10)+')';q.stroke();
+  q.lineWidth=1.6+n*1.10;q.strokeStyle='rgba(231,242,242,'+(.62+n*.26)+')';q.stroke();
  }
- q.restore();hanReservoirDryCache.set(key,c);return c;
+ q.restore();c.cityGeneratorFoot=raw.cityGeneratorFoot;
+ const grounded=hanReservoirGrounded(c,snowShare);
+ if(hanReservoirIceV3Cache.size>=4)hanReservoirIceV3Cache.delete(hanReservoirIceV3Cache.keys().next().value);
+ hanReservoirIceV3Cache.set(key,grounded);return grounded;
 }
 
 function hanReservoirConstructTile(dry,progress,season){
@@ -36943,6 +37151,31 @@ function hanReservoirRippleAtlas(){
  const im=hanReservoirRippleBank;
  return im.naturalWidth===1024&&im.naturalHeight===384?im:null;
 }
+// ISKRA_HAN_RESERVOIR_RAIN_RINGS_V1 — individual drops on the actual water surface.
+const hanReservoirRainSeeds=Array.from({length:14},(_,i)=>({phase:(i*.61803398875)%1,speed:.83+(i%5)*.117}));
+function hanReservoirRainRings(dst,fill,ms){
+ if(fill<.045||calamityReduced()||window.iskraDryThunder?.())return;
+ const w=weatherMixAt(),rain=clamp01(.28*(w[3]||0)+.72*(w[4]||0)+(w[5]||0)+.36*(w[freezingRainCode]||0));
+ if(rain<.025)return;
+ const count=Math.max(1,Math.ceil(rain*hanReservoirRainSeeds.length)),[x,y,width,height]=dst,t=ms*.001,partial=fill<.995;
+ const alpha=ctx.globalAlpha,night=darkness;
+ ctx.save();ctx.translate(x,y);ctx.scale(width/512,height/220);ctx.clip(hanReservoirActualInnerPath);
+ if(partial){const z=Math.max(.001,Math.sqrt(fill));ctx.translate(256,96);ctx.scale(z,z);ctx.translate(-256,-96);ctx.clip(hanReservoirActualInnerPath);ctx.translate(256,96);ctx.scale(1/z,1/z);ctx.translate(-256,-96)}
+ ctx.lineWidth=1.25;ctx.strokeStyle=night>.5?'#c3d9e3':'#d7e9e9';
+ for(let j=0;j<count;j++){
+  const seed=hanReservoirRainSeeds[j],time=t*seed.speed+seed.phase,cycle=Math.floor(time),age=time-cycle;
+  if(age<.04||age>.91)continue;
+  let h=Math.imul(cycle+31*j+103,0x9e3779b1);h=Math.imul(h^(h>>>16),0x85ebca6b);h=(h^(h>>>13))>>>0;
+  let px=53+(h&1023)/1023*416,py=40+((h>>>10)&1023)/1023*99;
+  // Partial filling has the same normalized center/scale as actual wet art.
+  if(partial){const z=Math.sqrt(fill);px=256+(px-256)*z;py=96+(py-96)*z}
+  const r=(2.0+age*(10.5+(h>>>23)*.008))*(.92+.19*rain);
+  const fade=Math.sin(Math.PI*age)*(1-age*.60),availability=clamp01(rain*hanReservoirRainSeeds.length-j);
+  ctx.globalAlpha=alpha*fade*availability*(.33+.30*rain)*(1-.18*night);
+  ctx.beginPath();ctx.ellipse(px,py,r,r*.23,0,0,Math.PI*2);ctx.stroke();
+ }
+ ctx.restore();
+}
 function hanReservoirRipples(dst,fill,ms){
  if(fill<.045)return;
  const atlas=hanReservoirRippleAtlas();if(!atlas)return;
@@ -36974,9 +37207,12 @@ function hanReservoirSkaters(dst,ms){
 
 function queueHanReservoir(v,flood,add){
  const p=hanReservoirProgress();if(!p.stage)return;
+ // ISKRA_HAN_RESERVOIR_SUBMERGED_V1: the flooded valley owns the entire water layer.
+ // Continue ticking construction/filling above; skip only the visible basin and its actors.
+ if(flood){const m=hanReservoirMotion;m.ice=false;m.visibleBuild=0;m.visibleFill=0;m.skaterVisible=0;m.skaterPoses=[];return;}
  const {a,b,t}=physicalBuildingBlend(v),snow=a===3||b===3&&t>.5,dst=hanReservoirRect();
  const rawDry=hanReservoirTile(2),wetOriginal=hanReservoirTile(snow?1:0);if(!rawDry||!wetOriginal)return;
- const drySeason=t>.5?b:a,dry=hanReservoirDrySeason(rawDry,drySeason);
+ const drySeason=t>.5?b:a,snowShare=clamp01(winterBlend(v)),dry=hanReservoirDrySeason(rawDry,drySeason);
  const full=p.build>=1,freeze=p.fill>=.995&&hanReservoirFrozen(),m=hanReservoirMotion;
  const wet=full&&p.fill>.001&&!freeze?hanReservoirCleanWet(wetOriginal,snow):wetOriginal;
  m.ice=freeze;m.visibleBuild=p.build;m.visibleFill=p.fill;
@@ -36986,11 +37222,15 @@ function queueHanReservoir(v,flood,add){
   ctx.save();clipFloodBuilding(flood,hanReservoir.y,hanReservoir.x,21);
   if(!full){const c=hanReservoirConstructTile(dry,p.build,drySeason);ctx.drawImage(c,...dst)}
   else{
-   const base=p.fill>=.995?resolve(wet):dry;hanReservoirContact(p.fill>=.995?wetOriginal:rawDry,dst);
-   if(freeze){const ice=hanReservoirTile(3);if(ice)ctx.drawImage(hanReservoirNaturalIce(ice,darkness),...dst);else ctx.drawImage(base,...dst)}else ctx.drawImage(base,...dst);
+   const base=p.fill>=.995?resolve(wet):dry;hanReservoirContact(p.fill>=.995?wetOriginal:rawDry,dst,freeze);
+   if(freeze){const ice=hanReservoirTile(3);if(ice){
+    const dryIce=snowShare<.999?hanReservoirNaturalIce(ice,darkness,0):null,snowIce=snowShare>.001?hanReservoirNaturalIce(ice,darkness,1):null;
+    if(dryIce&&snowIce)seasonalSprite(ctx,wholeSeasonSprite(dryIce),wholeSeasonSprite(snowIce),snowShare,dst);
+    else ctx.drawImage(dryIce||snowIce,...dst);
+   }else ctx.drawImage(base,...dst)}else ctx.drawImage(base,...dst);
    if(p.fill>.001&&p.fill<.995){ctx.save();hanReservoirBasinClip(dst,p.fill);ctx.drawImage(resolve(wet),...dst);ctx.restore()}
    hanReservoirReflection(dst,p.fill,freeze);
-   if(!freeze)hanReservoirRipples(dst,p.fill,performance.now());
+   if(!freeze){const now=performance.now();hanReservoirRipples(dst,p.fill,now);hanReservoirRainRings(dst,p.fill,now)}
    if(freeze&&!flood)hanReservoirSkaters(dst,performance.now());
   }
   ctx.restore();hanReservoir.draws++;
