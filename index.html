@@ -15393,6 +15393,26 @@ function finishRegisteredModel(q){
    A shared area limit bounds repeated direction/season/era changes. */
 const sceneToneSources=new WeakMap(),sceneToneTiles=new Map(),sceneToneLimit=8000000
 let sceneToneNext=0,sceneTonePixels=0
+// ISKRA_V70_ARCH_MOON_ALBEDO: immutable architecture crops can be decoded
+// once across consecutive dusk/night bands. The same RGBA enters moonSurface;
+// only the repeated canvas readback/upload is avoided. Separate 4 MiB LRU.
+const sceneToneArchSources=new WeakSet(),sceneToneArchAlbedo=new Map(),sceneToneArchLimit=4*1024*1024;
+let sceneToneArchBytes=0,sceneToneArchScratch=null;
+const sceneToneArchStats={hits:0,misses:0,evictions:0};
+function sceneToneArchRead(key){
+ const hit=sceneToneArchAlbedo.get(key);
+ if(hit){sceneToneArchAlbedo.delete(key);sceneToneArchAlbedo.set(key,hit);sceneToneArchStats.hits++;return hit}
+ sceneToneArchStats.misses++;return null
+}
+function sceneToneArchRemember(key,data){
+ if(data.byteLength>sceneToneArchLimit)return;
+ while(sceneToneArchAlbedo.size&&sceneToneArchBytes+data.byteLength>sceneToneArchLimit){
+  const first=sceneToneArchAlbedo.keys().next().value;
+  sceneToneArchBytes-=sceneToneArchAlbedo.get(first).byteLength;sceneToneArchAlbedo.delete(first);sceneToneArchStats.evictions++;
+ }
+ const copy=data.slice();sceneToneArchAlbedo.set(key,copy);sceneToneArchBytes+=copy.byteLength
+}
+window.iskraArchToneStats=()=>({...sceneToneArchStats,entries:sceneToneArchAlbedo.size,bytes:sceneToneArchBytes})
 /* ISKRA_RESIDENT_MOON_READBACK: immutable resident albedo snapshots only.
    The original pixel transform and source rendering backend stay intact. */
 const residentMoonSources=new WeakMap(),residentMoonSnapshot=new Map(),residentMoonSnapshotLimit=1048576
@@ -15425,9 +15445,12 @@ function moonSurface(q,w,h,mix=1,native=false,architecture=false,frame=q.getImag
  for(let j=0;j<p.length;j+=4){
   if(!p[j+3])continue
   const r=p[j],g=p[j+1],b=p[j+2],Y=.26*r+.61*g+.13*b
-  const hot=clamp01((r-125)/82)*clamp01((r-b-38)/85)*clamp01(g/78)
-  const cold=clamp01((b-154)/92)*clamp01((b-r-65)/80)
-  const weight=mix*(1-.89*Math.max(hot,cold))
+  // Warm and cold emissive predicates cannot overlap. Skip all clamps
+  // for ordinary material pixels; preserve the exact existing arithmetic.
+  let emissive=0;
+  if(r>125&&r-b>38&&g>0)emissive=clamp01((r-125)/82)*clamp01((r-b-38)/85)*clamp01(g/78)
+  else if(b>154&&b-r>65)emissive=clamp01((b-154)/92)*clamp01((b-r-65)/80)
+  const weight=mix*(1-.89*emissive)
   const L=native?Y*1.88:Y
   p[j]+=weight*(10+.143*L+.087*(r-Y)-r)
   p[j+1]+=weight*(16+.204*L+.115*(g-Y)-g)
@@ -15511,7 +15534,12 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
  if(!lunar&&!tentDay)q.filter=filter
  const resident=lunar&&!architecture&&!sx&&!sy&&w===im.width&&h===im.height?residentMoonSources.get(im):0
  const rgba=resident?residentMoonAlbedo(resident):null
- if(!rgba)q.drawImage(im,sx,sy,w,h,0,0,width,height)
+ // Only immutable authored images or explicitly marked defence tiles.
+ // Do not store mutable procedural/relight canvases or oversized sprites.
+ const archImage=typeof HTMLImageElement!=='undefined'&&im instanceof HTMLImageElement&&im.complete&&im.naturalWidth>0;
+ const archKey=architecture&&area*4<=sceneToneArchLimit&&(archImage||sceneToneArchSources.has(im))?[id,sx,sy,w,h,archImage?im.currentSrc||im.src:'tile'].join('/'):null
+ const archRGBA=archKey?sceneToneArchRead(archKey):null
+ if(!rgba&&!archRGBA)q.drawImage(im,sx,sy,w,h,0,0,width,height)
  if(tentDay){const frame=q.getImageData(0,0,width,height);dawnTentMaterialPixels(frame.data,1);q.putImageData(frame,0,0)}
  if(lunar){
   let frame
@@ -15520,6 +15548,11 @@ function sceneTone(im,filter,sx=0,sy=0,w=im.naturalWidth??im.width,h=im.naturalH
    frame=residentMoonScratch;frame.data.set(rgba)
   }
   else if(resident){frame=q.getImageData(0,0,width,height);residentMoonRemember(resident,frame.data.slice())}
+  else if(archRGBA){
+   if(sceneToneArchScratch?.width!==width||sceneToneArchScratch.height!==height)sceneToneArchScratch=new ImageData(width,height)
+   frame=sceneToneArchScratch;frame.data.set(archRGBA)
+  }
+  else if(archKey){frame=q.getImageData(0,0,width,height);sceneToneArchRemember(archKey,frame.data)}
   const requestedMix=+filter.split(':')[1]
   if(filter.includes(':tentMaterial:')){
    frame??=q.getImageData(0,0,width,height)
@@ -42161,7 +42194,7 @@ function tribeTowerTile(state,snow=false,level=1){
   const c=document.createElement('canvas');c.width=c.height=256;c.getContext('2d').drawImage(sheet,(level-1)*256,state===2?256:0,256,256,0,0,256,256);
   c.cityGeneratorFoot={x:128,y:225,half:[[84,99,98,101,102],[77,94,93,95,86]][epoch][level-1]};
   if(tribeTowerTiles.size>=18)tribeTowerTiles.delete(tribeTowerTiles.keys().next().value);
-  tribeTowerTiles.set(key,c);return c
+  sceneToneArchSources.add(c);tribeTowerTiles.set(key,c);return c
  }
  // ISKRA_ONLY_AUTHORED_TOWER_LEVELS_V1: never draw the previous two
  // tower sprites while the current authored atlas is cold. State and
@@ -42435,7 +42468,7 @@ function tribePalisadeTile(site,snow=false){
    const width=i-begin;q.drawImage(im,sx+start+gap+begin,sy,width,sh,start+begin,shift,width,sh);begin=i;
   }
  }
- const out={tile:c,rect:[x,y,w,h]};cache.set(key,out);tribeTowerRenderStats.fenceBuilds=(tribeTowerRenderStats.fenceBuilds||0)+1;return out
+ sceneToneArchSources.add(c);const out={tile:c,rect:[x,y,w,h]};cache.set(key,out);tribeTowerRenderStats.fenceBuilds=(tribeTowerRenderStats.fenceBuilds||0)+1;return out
 }
 // ISKRA_FENCE_GRADE_SHADOW_V1: the palisade follows a curved grade, unlike a house.
 // All five towers can share the same authored level sprite. Native
