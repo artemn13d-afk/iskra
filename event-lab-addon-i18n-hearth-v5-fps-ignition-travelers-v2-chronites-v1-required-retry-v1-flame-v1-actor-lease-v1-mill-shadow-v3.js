@@ -1150,23 +1150,122 @@ window.addEventListener('DOMContentLoaded',()=>{
   const r=map.getBoundingClientRect(),q=document.getElementById('scene').getBoundingClientRect(),p=hanGiftProject(site,r);
   const left=(p[0]-q.left)/q.width*100+'%',top=(p[1]-q.top)/q.height*100+'%';if(festiveGift.style.left!==left)festiveGift.style.left=left;if(festiveGift.style.top!==top)festiveGift.style.top=top;
  }
- function hanHolidayFireworks(h){
-  if(!h?.china||darkness<.40||activeFlood()||document.hidden||overlayPause)return;
-  const phase=(performance.now()/1000)%22,light=clamp01((darkness-.40)/.36);if(phase>8||light<=0||!window.iskraDistantHanCityStats?.()?.visible)return;
-  // Three brief aerial shells in each 22 s window; nothing is drawn during
-  // the remaining quiet time. Precompute immutable particle directions.
-  if(hanFireworkPlan?.year!==h.year){const seed=hanGiftSeed(h.year,s.c.runs,generation);hanFireworkPlan={year:h.year,shells:[0,1,2].map(j=>{const rnd=k=>hanGiftHash(seed+j*977+k*37)/4294967296;return{x:160+j*32+rnd(2)*13,y:65+rnd(3)*10,r:9+rnd(4)*4,col:['#ffce74','#ed8b72','#b8e3c9'][j],p:Array.from({length:28},(_,i)=>{const a=i/28*6.283+rnd(10+i)*.13;return[Math.cos(a),Math.sin(a),.73+rnd(60+i)*.35]})}})}}
-  ctx.save();const alpha=ctx.globalAlpha;ctx.globalCompositeOperation='screen';ctx.lineCap='round';
-  for(let j=0;j<3;j++){const shell=hanFireworkPlan.shells[j],t=phase-j*2.5;if(t<0||t>2.55)continue;
-   if(t<.52){const f=t/.52,y=100+(shell.y-100)*f,x=shell.x-2+2*f;ctx.strokeStyle=shell.col;ctx.lineWidth=.44;ctx.globalAlpha=alpha*light*.82;ctx.beginPath();ctx.moveTo(x,y+3.1);ctx.lineTo(x,y);ctx.stroke();continue}
-   const age=t-.52,u=age/2.03,spread=shell.r*(1-Math.exp(-3.8*u)),gravity=7*u*u,fade=(1-u)*(1-u),blink=.85+.15*Math.sin(t*21);
-   if(u<.11){ctx.globalAlpha=alpha*light*(1-u/.11)*.85;ctx.fillStyle='#fff0c1';ctx.beginPath();ctx.arc(shell.x,shell.y,.9+u*4,0,Math.PI*2);ctx.fill()}
-   ctx.strokeStyle=shell.col;ctx.lineWidth=.37;ctx.globalAlpha=alpha*light*fade*.76;ctx.beginPath();
-   for(const [cx,cy,v] of shell.p){const x=shell.x+cx*spread*v,y=shell.y+cy*spread*v+gravity,tail=Math.max(.2,1.5*(1-u));ctx.moveTo(x-cx*tail,y-cy*tail-1.0);ctx.lineTo(x,y)}ctx.stroke();
-   ctx.fillStyle='#fff4d6';ctx.globalAlpha=alpha*light*fade*blink*.88;ctx.beginPath();for(const [cx,cy,v] of shell.p){const x=shell.x+cx*spread*v,y=shell.y+cy*spread*v+gravity;ctx.moveTo(x+.30,y);ctx.arc(x,y,.30,0,Math.PI*2)}ctx.fill();
-  }
-  ctx.restore();
+ // ISKRA_HAN_NEW_YEAR_SHOW_V52
+ // Ten authored shots, ~16.7 s of live choreography, followed by a quiet
+ // interval. No changes to holiday dates, claims, rewards or game clocks.
+ const hanFireworkScore=[
+  // launch time, center x/y, radius, type, palette
+  [0,166,54,22,'chrysanthemum',0],
+  [1.45,222,48,21,'peony',1],
+  [3.0,138,39,16,'ring',2],
+  [4.5,244,60,23,'willow',0],
+  [6.0,191,38,21,'ring',1],
+  [7.5,152,58,18,'chrysanthemum',2],
+  [9.0,221,55,23,'willow',0],
+  [10.5,155,37,19,'peony',1],
+  [12.0,241,40,20,'chrysanthemum',2],
+  [13.4,196,50,27,'brocade',0]
+ ];
+ const hanFireworkColors=[
+  ['#ffd16a','#fff3b7','#fff8dc','rgba(255,195,77,'],
+  ['#ff4a57','#ffbd5b','#ffe3cc','rgba(255,72,83,'],
+  ['#63e5bb','#c6ffdc','#f0ffeb','rgba(90,247,193,']
+ ];
+ const hanFireworkStats={frames:0,shots:0,particles:0,peakShots:0,peakParticles:0,drawMs:0,peakMs:0,quality:'normal'};
+ let hanFireworkTextures=null;
+ function hanFireworkGetTextures(){
+  if(hanFireworkTextures)return hanFireworkTextures;
+  const halo=hanFireworkColors.map(color=>canvas(48,48,q=>{
+   const g=q.createRadialGradient(24,24,0,24,24,24);
+   g.addColorStop(0,color[3]+'.95)');g.addColorStop(.15,color[3]+'.55)');g.addColorStop(.38,color[3]+'.17)');g.addColorStop(1,color[3]+'0)');
+   q.fillStyle=g;q.fillRect(0,0,48,48);
+  }));
+  const smoke=canvas(48,48,q=>{
+   const g=q.createRadialGradient(24,24,1,24,24,24);
+   g.addColorStop(0,'rgba(118,126,150,.50)');g.addColorStop(.30,'rgba(129,132,147,.30)');g.addColorStop(.75,'rgba(120,130,148,.08)');g.addColorStop(1,'rgba(120,130,148,0)');
+   q.fillStyle=g;q.fillRect(0,0,48,48);
+  });
+  return hanFireworkTextures={halo,smoke};
  }
+ function hanFireworkBuild(seed,key){
+  const shells=hanFireworkScore.map(([start,x,y,r,type,palette],j)=>{
+   const rnd=k=>hanGiftHash(seed+Math.imul(j+1,977)+Math.imul(k+1,37))/4294967296;
+   const willow=type==='willow'||type==='brocade',ring=type==='ring',outer=type==='brocade'?56:ring?40:willow?48:48,inner=ring?16:type==='brocade'?24:18;
+   const groups=[outer,inner].map((n,g)=>{
+    const a=new Float32Array(n*4),rotation=rnd(1+g)*Math.PI*2;
+    for(let i=0;i<n;i++){
+     const angle=i/n*Math.PI*2+rotation+(ring?.025:.12)*(rnd(5+i+g*97)-.5);
+     const speed=(g?.50:.90)+(ring?.065:.24)*rnd(55+i+g*97);
+     a[i*4]=Math.cos(angle)*speed;a[i*4+1]=Math.sin(angle)*speed;
+     a[i*4+2]=rnd(155+i+g*97)*Math.PI*2;a[i*4+3]=.75+.25*rnd(255+i+g*97);
+    }return a;
+   });
+   return {start,x:x+(rnd(500)-.5)*5,y:y+(rnd(501)-.5)*3,r,type,palette,willow,ring,groups,launch:.48+.12*rnd(502),burst:willow?2.75:ring?2.12:2.28};
+  });
+  return {key,shells,last:null,elapsed:0,cycle:0,frameMs:33,ownMs:0,weak:false};
+ }
+ function hanFireworkWeak(plan){
+  return mobileMeadow.matches||map.width*map.height<=560000||(Number(navigator.deviceMemory)||8)<=4||(Number(navigator.hardwareConcurrency)||8)<=4||plan.frameMs>60||plan.ownMs>4.5;
+ }
+ function hanFireworkBurst(shell,age,alpha,weak,textures){
+  const u=clamp01(age/shell.burst),grow=1-Math.exp(-(shell.willow?3.2:4.1)*u),drift=shell.willow?12*u*u:7*u*u;
+  const fade=Math.pow(1-u,.68),early=Math.min(1,u/.035);
+  const sx=Math.min(1,aspect),sy=Math.min(1,1/aspect),color=hanFireworkColors[shell.palette],rx=shell.r*sx,ry=shell.r*sy;
+  const x=shell.x,y=shell.y,fall=drift*sy;
+  // Smoke and flash are cached 48px textures, never freshly generated by
+  // a render frame; smoke is dim and drifts with the dissipating burst.
+  if(u>.08){const d=(8+shell.r*grow*1.35);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=alpha*.16*Math.sin(Math.PI*u);ctx.drawImage(textures.smoke,x-d*sx*.5+u*2,y+fall*.15-d*sy*.5,d*sx,d*sy);ctx.globalCompositeOperation='screen'}
+  if(u<.55){const d=5+shell.r*grow*1.05;ctx.globalAlpha=alpha*(1-u/.55)*(u<.12?.78:.17);ctx.drawImage(textures.halo[shell.palette],x-d*sx*.5,y-d*sy*.5,d*sx,d*sy)}
+  const step=weak?2:1,tailU=Math.max(0,u-(shell.willow?.40:shell.ring?.15:.31)),tailGrow=1-Math.exp(-(shell.willow?3.2:4.1)*tailU),tailFall=(shell.willow?12:7)*tailU*tailU*sy;
+  let count=0;
+  // Each colour is one batched path (optionally two strokes on strong
+  // devices). Path length is capped by the static particle count.
+  for(let k=0;k<2;k++){
+   const p=shell.groups[k],n=p.length/4;if(weak&&k===1&&u>.82)continue;
+   ctx.beginPath();
+   for(let i=0;i<n;i+=step){const q=i*4,dx=p[q]*rx,dy=p[q+1]*ry,t=p[q+3];
+    const headX=x+dx*grow,headY=y+dy*grow+fall*t,tailX=x+dx*tailGrow,tailY=y+dy*tailGrow+tailFall*t;
+    ctx.moveTo(tailX,tailY);if(shell.willow)ctx.quadraticCurveTo((tailX+headX)*.5,(tailY+headY)*.5-1.6*sy*u,headX,headY);else ctx.lineTo(headX,headY);
+   }
+   ctx.strokeStyle=color[k];ctx.globalAlpha=alpha*fade*early*(k?.86:.98);
+   if(!weak){ctx.lineWidth=(shell.willow?1.15:1.04)*sy;ctx.globalAlpha*=.30;ctx.stroke();ctx.globalAlpha=alpha*fade*early*(k?.86:.98)}
+   ctx.lineWidth=(weak?.50:shell.willow?.44:.42)*sy;ctx.stroke();
+   ctx.beginPath();ctx.fillStyle=color[2];ctx.globalAlpha=alpha*fade*early*(k?.88:1);
+   // Glitter uses immutable phases, so stars twinkle independently and
+   // never jump position when a quality tier changes.
+   for(let i=0;i<n;i+=step){const q=i*4,tw=.65+.35*Math.sin(age*17+p[q+2]),px=x+p[q]*rx*grow,py=y+p[q+1]*ry*grow+fall*p[q+3],z=(.32+.19*tw)*(k?.85:1)*sy;
+    ctx.moveTo(px+z,py);ctx.arc(px,py,z,0,Math.PI*2);count++;
+   }ctx.fill();
+  }
+  if(!weak&&u>.10&&u<.74){const p=shell.groups[0];ctx.beginPath();ctx.strokeStyle=color[2];ctx.globalAlpha=alpha*fade*.75;ctx.lineWidth=.20*sy;
+   for(let i=0;i<p.length/4;i+=7){const q=i*4,pulse=.5+.5*Math.sin(age*12+p[q+2]);if(pulse<.58)continue;const px=x+p[q]*rx*grow,py=y+p[q+1]*ry*grow+fall*p[q+3],r=(.35+.70*pulse)*sy;ctx.moveTo(px-r,py);ctx.lineTo(px+r,py);ctx.moveTo(px,py-r);ctx.lineTo(px,py+r)}ctx.stroke();
+  }
+  return count;
+ }
+ function hanHolidayFireworks(h){
+  const plan=hanFireworkPlan;
+  if(!h?.china||darkness<.40||activeFlood()||document.hidden||overlayPause||!window.iskraDistantHanCityStats?.()?.visible){if(plan)plan.last=null;return}
+  const now=performance.now(),light=clamp01((darkness-.40)/.36);
+  if(light<=0){if(plan)plan.last=null;return}
+  let p=plan;if(!p||p.year!==h.year||p.run!==s.c.runs||p.generation!==generation){p=hanFireworkPlan=hanFireworkBuild(hanGiftSeed(h.year,s.c.runs,generation),h.year+'/'+s.c.runs+'/'+generation);p.year=h.year;p.run=s.c.runs;p.generation=generation}
+  if(p.last!==null){const dt=Math.max(0,now-p.last);if(dt<400)p.frameMs=p.frameMs*.94+dt*.06;p.elapsed+=Math.min(250,dt)/1000}
+  const cycle=Math.floor(p.elapsed/24),phase=p.elapsed-cycle*24;
+  if(p.last===null&&p.elapsed===0||cycle!==p.cycle){p.cycle=cycle;p.weak=hanFireworkWeak(p);hanFireworkStats.quality=p.weak?'reduced':'normal'}
+  p.last=now;if(phase>17)return;
+  const textures=hanFireworkGetTextures(),begin=performance.now(),opacity=ctx.globalAlpha;
+  ctx.save();ctx.beginPath();ctx.rect(104,10,188,98);ctx.clip();ctx.globalCompositeOperation='screen';ctx.lineCap='round';let shots=0,particles=0;
+  for(let j=0;j<p.shells.length;j++){
+   const sh=p.shells[j],t=phase-sh.start;if(t<0||t>=sh.launch+sh.burst)continue;shots++;
+   if(t<sh.launch){const f=clamp01(t/sh.launch),sx=Math.min(1,aspect),sy=Math.min(1,1/aspect),x=sh.x-2*sx*(1-f),y=100-(100-sh.y)*f,tail=(4.5+3*(1-f))*sy,colors=hanFireworkColors[sh.palette];
+    ctx.globalAlpha=opacity*light*.48;ctx.strokeStyle=colors[0];ctx.lineWidth=.7*sy;ctx.beginPath();ctx.moveTo(x-1*sx,y+tail);ctx.lineTo(x,y);ctx.stroke();ctx.globalAlpha=opacity*light*.93;ctx.fillStyle=colors[2];ctx.beginPath();ctx.arc(x,y,.5*sy,0,Math.PI*2);ctx.fill();
+   }else particles+=hanFireworkBurst(sh,t-sh.launch,opacity*light,p.weak,textures);
+  }
+  ctx.restore();const ms=performance.now()-begin;p.ownMs=p.ownMs*.92+ms*.08;
+  hanFireworkStats.frames++;hanFireworkStats.shots=shots;hanFireworkStats.particles=particles;
+  hanFireworkStats.peakShots=Math.max(hanFireworkStats.peakShots,shots);hanFireworkStats.peakParticles=Math.max(hanFireworkStats.peakParticles,particles);
+  hanFireworkStats.drawMs+=ms;hanFireworkStats.peakMs=Math.max(hanFireworkStats.peakMs,ms);
+ }
+ window.iskraHanFireworkStats=()=>({...hanFireworkStats,phase:hanFireworkPlan?hanFireworkPlan.elapsed%24:null,showSeconds:17,repeatSeconds:24});
  window.iskraHanHolidayGiftV2=()=>({site:hanGiftCache.site&&hanGiftCache.site.slice(),key:hanGiftCache.key,year:holiday()?.year||0});
 window.syncFestive=()=>{
   const h=holiday(),year=h?.year||0,r=mirror(),open=window.festiveCanClaim(year);
@@ -2507,22 +2606,25 @@ document.addEventListener('DOMContentLoaded',()=>{
  const style=document.createElement('style');style.id='iskraRateTwoLines';
  style.textContent=window.IskraI18n.t(`
  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two{
-  display:flex!important;flex-direction:column!important;justify-content:center!important;align-items:flex-start!important;
-  flex:0 0 auto!important;width:max-content!important;min-width:max-content!important;max-width:none!important;
+  display:flex!important;flex-direction:column!important;justify-content:center!important;align-items:center!important;
+  flex:0 0 auto!important;width:max-content!important;min-width:0!important;max-width:100%!important;
   height:auto!important;min-height:0!important;max-height:100%!important;padding:0!important;margin:0!important;
   white-space:nowrap!important;overflow:visible!important;text-overflow:clip!important;gap:0!important;
-  font:650 clamp(8px,1.1vw,12px)/1.07 Arial,sans-serif!important;text-align:left!important;
+  font:650 clamp(11px,1.3vw,15px)/1.07 Arial,sans-serif!important;text-align:center!important;
  }
  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two .iskra-rate-line{
   display:block!important;line-height:inherit!important;font-size:inherit!important;font-weight:inherit!important;letter-spacing:0!important;
   white-space:nowrap!important;max-width:none!important;margin:0!important;padding:0!important;overflow:visible!important;
  }
  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two .iskra-rate-line>b{font-size:inherit!important;line-height:inherit!important;font-weight:700!important}
+ @media (orientation:landscape) and (min-height:331px) and (max-height:440px){
+  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two{font-size:11px!important;line-height:1.02!important}
+ }
  @media (orientation:portrait) and (max-width:430px),(orientation:landscape) and (max-height:330px){
-  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two{font-size:8px!important;line-height:1.04!important}
+  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two{font-size:10px!important;line-height:1!important}
  }
  @media (orientation:landscape) and (min-width:921px) and (min-height:500px){
-  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two{font-size:11px!important;line-height:1.1!important}
+  body:not(.iskra-map-focus) #hud#hud #rate#rate#rate#rate.iskra-rate-two{font-size:clamp(13px,1.35vw,16px)!important;line-height:1.05!important}
  }
  `);
  document.head.append(style);rateEl.classList.add('iskra-rate-two');
