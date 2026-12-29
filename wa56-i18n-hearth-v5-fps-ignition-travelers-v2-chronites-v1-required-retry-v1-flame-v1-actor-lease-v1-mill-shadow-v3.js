@@ -1787,7 +1787,7 @@ const labels=()=>words[window.IskraI18n?.lang||'ru']||words.ru;
 const expenseLabels=()=>({ru:['Война','Чудо света','Чистый доход'],en:['War','Wonder','Net income'],tr:['Savaş','Dünya harikası','Net gelir'],de:['Krieg','Weltwunder','Nettoeinkommen'],fr:['Guerre','Merveille','Revenu net'],it:['Guerra','Meraviglia','Reddito netto'],zh:['战争','奇观','净收入']}[window.IskraI18n?.lang||'ru']||['War','Wonder','Net income']);
 const positive=v=>Number.isFinite(v)&&v>0?v:0;
 const esc=v=>String(v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-const short=(i,l)=>s.c.world===0&&epoch<2?l[({0:8,1:9,2:10,3:11,4:epoch===0?12:13,5:14,15:15,16:16}[i])]||window.IskraI18n.t(nameOf(i)):window.IskraI18n.t(nameOf(i));
+const short=(i,l)=>dawnMortarActive(i)?window.IskraI18n.t(nameOf(i)):s.c.world===0&&epoch<2?l[({0:8,1:9,2:10,3:11,4:epoch===0?12:13,5:14,15:15,16:16}[i])]||window.IskraI18n.t(nameOf(i)):window.IskraI18n.t(nameOf(i));
 const amount=v=>window.IskraI18n.t(fmt(positive(v),true))+' ϟ';
 let percentLocale='',percentFormat=null;
 function share(v,total){
