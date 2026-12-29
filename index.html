@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V82"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V83"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -5094,7 +5094,7 @@ body #hud#hud #iskraExtraHud#iskraExtraHud #iskraHappinessButton .happiness-effe
  <legend>Случайный плейлист</legend>
  <p id="musicShuffleHint" style="margin:0 0 7px" role="status"></p>
  <div id="musicShuffleTracks" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:5px 9px;max-height:min(28vh,190px);overflow:auto"></div>
-</fieldset><div class="audio-setting"><label for="musicVolume">Громкость музыки</label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"><button type="button" class="audio-switch" id="musicEnabledSwitch" role="switch" aria-label="Музыка" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><div class="audio-setting"><label for="effectsVolume">Громкость эффектов</label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"><button type="button" class="audio-switch" id="effectsEnabledSwitch" role="switch" aria-label="Звуковые эффекты" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><p style="margin:8px 0"><button id="cinematicGradeToggle" type="button" aria-pressed="true" title="Естественный цвет поляны и ночного освещения в I и II эпохах">Естественные цвета: вкл.</button></p><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
+</fieldset><div class="audio-setting"><label for="musicVolume">Громкость музыки</label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"><button type="button" class="audio-switch" id="musicEnabledSwitch" role="switch" aria-label="Музыка" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><div class="audio-setting"><label for="effectsVolume">Громкость эффектов</label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"><button type="button" class="audio-switch" id="effectsEnabledSwitch" role="switch" aria-label="Звуковые эффекты" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><p style="margin:8px 0"><button id="cinematicGradeToggle" type="button" aria-pressed="true" title="Естественный цвет поляны и ночного освещения в I и II эпохах">Естественные цвета: вкл.</button></p><p style="margin:8px 0"><button id="v83FpsToggle" type="button" aria-pressed="true" title="Автоматическое разрешение поляны при низком FPS">Графика: стабильный FPS (авто)</button></p><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
 <dialog id="board" aria-labelledby="boardLabel">
 <div id="boardTop"><h2 id="boardLabel">Все объекты</h2><output id="cash"></output><button class="menu-close" id="boardClose" type="button" aria-label="Закрыть список объектов">×</button></div>
 <div id="barTools"><span>Покупка</span><div id="lots" role="group" aria-label="Количество уровней"><button type="button" data-qty="1">×1</button><button type="button" data-qty="10">×10</button><button type="button" data-qty="25">×25</button><button type="button" data-qty="100">×100</button><button type="button" data-qty="next" title="Остановиться на ближайшем улучшении">До апгрейда</button></div>
@@ -27181,6 +27181,98 @@ const iskraV80AllOff=iskraV80Query?.get('v80off')==='1';
  const iskraV81TerrainOff=iskraV81AllOff||iskraV80Query?.get('terrainoff')==='1';
  const iskraV81SourceOff=iskraV81AllOff||iskraV80Query?.get('sourceblitoff')==='1';
  const iskraV82AllOff=iskraV80Query?.get('v82off')==='1';
+ const iskraV83Off=iskraV80Query?.get('v83off')==='1';
+ const v83Fixed=iskraV80Query?.has('v83scale')?Number(iskraV80Query.get('v83scale')):null;
+ // ISKRA_V83_FRAME_GOVERNOR. Deliberately only changes world raster size,
+ // resampling and speculative cache admission. Simulation, particles,
+ // weather, shadows, sprites, camera and the native UI never change.
+ const V83_SCALES=[1,.88,.76,.65,.56,.48];
+ function v83Percentile(a,p){const b=a.slice().sort((x,y)=>x-y);return b[Math.min(b.length-1,Math.floor((b.length-1)*p))]??0}
+ class V83FrameGovernor{
+  constructor(){this.level=0;this.samples=[];this.last=null;this.lastEval=0;this.hold=0;this.goodSince=0;this.slowWindows=0;this.down=0;this.up=0;this.changes=0;this.cpu=0;this.p90=0;this.median=0;this.lastChange=-Infinity;this.recoverAfter=0;this.reason='warmup';this.lastUp=-Infinity;}
+  resetTiming(now){this.samples.length=0;this.last=null;this.lastEval=now;this.hold=now+1200;this.goodSince=0;this.slowWindows=0}
+  reset(now){this.level=0;this.recoverAfter=now;this.lastUp=-Infinity;this.reason='reset';this.resetTiming(now)}
+  observe(start,end){
+   if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)return;
+   if(this.last===null){this.last=start;return}
+   const gap=start-this.last;this.last=start;
+   if(gap<=0)return;
+   if(gap>3000){this.resetTiming(start);this.last=start;return}
+   if(start<this.hold)return;
+   this.samples.push([Math.min(1500,gap),Math.min(1500,end-start)]);
+   if(this.samples.length>90)this.samples.shift();
+   if(start-this.lastEval<1600||this.samples.length<5)return;
+   const f=this.samples.map(v=>v[0]),c=this.samples.map(v=>v[1]);
+   this.samples.length=0;this.lastEval=start;
+   const median=this.median=v83Percentile(f,.5),p90=this.p90=v83Percentile(f,.9),cpu=this.cpu=v83Percentile(c,.5),cpu90=v83Percentile(c,.9);
+   // Ignore one-off hiccups. A 40ms frame is 25 FPS, so use sustained
+   // median, miss density and a conservative main-thread margin.
+   const late=f.filter(v=>v>43).length/f.length,tail=f.slice(-5),tailCpu=c.slice(-5),stillSlow=v83Percentile(tail,.5)>43||v83Percentile(tailCpu,.5)>32;
+   const slow=stillSlow&&(median>43||late>=.35&&p90>58||cpu>32);
+   const severe=median>75||cpu>55,good=median<=35&&p90<=39&&cpu90<22;
+   let next=this.level;
+   if(slow){this.goodSince=0;this.slowWindows++;
+    if(severe||this.slowWindows>=2){next=Math.min(V83_SCALES.length-1,this.level+(severe?2:1));this.reason=severe?'sustained-heavy':'sustained-misses'}
+   }else{
+    this.slowWindows=0;
+    if(good){if(!this.goodSince)this.goodSince=start;
+     if(this.level&&start-this.goodSince>=16000&&start>=this.recoverAfter){next=this.level-1;this.reason='headroom';this.lastUp=start}
+    }else this.goodSince=0;
+   }
+   if(next!==this.level){
+    if(next<this.level){this.up++;this.recoverAfter=start+22000}
+    else{this.down++;this.recoverAfter=start+(start-this.lastUp<9000?60000:22000)}
+    this.level=next;this.changes++;this.lastChange=start;this.resetTiming(start);this.hold=start+1800
+   }
+  }
+ }
+ const v83Pacer=new V83FrameGovernor();
+ let v83Auto=true;try{v83Auto=localStorage.getItem('iskra.frameGovernor.v83')!=='off'}catch{}
+ const v83Perf={start:0,lastEnd:0,owner:null,era:-1,baseW:0,baseH:0,scale:1,active:false,bakeDeferred:0,idleDeferred:0,drawn:0,quality:'high',lastWorldW:0,lastWorldH:0,hudW:0,hudH:0};
+ function v83Eligible(){return !iskraV83Off&&v83Auto&&s.c.world===0&&epoch<=1&&!window.iskraBootPreview&&!document.hidden&&!document.body.classList.contains('iskra-map-zoom')}
+ function v83Observe(start,end,result){
+  if(result!==true||!v83Perf.active||!v83Eligible())return;
+  v83Perf.drawn++;v83Perf.lastEnd=end;
+  // Explicit lab settings never feed the automatic controller.
+  if(v83Fixed!==null||iskraV80Dpr!==null)return;
+  if(performance.now()<sidebarScrollUntil||mobileMeadow.matches&&(mobileInputPending()||mobileControlsBusy(end))){v83Pacer.resetTiming(end);return}
+  v83Pacer.observe(start,end)
+ }
+ function v83WorldScale(w,h,cssW,cssH,animate){
+  const active=v83Eligible();
+  if(v83Perf.owner!==s.c||v83Perf.era!==epoch){
+   v83Perf.owner=s.c;v83Perf.era=epoch;
+   // Reuse a conservative setting when changing between historical eras,
+   // but discard all samples from the old scene.
+   v83Pacer.resetTiming(performance.now())
+  }
+  if(v83Perf.baseW!==w||v83Perf.baseH!==h){v83Perf.baseW=w;v83Perf.baseH=h;v83Pacer.resetTiming(performance.now())}
+  const minW=Math.min(w,mobileMeadow.matches?480:620),minH=Math.min(h,mobileMeadow.matches?240:350);
+  const floor=Math.min(1,Math.max(minW/w,minH/h));
+  const requested=active?(v83Fixed!==null&&Number.isFinite(v83Fixed)?clamp01(v83Fixed):iskraV80Dpr!==null?1:V83_SCALES[v83Pacer.level]):1;
+  const scale=Math.min(1,Math.max(floor,requested));v83Perf.active=active;v83Perf.scale=scale;
+  v83Perf.lastWorldW=Math.max(1,Math.round(w*scale));v83Perf.lastWorldH=Math.max(1,Math.round(h*scale));
+  // HUD remains the original device-pixel dimensions even when the map
+  // is scaled. Camera is rescaled independently in publishWorldHud.
+  v83Perf.hudW=w;v83Perf.hudH=h;
+  v83Perf.quality=active&&scale<.88?'medium':'high';
+  return [v83Perf.lastWorldW,v83Perf.lastWorldH]
+ }
+ function v83BakePermit(area){
+  if(!v83Perf.active||!v83Eligible()||!v83Perf.start||v83Pacer.level===0)return true;
+  // Existing cold direct draw is the fallback. Admit only limited optional
+  // cache work once the measured render is already using its frame budget.
+  const spent=performance.now()-v83Perf.start,ok=spent<(v83Pacer.level>=3?14:20)||area<=8192&&spent<25;
+  if(!ok)v83Perf.bakeDeferred++;return ok
+ }
+ function v83IdlePermit(deadline){
+  if(!v83Perf.active||!v83Eligible()||v83Pacer.level===0)return true;
+  // Don't start speculative heavy work if the browser reports < 8 ms slack.
+  const ok=deadline.timeRemaining()>=8;
+  if(!ok)v83Perf.idleDeferred++;return ok
+ }
+ document.addEventListener('visibilitychange',()=>v83Pacer.resetTiming(performance.now()));
+ window.iskraFrameGovernor=()=>({auto:v83Auto,active:v83Perf.active,scale:v83Perf.scale,native:[v83Perf.baseW,v83Perf.baseH],render:[map.width,map.height],hud:[v83Perf.hudW,v83Perf.hudH],quality:v83Perf.quality,level:v83Pacer.level,median:v83Pacer.median,p90:v83Pacer.p90,cpu:v83Pacer.cpu,up:v83Pacer.up,down:v83Pacer.down,changes:v83Pacer.changes,bakeDeferred:v83Perf.bakeDeferred,idleDeferred:v83Perf.idleDeferred,drawn:v83Perf.drawn,reason:v83Pacer.reason});
 const iskraV80GrowthOff=iskraV80AllOff||iskraV80Query?.get('growthoff')==='1';
 const iskraV80SnowOff=iskraV80AllOff||iskraV80Query?.get('snowoff')==='1';
 const iskraV80BlendOff=iskraV80AllOff||iskraV80Query?.get('blendoff')==='1';
@@ -27223,7 +27315,7 @@ function grownPhysicalSchedule(){
  b.idle=requestIdleCallback(deadline=>{
   b.idle=0;
   if(b.owner!==s.c||b.era!==epoch||!grownPhysicalAllowed()||window.iskraGrowthPhysicalOptOut){grownPhysicalClear();return}
-  if(document.hidden||!visualWarmResumeAllowed()||mobileSettingsOpen()||mobileInputPending()||mobileControlsBusy(performance.now())||deadline.timeRemaining()<6)return;
+  if(document.hidden||!visualWarmResumeAllowed()||mobileSettingsOpen()||mobileInputPending()||mobileControlsBusy(performance.now())||deadline.timeRemaining()<6||!v83IdlePermit(deadline))return;
   const [key,z]=b.queue.entries().next().value??[];
   if(!z)return;
   b.queue.delete(key);
@@ -27300,7 +27392,7 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean,art,cell){
   // Native exact draw remains the cold fallback. A repeated key is
   // demonstrably reusable and a small synchronous bake avoids indefinite
   // idle starvation; cap both pixels and count and honor resume grace.
-  if(!iskraV80GrowthOff&&eligible&&bytes<=65536&&visualWarmResumeAllowed()&&b.daySyncStamp!==frame){
+  if(!iskraV80GrowthOff&&eligible&&bytes<=65536&&visualWarmResumeAllowed()&&b.daySyncStamp!==frame&&v83BakePermit(bytes/4)){
    const started=performance.now();b.daySyncStamp=frame;
    r=grownPhysicalBake(key,job);
    b.daySyncBakes=(b.daySyncBakes||0)+Number(!!r);
@@ -32067,6 +32159,24 @@ if(cinematicGradeToggle)cinematicGradeToggle.onclick=()=>{
  refreshCinematicGradeToggle()
 }
 refreshCinematicGradeToggle()
+const v83FpsToggle=document.getElementById('v83FpsToggle');
+function v83RefreshToggle(){
+ if(!v83FpsToggle)return;
+ const lang=window.IskraI18n?.lang||'ru',labels={
+ ru:['Графика: стабильный FPS (авто)','Графика: максимальная'],
+ en:['Graphics: stable FPS (auto)','Graphics: maximum'],
+ de:['Grafik: stabile FPS (Auto)','Grafik: Maximum'],
+ fr:['Graphismes : FPS stables (auto)','Graphismes : maximum'],
+ it:['Grafica: FPS stabili (auto)','Grafica: massima'],
+ tr:['Grafik: sabit FPS (otomatik)','Grafik: maksimum'],
+ zh:['图形：稳定帧率（自动）','图形：最高画质']
+ };
+ v83FpsToggle.textContent=(labels[lang]??labels.en)[v83Auto?0:1];
+ v83FpsToggle.setAttribute('aria-pressed',String(v83Auto));
+}
+if(v83FpsToggle)v83FpsToggle.onclick=()=>{v83Auto=!v83Auto;try{localStorage.setItem('iskra.frameGovernor.v83',v83Auto?'auto':'off')}catch{}v83Pacer.reset(performance.now());v83RefreshToggle()};
+v83RefreshToggle();
+if(v83FpsToggle&&typeof MutationObserver==='function')new MutationObserver(v83RefreshToggle).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
 function cinematicGradeOn(){return epoch<=1&&s.c.world===0&&!window.iskraCinematicGradeOptOut}
 function cinematicSeasonFilter(season){
  return season==='winter'?'saturate(.63) sepia(.095) contrast(.96)':'saturate(.82) sepia(.035) contrast(.985)'
@@ -32239,35 +32349,76 @@ function groundWeatherOverlay(v){
 // physical snow exceeds the currently displayed seasonal plate. Existing
 // winter texture and native grade are retained; the current/freeze clocks
 // and animated water core are never touched. One immutable small draw.
-const winterRiverBankArt={mask:new Image(),tiles:new Map(),builds:0,draws:0};
+// V83: river shores must follow actual snow/soil, not the stale season plate.
+const winterRiverBankArt={mask:new Image(),tiles:new Map(),mixes:new Map(),builds:0,draws:0,last:null};
 winterRiverBankArt.mask.decoding='async';winterRiverBankArt.mask.src='meadow-wide-v1/winter-riverbank-mask-v1.webp';
 function winterRiverBankWeight(v){
  if(s.c.world!==0||epoch>1)return 0;
  const ice=activeFirstIce(),target=ice?firstIceSnowMix(ice):winterBlend(v),native=seasonWinterBlend(v);
  return target>native+.0001?clamp01((target-native)/Math.max(.0001,1-native)):0;
 }
-function winterRiverBankTile(grade){
- const z=winterRiverBankArt,mask=z.mask;
- if(z.tiles.has(grade))return z.tiles.get(grade);
- if(!groundArtReady(true)||mask.naturalWidth!==330||mask.naturalHeight!==709)return null;
+function winterRiverBankPut(map,key,tile,limit){
+ map.set(key,tile);
+ while(map.size>limit){const old=map.keys().next().value,c=map.get(old);map.delete(old);c.width=c.height=0}
+ return tile;
+}
+function winterRiverBankTile(grade,kind='snow',v=null){
+ const z=winterRiverBankArt,mask=z.mask,key=kind+'|'+grade;
+ if(z.tiles.has(key))return z.tiles.get(key);
+ if(mask.naturalWidth!==330||mask.naturalHeight!==709)return null;
+ const g=physicalGroundArt;
+ if(!groundArtReady(true))return null;
+ let source=g.winter;
+ if(kind==='dormant'){
+  if(v?.a?.key==='autumn'&&v.a.terrain?.naturalWidth===1536)source=v.a.terrain;
+  else if(v?.b?.key==='autumn'&&v.b.terrain?.naturalWidth===1536)source=v.b.terrain;
+  else{
+   if(!g.autumn){g.autumn=new Image();g.autumn.decoding='async';g.autumn.src='meadow-wide-v1/autumn-plate.webp'}
+   source=g.autumn;
+  }
+  if(source?.naturalWidth!==1536||source?.naturalHeight!==1024)return null;
+ }
  const c=document.createElement('canvas');c.width=330;c.height=709;
- const q=c.getContext('2d');if(grade!=='none')q.filter=grade;
- q.drawImage(physicalGroundArt.winter,0,315,330,709,0,0,330,709);
+ const q=c.getContext('2d');
+ // The surveyed mask leaves the animated water untouched. For snowless
+ // winter use the autumn bank texture with dormant, earthy tones.
+ q.filter=(grade==='none'?'':grade+' ')+(kind==='dormant'?'saturate(0.28) brightness(0.94)':'');
+ if(!q.filter||q.filter==='')q.filter='none';
+ q.drawImage(source,0,315,330,709,0,0,330,709);
  q.filter='none';q.globalCompositeOperation='destination-in';q.drawImage(mask,0,0);
- q.globalCompositeOperation='source-over';z.tiles.set(grade,c);z.builds++;
- while(z.tiles.size>2)z.tiles.delete(z.tiles.keys().next().value);
- return c;
+ q.globalCompositeOperation='source-over';z.builds++;
+ return winterRiverBankPut(z.tiles,key,c,4);
+}
+function winterRiverBankMix(grade,v,snow){
+ const z=winterRiverBankArt,n=Math.round(clamp01(snow)*16);
+ const bare=winterRiverBankTile(grade,'dormant',v),white=winterRiverBankTile(grade,'snow',v);
+ if(n===0)return bare||white;
+ if(n===16)return white||bare;
+ if(!bare||!white)return white||bare;
+ const key=grade+'|'+n;if(z.mixes.has(key))return z.mixes.get(key);
+ const c=document.createElement('canvas');c.width=330;c.height=709;
+ const q=c.getContext('2d');q.globalCompositeOperation='lighter';
+ q.globalAlpha=1-n/16;q.drawImage(bare,0,0);q.globalAlpha=n/16;q.drawImage(white,0,0);
+ q.globalAlpha=1;q.globalCompositeOperation='source-over';z.builds++;
+ return winterRiverBankPut(z.mixes,key,c,2);
 }
 function paintWinterRiverBanks(v){
- const weight=winterRiverBankWeight(v);
- if(!weight)return;
- const grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none',tile=winterRiverBankTile(grade);
+ if(s.c.world!==0||epoch>1)return;
+ const z=winterRiverBankArt,ice=activeFirstIce(),cal=calendarClimate();
+ const winter=!ice&&(cal===3||climate()===3),snow=ice?firstIceSnowMix(ice):winterBlend(v);
+ const dormant=!ice&&(winter?1:cal===2?autumnBareWeight():cal===0?springBareWeight():0);
+ const grade=cinematicGradeOn()?cinematicSeasonFilter(v.a.key):'none';
+ // Never rely on native winter blend when winter has already arrived:
+ // the river renderer may still be displaying a cached green bank.
+ const weight=winter?1:Math.max(dormant,winterRiverBankWeight(v));
+ if(weight<=.001){z.last=null;return}
+ const tile=dormant>.001?winterRiverBankMix(grade,v,snow):winterRiverBankTile(grade,'snow',v);
  if(!tile)return;
  const alpha=ctx.globalAlpha;ctx.globalAlpha=alpha*weight;
  ctx.drawImage(tile,0,315*H/1024,330*W/1536,709*H/1024);
- ctx.globalAlpha=alpha;winterRiverBankArt.draws++;
+ ctx.globalAlpha=alpha;z.draws++;z.last={winter,snow,dormant,weight};
 }
-window.iskraWinterRiverBanks=()=>({ready:winterRiverBankArt.mask.naturalWidth===330,builds:winterRiverBankArt.builds,draws:winterRiverBankArt.draws,cache:winterRiverBankArt.tiles.size});
+window.iskraWinterRiverBanks=()=>({ready:winterRiverBankArt.mask.naturalWidth===330,builds:winterRiverBankArt.builds,draws:winterRiverBankArt.draws,cache:winterRiverBankArt.tiles.size,mixes:winterRiverBankArt.mixes.size,last:winterRiverBankArt.last});
 const v82RasterStats={groundHits:0,groundBakes:0,wallHits:0,wallBakes:0,longjiHits:0,longjiBakes:0,weatherBatches:0,weatherLayers:0,starBatches:0};
 const v82RasterSlots=new Map();
 function v82RasterBytes(){let n=0;for(const r of v82RasterSlots.values())for(const c of r.surfaces)n+=c.width*c.height*4;return n}
@@ -32589,7 +32740,7 @@ function drawValleyTerrain(t){
  const alt=prepared?prepared.alt:isEarthBlend(v)?leafCleanTerrain(v.b):null
  setEarthSkyScene(v)
  const plate=prepared?.plate??base,next=prepared?prepared.next:alt
- if(s.c.world===0&&epoch<=1&&(calendarClimate()===3||climate()===3))groundArtReady(true);
+ if(s.c.world===0&&epoch<=1&&(calendarClimate()===3||climate()===3)){groundArtReady(true);if(!physicalGroundArt.autumn){physicalGroundArt.autumn=new Image();physicalGroundArt.autumn.decoding='async';physicalGroundArt.autumn.src='meadow-wide-v1/autumn-plate.webp'}}
  syncCinematicGrade(v);paintValleyPlate(plate,next,v.t,v)
  const groundOverlay=paintPhysicalGroundWeather(v);
  paintHanDroughtGround(v);
@@ -36987,7 +37138,7 @@ function hanShadowIdlePumpV44(){
  b.token=requestIdleCallback(deadline=>{
   b.token=0;
   if(epoch!==1||s.c.world!==0||b.owner!==s.c||document.hidden){hanShadowIdleClearV44();return}
-  if(deadline.timeRemaining()<5){hanShadowIdlePumpV44();return}
+  if(deadline.timeRemaining()<5||!v83IdlePermit(deadline)){hanShadowIdlePumpV44();return}
   let best=null;for(const item of b.jobs.values())if(!best||item.priority>best.priority)best=item;
   if(best){b.jobs.delete(best.key);if(performance.now()-best.at>1600)b.stats.dropped++;
    else{b.running=true;const start=performance.now();try{best.run();b.stats.done++}catch{b.stats.dropped++}finally{const ms=performance.now()-start;b.stats.idleMs+=ms;b.stats.peakIdleMs=Math.max(b.stats.peakIdleMs,ms);b.running=false}}
@@ -37887,7 +38038,7 @@ const hanStaticStats={hits:0,misses:0,mixHits:0,mixMisses:0,mixDeferred:0,mixPhy
 let hanStaticBakeStamp=null,hanStaticBakeCount=0,hanStaticBakePixels=0
 function hanStaticBakeAllowed(area){
  if(hanStaticBakeStamp!==last){hanStaticBakeStamp=last;hanStaticBakeCount=0;hanStaticBakePixels=0}
- if(hanStaticBakeCount>=6||hanStaticBakeCount>0&&hanStaticBakePixels+area>240000)return false
+ if(hanStaticBakeCount>=6||hanStaticBakeCount>0&&hanStaticBakePixels+area>240000||!v83BakePermit(area))return false
  hanStaticBakeCount++;hanStaticBakePixels+=area
  hanStaticStats.peakFrameBakes=Math.max(hanStaticStats.peakFrameBakes,hanStaticBakeCount)
  hanStaticStats.peakFramePixels=Math.max(hanStaticStats.peakFramePixels,hanStaticBakePixels)
@@ -41088,8 +41239,10 @@ function publishWorldHud(ms,mode){
   hideWorldHudLayer();paintWorldHud(ctx,ms,mode);return
  }
  const o=worldHudLayer,c=worldHudCanvas
- o.owner=s;o.era=epoch;o.mode=mode;o.camera=ctx.getTransform()
- if(c.width!==map.width||c.height!==map.height){c.width=map.width;c.height=map.height;o.dirty=null}
+ o.owner=s;o.era=epoch;o.mode=mode;
+ const m=ctx.getTransform(),w=v83Perf.active?v83Perf.hudW||map.width:map.width,h=v83Perf.active?v83Perf.hudH||map.height:map.height,rx=w/map.width,ry=h/map.height;
+ o.camera=rx===1&&ry===1?m:new DOMMatrix([m.a*rx,m.b*ry,m.c*rx,m.d*ry,m.e*rx,m.f*ry]);
+ if(c.width!==w||c.height!==h){c.width=w;c.height=h;o.dirty=null}
  o.q??=c.getContext('2d')
  c.hidden=false
  advanceWorldHud(ms,true)
@@ -41099,7 +41252,7 @@ window.iskraWorldHudBandStats=()=>({...worldHudBandStats});
 function worldHudBounds(m,ms,mode){
  if(m.b||m.c||m.d<=0||window.iskraHudBandsOptOut)return worldHudBoundsNative(m,ms,mode);
  const z=meadowView[2],bands=[];
- const mark=(a,b)=>{const y=Math.max(0,Math.floor(m.d*a+m.f)-2),end=Math.min(map.height,Math.ceil(m.d*b+m.f)+2);if(end>y)bands.push([y,end])};
+ const mark=(a,b)=>{const y=Math.max(0,Math.floor(m.d*a+m.f)-2),end=Math.min(worldHudCanvas.height,Math.ceil(m.d*b+m.f)+2);if(end>y)bands.push([y,end])};
  const label=(paid,base,lifetime,lift,root=null)=>{
   if(!paid)return;const age=ms-paid.at;if(paid.critical===true)lifetime=1250;
   if(age<0||age>=lifetime)return;
@@ -41130,7 +41283,7 @@ function worldHudBounds(m,ms,mode){
  const top=merged[0][0],end=merged.at(-1)[0]+merged.at(-1)[1],span=end-top,dirty=merged.reduce((n,r)=>n+r[1],0);
  // Beyond eight clears or when >85% of the union is dirty, avoid overhead.
  const out=merged.length>8||dirty>=span*.85?[[top,span]]:merged;
- worldHudBandStats.frames++;worldHudBandStats.unionPixels+=span*map.width;worldHudBandStats.clearedPixels+=out.reduce((n,r)=>n+r[1],0)*map.width;worldHudBandStats.bands+=out.length;
+ worldHudBandStats.frames++;worldHudBandStats.unionPixels+=span*worldHudCanvas.width;worldHudBandStats.clearedPixels+=out.reduce((n,r)=>n+r[1],0)*worldHudCanvas.width;worldHudBandStats.bands+=out.length;
  return out;
 }
 function worldHudBoundsNative(m,ms,mode){
@@ -41166,7 +41319,7 @@ const b=lateSourceIncomeBase(i,y,h,ms);mark(Math.max(13,b-13)-15,Math.max(13,b)+
   mark(a.sweepTop,a.sweepBottom)
  }
  if(!Number.isFinite(top))return null
- const y=Math.max(0,Math.floor(m.d*top+m.f)-2),end=Math.min(map.height,Math.ceil(m.d*bottom+m.f)+2)
+ const y=Math.max(0,Math.floor(m.d*top+m.f)-2),end=Math.min(worldHudCanvas.height,Math.ceil(m.d*bottom+m.f)+2)
  return end>y?[[y,end-y]]:null
 }
 function advanceWorldHud(ms,force=false){
@@ -41286,11 +41439,12 @@ function draw(ms,animate=true,deferredWorld=false){
    if(ms-last<(performance.now()<sidebarScrollUntil?72:32)){advanceWorldHud(ms);return}
   }
  }
- if(!animate||!mobileMeadow.matches)return drawWorldFrame(ms,animate)
- const start=performance.now()
- try{return drawWorldFrame(ms,animate)}finally{
-  const time=performance.now()-start
-  mobileWorldCost=mobileWorldCost?mobileWorldCost*.76+time*.24:time
+ if(!animate)return drawWorldFrame(ms,animate)
+ const start=performance.now();v83Perf.start=start;let result;
+ try{result=drawWorldFrame(ms,animate);return result}finally{
+  const end=performance.now(),time=end-start;v83Perf.start=0;
+  if(mobileMeadow.matches)mobileWorldCost=mobileWorldCost?mobileWorldCost*.76+time*.24:time
+  v83Observe(start,end,result)
  }
 }
 // ISKRA_HEAT_VIGNETTE_V1 — one premade low-resolution alpha tint, no
@@ -41395,7 +41549,8 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  if(iskraV80Dpr!==null)dpr=Math.min(dpr,iskraV80Dpr)
  const targetW=Math.round(cssW*dpr),targetH=Math.round(cssH*dpr)
  if(!targetW||!targetH)return
- const [width,height]=stableMeadowRaster(targetW,targetH,performance.now(),animate)
+ const scaled=v83WorldScale(targetW,targetH,cssW,cssH,animate);
+ const [width,height]=stableMeadowRaster(...scaled,performance.now(),animate)
  // A cold reset must not clear the canvas before its authored meadow exists.
  if(historicalEarth()&&!earthSceneAvailable(earthVisual().a)&&lastCleanValley?.owner!==s.c)return false
  beginBuildingShadowFrame();snowBankTerrain.serial++;snowBankTerrain.cloudReady=false;airInspectTargets.length=0;airInspectRecords.reset();meadowWonderHit=null;hearthTapWaveAnchor=null;particleHearthNight.valid=false
@@ -41404,7 +41559,7 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  ctx.setTransform(width/W,0,0,height/H,0,0);
  const fullOpaquePlate=window.iskraOpaqueClearOptOut!==true&&epoch<=1&&historicalEarth()&&lastCleanValley?.owner===s.c&&lastCleanValley.entry?.plate?.width>0&&lastEvent!==2&&!urbanEnabled()&&ctx.globalAlpha===1&&ctx.globalCompositeOperation==='source-over';
  if(!fullOpaquePlate)ctx.clearRect(0,0,W,H)
- aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality=iskraV80AllMedium?"medium":"high"
+ aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality=iskraV80AllMedium?"medium":v83Perf.quality
  nightWorkshopFire.length=0;nightFlameRecords.reset()
  ctx.save()
  quakeView=[0,0,1]
