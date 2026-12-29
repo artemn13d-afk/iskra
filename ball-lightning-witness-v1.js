@@ -64,9 +64,10 @@ window.iskraBallWitness=(()=>{
    // Authentic idle resident; a quiet turn toward the forest, not panic.
    const t=performance.now()/1000,yaw=Math.sin(t*.55)>.55?24:16;
    ready=!!firstPose('idle',yaw,r.x,r.y,h,Math.floor(t*12),aspect,true);
+   if(ready)window.iskraTimeMirage?.drawWitnessBadge(r.x,r.y,h);
   },2);
  }
- function hit(x,y){if(!visible()||!ready)return false;const r=state.witness,h=walkerSceneH(r.y);return Math.abs(x-r.x)<=h*.42*Math.max(1,aspect)+1&&y>=r.y-h-2&&y<=r.y+2}
+ function hit(x,y){if(!visible()||!ready)return false;const r=state.witness,h=walkerSceneH(r.y);return !!window.iskraTimeMirage?.hitWitnessBadge(x,y,r.x,r.y,h)||(Math.abs(x-r.x)<=h*.42*Math.max(1,aspect)+1&&y>=r.y-h-2&&y<=r.y+2)}
  function portrait(file,title){return '<img src="./'+file+'?v=2" alt="'+translate(title)+'" style="display:block;width:100%;height:auto;max-height:42vh;object-fit:contain;margin:0 auto 8px;border-radius:8px">'}
  function photo(){return portrait('ball-lightning-photo.webp','Шаровая молния')}
  function talk(){
