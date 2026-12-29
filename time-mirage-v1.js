@@ -1,6 +1,6 @@
 /* ISKRA_TIME_MIRAGE_V1 — a ten-second, silent apparition, not a railway unlock. */
 window.iskraTimeMirage=(()=>{
- const NAME='Мираж времени',LORE='В грозовую ночь полнолуния над поляной проступили призрачные рельсы. Беззвучный паровоз с вагонами промчался мимо и растворился в воздухе. Будущее на миг коснулось прошлого.';
+ const NAME='Мираж времени',LORE='В ясную летнюю ночь полнолуния над поляной проступили призрачные рельсы. Беззвучный паровоз с вагонами промчался мимо и растворился в воздухе. Будущее на миг коснулось прошлого.';
  const WITNESS='Испуганный житель',WITNESS_LORE='Ночью я видел огромного призрачного зверя! Сквозь него виднелись деревья. Из головы валил дым, под брюхом вращались большие круги, а за собой он тянул целую вереницу хижин. Они двигались по двум блестящим полосам, а потом растаяли в воздухе…';
  const witnessWords={
  en:['Frightened villager','At night I saw a huge ghostly beast! I could see trees through it. Smoke poured from its head, great circles spun beneath its belly, and it pulled a whole string of huts behind it. They moved along two shining strips, then melted into the air…'],
@@ -11,12 +11,12 @@ window.iskraTimeMirage=(()=>{
  zh:['惊恐的村民','昨夜我看见一头巨大的幽灵怪兽！透过它能看见树林。它的头上冒着烟，肚子下面转动着几个大圆盘，身后拖着一长串屋子。它们沿着两道闪亮的长条移动，然后在空气中消散了……']
  };
  const words={
- en:['Mirage of Time','On a stormy full-moon night, ghostly rails appeared across the clearing. A silent steam train passed and dissolved into the air. For a moment, the future touched the past.'],
- tr:['Zaman Serabı','Fırtınalı bir dolunay gecesinde açıklıkta hayalet raylar belirdi. Sessiz bir buharlı tren vagonlarıyla geçip havada kayboldu. Gelecek bir anlığına geçmişe dokundu.'],
- de:['Fata Morgana der Zeit','In einer stürmischen Vollmondnacht erschienen geisterhafte Gleise auf der Lichtung. Ein lautloser Dampfzug fuhr vorbei und löste sich in Luft auf. Für einen Augenblick berührte die Zukunft die Vergangenheit.'],
- fr:['Mirage du temps','Par une nuit d’orage et de pleine lune, des rails fantomatiques apparurent dans la clairière. Un train à vapeur silencieux passa et se dissipa. Un instant, l’avenir effleura le passé.'],
- it:['Miraggio del tempo','In una notte di temporale e luna piena, nella radura apparvero binari spettrali. Un treno a vapore silenzioso passò e svanì nell’aria. Per un istante il futuro sfiorò il passato.'],
- zh:['时光蜃景','在雷雨交加的满月之夜，林间空地浮现出幽灵般的铁轨。一列无声的蒸汽火车驶过，消散于空气中。未来与过去在这一刻相遇。']
+ en:['Mirage of Time','On a clear summer full-moon night, ghostly rails appeared across the clearing. A silent steam train passed and dissolved into the air. For a moment, the future touched the past.'],
+ tr:['Zaman Serabı','Açık bir yaz dolunay gecesinde açıklıkta hayalet raylar belirdi. Sessiz bir buharlı tren vagonlarıyla geçip havada kayboldu. Gelecek bir anlığına geçmişe dokundu.'],
+ de:['Fata Morgana der Zeit','In einer klaren sommerlichen Vollmondnacht erschienen geisterhafte Gleise auf der Lichtung. Ein lautloser Dampfzug fuhr vorbei und löste sich in Luft auf. Für einen Augenblick berührte die Zukunft die Vergangenheit.'],
+ fr:['Mirage du temps','Par une nuit d’été claire et de pleine lune, des rails fantomatiques apparurent dans la clairière. Un train à vapeur silencieux passa et se dissipa. Un instant, l’avenir effleura le passé.'],
+ it:['Miraggio del tempo','In una limpida notte d’estate con la luna piena, nella radura apparvero binari spettrali. Un treno a vapore silenzioso passò e svanì nell’aria. Per un istante il futuro sfiorò il passato.'],
+ zh:['时光蜃景','在晴朗的夏日满月之夜，林间空地浮现出幽灵般的铁轨。一列无声的蒸汽火车驶过，消散于空气中。未来与过去在这一刻相遇。']
  };
  const DURATION=10,START=[109*400/864,340*340/603],END=[263*400/864,259*340/603],DX=END[0]-START[0],DY=END[1]-START[1],L=Math.hypot(DX,DY),ux=DX/L,uy=DY/L,ox=-uy,oy=ux;
  const OFFSETS=[0,16.5,33,49.5],HEAD=L+OFFSETS.at(-1),clamp=x=>Math.max(0,Math.min(1,x)),smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
@@ -26,8 +26,8 @@ window.iskraTimeMirage=(()=>{
  function installText(tales,lore){tales[15]=NAME;lore[15]=LORE;const i=window.IskraI18n,row=words[i?.lang];if(row)i.install({[NAME]:row[0],[LORE]:row[1],[WITNESS]:witnessWords[i.lang][0],[WITNESS_LORE]:witnessWords[i.lang][1]});}
  function warm(){if(image)return;image=new Image();image.src='./time-mirage-v1.webp?v=1';}
  function ready(){warm();return image.complete&&image.naturalWidth===576&&image.naturalHeight===496;}
- function art(large=false){return '<span class="mystic-art'+(large?' mystic-art-large time-mirage-card':'')+'"'+(large?' style="display:block;float:none;width:100%;height:auto;margin:0 0 8px;max-height:42vh"':'')+'><img alt="'+window.IskraI18n.t(NAME)+'" src="./time-mirage-card-v1.webp?v=1" style="width:100%;height:auto;max-height:'+(large?'42vh':'100%')+';object-fit:contain;display:block;margin:auto"></span>'}
- function eligible(){return epoch===0&&s.c.world===0&&climate()===1&&night()&&lunarPhase()===4&&visualWeatherTarget()===5&&!activeFirstIce()&&!eventAt(clockNow())&&!window.iskraNordostPrelude?.()&&!window.iskraDryThunder?.();}
+ function art(large=false){return '<span class="mystic-art'+(large?' mystic-art-large time-mirage-card':'')+'"'+(large?' style="display:block;float:none;width:100%;height:auto;margin:0 0 8px;max-height:42vh"':'')+'><img alt="'+window.IskraI18n.t(NAME)+'" src="./time-mirage-card-v1.webp?v=4" style="width:100%;height:auto;max-height:'+(large?'42vh':'100%')+';object-fit:contain;display:block;margin:auto"></span>'}
+ function eligible(){return epoch===0&&s.c.world===0&&climate()===1&&night()&&lunarPhase()===4&&visualWeatherTarget()===0&&!activeFirstIce()&&!eventAt(clockNow())&&!window.iskraNordostPrelude?.()&&!window.iskraDryThunder?.();}
  function spawn(){if(!ready())return null;return {i:15,age:0,life:DURATION,frameAt:performance.now(),x:START[0],y:START[1],w:31,h:16}}
  function step(a,dt){a.age+=dt;a.frameAt=performance.now();}
  function phase(a){const extra=Math.min(.30,Math.max(0,(performance.now()-a.frameAt)/1000));const age=Math.min(DURATION,a.age+extra);return {age,life:Math.max(0,a.life-extra)}}
@@ -120,7 +120,7 @@ window.iskraTimeMirage=(()=>{
  function talk(){
   if(!witnessVisible()||!witnessReady)return false;
   witness.told=true;persistWitness();witnessReady=false;
-  show(WITNESS,'<p>'+WITNESS_LORE+'</p>');return true;
+  show(WITNESS,'<img src="./time-mirage-witness-card.webp?v=1" alt="'+(window.IskraI18n?.t?.(WITNESS)??WITNESS)+'" style="display:block;width:100%;height:auto;max-height:42vh;object-fit:contain;margin:0 auto 8px;border-radius:8px"><p>'+WITNESS_LORE+'</p>');return true;
  }
  function labWitness(){
   if(!window.iskraLabControls||!validWitness())return false;
