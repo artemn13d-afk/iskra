@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V87"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V88"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -5191,7 +5191,7 @@ html body #mobileDevelopment #eventTray :is(h3,p,li){font-size:var(--read-body)!
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-rotor-bitmap-lab-v1.js?v=1"></script>
 <script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=79"></script>
-<script src="./dawn-intake-v2.js?v=87b"></script>
+<script src="./dawn-intake-v2.js?v=88"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -6106,21 +6106,54 @@ function historicalGuestTick(dt,random=Math.random){
  }
  if(st.active||st.next>0||life().guest>=0||activeFlood()||lastEvent===RIDGE_WALKER||streetSheltering())return false;
  const id=historicalGuestPick(epoch,st.last,random);if(id<0)return false;
- const site=chooseGuestSite(id);if(!site)return false;
+ const site=chooseGuestSite(id,historicalGuestSceneBlocks());if(!site)return false;
  const visit=++st.serial;st.active={id,era:epoch,visit,left:HISTORICAL_GUEST_LIFE,basePaid:false,adPaid:false,baseEnergy:0,coins:historicalGuestCoin(random),first:false};
  st.next=HISTORICAL_GUEST_INTERVAL;st.last=id;historicalGuestSite={visit,plot:plotKey,site};
  loadPortraitBook(0);soundFX('guest_visit',4);save();return true
 }
-function historicalGuestPaint(t,add=null){
+// ISKRA_V88_HISTORICAL_GUEST_BODY — exact, validated card cutout, shared by
+ // the dialog and scene. Decode and alpha crop once, never a per-frame readback.
+ const historicalGuestBodies=new Map();
+ function historicalGuestBody(id){
+  let entry=historicalGuestBodies.get(id);
+  if(!entry){
+   entry={body:null,failed:false};historicalGuestBodies.set(id,entry);
+   const im=new Image();im.decoding='async';
+   im.onload=()=>{
+    try{
+     if(!im.naturalWidth||!im.naturalHeight)throw Error('empty guest card');
+     const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;
+     const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(im,0,0);
+     const data=q.getImageData(0,0,c.width,c.height).data;
+     let l=c.width,r=-1,top=c.height,b=-1,count=0;
+     for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(data[(y*c.width+x)*4+3]>100){l=Math.min(l,x);r=Math.max(r,x);top=Math.min(top,y);b=Math.max(b,y);count++}
+     if(count<100||b<=top||r<=l)throw Error('blank guest card');
+     const body=document.createElement('canvas');body.width=r-l+1;body.height=b-top+1;body.getContext('2d').drawImage(c,l,top,body.width,body.height,0,0,body.width,body.height);
+     body.foot=body.height;entry.body=body;
+    }catch(_){entry.failed=true}
+   };
+   im.onerror=()=>{entry.failed=true};im.src='guest-art/card-'+id+'-v55.webp';
+  }
+  return entry.body||(entry.failed?portrait(id):null);
+ }
+ function historicalGuestPaint(t,add=null){
  const v=historicalGuestState().active;
  if(!historicalGuestIsCurrent(v)||life().guest>=0||document.hidden||vkHidden||overlayPause||activeFlood()||streetSheltering())return;
  let loc=historicalGuestSite;
- if(!loc||loc.visit!==v.visit||loc.plot!==plotKey){loc=historicalGuestSite={visit:v.visit,plot:plotKey,site:chooseGuestSite(v.id)}}
+ if(!loc||loc.visit!==v.visit||loc.plot!==plotKey||!loc.checked){
+  const blocks=historicalGuestSceneBlocks();
+  const site=loc?.visit===v.visit&&loc?.plot===plotKey&&loc.site&&!historicalGuestBlocked(loc.site[0],loc.site[1],v.id,blocks)?loc.site:chooseGuestSite(v.id,blocks);
+  loc=historicalGuestSite={visit:v.visit,plot:plotKey,site,checked:true,checkAt:performance.now()+2400};
+ }else if(performance.now()>loc.checkAt){
+  loc.checkAt=performance.now()+2400;
+  const blocks=historicalGuestSceneBlocks();
+  if(!loc.site||historicalGuestBlocked(loc.site[0],loc.site[1],v.id,blocks))loc.site=chooseGuestSite(v.id,blocks);
+ }
  if(!loc.site)return;
  const [x,y]=loc.site,h=guestSceneHeight(y,v.id);
  // ISKRA_GUEST_PORTRAIT_IDENTITY_V1: the card and the meadow share
  // the exact authored same-ID cutout. Never substitute a generic resident.
- const im=portrait(v.id);if(!im||!(im.foot>0))return;
+ const im=historicalGuestBody(v.id);if(!im||!(im.foot>0))return;
  const z=h/im.foot,w=im.width*z,fullH=im.height*z;
  const paint=()=>{
   // The actual portrait is a static pose, so its native cast mask is
@@ -6128,9 +6161,13 @@ function historicalGuestPaint(t,add=null){
   const shadow=paintMeadowActorShadow(im,0,0,im.width,im.height,x,y,-w*aspect/2,-h,w*aspect,fullH,'human');
   ctx.save();ctx.translate(x,y);ctx.scale(aspect,1);
   if(!shadow)oval(0,0,w*.35,h*.05,'rgba(24,13,9,.35)');
-  ctx.drawImage(im,-w/2,-h,w,fullH);ctx.restore()
+  // The scene atmosphere still applies to the guest with the residents.
+  // A small local luminance lift at night keeps the authored silhouette legible.
+  if(darkness>.32)ctx.filter='brightness('+Math.min(1.34,1+darkness*.30)+')';
+  ctx.drawImage(im,-w/2,-h,w,fullH);ctx.restore();
+  guestPoint=[x,y-h*.52];paintGuestTarget(v.id,x,y,h)
  };
- guestPoint=[x,y-h*.52];paintGuestTarget(v.id,x,y,h);if(add)add(y,'historical-guest-'+v.visit,paint,2);else paint()
+ if(add)add(y,'historical-guest-'+v.visit,paint,2);else paint()
 }
 function historicalGuestBase(v){
  if(!historicalGuestIsCurrent(v)||v.basePaid)return false;
@@ -15403,28 +15440,33 @@ const dawnWellV87=(()=>{
  function posterArt(){if(!ready())return null;if(!poster){poster=canvas(288,288);const q=poster.getContext('2d');blit(q,'summer',0,0);blit(q,'vessel',114,186,78,72);Object.assign(poster,{cityGeneratorFoot:{x:158,y:249,half:80.66},bottom:39,isBuildingVariant:true,atelier:110,dawnWellV87:true})}return poster}
  function iconArt(){if(!ready())return null;if(!icon){icon=canvas(192,192);const q=icon.getContext('2d');q.imageSmoothingQuality='high';q.drawImage(posterArt(),45,38,202,224,13,4,166,184)}return icon}
  function paintIcon(node,identity){const art=iconArt();if(!art){delete node.dataset.buildingResolved;delete node.dataset.earlySourceIcon;return false}if(node instanceof HTMLImageElement){const url=uiRasterURL('dawn-well-v87/icon',144,144,q=>q.drawImage(art,0,0,144,144));if(!url)return false;uiRasterSet(node,url,144,144)}else{node.width=node.height=144;const q=node.getContext('2d');q.drawImage(art,0,0,144,144)}delete node.dataset.earlySourceIcon;node.dataset.buildingResolved=identity;requiredSceneLoadStats.thumbReady++;return true}
- function motion(frame,p){let f=((frame%240)+240)%240;p.x=248;p.y=241;p.pose='pull';p.n=0;
+ function motion(frame,p,scale){let f=((frame%240)+240)%240;p.x=248-(2.22-scale)*22;p.y=241;p.pose='pull';p.n=0;
   if(f<48||f>=184){p.pose='inspect';p.n=Math.round(7*(ease((f-8)/15)-ease((f-30)/14)))}else if(f<80)p.n=(80-f)%16;else if(f>=92&&f<124)p.n=(f-92)%16;else if(f>=124&&f<172){p.pose='tip';p.n=Math.min(7,Math.floor(Math.min(f-124,171-f)/2))}
-  const pp=p.pose==='tip'?tip[p.n]:hands[p.n%16];p.scale=2.22;p.hx=p.x+(pp[0]-50)*p.scale;p.hy=p.y+(pp[1]-94)*p.scale;
+  const pp=p.pose==='tip'?tip[p.n]:hands[p.n%16];p.scale=scale;p.hx=p.x+(pp[0]-50)*p.scale;p.hy=p.y+(pp[1]-94)*p.scale;
   const lower=ease((f-48)/32)-ease((f-92)/32),reach=ease((f-124)/14)-ease((f-157)/14);p.bx=146+(p.hx-146)*reach+Math.sin(f*Math.PI/12)*1.6*(1-reach);p.by=108+54*lower+(p.hy-108)*reach;p.angle=-1.85*(ease((f-138)/8)-ease((f-150)/8));p.bx+=p.angle*5;p.by+=p.angle*7;
   const a=ease((f-48)/3)-ease((f-178)/5);p.tx=210+(p.hx-210)*a;p.ty=77+(p.hy-77)*a;p.sag=9*(1-a)+14*reach+5*lower;p.fill=ease((f-80)/12)-ease((f-141)/14);p.f=f;p.reach=reach;return p
  }
  function cord(q,x,y,u,v,sag,shift){let px=x,py=y;for(let i=1;i<=14;i++){const t=i/14,b=4*t*(1-t),xx=x+(u-x)*t,yy=y+(v-y)*t+sag*b,dx=xx-px,dy=yy-py,len=Math.hypot(dx,dy);q.save();q.translate(px,py);q.rotate(-Math.atan2(dx,dy));blit(q,'rope',0,Math.abs((i*18+shift)%400),12,Math.max(1,len*3),-1.3,0,2.6,len+.5);q.restore();px=xx;py=yy}}
  function actor(q,p,mask=false){const key=p.pose+(mask?'-mask':'');q.save();q.translate(p.x,p.y);q.scale(p.scale,p.scale);blit(q,key,p.n%4*100,(p.n>>2)*100,100,100,-50,-94,100,100);q.restore()}
  function rig(q,p){cord(q,146,94,p.bx,p.by,p.reach*5,3*p.by);cord(q,146,94,p.tx,p.ty,p.sag,400-3*p.by);q.save();q.translate(p.bx,p.by);blit(q,'bucket',0,0,63,96*.34,-12,0,24,12.24);q.translate(0,15);q.rotate(p.angle);q.translate(0,-15);blit(q,'bucket',0,96*.28,63,96*.72,-12,10.08,24,25.92);if(p.fill>0){q.globalAlpha*=p.fill;blit(q,'water',-9,12+Math.sin(p.f*.51)*.65,18,5)}q.restore()}
- function stateFor(t,force={}){
+ function stateFor(t,force={},side=288,worldY=worldSourceFoot(16)[1]){
+  const bodyPixelHeight=88,vertical=Math.min(1,1/aspect),z=side/288;
+  // Same depth-height as ordinary I-era citizens, with grounded feet fixed.
+  // Source art is scaled in both axes; native citizens are not.
+  const workerY=worldY+(241-249)*z*vertical,workerHeight=walkerSceneH(workerY)*1.055;
+  const scale=Math.max(.35,Math.min(2.22,workerHeight/Math.max(.01,bodyPixelHeight*z*vertical)));
   const event=activeFirstIce(),share=event?firstIceShare(event):0,glaze=localGlazeAmount(),ice=clamp01(force.ice??Math.max(glaze,event?clamp01((share-.20)/.60):0));
   const dry=clamp01(force.dry??(window.iskraDroughtActive?.(clockNow())?Math.max(.7,window.iskraDroughtAmount?.()??0):0));
   const n=clamp01(force.night??darkness),run=n<.5&&ice<.65&&dry<.72&&!activeFlood(),still=cityGeneratorMotionPreference.matches;
   const phase=run&&!still?Math.floor((Number.isFinite(t)?t:performance.now()/1000)*20+1e-6):0;
   const v=force.season?{a:{key:force.season},b:{key:force.season},t:0}:earthVisual(),vis=force.season?{a:stageKeys.indexOf(force.season),b:stageKeys.indexOf(force.season),t:0}:physicalBuildingBlend(v);
-  const p=motion(phase,state);p.run=run;p.ice=ice;p.dry=dry;p.night=n;p.a=stageKeys[vis.a]??'summer';p.b=stageKeys[vis.b]??p.a;p.mix=clamp01(vis.t??0);p.wet=ice<.65&&dry<.72;return p
+  const p=motion(phase,state,scale);p.run=run;p.ice=ice;p.dry=dry;p.night=n;p.a=stageKeys[vis.a]??'summer';p.b=stageKeys[vis.b]??p.a;p.mix=clamp01(vis.t??0);p.wet=ice<.65&&dry<.72;return p
  }
  function overlay(q,kind,mix){if(!mix)return;if(mix>=1){q.clearRect(0,0,288,288);blit(q,kind,0,0);return}q.save();q.globalCompositeOperation='destination-in';q.fillStyle='rgba(0,0,0,'+(1-mix)+')';q.fillRect(0,0,288,288);q.globalCompositeOperation='lighter';q.globalAlpha=mix;blit(q,kind,0,0);q.restore()}
  function staticArt(p){const mix=Math.round(p.mix*32)/32,ice=Math.round(p.ice*32)/32,dry=Math.round(p.dry*32)/32,key=[p.a,p.b,mix,ice,dry].join('/');if(staticKey===key&&staticTile)return staticTile;
   staticTile??=canvas(288,288);const q=staticTile.getContext('2d');q.clearRect(0,0,288,288);blit(q,p.a,0,0);if(p.b!==p.a&&mix)overlay(q,p.b,mix);if(dry)overlay(q,'drought',dry);if(ice)overlay(q,'ice',ice);staticKey=key;stats.staticBakes++;return staticTile
  }
- function rigArt(p){const key=p.wet?String(p.f):'off';if(rigKey===key&&rigTile)return rigTile;
+ function rigArt(p){const key=p.wet?p.f+'/'+p.scale.toFixed(5):'off';if(rigKey===key&&rigTile)return rigTile;
   rigTile??=canvas(384,288);rigContext??=rigTile.getContext('2d');const q=rigContext;q.clearRect(0,0,384,288);
   if(p.wet){q.save();q.beginPath();q.rect(0,0,384,p.f>=124&&p.f<172?288:168);q.clip();rig(q,p);q.restore()}
   // Dedicated transparent apparatus shadow, tinted once per pose from the actual rope/bucket alpha.
@@ -15441,16 +15483,16 @@ const dawnWellV87=(()=>{
   if(night||warmth){q.save();q.globalCompositeOperation='source-atop';if(night){q.fillStyle='rgba(18,34,60,'+(.22*night)+')';q.fillRect(0,0,384,288)}if(warmth){q.fillStyle=(sun.x<W*.5?'rgba(246,180,102,':'rgba(163,70,37,')+(.16*warmth)+')';q.fillRect(0,0,384,288)}q.restore()}
   outKey=key;stats.frameBakes++;return out
  }
- function paint(q,x,y,side,t){const body=posterArt();if(!body)return false;const p=stateFor(t),g=seatGeometry(body,x,y,side),image=frameArt(p);q.save();q.filter='none';q.drawImage(image,g.x,g.y,g.w*384/288,g.h);q.restore();stats.draws++;return true}
- function extrasCast(q,side,ray,t){const body=posterArt();if(!body)return;const p=stateFor(t);if(!p.run&&!p.wet)return;const g=seatGeometry(body,0,0,side),z=g.w/288,alpha=q.globalAlpha;
-  q.save();q.translate(g.x,g.y);q.scale(z,z);q.globalAlpha=alpha*.68;
+ function paint(q,x,y,side,t){const body=posterArt();if(!body)return false;const p=stateFor(t,{},side,y),g=seatGeometry(body,x,y,side),image=frameArt(p);q.save();q.filter='none';q.drawImage(image,g.x,g.y,g.w*384/288,g.h);q.restore();stats.draws++;return true}
+ function extrasCast(q,side,ray,t,worldY){const body=posterArt();if(!body)return;const p=stateFor(t,{},side,worldY);if(!p.run&&!p.wet)return;const g=seatGeometry(body,0,0,side),z=g.w/288,alpha=q.globalAlpha;
+  q.save();q.translate(g.x,g.y);q.scale(z,z);q.globalAlpha=alpha*.90;
   if(p.run){q.save();q.translate(p.x,p.y);q.transform(1,0,-ray.x,-Math.max(.06,ray.y),0,0);q.translate(-p.x,-p.y);actor(q,p,true);q.restore()}
   if(p.wet){rigArt(p);q.save();q.translate(158,249);q.transform(1,0,-ray.x,-Math.max(.06,ray.y),0,0);q.translate(-158,-249);q.drawImage(rigMask,0,0);q.restore()}
   q.restore();stats.casts++
  }
- function contacts(q,side,t){const body=posterArt();if(!body)return;const p=stateFor(t);if(!p.run)return;const g=seatGeometry(body,0,0,side),z=g.w/288;q.save();q.translate(g.x,g.y);q.scale(z,z);q.globalAlpha*=.20;q.fillStyle='#252830';q.beginPath();q.ellipse(p.x,p.y,11,2.9,0,0,Math.PI*2);q.fill();q.restore()}
+ function contacts(q,side,t,worldY){const body=posterArt();if(!body)return;const p=stateFor(t,{},side,worldY);if(!p.run)return;const g=seatGeometry(body,0,0,side),z=g.w/288;q.save();q.translate(g.x,g.y);q.scale(z,z);q.globalAlpha*=.31;q.fillStyle='#252830';q.beginPath();q.ellipse(p.x,p.y,6.6*p.scale,2.0*p.scale,0,0,Math.PI*2);q.fill();q.restore()}
  im.addEventListener('load',()=>{if(!active(16)||!ready())return;for(const c of document.querySelectorAll('[data-building-art^="16:"]')){const [i,a,b]=c.dataset.buildingArt.split(':').map(Number);delete c.dataset.buildingResolved;buildingThumb(c,i,a,!!b)}});
- window.iskraDawnWellStats=()=>({...stats,ready:registered&&im.complete&&im.naturalWidth===spec.w,atlas:[spec.w,spec.h],frame:state.f,run:state.run,season:state.a,ice:state.ice,dry:state.dry});
+ window.iskraDawnWellStats=()=>({...stats,ready:registered&&im.complete&&im.naturalWidth===spec.w,atlas:[spec.w,spec.h],frame:state.f,run:state.run,actorScale:state.scale,actorFoot:[state.x,state.y],season:state.a,ice:state.ice,dry:state.dry});
  return {active,warm,ready,posterArt,paintIcon,paint,extrasCast,contacts};
 })();
 
@@ -38101,6 +38143,28 @@ function paintFarmBedSelfShadow(art,g,x,y,han,lights=farmBedFrameLights){
 }
 window.iskraFarmBedShadeProfile=()=>({...farmBedShadeProfile})
 
+/* ISKRA_DAWN_WATER_SHADOW_V88 — share the real sun/moon direction with cottages,
+ * retain a visible diffuse silhouette under mountain/cloud occlusion. */
+function dawnWaterCastPlan(lights,x,y,rx=Math.min(1,aspect),ry=Math.min(1,1/aspect)){
+ const cover=solarCloudCoverAt(x,y),night=seasonEase(clamp01((darkness-.30)/.40)),snow=shadowSnowStrength();
+ const peak=lights.reduce((m,l)=>Math.max(m,l.alpha||0),0),direct=seasonEase(clamp01(peak/.28));
+ const sum=lights.reduce((v,l)=>v+l.alpha*l.alpha,0),floor=.49+.055*night+.045*snow;
+ const rows=[];
+ for(const light of lights){
+  if(light.alpha<=.002)continue;
+  const soft=Math.max(lightShadowCover(light.soft,cover),night*.45);
+  const a=Math.min(.68,Math.max(valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)),floor*light.alpha*light.alpha/(sum||1))*direct);
+  if(a>.002)rows.push({light,soft:Math.min(.78,soft),a,p:dawnShadowDirection(light,x,y,rx,ry)})
+ }
+ if(1-direct>.006){
+  const sun=lights.find(l=>!l.lunar)??{x:W*.5,y:H*.06,reach:.27},moon=lights.find(l=>l.lunar)??sun;
+  const ambient={x:sun.x+(moon.x-sun.x)*night,y:sun.y+(moon.y-sun.y)*night,reach:Math.max(.31,Math.min(.43,sun.reach+(moon.reach-sun.reach)*night)),lunar:night>.5,soft:.78};
+  const a=Math.min(.68,floor*(1-direct)),p=dawnShadowDirection(ambient,x,y,rx,ry);
+  if(a>.002)rows.push({light:ambient,soft:.78,a,p});
+ }
+ return rows;
+}
+
 function paintDawnSourceShadow(i,im,x,y,side,lights,t=performance.now()/1000){
  if(!im?.width||!im?.height)return
  const spinning=false // I-era source 1 is the authored mortar; no rotor
@@ -38113,10 +38177,12 @@ function paintDawnSourceShadow(i,im,x,y,side,lights,t=performance.now()/1000){
  else{ctx.save();ctx.translate(x,y);ctx.scale(rx,ry)}
  // A tight contact under diffuse sky; much shorter than a directional cast.
  let strongest=0
- for(const light of lights){
-  const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
+ const waterShadow=dawnWellV87.active(i)||window.iskraIntakeV87?.active(i,stage(i));
+ const waterPlan=waterShadow?dawnWaterCastPlan(lights,x,y,rx,ry):null;
+ for(const entry of waterPlan||lights){
+  const light=waterPlan?entry.light:entry,soft=waterPlan?entry.soft:lightShadowCover(light.soft,cover),a=waterPlan?entry.a:valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
   if(a<.002)continue
-  const p=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,caster,m,p,light.lunar,soft)
+  const p=waterPlan?entry.p:dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,caster,m,p,light.lunar,soft)
   ctx.globalAlpha=opacity*a
   if(!window.iskraSourceShadowLeaseOptOut)retainBuildingShadow(cast.c)
   if(!v85RepeatBlit(cast.c,[cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy],cast,'source-cast')){
@@ -38128,13 +38194,13 @@ function paintDawnSourceShadow(i,im,x,y,side,lights,t=performance.now()/1000){
    else window.dawnRotor.cast(ctx,g.w/288,p.x,p.y,1)
   }
   if(dawnMortarActive(i))paintDawnMortarActorsCast(ctx,side,p,.68,t);
-  if(dawnWellV87.active(i))dawnWellV87.extrasCast(ctx,side,p,t);
+  if(dawnWellV87.active(i))dawnWellV87.extrasCast(ctx,side,p,t,y);
   strongest=Math.max(strongest,a)
  }
  ctx.globalAlpha=opacity
  if(dawnMortarActive(i))paintDawnMortarContacts(ctx,side,.22,t);
- if(dawnWellV87.active(i))dawnWellV87.contacts(ctx,side,t);
- const fill=((i===0?.17:.238)+.064*shadowSnowStrength())*(1-.30*darkness)
+ if(dawnWellV87.active(i))dawnWellV87.contacts(ctx,side,t,y);
+ const fill=((waterShadow?.32:i===0?.17:.238)+.064*shadowSnowStrength())*(1-.30*darkness)
  if(spinning){
   ctx.globalAlpha=opacity*(1-.30*darkness)
   if(window.iskraSourceShadowTraceDraw)window.iskraSourceShadowTraceDraw('Тень: draw contact',ctx,window.dawnRotor.art.contact,g.x+g.w*60/288,g.y+g.h*80/288,g.w*170/288,g.h*152/288)
@@ -40515,6 +40581,7 @@ function sourceSolarGround(flood,historic,cityQueue=null,t=0){
   else if(i===4&&dawnFX.active())art=dawnFX.wood()||art
   const side=groundSourceSide(i,a,historic)
   if(window.iskraIntakeV87?.active(i,a)){window.iskraIntakeV87.cast(x,y,side,study,t);continue}
+  if(dawnWellV87.active(i)){paintDawnSourceShadow(i,dawnWellV87.posterArt(),x,y,side,study,t);continue}
   if(i===15&&epoch===0&&art?.dawnFarmV79){dawnFarmV79.cast(x,y,side,study,art);continue}
   if(rows)rows.push({i,art,x,y,side,stage:a});else paintDawnSourceShadow(i,art,x,y,side,study,t)
  }
@@ -42450,7 +42517,10 @@ const dawnCopiedHuts=Object.freeze([
  // anchors measured relative to that meadow, never viewport coordinates.
  {id:16,art:7,from:7,point:[759,399],survey:[869,583]},
  {id:17,art:0,from:0,point:[660,412],survey:[869,583]},
- {id:18,art:4,from:13,point:[690,348],survey:[869,583]}
+ {id:18,art:4,from:13,point:[690,348],survey:[869,583]},
+ // ISKRA_V88: round hut from the marked lot 4, nearer the river at the
+ // arrow tip in the 1152×723 screenshot (meadow 869×582, top 94).
+ {id:19,art:1,from:4,point:[230,381],survey:[869,582]}
 ])
 // ISKRA_V86_PRIMITIVE_DWELLINGS — replace exactly the two red-box I-era houses.
 // IDs 4 / 12 keep their world anchor, separate income gates, path geometry
@@ -42463,7 +42533,7 @@ function dawnCottageStyleLot(id){return (epoch===0&&s.c.world===0?dawnPrimitiveR
 // Reserve the native field even before it is built, including the path.
 // This does not read the crop's animation or require the wheat addon.
 const dawnHutFieldRect=()=>window.iskraWheatFieldBounds?.()??[1049*W/1536+44,972*H/1024-74,75,82]
-const dawnNewHutLot=id=>id>=16&&id<=18
+const dawnNewHutLot=id=>id>=16&&id<=19
 function dawnHutFieldConflict(x,y,w=0,h=0){
  const [fx,fy,fw,fh]=dawnHutFieldRect(),dx=w*.46+1;
  return x+dx>fx&&x-dx<fx+fw&&y+2>fy&&y-h<fy+fh
@@ -42500,6 +42570,7 @@ function dawnCopyTargets(chosen,roads){
   })
  }
  for(const copy of dawnCopiedHuts){
+  if(copy.id===19&&epoch!==0)continue;
   const original=chosen.find(h=>h.id===(copy.from??copy.art))??chosen.find(h=>h.id===copy.art);if(!original)continue
   const [px,py]=copy.point,[sw,sh]=copy.survey??[830,550],tx=px*W/sw,ty=py*H/sh
   const offsets=[[0,0]]
@@ -42617,7 +42688,7 @@ function dawnHutDecorPlan(){
 // plates and spread development from the first taps to just below 50bn.
 // Unique lot IDs avoid all copied houses of the same art appearing together.
 const dawnDecorHutMilestones=Object.freeze([
- Object.freeze({0:[80,115,160,220],1:[1e3,1.5e3,2e3,3e3],4:[15e3,22e3,33e3,50e3],7:[1e6,2e6,3e6,5e6],12:[100e6,200e6,350e6,500e6],13:[2e9,3.5e9,5e9,7e9],18:[13e9,15e9,17e9,18.5e9],14:[20e9,21.5e9,23e9,24.5e9],16:[29e9,31e9,34e9,36e9],17:[39e9,42e9,45e9,49e9]}),
+ Object.freeze({0:[80,115,160,220],1:[1e3,1.5e3,2e3,3e3],4:[15e3,22e3,33e3,50e3],7:[1e6,2e6,3e6,5e6],12:[100e6,200e6,350e6,500e6],19:[650e6,800e6,950e6,1.15e9],13:[2e9,3.5e9,5e9,7e9],18:[13e9,15e9,17e9,18.5e9],14:[20e9,21.5e9,23e9,24.5e9],16:[29e9,31e9,34e9,36e9],17:[39e9,42e9,45e9,49e9]}),
  Object.freeze({0:[80,115,160,220],1:[350,500,700,1e3],4:[2e3,3e3,4.5e3,7e3],7:[12e3,18e3,27e3,40e3],8:[80e3,120e3,180e3,260e3],9:[500e3,750e3,1.05e6,1.5e6],10:[2.5e6,4e6,6e6,9e6],11:[40e6,70e6,110e6,160e6],15:[1.2e9,2e9,3e9,4e9],200:[7e9],100:[14e9],201:[18e9],101:[24e9],202:[31e9],102:[36e9],203:[42e9],103:[49e9]})
 ]);
 const dawnDecorHutNoGates=Object.freeze([]);
@@ -53095,7 +53166,33 @@ function guestSegDistance(x,y,[ax,ay],[bx,by]){
  const f=m?Math.max(0,Math.min(1,((x-ax)*u+(y-ay)*v)/m)):0
  return Math.hypot(ax+f*u-x,ay+f*v-y)
 }
-function chooseGuestSite(seed=0){
+// Reserve visible roof/crown silhouettes at both seasons, and check the
+ // full guest body rather than only its ground anchor. Ordinary time-traveler
+ // placement is unchanged. No per-frame grid search or canvas readback.
+ function historicalGuestSceneBlocks(){
+  const blocked=[];
+  if(s.c.world!==0||epoch>1)return blocked;
+  for(const a of sceneryQueue){
+   if(a.leaf){
+    for(const t of a.leaf.firstForestBatch??[a.leaf]){
+     const rect=t.displaySource??t.source;
+     if(!rect||!t.foot)continue;
+     const [x,y,w,h]=rect,l=t.flip?2*t.foot[0]-x-w:x;
+     blocked.push([l*W/1536,y*H/1024,(l+w)*W/1536,(y+h)*H/1024]);
+    }
+   }else if(a.valley&&Number.isFinite(a.x)&&Number.isFinite(a.y)&&a.h){
+    blocked.push([a.x-a.h*.8,a.y-a.h,a.x+a.h*.8,a.y+2]);
+   }
+  }
+  for(const h of dawnHutDecorPlan())if(dawnDecorHutPhase(h.id)>0)
+   blocked.push([h.x-h.w*.65,h.y-h.h*1.12,h.x+h.w*.65,h.y+3]);
+  return blocked
+ }
+ function historicalGuestBlocked(x,y,id,blocks){
+  const h=guestSceneHeight(y,id),half=h*.45*aspect+2;
+  return blocks.some(([l,t,r,b])=>x+half>l&&x-half<r&&y+2>t&&y-h-2<b)
+ }
+ function chooseGuestSite(seed=0,sceneBlocks=null){
  const city=urbanEnabled(), candidates=[],blocked=[],bounds=map.getBoundingClientRect()
  if(bounds.width<70||bounds.height<80)return null
  for(let y=178;y<=317;y+=11)for(let x=45;x<=368;x+=11)candidates.push([x,y])
@@ -53118,6 +53215,7 @@ function chooseGuestSite(seed=0){
   const h=guestSceneHeight(y,seed),px=bounds.left+x*bounds.width/W,py=bounds.top+(y-h*.53)*bounds.height/H
   if(overlays.some(r=>px>r.left-25&&px<r.right+25&&py>r.top-22&&py<r.bottom+22))continue
   if(blocked.some(([u,v,w,d])=>Math.abs(x-u)<w+Math.max(6,h*.32*aspect)&&Math.abs(y-h*.42-v)<d+7))continue
+  if(sceneBlocks&&historicalGuestBlocked(x,y,seed,sceneBlocks))continue
   if(city){
    const rx=x*1536/W,ry=y*1024/H
    if(ry<593&&rx>800&&rx<1112||ry<567&&rx>1200)continue // Bus apron and airport approach.
