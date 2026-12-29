@@ -326,6 +326,21 @@ document.addEventListener('DOMContentLoaded',()=>{
   else apparition={i,x:100,y:41,age:0,life:12}
  }
  window.iskraLabDawnMystery=i=>{owner=s.c;run=s.c.runs;reset();apparition=null;spawn(i);return apparition?.i===i}
+ // Stand only: step the real route with the usual contact-frame stamps,
+ // rather than fabricating a trail or waiting for the actor to walk it.
+ if(window.iskraLabControls)window.iskraLabYetiTracks=()=>{
+  if(!valid()||!booted)return false;
+  const a=Y.make(),prints=[];
+  if(!Y.begin(a))return false;
+  a.skipPause=true;a.stopped=true;
+  for(let n=0;n<2000&&!a.done;n++)Y.advance(a,.2,p=>{
+   if(prints.length<160)prints.push([p.x,p.y,p.dir,p.angle,p.fade,p.scale])
+  });
+  if(!a.done||!prints.length||a.distance<a.path.total-.01)return false;
+  owner=s.c;run=s.c.runs;retreat=null;apparition=null;delay=75;
+  footprints=trackWindow(clockNow());footprints.path=prints;
+  return finishYeti(a);
+ };
  function eligible(){
   const w=visualWeatherTarget(),season=climate(),nightNow=night(),part=mapDayCycle().part
   if((w===9||w===14)&&nightNow&&mysticEligible(5))return 5
