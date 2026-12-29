@@ -268,61 +268,14 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(!footprints)footprints=trackWindow(clockNow())
   if(footprints.path.length<160){footprints.path.push([p.x,p.y,p.dir,p.angle,p.fade,p.scale]);if(footprints.path.length%4===0)persistTracks()}
  }
- // ISKRA_MIRAGE_V1 — distant inferior mirage, no marker or extra simulation.
- const mirageFrames=[];let mirageCard=null;
- function mirageConditions(at=clockNow()){
-  const w=visualWeatherTarget(),day=mapDayCycle(at),sun=solar(at),d=seasonalSolarDay(at),f=(sun-d.rise)/(d.set-d.rise);
-  return valid()&&climate()===1&&day.part==='day'&&f>=.34&&f<=.65&&[0,7].includes(w)&&weatherAirTemperature(at,w)>=30&&!activeFirstIce()&&!eventAt(at)&&!window.iskraNordostPrelude?.()&&!window.iskraDryThunder?.();
- }
- function bakeMirage(){
-  if(mirageFrames.length)return true;
-  if(!historicForegroundTrees.naturalWidth)return false;
-  const terrain=earthVisual().a.terrain;if(!terrain?.naturalWidth)return false;
-  const tree=[0,1,2].map(i=>historicTreeTile('summer',i));
-  if(tree.some(t=>!t?.width||!t?.height))return false;
-  const c=document.createElement('canvas');c.width=240;c.height=112;
-  const q=c.getContext('2d');const lake=(g)=>{g.beginPath();g.moveTo(15,77);g.bezierCurveTo(32,63,59,61,75,64);g.bezierCurveTo(102,58,161,63,182,67);g.bezierCurveTo(214,67,228,76,223,80);g.bezierCurveTo(209,94,58,96,23,86);g.closePath()};
-  // Photographic texture sampled from the authentic river, softened into a
-  // flat-angle, water-like phantom rather than a solid physical pond.
-  q.save();lake(q);q.clip();
-  const g=q.createLinearGradient(0,60,0,96);g.addColorStop(0,'#afb7ac');g.addColorStop(.30,'#9cc0bf');g.addColorStop(.70,'#748e9d');g.addColorStop(1,'#c7cdbc');q.fillStyle=g;q.fillRect(0,57,240,45);
-  q.globalAlpha=.34;q.drawImage(terrain,72,586,22,24,7,60,226,40);q.restore();
-  const positions=[[45,71,42,45,1],[78,70,53,53,0],[113,70,38,47,2],[145,73,53,57,1],[184,75,39,43,0]];
-  // A real tree silhouette appears twice: upright in haze, compressed and
-  // flipped in the illusion of reflected water; all correctly in perspective.
-  q.save();lake(q);q.clip();q.globalAlpha=.43;
-  for(const [x,y,w,h,i] of positions){q.save();q.translate(x,y);q.scale(1,-.33);q.drawImage(tree[i],-w/2,-h,w,h);q.restore()}
-  q.restore();q.globalAlpha=.65;
-  for(const [x,y,w,h,i] of positions)q.drawImage(tree[i],x-w/2,y-h,w,h);
-  q.globalAlpha=1;
-  for(let i=0;i<19;i++){const hash=seasonalPrecipitationRoll(i,203),x=22+hash*190,y=67+seasonalPrecipitationRoll(i,204)*22,w=8+seasonalPrecipitationRoll(i,205)*31;q.strokeStyle=i%3?'#edf0e338':'#627f8b23';q.lineWidth=.6;q.beginPath();q.moveTo(x,y);q.lineTo(Math.min(224,x+w),y);q.stroke()}
-  // Soft humid edges and ground haze, not a crisp ellipse pasted onto grass.
-  q.globalCompositeOperation='source-atop';q.fillStyle='#efe7c744';q.fillRect(0,0,240,112);
-  q.globalCompositeOperation='destination-in';q.save();q.translate(120,60);q.scale(120,57);
-  const a=q.createRadialGradient(0,0,.37,0,0,1);a.addColorStop(0,'#ffffffff');a.addColorStop(.65,'#ffffffdd');a.addColorStop(.87,'#ffffff75');a.addColorStop(1,'#ffffff00');q.fillStyle=a;q.fillRect(-1,-1,2,2);q.restore();q.globalCompositeOperation='source-over';
-  for(let k=0;k<4;k++){
-   const v=document.createElement('canvas');v.width=240;v.height=112;const z=v.getContext('2d');
-   // Small bands refract the photographed silhouettes differently with the
-   // heat rising. Bake once: no filter/readback or gradients per game frame.
-   for(let y=0;y<112;y+=2)z.drawImage(c,0,y,240,2,1.9*Math.sin(y*.16+k*Math.PI*.5),y,240,2);
-   mirageFrames.push(v)
-  }
-  return true
- }
- window.iskraMirageArt=(large=false)=>{
-  if(!mirageCard&&bakeMirage())mirageCard=mirageFrames[0].toDataURL('image/png');
-  return '<span class="mystic-art'+(large?' mystic-art-large':'')+'">'+(mirageCard?'<img alt="Мираж" src="'+mirageCard+'" style="max-width:100%;max-height:100%;object-fit:contain">':'Мираж')+'</span>'
- };
- window.iskraMirage=()=>({eligible:mirageConditions(),found:mysticFound(15),eligibleRun:mysticEligible(15),frames:mirageFrames.length,pose:apparition?.i===15?{...apparition}:null});
- function paintMirage(a){
-  if(!mirageFrames.length)return;const fade=seasonEase(clamp01(Math.min(a.age/1.05,a.life/1.3)));
-  if(fade<.005)return;
-  const k=Math.floor(a.age*4)%mirageFrames.length;
-  ctx.save();ctx.globalAlpha*=fade*.72;ctx.drawImage(mirageFrames[k],a.x-a.w/2,a.y-a.h*.78,a.w,a.h);ctx.restore()
- }
+ // ISKRA_TIME_MIRAGE_V1 — reuse the discovery ID, never the old oasis.
+ const T=window.iskraTimeMirage;T.installText(tales,secretsLore);if(valid())T.warm();
+ const mirageConditions=()=>T.eligible();
+ window.iskraMirageArt=large=>T.art(large);
+ window.iskraMirage=()=>({...T.status(apparition),found:mysticFound(15),eligibleRun:mysticEligible(15)});
  function spawn(i){
   if(i===5){apparition=Y.make()}
-  else if(i===15){if(!bakeMirage())return;apparition={i,x:305,y:132,w:31,h:15,age:0,life:6.8+Math.random()*1.7}}
+  else if(i===15){const a=T.spawn();if(!a)return;apparition=a}
   else apparition={i,x:100,y:41,age:0,life:12}
  }
  window.iskraLabDawnMystery=i=>{owner=s.c;run=s.c.runs;reset();apparition=null;spawn(i);return apparition?.i===i}
@@ -349,6 +302,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   return -1
  }
  window.secretTick=function(dt){
+  T.syncWitness();
   if(owner!==s.c||run!==s.c.runs){owner=s.c;run=s.c.runs;reset();restoreTracks();if(apparition?.age!==undefined)apparition=null}
   if(!valid()){if(apparition?.age!==undefined)apparition=null;reset();return tick(dt)}
   if(!allowed())return
@@ -357,8 +311,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(apparition){
    if(apparition.age===undefined){apparition=null;return}
    if(apparition.i===5){if(!apparition.ready){apparition.pending+=dt;if(apparition.pending>25)apparition.done=true}if(apparition.done){finishYeti(apparition);persistTracks();apparition=null;delay=35+Math.random()*40}return}
-   else {apparition.age+=dt;if(apparition.i===15){if(!mirageConditions())apparition.life=Math.min(apparition.life,.85)}else{const u=Math.min(1,apparition.age/12);apparition.x=100+200*u;apparition.y=41-20*Math.sin(Math.PI*u)+1.2*Math.sin(apparition.age*.55)}}
-   if((apparition.life-=dt)<=0){if(apparition.i===5)persistTracks();apparition=null;delay=35+Math.random()*40}
+   else {if(apparition.i===15){T.step(apparition,dt);if(!mirageConditions())apparition.life=Math.min(apparition.life,1.35)}else{apparition.age+=dt;const u=Math.min(1,apparition.age/12);apparition.x=100+200*u;apparition.y=41-20*Math.sin(Math.PI*u)+1.2*Math.sin(apparition.age*.55)}}
+   if((apparition.life-=dt)<=0){if(apparition.i===15)T.missed(apparition);if(apparition.i===5)persistTracks();apparition=null;delay=35+Math.random()*40}
    return
   }
   if(retreat)return
@@ -418,12 +372,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(!valid()||flood)return;
   paintYetiTracks();
   Y.queue(add,flood,t,retreat||(apparition?.i===5?apparition:null),allowed,stamp);
+  if(apparition?.i===15)T.queue(add,apparition);T.queueWitness(add);
  }
  window.drawMystic=function(t){
   if(!valid())return draw(t)
   const a=apparition;if(!a||a.age===undefined||a.i===5)return
   const fade=Math.min(1,a.age*2,a.life*2)
-  if(a.i===15){paintMirage(a);return}
+  if(a.i===15)return; // already painted at ground depth
   ctx.save();ctx.globalAlpha*=fade
   if(a.i===6){
    // A dim moving silhouette almost dissolving in the river mist.
@@ -450,7 +405,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    }
    if(a.i===15){
     const u=((e.clientX-r.left)*W/r.width-dx)/z,v=((e.clientY-r.top)*H/r.height-dy)/z;
-    if(a.age>.36&&a.life>.35&&Math.hypot((u-a.x)/(a.w*.55),(v-(a.y-a.h*.25))/(a.h*.65))<=1)return [a.x,a.y,'secret'];
+    if(T.hit(a,u,v))return [a.x,a.y,'secret'];
     return click(e)
    }
    const ax=r.left+(a.x*z+dx)*r.width/W,ay=r.top+((a.y-(a.i===5?a.h*.37:a.i===6?6:0))*z+dy)*r.height/H
@@ -462,6 +417,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(!valid()||!apparition||!ids.includes(apparition.i)||apparition.age===undefined)return claim()
   const a=apparition,i=a.i,v=archive().mystic[i]
   if(!mysticEligible(i))return
+  if(i===15)T.seen();
   if(i===5){retreat=Y.depart(a);persistTracks()}
   // Keep the existing collection lifetime and rewards, except the disk
   // is a mystery in the Stone Age, not a futuristic technology unlock.
