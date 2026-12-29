@@ -402,10 +402,10 @@ document.addEventListener('DOMContentLoaded',()=>{
    // marker, message, or ongoing animation. Night tracks stay readable.
    const hint=hintAge>=2&&hintAge<10?Math.sin(Math.PI*(hintAge-2)/8)*(.35+.65*Math.sin(hintAge*2.7)**2):0;
    for(const f of trackDrawCells){const [x,y,cell,fade,dir,size]=f;
-    const scale=(.72+Math.max(0,Math.min(1,(y-120)/68))*.41)*(.27+.73*fade),w=5.8*scale*size,h=3.35*scale*size;
-    ctx.globalAlpha=baseAlpha*fade*reveal;ctx.save();ctx.translate(x,y);ctx.scale(dir<0?-1:1,1);ctx.drawImage(trackPrint,cell*96,0,96,64,-w/2,-h/2,w,h);
+    const scale=(.72+Math.max(0,Math.min(1,(y-120)/68))*.41)*(.40+.60*fade),w=7.6*scale*size,h=4.4*scale*size;
+    ctx.globalAlpha=baseAlpha*Math.min(1,fade*1.35)*reveal;ctx.save();ctx.translate(x,y);ctx.scale(dir<0?-1:1,1);ctx.drawImage(trackPrint,cell*96,0,96,64,-w/2,-h/2,w,h);
     if((nightNow||hint>0&&trackHintCells.has(f))&&size>.35){
-     const glow=(nightNow ?.13:0)+(trackHintCells.has(f)?hint*.30:0);
+     const glow=(nightNow ?.22:0)+(trackHintCells.has(f)?hint*.48:0);
      if(glow>.01){ctx.globalAlpha=baseAlpha*fade*reveal*glow;ctx.strokeStyle='#c9e5ee';ctx.lineWidth=Math.max(.12,.25*size);
       ctx.beginPath();ctx.ellipse(-w*.03,-h*.03,w*.31,h*.27,-.23,Math.PI*.98,Math.PI*1.72);ctx.stroke()}
     }ctx.restore()
@@ -486,13 +486,15 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(!allowed()||!visibleTracks()||trackReveal()<.22)return false
   const r=map.getBoundingClientRect(),[dx,dy,z]=meadowView
   return footprints.path.some(([x,y,dir,angle,alpha,size])=>{
-   const fade=Number.isFinite(alpha)?alpha:trackFade(x);return fade>=.16&&Math.hypot(e.clientX-r.left-(x*z+dx)*r.width/W,e.clientY-r.top-(y*z+dy)*r.height/H)<=14*(.35+.65*fade)*(Number.isFinite(size)?Math.max(.22,Math.min(1,size)):1)
+   const fade=Number.isFinite(alpha)?alpha:trackFade(x);return fade>=.12&&Math.hypot(e.clientX-r.left-(x*z+dx)*r.width/W,e.clientY-r.top-(y*z+dy)*r.height/H)<=Math.max(7,(e.pointerType==='touch'?19:16)*(.40+.60*fade)*(Number.isFinite(size)?Math.max(.22,Math.min(1,size)):1))
   })
  }
  function inspectFootprints(e){
   if(!e.isTrusted||!footprintHit(e))return
   e.preventDefault();e.stopImmediatePropagation();lastFootTap=performance.now()
-  show('Странные следы','<p>Слишком длинный шаг для человека. Слишком ровный для зверя. У самого леса цепочка обрывается, будто тот, кто шёл здесь, просто растворился в снегу.</p><p>Кому же принадлежат эти следы?</p>')
+  // ISKRA_YETI_TRACK_DISCOVERY_V94: static close-up, no continuous painting or reward.
+  const text={ru:['Странные следы','После метели на снегу были обнаружены огромные следы.'],en:['Strange footprints','After the blizzard, enormous footprints were discovered in the snow.'],tr:['Gizemli ayak izleri','Tipiden sonra karda devasa ayak izleri bulundu.'],de:['Seltsame Fußspuren','Nach dem Schneesturm wurden riesige Fußspuren im Schnee entdeckt.'],fr:['Étranges empreintes','Après la tempête de neige, d’énormes empreintes ont été découvertes dans la neige.'],zh:['奇怪的脚印','暴风雪过后，人们在雪地上发现了巨大的脚印。'],it:['Strane impronte','Dopo la bufera, sulla neve sono state scoperte impronte enormi.']}[window.IskraI18n?.lang]||['Странные следы','После метели на снегу были обнаружены огромные следы.'];
+  show(text[0],'<div class="mystic-discovery yeti-track-discovery"><div class="mystic-discovery-copy"><img src="./dawn-yeti-tracks-v94.webp" alt="'+text[0]+'" width="900" height="620" style="display:block;width:100%;height:auto;max-height:53dvh;object-fit:contain;object-position:center;border-radius:8px;margin:0 auto 8px"><p style="text-align:center">'+text[1]+'</p></div></div>')
  }
  map.addEventListener('pointerup',e=>{if(e.pointerType==='touch')inspectFootprints(e)},true)
  map.addEventListener('click',e=>{if(performance.now()-lastFootTap<400){e.preventDefault();e.stopImmediatePropagation();return}inspectFootprints(e)},true)
