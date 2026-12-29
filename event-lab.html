@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V83"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V84"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -5121,7 +5121,7 @@ body #hud#hud #iskraExtraHud#iskraExtraHud #iskraHappinessButton .happiness-effe
  <legend>Случайный плейлист</legend>
  <p id="musicShuffleHint" style="margin:0 0 7px" role="status"></p>
  <div id="musicShuffleTracks" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:5px 9px;max-height:min(28vh,190px);overflow:auto"></div>
-</fieldset><div class="audio-setting"><label for="musicVolume">Громкость музыки</label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"><button type="button" class="audio-switch" id="musicEnabledSwitch" role="switch" aria-label="Музыка" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><div class="audio-setting"><label for="effectsVolume">Громкость эффектов</label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"><button type="button" class="audio-switch" id="effectsEnabledSwitch" role="switch" aria-label="Звуковые эффекты" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><p style="margin:8px 0"><button id="cinematicGradeToggle" type="button" aria-pressed="true" title="Естественный цвет поляны и ночного освещения в I и II эпохах">Естественные цвета: вкл.</button></p><p style="margin:8px 0"><button id="v83FpsToggle" type="button" aria-pressed="true" title="Автоматическое разрешение поляны при низком FPS">Графика: стабильный FPS (авто)</button></p><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
+</fieldset><div class="audio-setting"><label for="musicVolume">Громкость музыки</label><input id="musicVolume" type="range" min="0" max="100" step="1" value="100"><button type="button" class="audio-switch" id="musicEnabledSwitch" role="switch" aria-label="Музыка" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><div class="audio-setting"><label for="effectsVolume">Громкость эффектов</label><input id="effectsVolume" type="range" min="0" max="100" step="1" value="78"><button type="button" class="audio-switch" id="effectsEnabledSwitch" role="switch" aria-label="Звуковые эффекты" aria-checked="true"><span class="switch-track" aria-hidden="true"></span><span class="switch-state">Вкл</span></button></div><p style="margin:8px 0"><button id="cinematicGradeToggle" type="button" aria-pressed="true" title="Естественный цвет поляны и ночного освещения в I и II эпохах">Естественные цвета: вкл.</button></p><input type=file hidden id=loadGame accept=".json,application/json"></div><p id=info></p><div class="modal-confirm"><button id=yes type="button">Начать заново</button></div></dialog>
 <dialog id="board" aria-labelledby="boardLabel">
 <div id="boardTop"><h2 id="boardLabel">Все объекты</h2><output id="cash"></output><button class="menu-close" id="boardClose" type="button" aria-label="Закрыть список объектов">×</button></div>
 <div id="barTools"><span>Покупка</span><div id="lots" role="group" aria-label="Количество уровней"><button type="button" data-qty="1">×1</button><button type="button" data-qty="10">×10</button><button type="button" data-qty="25">×25</button><button type="button" data-qty="100">×100</button><button type="button" data-qty="next" title="Остановиться на ближайшем улучшении">До апгрейда</button></div>
@@ -27018,7 +27018,8 @@ window.iskraGrowthMatteStats=()=>({...growthMatteStats});
 function* growthCropFrameWork(frame,mask=false,warm=false){
  const cell=mask?frame.dayCell:frame.cell,[x,y,w,h]=cell
  const c=document.createElement('canvas');c.width=w;c.height=h
- const q=c.getContext('2d')
+ // V84: matte cleanup reads pixels on a dedicated CPU-backed canvas, not the live GPU queue.
+ const q=c.getContext('2d',{willReadFrequently:!mask&&frame.cleanMatte===true})
  if(mask){
   q.drawImage(frame.image,x,y,w,h,0,0,w,h)
   q.globalCompositeOperation='source-in';q.fillStyle='#28282f';q.fillRect(0,0,w,h);q.globalCompositeOperation='source-over'
@@ -27079,7 +27080,7 @@ function growthIdleCropSchedule(){
  if(v.scheduled||v.retry||!v.queue.size||typeof requestIdleCallback!=='function'||document.hidden)return;
  v.scheduled=requestIdleCallback(deadline=>{
   v.scheduled=0;
-  if(v.owner!==s.c||v.era!==epoch||epoch!==1||s.c.world||window.iskraGrowthIdleOptOut===true){growthIdleCropReset();return}
+  if(v.owner!==s.c||v.era!==epoch||epoch>1||s.c.world||window.iskraGrowthIdleOptOut===true){growthIdleCropReset();return}
   if(document.hidden||mobileSettingsOpen()||mobileInputPending()||mobileControlsBusy(performance.now())||deadline.timeRemaining()<5){
    v.retry=setTimeout(()=>{v.retry=0;growthIdleCropSchedule()},100);return
   }
@@ -27096,7 +27097,7 @@ function growthIdleCropSchedule(){
  })
 }
 function growthIdleOffer(frame,context,override,index,a){
- if(context.growthIdleAllowed===undefined)context.growthIdleAllowed=epoch===1&&!s.c.world&&window.iskraGrowthIdleOptOut!==true&&typeof requestIdleCallback==='function'&&!activeGreatDrought();
+ if(context.growthIdleAllowed===undefined)context.growthIdleAllowed=epoch<=1&&!s.c.world&&window.iskraGrowthIdleOptOut!==true&&typeof requestIdleCallback==='function'&&!activeGreatDrought();
  if(!context.growthIdleAllowed||!frame.image.iskraGrowthDecoded||frame.stage==='broken'||frame.stage==='sawn'||growthTiles.size>=68)return;
  // On a demand miss the current crop should win; don't prewarm other
  // grades until its exact displayed texture is already resident.
@@ -27220,98 +27221,6 @@ const iskraV80AllOff=iskraV80Query?.get('v80off')==='1';
  const iskraV81TerrainOff=iskraV81AllOff||iskraV80Query?.get('terrainoff')==='1';
  const iskraV81SourceOff=iskraV81AllOff||iskraV80Query?.get('sourceblitoff')==='1';
  const iskraV82AllOff=iskraV80Query?.get('v82off')==='1';
- const iskraV83Off=iskraV80Query?.get('v83off')==='1';
- const v83Fixed=iskraV80Query?.has('v83scale')?Number(iskraV80Query.get('v83scale')):null;
- // ISKRA_V83_FRAME_GOVERNOR. Deliberately only changes world raster size,
- // resampling and speculative cache admission. Simulation, particles,
- // weather, shadows, sprites, camera and the native UI never change.
- const V83_SCALES=[1,.88,.76,.65,.56,.48];
- function v83Percentile(a,p){const b=a.slice().sort((x,y)=>x-y);return b[Math.min(b.length-1,Math.floor((b.length-1)*p))]??0}
- class V83FrameGovernor{
-  constructor(){this.level=0;this.samples=[];this.last=null;this.lastEval=0;this.hold=0;this.goodSince=0;this.slowWindows=0;this.down=0;this.up=0;this.changes=0;this.cpu=0;this.p90=0;this.median=0;this.lastChange=-Infinity;this.recoverAfter=0;this.reason='warmup';this.lastUp=-Infinity;}
-  resetTiming(now){this.samples.length=0;this.last=null;this.lastEval=now;this.hold=now+1200;this.goodSince=0;this.slowWindows=0}
-  reset(now){this.level=0;this.recoverAfter=now;this.lastUp=-Infinity;this.reason='reset';this.resetTiming(now)}
-  observe(start,end){
-   if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)return;
-   if(this.last===null){this.last=start;return}
-   const gap=start-this.last;this.last=start;
-   if(gap<=0)return;
-   if(gap>3000){this.resetTiming(start);this.last=start;return}
-   if(start<this.hold)return;
-   this.samples.push([Math.min(1500,gap),Math.min(1500,end-start)]);
-   if(this.samples.length>90)this.samples.shift();
-   if(start-this.lastEval<1600||this.samples.length<5)return;
-   const f=this.samples.map(v=>v[0]),c=this.samples.map(v=>v[1]);
-   this.samples.length=0;this.lastEval=start;
-   const median=this.median=v83Percentile(f,.5),p90=this.p90=v83Percentile(f,.9),cpu=this.cpu=v83Percentile(c,.5),cpu90=v83Percentile(c,.9);
-   // Ignore one-off hiccups. A 40ms frame is 25 FPS, so use sustained
-   // median, miss density and a conservative main-thread margin.
-   const late=f.filter(v=>v>43).length/f.length,tail=f.slice(-5),tailCpu=c.slice(-5),stillSlow=v83Percentile(tail,.5)>43||v83Percentile(tailCpu,.5)>32;
-   const slow=stillSlow&&(median>43||late>=.35&&p90>58||cpu>32);
-   const severe=median>75||cpu>55,good=median<=35&&p90<=39&&cpu90<22;
-   let next=this.level;
-   if(slow){this.goodSince=0;this.slowWindows++;
-    if(severe||this.slowWindows>=2){next=Math.min(V83_SCALES.length-1,this.level+(severe?2:1));this.reason=severe?'sustained-heavy':'sustained-misses'}
-   }else{
-    this.slowWindows=0;
-    if(good){if(!this.goodSince)this.goodSince=start;
-     if(this.level&&start-this.goodSince>=16000&&start>=this.recoverAfter){next=this.level-1;this.reason='headroom';this.lastUp=start}
-    }else this.goodSince=0;
-   }
-   if(next!==this.level){
-    if(next<this.level){this.up++;this.recoverAfter=start+22000}
-    else{this.down++;this.recoverAfter=start+(start-this.lastUp<9000?60000:22000)}
-    this.level=next;this.changes++;this.lastChange=start;this.resetTiming(start);this.hold=start+1800
-   }
-  }
- }
- const v83Pacer=new V83FrameGovernor();
- let v83Auto=true;try{v83Auto=localStorage.getItem('iskra.frameGovernor.v83')!=='off'}catch{}
- const v83Perf={start:0,lastEnd:0,owner:null,era:-1,baseW:0,baseH:0,scale:1,active:false,bakeDeferred:0,idleDeferred:0,drawn:0,quality:'high',lastWorldW:0,lastWorldH:0,hudW:0,hudH:0};
- function v83Eligible(){return !iskraV83Off&&v83Auto&&s.c.world===0&&epoch<=1&&!window.iskraBootPreview&&!document.hidden&&!document.body.classList.contains('iskra-map-zoom')}
- function v83Observe(start,end,result){
-  if(result!==true||!v83Perf.active||!v83Eligible())return;
-  v83Perf.drawn++;v83Perf.lastEnd=end;
-  // Explicit lab settings never feed the automatic controller.
-  if(v83Fixed!==null||iskraV80Dpr!==null)return;
-  if(performance.now()<sidebarScrollUntil||mobileMeadow.matches&&(mobileInputPending()||mobileControlsBusy(end))){v83Pacer.resetTiming(end);return}
-  v83Pacer.observe(start,end)
- }
- function v83WorldScale(w,h,cssW,cssH,animate){
-  const active=v83Eligible();
-  if(v83Perf.owner!==s.c||v83Perf.era!==epoch){
-   v83Perf.owner=s.c;v83Perf.era=epoch;
-   // Reuse a conservative setting when changing between historical eras,
-   // but discard all samples from the old scene.
-   v83Pacer.resetTiming(performance.now())
-  }
-  if(v83Perf.baseW!==w||v83Perf.baseH!==h){v83Perf.baseW=w;v83Perf.baseH=h;v83Pacer.resetTiming(performance.now())}
-  const minW=Math.min(w,mobileMeadow.matches?480:620),minH=Math.min(h,mobileMeadow.matches?240:350);
-  const floor=Math.min(1,Math.max(minW/w,minH/h));
-  const requested=active?(v83Fixed!==null&&Number.isFinite(v83Fixed)?clamp01(v83Fixed):iskraV80Dpr!==null?1:V83_SCALES[v83Pacer.level]):1;
-  const scale=Math.min(1,Math.max(floor,requested));v83Perf.active=active;v83Perf.scale=scale;
-  v83Perf.lastWorldW=Math.max(1,Math.round(w*scale));v83Perf.lastWorldH=Math.max(1,Math.round(h*scale));
-  // HUD remains the original device-pixel dimensions even when the map
-  // is scaled. Camera is rescaled independently in publishWorldHud.
-  v83Perf.hudW=w;v83Perf.hudH=h;
-  v83Perf.quality=active&&scale<.88?'medium':'high';
-  return [v83Perf.lastWorldW,v83Perf.lastWorldH]
- }
- function v83BakePermit(area){
-  if(!v83Perf.active||!v83Eligible()||!v83Perf.start||v83Pacer.level===0)return true;
-  // Existing cold direct draw is the fallback. Admit only limited optional
-  // cache work once the measured render is already using its frame budget.
-  const spent=performance.now()-v83Perf.start,ok=spent<(v83Pacer.level>=3?14:20)||area<=8192&&spent<25;
-  if(!ok)v83Perf.bakeDeferred++;return ok
- }
- function v83IdlePermit(deadline){
-  if(!v83Perf.active||!v83Eligible()||v83Pacer.level===0)return true;
-  // Don't start speculative heavy work if the browser reports < 8 ms slack.
-  const ok=deadline.timeRemaining()>=8;
-  if(!ok)v83Perf.idleDeferred++;return ok
- }
- document.addEventListener('visibilitychange',()=>v83Pacer.resetTiming(performance.now()));
- window.iskraFrameGovernor=()=>({auto:v83Auto,active:v83Perf.active,scale:v83Perf.scale,native:[v83Perf.baseW,v83Perf.baseH],render:[map.width,map.height],hud:[v83Perf.hudW,v83Perf.hudH],quality:v83Perf.quality,level:v83Pacer.level,median:v83Pacer.median,p90:v83Pacer.p90,cpu:v83Pacer.cpu,up:v83Pacer.up,down:v83Pacer.down,changes:v83Pacer.changes,bakeDeferred:v83Perf.bakeDeferred,idleDeferred:v83Perf.idleDeferred,drawn:v83Perf.drawn,reason:v83Pacer.reason});
 const iskraV80GrowthOff=iskraV80AllOff||iskraV80Query?.get('growthoff')==='1';
 const iskraV80SnowOff=iskraV80AllOff||iskraV80Query?.get('snowoff')==='1';
 const iskraV80BlendOff=iskraV80AllOff||iskraV80Query?.get('blendoff')==='1';
@@ -27320,6 +27229,8 @@ const iskraV80BlendOff=iskraV80AllOff||iskraV80Query?.get('blendoff')==='1';
  const iskraV80MotionMedium=iskraV80Lab&&iskraV80Query.get('movingquality')==='medium';
  const iskraV80AllMedium=iskraV80Lab&&iskraV80Query.get('worldquality')==='medium';
  const iskraV80Dpr=iskraV80Lab&&['1','1.5'].includes(iskraV80Query.get('dpr'))?Number(iskraV80Query.get('dpr')):null;
+// V84: choose the full-resolution eager raster mode by default.
+window.iskraGrowthEagerCache=true;
 const grownPhysical={bank:new Map(),probation:new Map(),daySeen:new Map(),daySignals:new WeakMap(),queue:new Map(),idle:0,frameAt:0,lastSweep:0,staleRetired:0,staleQueue:0,dayProbeSkips:0,dayHits:0,dayOffers:0,dayBakes:0,idleBakes:0,idleMaxMs:0,demand:0,reused:0,gate:false,gates:0,ids:new WeakMap(),next:0,owner:null,era:-1,bytes:0,stamp:-1,bakes:0,hits:0,misses:0,deferred:0,coldSkips:0};
 const grownPhysicalRetired=[];let grownPhysicalRetirePending=false;
 function grownPhysicalRetire(im){grownPhysicalRetired.push(im);if(!grownPhysicalRetirePending){grownPhysicalRetirePending=true;setTimeout(()=>{grownPhysicalRetirePending=false;for(const image of grownPhysicalRetired)image.close?.();grownPhysicalRetired.length=0},0)}}
@@ -27354,7 +27265,7 @@ function grownPhysicalSchedule(){
  b.idle=requestIdleCallback(deadline=>{
   b.idle=0;
   if(b.owner!==s.c||b.era!==epoch||!grownPhysicalAllowed()||window.iskraGrowthPhysicalOptOut){grownPhysicalClear();return}
-  if(document.hidden||!visualWarmResumeAllowed()||mobileSettingsOpen()||mobileInputPending()||mobileControlsBusy(performance.now())||deadline.timeRemaining()<6||!v83IdlePermit(deadline))return;
+  if(document.hidden||!visualWarmResumeAllowed()||mobileSettingsOpen()||mobileInputPending()||mobileControlsBusy(performance.now())||deadline.timeRemaining()<6)return;
   const [key,z]=b.queue.entries().next().value??[];
   if(!z)return;
   b.queue.delete(key);
@@ -27431,7 +27342,7 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean,art,cell){
   // Native exact draw remains the cold fallback. A repeated key is
   // demonstrably reusable and a small synchronous bake avoids indefinite
   // idle starvation; cap both pixels and count and honor resume grace.
-  if(!iskraV80GrowthOff&&eligible&&bytes<=65536&&visualWarmResumeAllowed()&&b.daySyncStamp!==frame&&v83BakePermit(bytes/4)){
+  if(!iskraV80GrowthOff&&eligible&&bytes<=65536&&visualWarmResumeAllowed()&&b.daySyncStamp!==frame){
    const started=performance.now();b.daySyncStamp=frame;
    r=grownPhysicalBake(key,job);
    b.daySyncBakes=(b.daySyncBakes||0)+Number(!!r);
@@ -32355,24 +32266,6 @@ if(cinematicGradeToggle)cinematicGradeToggle.onclick=()=>{
  refreshCinematicGradeToggle()
 }
 refreshCinematicGradeToggle()
-const v83FpsToggle=document.getElementById('v83FpsToggle');
-function v83RefreshToggle(){
- if(!v83FpsToggle)return;
- const lang=window.IskraI18n?.lang||'ru',labels={
- ru:['Графика: стабильный FPS (авто)','Графика: максимальная'],
- en:['Graphics: stable FPS (auto)','Graphics: maximum'],
- de:['Grafik: stabile FPS (Auto)','Grafik: Maximum'],
- fr:['Graphismes : FPS stables (auto)','Graphismes : maximum'],
- it:['Grafica: FPS stabili (auto)','Grafica: massima'],
- tr:['Grafik: sabit FPS (otomatik)','Grafik: maksimum'],
- zh:['图形：稳定帧率（自动）','图形：最高画质']
- };
- v83FpsToggle.textContent=(labels[lang]??labels.en)[v83Auto?0:1];
- v83FpsToggle.setAttribute('aria-pressed',String(v83Auto));
-}
-if(v83FpsToggle)v83FpsToggle.onclick=()=>{v83Auto=!v83Auto;try{localStorage.setItem('iskra.frameGovernor.v83',v83Auto?'auto':'off')}catch{}v83Pacer.reset(performance.now());v83RefreshToggle()};
-v83RefreshToggle();
-if(v83FpsToggle&&typeof MutationObserver==='function')new MutationObserver(v83RefreshToggle).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
 function cinematicGradeOn(){return epoch<=1&&s.c.world===0&&!window.iskraCinematicGradeOptOut}
 function cinematicSeasonFilter(season){
  return season==='winter'?'saturate(.63) sepia(.095) contrast(.96)':'saturate(.82) sepia(.035) contrast(.985)'
@@ -32652,6 +32545,14 @@ function v82GroundBlit(im,src,dst){
  if(r.a!==im||r.src!==key){
   v82Endpoint(c,im,src,g);r.a=im;r.src=key;v82RasterStats.groundBakes++;
  }else v82RasterStats.groundHits++;
+ v82Blit(c,g);return true
+}
+// V84: same high-quality native resample for the immutable I-era warehouse.
+function v84StoreBlit(im,dst){
+ const g=v82RasterGeometry(dst);if(!g||!im?.width||!im?.height)return false;
+ const r=v82RasterRow('storeI',g,1);if(!r)return false;const c=r.surfaces[0];
+ if(r.a!==im){v82Endpoint(c,im,[0,0,im.width,im.height],g);r.a=im;v82RasterStats.storeBakes=(v82RasterStats.storeBakes||0)+1}
+ else v82RasterStats.storeHits=(v82RasterStats.storeHits||0)+1;
  v82Blit(c,g);return true
 }
 // Large immutable seasonal landmark endpoints: the same premultiplied
@@ -37334,7 +37235,7 @@ function hanShadowIdlePumpV44(){
  b.token=requestIdleCallback(deadline=>{
   b.token=0;
   if(epoch!==1||s.c.world!==0||b.owner!==s.c||document.hidden){hanShadowIdleClearV44();return}
-  if(deadline.timeRemaining()<5||!v83IdlePermit(deadline)){hanShadowIdlePumpV44();return}
+  if(deadline.timeRemaining()<5){hanShadowIdlePumpV44();return}
   let best=null;for(const item of b.jobs.values())if(!best||item.priority>best.priority)best=item;
   if(best){b.jobs.delete(best.key);if(performance.now()-best.at>1600)b.stats.dropped++;
    else{b.running=true;const start=performance.now();try{best.run();b.stats.done++}catch{b.stats.dropped++}finally{const ms=performance.now()-start;b.stats.idleMs+=ms;b.stats.peakIdleMs=Math.max(b.stats.peakIdleMs,ms);b.running=false}}
@@ -37883,13 +37784,30 @@ const farmBedClipCaches=new WeakMap()
   const key=[Math.round(ray.x*48),Math.max(2,Math.round(ray.y*48)),Math.round(soft*5)].join(',')
   let row=bank.get(key);
   if(row){bank.delete(key);bank.set(key,row);dawnSourceOpt.farmHits++;return row}
-  const points=spec.beds.flat(),xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),left=Math.floor(Math.min(...xs))-2,top=Math.floor(Math.min(...ys))-2,
-    w=Math.ceil(Math.max(...xs))-left+2,h=Math.ceil(Math.max(...ys))-top+2;
+  const continuous=holder.original.dawnFarmV79===true;
+  const points=spec.beds.flat(),xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),
+    left=continuous?0:Math.floor(Math.min(...xs))-2,top=continuous?140:Math.floor(Math.min(...ys))-2,
+    w=continuous?spec.w:Math.ceil(Math.max(...xs))-left+2,h=continuous?spec.h-top:Math.ceil(Math.max(...ys))-top+2;
   const cast=dawnUnifiedCast(15,c,m,ray,lunar,soft),dx=spec.w/m.w,dy=spec.h/m.h;
-  const tile=dawnSourceCanvas(w,h),q=tile.getContext('2d');q.translate(-left,-top);q.clip(clip);
+  const tile=dawnSourceCanvas(w,h),q=tile.getContext('2d');q.translate(-left,-top);
+  if(!continuous)q.clip(clip);else q.filter='blur(3px)';
   q.drawImage(cast.c,spec.fx+cast.left*dx,spec.fy+cast.top*dy,cast.c.width*dx,cast.c.height*dy);
+  if(continuous){
+   // Continuous plot receiver, including the path; subtract the house and
+   // use its actual lower silhouette rather than hard-sided bed polygons.
+   let receiver=holder.dawnPlotReceiver;
+   if(!receiver){
+    receiver=holder.dawnPlotReceiver=dawnSourceCanvas(spec.w,spec.h);const g=receiver.getContext('2d');
+    g.drawImage(holder.original,0,0,spec.w,spec.h);
+    g.globalCompositeOperation='destination-out';g.filter='blur(2.4px)';g.fillStyle='black';g.fill(farmBedPath([spec.body]));
+    g.filter='none';g.globalCompositeOperation='destination-in';
+    const fade=g.createLinearGradient(0,140,0,165);fade.addColorStop(0,'transparent');fade.addColorStop(1,'white');
+    g.fillStyle=fade;g.fillRect(0,0,spec.w,spec.h);g.globalCompositeOperation='source-over'
+   }
+   q.filter='none';q.globalCompositeOperation='destination-in';q.drawImage(receiver,0,0);q.globalCompositeOperation='source-over'
+  }
   row={tile:tile.transferToImageBitmap?.()||tile,left,top,w,h};bank.set(key,row);dawnSourceOpt.farmBuilds++;
-  while(bank.size>48){const first=bank.keys().next().value,old=bank.get(first);bank.delete(first);old.tile.close?.();dawnSourceOpt.farmEvicts++}
+  while(bank.size>(continuous?12:48)){const first=bank.keys().next().value,old=bank.get(first);bank.delete(first);old.tile.close?.();dawnSourceOpt.farmEvicts++}
   return row
  }
  
@@ -37953,14 +37871,14 @@ function paintFarmBedSelfShadow(art,g,x,y,han,lights=farmBedFrameLights){
  const hx=spec.fx*g.w/spec.w+g.x,hy=spec.fy*g.h/spec.h+g.y
  const wx=x+(hx-x)*rx,wy=y+(hy-y)*ry
  const cover=solarCloudCoverAt(wx,wy),opacity=ctx.globalAlpha
- const optimized=!han&&dawnSourcePerf(),snowShade=han&&groundBuildingSeason()==='winter'?clamp01(winterBlend()):0;
+ const continuous=!han&&art.dawnFarmV79===true,optimized=!han&&(continuous||dawnSourcePerf()),snowShade=han&&groundBuildingSeason()==='winter'?clamp01(winterBlend()):0;
  for(const light of lights||valleyKeyLights()){
   const soft=lightShadowCover(light.soft,cover),a=valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))
   if(a<.002)continue
   if(!holder){holder=farmBedCaster(art,han);c=holder.c;m=holder.mask;dx=spec.w/m.w;dy=spec.h/m.h;
    ctx.save();ctx.translate(g.x,g.y);ctx.scale(g.w/spec.w,g.h/spec.h);if(!optimized&&!snowShade)ctx.clip(holder.clip)}
   const p=dawnShadowDirection(light,wx,wy,rx,ry)
-  ctx.globalAlpha=opacity*a
+  ctx.globalAlpha=opacity*(continuous?Math.min(.34,a*.58):a)
   if(optimized){const row=dawnFarmBedClippedCast(holder,p,light.lunar,soft);ctx.drawImage(row.tile,row.left,row.top,row.w,row.h)}
   else{
    const cast=han?hanFarmBedCast(holder,p,light.lunar,soft):dawnUnifiedCast(15,c,m,p,light.lunar,soft);
@@ -38234,7 +38152,7 @@ const hanStaticStats={hits:0,misses:0,mixHits:0,mixMisses:0,mixDeferred:0,mixPhy
 let hanStaticBakeStamp=null,hanStaticBakeCount=0,hanStaticBakePixels=0
 function hanStaticBakeAllowed(area){
  if(hanStaticBakeStamp!==last){hanStaticBakeStamp=last;hanStaticBakeCount=0;hanStaticBakePixels=0}
- if(hanStaticBakeCount>=6||hanStaticBakeCount>0&&hanStaticBakePixels+area>240000||!v83BakePermit(area))return false
+ if(hanStaticBakeCount>=6||hanStaticBakeCount>0&&hanStaticBakePixels+area>240000)return false
  hanStaticBakeCount++;hanStaticBakePixels+=area
  hanStaticStats.peakFrameBakes=Math.max(hanStaticStats.peakFrameBakes,hanStaticBakeCount)
  hanStaticStats.peakFramePixels=Math.max(hanStaticStats.peakFramePixels,hanStaticBakePixels)
@@ -39585,7 +39503,7 @@ function forgeStoreGuardQueue(p,ms,flood,add){
 function forgeStoreQueue(v,flood,add,ms=performance.now()){
  const m=forgeStore;m.visibleFrame=false;const p=forgeStoreProgress();if(!p)return;const plate=forgeStoreBake(p,v);if(!plate)return;const o=forgeStoreSites[epoch],dst=forgeStoreRect();m.visibleFrame=true;
  add(o.y,'forge-resource-store',()=>{ctx.save();if(flood)clipFloodBuilding(flood,o.y,o.x,17);
-  if(!iskraV81SourceOff&&epoch===1&&s.c.world===0)hanStaticPhysical(plate,dst,null,plate,'storage');else ctx.drawImage(plate,...dst);
+  if(!iskraV81SourceOff&&epoch===1&&s.c.world===0)hanStaticPhysical(plate,dst,null,plate,'storage');else if(epoch!==0||!v84StoreBlit(plate,dst))ctx.drawImage(plate,...dst);
   ctx.restore();forgeStore.draws++;},3);
  forgeStoreGuardQueue(p,ms,flood,add);
 }
@@ -41410,7 +41328,13 @@ const meadowFpsMeter=new URLSearchParams(location.search).get('fps')==='1'?(()=>
  }
 })():null
 let nextMobileMeadowFrame=null
-const mobileMeadowPeriod=1000/30
+const mobileMeadowPeriod=1000/40
+// V84: keep the full-resolution canvas. Only the render-rate target changes.
+function meadowFrameDue(ms,period=mobileMeadowPeriod){
+ if(nextMobileMeadowFrame===null)nextMobileMeadowFrame=ms;
+ if(ms+1.25<nextMobileMeadowFrame)return false;
+ nextMobileMeadowFrame+=period*(1+Math.max(0,Math.floor((ms+1.25-nextMobileMeadowFrame)/period)));return true;
+}
 // ISKRA_SPLIT_WORLD_HUD_V1: the HUD samples the last completed world camera.
 // No pointer targets, map capture, world-light or weather state move here.
 const worldHudCanvas=document.getElementById('worldHudCanvas')
@@ -41436,8 +41360,8 @@ function publishWorldHud(ms,mode){
  }
  const o=worldHudLayer,c=worldHudCanvas
  o.owner=s;o.era=epoch;o.mode=mode;
- const m=ctx.getTransform(),w=v83Perf.active?v83Perf.hudW||map.width:map.width,h=v83Perf.active?v83Perf.hudH||map.height:map.height,rx=w/map.width,ry=h/map.height;
- o.camera=rx===1&&ry===1?m:new DOMMatrix([m.a*rx,m.b*ry,m.c*rx,m.d*ry,m.e*rx,m.f*ry]);
+ const m=ctx.getTransform(),w=map.width,h=map.height;
+ o.camera=m;
  if(c.width!==w||c.height!==h){c.width=w;c.height=h;o.dirty=null}
  o.q??=c.getContext('2d')
  c.hidden=false
@@ -41521,7 +41445,7 @@ const b=lateSourceIncomeBase(i,y,h,ms);mark(Math.max(13,b-13)-15,Math.max(13,b)+
 function advanceWorldHud(ms,force=false){
  const o=worldHudLayer
  if(!o.camera||o.owner!==s||o.era!==epoch)return
- // The mobile cadence remains 30 Hz. A desktop scroll or delayed world
+ // The HUD follows the 40 Hz target. A desktop scroll or delayed world
  // frame need not stall the HUD, and a tooltip/label never queues a world draw.
  if(!force&&(ms-o.at<mobileMeadowPeriod-1.25||worldHudNeedsWorldOrder()))return
  const q=o.q,m=o.camera
@@ -41634,24 +41558,21 @@ function draw(ms,animate=true,deferredWorld=false){
   if(mobileMeadow.matches){
    const now=performance.now(),busy=mobileControlsBusy(now),pending=mobileInputPending()
    if(!busy&&!pending)queueSeasonWarm(ms)
-   if(nextMobileMeadowFrame===null)nextMobileMeadowFrame=ms
-   if(ms+1.25<nextMobileMeadowFrame||mobileWorldQueued){labRafCadence.skips++;advanceWorldHud(ms);return}
-   // Idle play keeps the original 30Hz phase and synchronous world path.
+   if(mobileWorldQueued||!meadowFrameDue(ms)){labRafCadence.skips++;advanceWorldHud(ms);return}
+   // Idle play keeps the 40Hz phase and synchronous world path.
    // In a gesture burst render the HUD now and give the browser a paint
    // opportunity before the still full-resolution world. Do not starve it.
-   nextMobileMeadowFrame+=mobileMeadowPeriod*(1+Math.max(0,Math.floor((ms+1.25-nextMobileMeadowFrame)/mobileMeadowPeriod)))
    if(busy||pending){labRafCadence.deferred++;advanceWorldHud(ms);queueMobileWorld(ms,busy);return}
   }else{
    queueSeasonWarm(ms)
-   if(ms-last<(performance.now()<sidebarScrollUntil?72:32)){labRafCadence.skips++;advanceWorldHud(ms);return}
+   if(performance.now()<sidebarScrollUntil&&ms-last<72||!meadowFrameDue(ms)){labRafCadence.skips++;advanceWorldHud(ms);return}
   }
  }
  if(!animate)return drawWorldFrame(ms,animate)
- const start=performance.now();v83Perf.start=start;let result;
- try{result=drawWorldFrame(ms,animate);return result}finally{
-  const end=performance.now(),time=end-start;v83Perf.start=0;
-  if(mobileMeadow.matches)mobileWorldCost=mobileWorldCost?mobileWorldCost*.76+time*.24:time
-  v83Observe(start,end,result)
+ if(!mobileMeadow.matches)return drawWorldFrame(ms,animate)
+ const start=performance.now();
+ try{return drawWorldFrame(ms,animate)}finally{
+  const time=performance.now()-start;mobileWorldCost=mobileWorldCost?mobileWorldCost*.76+time*.24:time
  }
 }
 // ISKRA_HEAT_VIGNETTE_V1 — one premade low-resolution alpha tint, no
@@ -41756,8 +41677,7 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  if(iskraV80Dpr!==null)dpr=Math.min(dpr,iskraV80Dpr)
  const targetW=Math.round(cssW*dpr),targetH=Math.round(cssH*dpr)
  if(!targetW||!targetH)return
- const scaled=v83WorldScale(targetW,targetH,cssW,cssH,animate);
- const [width,height]=stableMeadowRaster(...scaled,performance.now(),animate)
+ const [width,height]=stableMeadowRaster(targetW,targetH,performance.now(),animate)
  // A cold reset must not clear the canvas before its authored meadow exists.
  if(historicalEarth()&&!earthSceneAvailable(earthVisual().a)&&lastCleanValley?.owner!==s.c)return false
  beginBuildingShadowFrame();snowBankTerrain.serial++;snowBankTerrain.cloudReady=false;airInspectTargets.length=0;airInspectRecords.reset();meadowWonderHit=null;hearthTapWaveAnchor=null;particleHearthNight.valid=false
@@ -41766,7 +41686,7 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  ctx.setTransform(width/W,0,0,height/H,0,0);
  const fullOpaquePlate=window.iskraOpaqueClearOptOut!==true&&epoch<=1&&historicalEarth()&&lastCleanValley?.owner===s.c&&lastCleanValley.entry?.plate?.width>0&&lastEvent!==2&&!urbanEnabled()&&ctx.globalAlpha===1&&ctx.globalCompositeOperation==='source-over';
  if(!fullOpaquePlate)ctx.clearRect(0,0,W,H)
- aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality=iskraV80AllMedium?"medium":v83Perf.quality
+ aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality=iskraV80AllMedium?"medium":"high"
  nightWorkshopFire.length=0;nightFlameRecords.reset()
  ctx.save()
  quakeView=[0,0,1]
@@ -62332,7 +62252,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const resumeStats=window.iskraVisualResumeStats?.(),resumeInfo=resumeStats?['Возвраты вкладки: '+resumeStats.resumes+'; отброшено фоновых задач '+resumeStats.droppedJobs+'; пауза прогрева '+Math.round(resumeStats.graceMs)+' мс']:[];
     const cacheRetryInfo=[...(shadowProbation&&epoch===1?['Тени декора: '+shadowProbation.first+' одноразовых / '+shadowProbation.repeat+' повторных ключей; отменено '+shadowProbation.stale]:[]),...(artRetry?['Спрайты: '+artRetry.ready+' готово; повторов '+artRetry.retries+'; ошибок '+artRetry.failed]:[])];
     const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...(performance.memory?['JS heap: '+n(performance.memory.usedJSHeapSize/1048576)+' / '+n(performance.memory.totalJSHeapSize/1048576)+' МиБ (не включает GPU)']:[]),...(
- epoch===1?['Кеш цвета: '+sceneToneTiles.size+' · '+n(sceneTonePixels*4/1048576)+' МиБ; исходные цвета: '+sceneToneArchAlbedo.size+' · '+n(sceneToneArchBytes/1048576)+' МиБ / '+sceneToneArchStats.hits+' hit; свет: '+hanRearPool.size+' · '+n(hanRearPoolBytes/1048576)+' МиБ; статика: '+(hanStaticRaster.size+hanStaticCastRaster.size)+' · '+n((hanStaticRasterPixels+hanStaticCastRasterPixels)*4/1048576)+' МиБ']:[]),...stableInfo,...cacheRetryInfo,...resumeInfo,...silkInfo,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...growthPhysicalInfo,...(()=>{const z=window.iskraGrowthWinterCropStats(),b=window.iskraGrowthPhysicalStats();return ['V80 A/B: рост '+(iskraV80GrowthOff?'OFF':'ON')+' · снег '+(iskraV80SnowOff?'OFF':'ON')+' · сезон '+(iskraV80BlendOff?'OFF':'ON'),'Рост: нативные зимние +'+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer; кэш '+z.entries+'; sync '+b.daySyncBakes+' / пик '+n(b.daySyncMax)+' мс']})(),...(()=>{const z=window.iskraRootSnowV80Stats();return ['V80 снег: '+z.entries+' · '+n(z.bytes/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.offers+' offer / '+z.evictions+' drop; зима '+z.terrainHits+' hit / '+z.terrainLoads+' lookup']})(),...(()=>{const z=window.iskraHanPairV80Stats();return ['V80 сезон: '+z.entries+' · '+n(z.pixels*4/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer / '+z.evictions+' drop']})(),'V80 raster: '+map.width+'×'+map.height+' DPR '+devicePixelRatio+' · quality '+ctx.imageSmoothingQuality+' · движ. '+(iskraV80MotionMedium?'medium':'native'),...(()=>{const z=window.iskraValleyBlendV81Stats(),p=window.iskraHanStaticStats?.();return ['V81: фон '+(iskraV81TerrainOff?'OFF':'ON')+' · источники '+(iskraV81SourceOff?'OFF':'ON'),'Фон: '+z.frames+' кадров / '+z.hits+' hit / '+z.bakes+' bake / '+z.skips+' fallback; пик '+n(z.peakBakeMs)+' мс; +'+n(z.bytes/1048576)+' МиБ','V81 источники: '+['storage','storageWarm','campBody','campContact'].map(k=>k+' '+(p?.callers?.[k]?.hits||0)+' hit/'+(p?.callers?.[k]?.misses||0)+' bake').join(' · ')]})(),...(()=>{const z=window.iskraV82VisualStats();return ['V82: '+(iskraV82AllOff?'OFF':'ON')+' · снимки '+z.frames+' · сезоны '+z.earthHits+'/'+z.earthReads+' · погода '+z.weatherHits+'/'+z.weatherReads+' · свет '+z.lightHits+'/'+z.lightReads,'V82: земля '+z.groundHits+'/'+z.groundBakes+' · стена '+z.wallHits+'/'+z.wallBakes+' · Лунцзи '+z.longjiHits+'/'+z.longjiBakes+' · погода '+z.weatherBatches+' пакетов/'+z.weatherLayers+' слоёв · '+n(z.activeBytes/1048576)+' МиБ']})(),...(()=>{const z=window.iskraFrameGovernor();return ['V83: '+(z.auto?'авто':'макс.')+' · '+Math.round(z.scale*100)+'% · '+z.render.join('×')+' / '+z.native.join('×')+' · HUD '+z.hud.join('×')+' · '+z.quality,'V83: кадр '+n(z.median)+' / p90 '+n(z.p90)+' мс · CPU '+n(z.cpu)+' · ступень '+z.level+' · ↓'+z.down+' ↑'+z.up+' · отложено bake '+z.bakeDeferred+' / idle '+z.idleDeferred]})(),...researchInfo,...constructionInfo,...hudInfo,...wheatInfo,...riverInfo,...cadence,...decorDetailsText(fs,n),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
+ epoch===1?['Кеш цвета: '+sceneToneTiles.size+' · '+n(sceneTonePixels*4/1048576)+' МиБ; исходные цвета: '+sceneToneArchAlbedo.size+' · '+n(sceneToneArchBytes/1048576)+' МиБ / '+sceneToneArchStats.hits+' hit; свет: '+hanRearPool.size+' · '+n(hanRearPoolBytes/1048576)+' МиБ; статика: '+(hanStaticRaster.size+hanStaticCastRaster.size)+' · '+n((hanStaticRasterPixels+hanStaticCastRasterPixels)*4/1048576)+' МиБ']:[]),...stableInfo,...cacheRetryInfo,...resumeInfo,...silkInfo,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...growthPhysicalInfo,...(()=>{const z=window.iskraGrowthWinterCropStats(),b=window.iskraGrowthPhysicalStats();return ['V80 A/B: рост '+(iskraV80GrowthOff?'OFF':'ON')+' · снег '+(iskraV80SnowOff?'OFF':'ON')+' · сезон '+(iskraV80BlendOff?'OFF':'ON'),'Рост: нативные зимние +'+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer; кэш '+z.entries+'; sync '+b.daySyncBakes+' / пик '+n(b.daySyncMax)+' мс']})(),...(()=>{const z=window.iskraRootSnowV80Stats();return ['V80 снег: '+z.entries+' · '+n(z.bytes/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.offers+' offer / '+z.evictions+' drop; зима '+z.terrainHits+' hit / '+z.terrainLoads+' lookup']})(),...(()=>{const z=window.iskraHanPairV80Stats();return ['V80 сезон: '+z.entries+' · '+n(z.pixels*4/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer / '+z.evictions+' drop']})(),'V80 raster: '+map.width+'×'+map.height+' DPR '+devicePixelRatio+' · quality '+ctx.imageSmoothingQuality+' · движ. '+(iskraV80MotionMedium?'medium':'native'),...(()=>{const z=window.iskraValleyBlendV81Stats(),p=window.iskraHanStaticStats?.();return ['V81: фон '+(iskraV81TerrainOff?'OFF':'ON')+' · источники '+(iskraV81SourceOff?'OFF':'ON'),'Фон: '+z.frames+' кадров / '+z.hits+' hit / '+z.bakes+' bake / '+z.skips+' fallback; пик '+n(z.peakBakeMs)+' мс; +'+n(z.bytes/1048576)+' МиБ','V81 источники: '+['storage','storageWarm','campBody','campContact'].map(k=>k+' '+(p?.callers?.[k]?.hits||0)+' hit/'+(p?.callers?.[k]?.misses||0)+' bake').join(' · ')]})(),...(()=>{const z=window.iskraV82VisualStats();return ['V82: '+(iskraV82AllOff?'OFF':'ON')+' · снимки '+z.frames+' · сезоны '+z.earthHits+'/'+z.earthReads+' · погода '+z.weatherHits+'/'+z.weatherReads+' · свет '+z.lightHits+'/'+z.lightReads,'V82: земля '+z.groundHits+'/'+z.groundBakes+' · стена '+z.wallHits+'/'+z.wallBakes+' · Лунцзи '+z.longjiHits+'/'+z.longjiBakes+' · погода '+z.weatherBatches+' пакетов/'+z.weatherLayers+' слоёв · '+n(z.activeBytes/1048576)+' МиБ']})(),'V84: нативный растр '+map.width+'×'+map.height+' · цель 40 FPS',...researchInfo,...constructionInfo,...hudInfo,...wheatInfo,...riverInfo,...cadence,...decorDetailsText(fs,n),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
   // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
   // Pause the battle clock at the same arrival phase for every sample.
   // The queued records, depth order, terrain, weather and all other actors
