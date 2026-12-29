@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V81"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V82"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -5576,7 +5576,12 @@ try{sourceSave=JSON.parse(localStorage.iskra3||'null')}catch{}
 const initialClockExists=Number.isFinite(sourceSave?.time)
 let clockStart=performance.now(),clockBase=initialClockExists?sourceSave.time:Date.now()
 let clockTrusted=false,booted=false,offlineTick=false,localBoot=Date.now(),playBoot=clockBase,lastDrift=0
-function clockNow(){return Math.floor(clockBase+Math.max(0,performance.now()-clockStart))}
+// ISKRA_V82_VISUAL_SNAPSHOT: simulation runs on the real clock, while
+// one synchronous paint transaction samples one instant for all visual layers.
+let v82Frame=null;
+const v82FrameStats={frames:0,earthReads:0,earthHits:0,skyReads:0,skyHits:0,weatherReads:0,weatherHits:0,dayReads:0,dayHits:0,lightReads:0,lightHits:0};
+function clockNow(){return v82Frame?.at??Math.floor(clockBase+Math.max(0,performance.now()-clockStart))}
+window.iskraV82VisualStats=()=>({...v82FrameStats,...v82RasterStats,activeBytes:v82RasterBytes()});
 
 const names=`Костёр|Печь|Котельная|Плазменный очаг|Звёздное ядро
 Мельница|Ветряк|Ветротурбина|Воздушный змей|Парус света
@@ -27214,6 +27219,7 @@ const iskraV80AllOff=iskraV80Query?.get('v80off')==='1';
  const iskraV81AllOff=iskraV80Query?.get('v81off')==='1';
  const iskraV81TerrainOff=iskraV81AllOff||iskraV80Query?.get('terrainoff')==='1';
  const iskraV81SourceOff=iskraV81AllOff||iskraV80Query?.get('sourceblitoff')==='1';
+ const iskraV82AllOff=iskraV80Query?.get('v82off')==='1';
 const iskraV80GrowthOff=iskraV80AllOff||iskraV80Query?.get('growthoff')==='1';
 const iskraV80SnowOff=iskraV80AllOff||iskraV80Query?.get('snowoff')==='1';
 const iskraV80BlendOff=iskraV80AllOff||iskraV80Query?.get('blendoff')==='1';
@@ -28427,7 +28433,11 @@ function earthVisualBeforeGrains(){
 }
 // ISKRA_PHYSICAL_GROUND_SNOW_V1. Season selects trees and landscape
 // geometry; accumulated snow selects the ground/road/source weather overlay.
-function earthVisual(){return earthVisualBeforeGrains()}
+function earthVisual(){
+ const f=v82Frame;if(!f)return earthVisualBeforeGrains();
+ if(f.earth){v82FrameStats.earthHits++;return f.earth}
+ v82FrameStats.earthReads++;return f.earth=earthVisualBeforeGrains()
+}
 const isEarthBlend=v=>v.t>.00001&&v.a.key!==v.b.key
 function seasonWinterBlend(v=earthVisual()){
  if(s.c.world)return s.c.world===1?1:0
@@ -31998,7 +32008,8 @@ function paintValleyPlate(plate,next,t,visual=null){
   if(!im.naturalWidth||im.naturalHeight%4)return false
   const left=hanLongjiTile(v.a.key),right=isEarthBlend(v)?hanLongjiTile(v.b.key):null
   const wet=activeGreatDrought()?null:activeFlood(),bin=wet?Math.round(4*wet.level):0
-  seasonalSprite(ctx,wholeSeasonSprite(hanLongjiGreatDroughtTile(hanLongjiFloodTile(left,bin))),right?wholeSeasonSprite(hanLongjiGreatDroughtTile(hanLongjiFloodTile(right,bin))):null,v.t,world)
+  const A=hanLongjiGreatDroughtTile(hanLongjiFloodTile(left,bin)),B=right?hanLongjiGreatDroughtTile(hanLongjiFloodTile(right,bin)):null;
+  if(!v82LandmarkBlend('longji',A,B,v.t,world))seasonalSprite(ctx,wholeSeasonSprite(A),B?wholeSeasonSprite(B):null,v.t,world)
   return true
  }
 
@@ -32107,7 +32118,7 @@ function paintHanGreatWall(v,t){
  if(!im)return
  const {x,y,w,h}=hanWallBox,box=hanWallBox,night=clamp01(darkness),tone=Math.round(night*8)
  const left=hanWallTone(warm||im,tone),right=hanWallTone(snow||im,tone)
- seasonalSprite(ctx,wholeSeasonSprite(left),left!==right?wholeSeasonSprite(right):null,cold,[x,y,w,h])
+ if(!v82LandmarkBlend('wall',left,right,cold,[x,y,w,h]))seasonalSprite(ctx,wholeSeasonSprite(left),left!==right?wholeSeasonSprite(right):null,cold,[x,y,w,h])
  meadowWonderHit={id,kind:'ridgeWall',x:0,y:0,sx:1,sy:1,box,im,stage,clip:null,minY:y,maxY:y+h}
 }
 function paintHanGreatWallLights(t){
@@ -32453,10 +32464,69 @@ function paintWinterRiverBanks(v){
  ctx.globalAlpha=alpha;winterRiverBankArt.draws++;
 }
 window.iskraWinterRiverBanks=()=>({ready:winterRiverBankArt.mask.naturalWidth===330,builds:winterRiverBankArt.builds,draws:winterRiverBankArt.draws,cache:winterRiverBankArt.tiles.size});
+const v82RasterStats={groundHits:0,groundBakes:0,wallHits:0,wallBakes:0,longjiHits:0,longjiBakes:0,weatherBatches:0,weatherLayers:0,starBatches:0};
+const v82RasterSlots=new Map();
+function v82RasterBytes(){let n=0;for(const r of v82RasterSlots.values())for(const c of r.surfaces)n+=c.width*c.height*4;return n}
+function v82RasterClear(){for(const r of v82RasterSlots.values())for(const c of r.surfaces)c.width=c.height=0;v82RasterSlots.clear()}
+function v82RasterGeometry(dst){
+ if(iskraV82AllOff||epoch>1||s.c.world!==0||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY||ctx.globalCompositeOperation!=='source-over')return null;
+ const m=ctx.getTransform(),[x,y,w,h]=dst;
+ if(m.b||m.c||m.a<=0||m.d<=0||quakeView[2]!==1||lastEvent===2)return null;
+ const left=Math.floor(m.a*x+m.e)-1,top=Math.floor(m.d*y+m.f)-1;
+ const width=Math.ceil(m.a*(x+w)+m.e)-left+1,height=Math.ceil(m.d*(y+h)+m.f)-top+1;
+ if(width<=0||height<=0||width*height>850000)return null;
+ return {left,top,width,height,tx:m.a*x+m.e-left,ty:m.d*y+m.f-top,dw:m.a*w,dh:m.d*h,smooth:ctx.imageSmoothingEnabled,quality:ctx.imageSmoothingQuality}
+}
+function v82RasterRow(kind,g,cnt){
+ const key=[g.width,g.height,g.tx,g.ty,g.dw,g.dh,+g.smooth,g.quality].join('/');
+ let r=v82RasterSlots.get(kind);
+ if(r&&r.key===key&&r.owner===s.c&&r.era===epoch)return r;
+ if(r){for(const c of r.surfaces)c.width=c.height=0;v82RasterSlots.delete(kind)}
+ const bytes=g.width*g.height*4*cnt;
+ if(bytes+v82RasterBytes()>8*1024*1024)return null;
+ r={key,owner:s.c,era:epoch,surfaces:Array.from({length:cnt},()=>{const c=document.createElement('canvas');c.width=g.width;c.height=g.height;return c}),a:null,b:null,mix:-1};
+ v82RasterSlots.set(kind,r);return r
+}
+function v82Endpoint(c,im,src,g){
+ const q=c.getContext('2d');q.globalAlpha=1;q.globalCompositeOperation='source-over';q.clearRect(0,0,g.width,g.height);
+ q.imageSmoothingEnabled=g.smooth;q.imageSmoothingQuality=g.quality;
+ q.drawImage(im,...src,g.tx,g.ty,g.dw,g.dh);
+}
+function v82Blit(c,g){
+ ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.imageSmoothingEnabled=false;ctx.drawImage(c,g.left,g.top);ctx.restore()
+}
+function v82GroundBlit(im,src,dst){
+ const g=v82RasterGeometry(dst);if(!g)return false;
+ const r=v82RasterRow('ground',g,1);if(!r)return false;const c=r.surfaces[0],key=src.join('/');
+ if(r.a!==im||r.src!==key){
+  v82Endpoint(c,im,src,g);r.a=im;r.src=key;v82RasterStats.groundBakes++;
+ }else v82RasterStats.groundHits++;
+ v82Blit(c,g);return true
+}
+// Large immutable seasonal landmark endpoints: the same premultiplied
+// lighter crossfade, after linear resampling to the backing-store rectangle.
+// Keep native legacy path for camera changes, incompatible geometry or cap.
+function v82LandmarkBlend(kind,a,b,mix,dst){
+ if(!a||!b||a===b||mix<=.00001||mix>=.99999)return false;
+ const g=v82RasterGeometry(dst);if(!g||g.width*g.height>a.width*a.height*.90||a.width!==b.width||a.height!==b.height)return false;
+ const r=v82RasterRow(kind,g,3);if(!r)return false;
+ const [A,B,C]=r.surfaces;let changed=false;
+ if(r.a!==a){v82Endpoint(A,a,[0,0,a.width,a.height],g);r.a=a;changed=true}
+ if(r.b!==b){v82Endpoint(B,b,[0,0,b.width,b.height],g);r.b=b;changed=true}
+ if(changed||r.mix!==mix){
+  const q=C.getContext('2d');q.globalAlpha=1;q.globalCompositeOperation='source-over';q.clearRect(0,0,g.width,g.height);
+  q.globalAlpha=1-mix;q.drawImage(A,0,0);q.globalCompositeOperation='lighter';q.globalAlpha=mix;q.drawImage(B,0,0);
+  q.globalAlpha=1;q.globalCompositeOperation='source-over';r.mix=mix;
+  v82RasterStats[kind+'Bakes']++;
+ }else v82RasterStats[kind+'Hits']++;
+ v82Blit(C,g);return true
+}
 function paintPhysicalGroundWeather(v){
  const o=groundWeatherOverlay(v);physicalGroundArt.last=o;
  if(!o||o.weight<=0)return null;
- const [x,y,w,h]=o.bounds;ctx.save();ctx.globalAlpha*=o.weight;ctx.drawImage(o.im,x,y,w,h,x*W/1536,y*H/1024,w*W/1536,h*H/1024);ctx.restore();physicalGroundArt.draws++;return o
+ const [x,y,w,h]=o.bounds,dst=[x*W/1536,y*H/1024,w*W/1536,h*H/1024];ctx.save();ctx.globalAlpha*=o.weight;
+ if(!v82GroundBlit(o.im,o.bounds,dst))ctx.drawImage(o.im,x,y,w,h,...dst);
+ ctx.restore();physicalGroundArt.draws++;return o
 }
 window.iskraGroundWeatherArt=()=>({ready:!!physicalGroundArt.bare?.naturalWidth,winter:!!physicalGroundArt.winter?.naturalWidth,cached:physicalGroundArt.bank.size+physicalGroundArt.mixBank.size,builds:physicalGroundArt.builds,draws:physicalGroundArt.draws,last:physicalGroundArt.last&&{kind:physicalGroundArt.last.kind,weight:physicalGroundArt.last.weight,bare:physicalGroundArt.last.bare,snow:physicalGroundArt.last.snow}});
 const wetSnowArt={variants:new Map(),sites:null,owner:null,started:0,stopped:0,active:false,bakes:0,draws:0,visible:0};
@@ -37016,6 +37086,13 @@ function twilightShadowLights(raw,at){
  twilightShadowStudy={owner:s.c,era:epoch,at,lights};return lights
 }
 function valleyKeyLights(){
+ const f=v82Frame;
+ if(!f)return valleyKeyLightsNative();
+ // Darkness is set by the terrain pass; don't reuse the pre-terrain value.
+ if(f.lights&&f.lightDarkness===darkness){v82FrameStats.lightHits++;return f.lights}
+ f.lightDarkness=darkness;v82FrameStats.lightReads++;return f.lights=valleyKeyLightsNative()
+}
+function valleyKeyLightsNative(){
  const at=clockNow(),{sun,moon,phase}=skyObjectPose(at),weights=weatherMixAt()
  const snow=shadowSnowStrength(),soft=shadowCloudDiffusion(weights),direct=(.22+.78*weights.reduce((v,k,i)=>v+k*(i===1?.90:solarDirectByWeather[i]??.22),0))
  const coldSnow=winterShadowWeight(seasonalSolarDay(at))*snow
@@ -41477,6 +41554,7 @@ function paintTwilightValleyGrade(){
  ctx.fillStyle=evening?'#e98b65':'#fbd08d';ctx.fillRect(-W,-H,3*W,3*H);ctx.restore();
 }
 function drawWorldFrame(ms,animate){
+ if(v82RasterSlots.size&&(epoch>1||s.c.world!==0||[...v82RasterSlots.values()].some(r=>r.owner!==s.c||r.era!==epoch)))v82RasterClear();
 if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!==s.c||window.iskraHanSeasonalStableOptOut))hanSeasonalStableClear();
  if(foregroundMoonOwner&&(foregroundMoonOwner!==s.c||epoch!==0||s.c.world!==0))resetForegroundMoonBanks()
  if(dawnHutDepthState.owner&&(s.c.world!==0||epoch>1||dawnHutDepthState.owner!==s.c))clearDawnHutDepth();
@@ -41561,6 +41639,10 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  if(pocketRoad.family!==null&&!pocketRoadEnabled())resetPocketRoad()
  if(urbanEnabled()){arrange();drawUrban(t,ms);paintVolcanoNight();weatherVeil(t);paintVolcanoNight(true);publishWorldHud(ms,2);paintGameMeteor();ctx.restore();return true}
  const historic=historicalEarth();
+ const priorVisual=v82Frame;
+ if(historic&&epoch<=1&&s.c.world===0&&!iskraV82AllOff&&!window.iskraBootPreview){
+  v82Frame={at:clockNow(),wall:performance.now()};v82FrameStats.frames++
+ }
  const priorPacks=scenePackRead;scenePackRead=historic&&epoch<=1&&!window.iskraBootPreview&&!window.iskraScenePackOptOut?{owner:s.c,era:epoch,city:!!window.iskraLaterArtOptOut||epoch>=4,packs:new Map(),autumn:null}:null;
  try{
  if(historic)drawValleyTerrain(t);else landscape(t)
@@ -41585,7 +41667,7 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  paintGroundDepth(t,ms,flood,historic)
  if(historic){paintHeatMeadowFilter(ms);paintTwilightValleyGrade();}
  renderOccasion(t);weatherArt(t,true);lighting(t,flood);forgeStoreNight(flood);paintHanSilkNight(flood);paintUfoNightEmission(t);window.iskraQuakeGlowAfterLight?.();paintDawnResidentialWindows(flood);paintHanHutNightWindows(flood);paintHanTempleNightGlow(flood);paintBarracksApertureNight(flood);paintParticleHearthNight();paintFoundingSparks(ms,flood);paintHearthSignalEffect(ms,flood);paintFuelStockPointer(ms);paintHanGreatWallLights(t);lamps(t,flood);drawMystic(t);overlay(t);if(historic)paintVolcanoNight();weatherVeil(t);if(historic)paintVolcanoNight(true);paintDistantSmokeOverlay();drawFirstJourneyDelight(t);publishWorldHud(ms,firstSparkEconomy()?1:3);paintGameMeteor();firstIceWhiteout();paintTribeBattleResult();ctx.restore();return true
- }finally{try{snowTrailBatchFlush()}finally{scenePackRead=priorPacks}}
+ }finally{try{snowTrailBatchFlush()}finally{scenePackRead=priorPacks;v82Frame=priorVisual}}
 }
 // ISKRA_GROUND_DEPTH_V1: lower screen-space contact means nearer camera.
 // Actor, building, crown and decorations share the same sort, not whole layers
@@ -47559,6 +47641,11 @@ function dusk(at=clockNow()){
 }
 const dayPartNames={night:'Ночь',morning:'Утро',day:'День',evening:'Вечер'}
 function mapDayCycle(at=clockNow()){
+ const f=v82Frame;if(!f||at!==f.at)return mapDayCycleNative(at);
+ if(f.day){v82FrameStats.dayHits++;return f.day}
+ v82FrameStats.dayReads++;return f.day=mapDayCycleNative(at)
+}
+function mapDayCycleNative(at){
  const f=solar(at),{rise,set}=seasonalSolarDay(at)
  const u=clamp01((f-rise)/(set-rise))
  if(dusk(at)>.5)return {part:'night',light:0,morning:0,evening:0}
@@ -48835,6 +48922,11 @@ function winterSunApex(){
  solarWinterRidge.set(path,a);return a
 }
 function skyObjectPose(at=clockNow()){
+ const f=v82Frame;if(!f||at!==f.at)return skyObjectPoseNative(at);
+ if(f.sky){v82FrameStats.skyHits++;return f.sky}
+ v82FrameStats.skyReads++;return f.sky=skyObjectPoseNative(at)
+}
+function skyObjectPoseNative(at){
  if(window.iskraLabControls.day)at=at-skyModulo(at,celestialDayMS)+solar(at)*celestialDayMS;
  const day=at-skyModulo(at,celestialDayMS),f=(at-day)/celestialDayMS,d=seasonalSolarDay(at)
  const solarTrack=(f-d.rise)/(d.set-d.rise)
@@ -48979,7 +49071,7 @@ function paintCelestialSky(){
  paintTwilightHorizon(at,sun,veil);
  if(darkness>.30){
   ctx.save();ctx.globalAlpha=clamp01((darkness-.30)*(historicalEarth()?1.31:.53))*veil
-  for(let j=0;j<68;j++)oval(38+j*149%320,3+j*29%69,.20*aspect,.24,'#eef5ff')
+  if(!v82DrawSkyStars())for(let j=0;j<68;j++)oval(38+j*149%320,3+j*29%69,.20*aspect,.24,'#eef5ff')
   ctx.restore()
  }
  if(s.c.world!==5&&sun.alpha>.005){
@@ -49427,6 +49519,34 @@ const valleyNightStars=Array.from({length:93},(_,j)=>{
  p.ellipse(k*W,sceneryRandom(31,j)*62,r,r,0,0,Math.PI*2)
  return p
 })
+let v82StarGroups=null,v82SkyStarPath=null,v82SkyAspect=null;
+function v82DrawNightStars(){
+ if(iskraV82AllOff||epoch>1||s.c.world!==0||map.width<400||map.height<340)return false;
+ if(!v82StarGroups){
+  const groups=[new Path2D(),new Path2D()],separate=[],close=new Set(),points=valleyNightStars.map((_,j)=>{const k=sceneryRandom(237,j);return [k*W,sceneryRandom(31,j)*62,.21+.27*k]});
+  // Leave overlapping/subpixel-neighbour stars in their original order.
+  for(let i=0;i<points.length;i++)for(let j=i+1;j<points.length;j++){
+   const a=points[i],b=points[j];if(Math.hypot(a[0]-b[0],a[1]-b[1])<a[2]+b[2]+2){close.add(i);close.add(j)}
+  }
+  for(let j=0;j<valleyNightStars.length;j++){
+   if(close.has(j))separate.push(j);else groups[j%5===0?0:1].addPath(valleyNightStars[j])
+  }
+  v82StarGroups={groups,separate}
+ }
+ const colors=['#fff3dcdd','#b0d5f688'],{groups,separate}=v82StarGroups;
+ for(let j=0;j<2;j++){ctx.fillStyle=colors[j];ctx.fill(groups[j])}
+ for(const j of separate){ctx.fillStyle=colors[j%5===0?0:1];ctx.fill(valleyNightStars[j])}
+ v82RasterStats.starBatches++;return true
+}
+function v82DrawSkyStars(){
+ if(iskraV82AllOff||epoch>1||s.c.world!==0||map.width<400||map.height<340||aspect>2)return false;
+ if(!v82SkyStarPath||v82SkyAspect!==aspect){
+  const p=new Path2D();
+  for(let j=0;j<68;j++){const x=38+j*149%320,y=3+j*29%69;p.moveTo(x+.20*aspect,y);p.ellipse(x,y,.20*aspect,.24,0,0,Math.PI*2)}
+  v82SkyStarPath=p;v82SkyAspect=aspect
+ }
+ ctx.fillStyle='#eef5ff';ctx.fill(v82SkyStarPath);v82RasterStats.starBatches++;return true
+}
 function valleyIndoorTexture(art){
  const mask=firstValleyWindowMask(art)
  if(!mask)return null
@@ -49516,7 +49636,7 @@ function lighting(t,flood=null){
   ctx.globalAlpha=1
   paintPhaseMoonHalo(moon,phase,veil)
   ctx.globalAlpha=darkness*veil
-  for(let j=0;j<valleyNightStars.length;j++){
+  if(!v82DrawNightStars())for(let j=0;j<valleyNightStars.length;j++){
    if(j%5<2)ctx.fillStyle=j%5?'#b0d5f688':'#fff3dcdd'
    ctx.fill(valleyNightStars[j])
   }
@@ -56633,7 +56753,12 @@ function paintSnow(t,night,mode,q=ctx,quiet=calamityReduced()){
 const weatherVisual={target:-1,start:0,weights:new Float32Array(19),from:new Float32Array(19)}
 const weatherBlendDuration=5.0,floodSnowWeatherCodes=[...snowWeatherCodes,freezingRainCode]
 const visualWeatherTarget=()=>floodRainActive()?4:window.iskraGreatDroughtRain?.()?4:window.iskraNordostPrelude?.()?0:window.iskraExtremeNordost?.()?6:window.iskraDryThunder?.()?5:(lastEvent===DROUGHT_EVENT||lastEvent===FOREST_FIRE_EVENT)&&window.iskraDroughtActive?.()?7:lastEvent===NORDOST?12:lastEvent===0?4:visibleAir()
-function weatherMixAt(now=performance.now()/1000,target=visualWeatherTarget(),state=weatherVisual){
+function weatherMixAt(...args){
+ const f=v82Frame;if(!f||args.length)return weatherMixAtNative(...args);
+ if(f.weather){v82FrameStats.weatherHits++;return f.weather}
+ v82FrameStats.weatherReads++;return f.weather=weatherMixAtNative(f.wall/1000)
+}
+function weatherMixAtNative(now=performance.now()/1000,target=visualWeatherTarget(),state=weatherVisual){
  if(state===weatherVisual&&floodRainActive()){
   target=4;
   for(const snow of floodSnowWeatherCodes){
@@ -57170,9 +57295,35 @@ function paintDistantLightning(t,weights,night,q=ctx){
  farLightningStats.draws++
 }
 window.iskraDistantLightning=()=>{const p=distantLightningWindow(clockNow(),visualWeatherTarget(),weatherMixAt());return {...farLightningStats,active:!!p,pose:p,flash:p?distantLightningEnvelope(p.age,p.slot):0}}
+let v82VeilStrip=null;
+function v82WeatherVeils(weights,night){
+ if(iskraV82AllOff||s.c.world!==0||epoch>1||ctx.globalCompositeOperation!=='source-over'||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return false;
+ const m=ctx.getTransform(),h=map.height;
+ if(m.b||m.c||m.e||m.f||Math.abs(m.a*W-map.width)>.001||Math.abs(m.d*H-h)>.001||h>1800)return false;
+ const strips=[];
+ for(let w=0;w<weights.length;w++){
+  if(weights[w]<=.004||w===2)continue;
+  const storm=[4,5,9,10,snowShowerCode,freezingRainCode,grainWeatherCode].includes(w),snow=snowProfiles[w];
+  if(!storm&&!snow&&![1,3].includes(w))continue;
+  const tone=snow?'185,204,217':w===5?'24,40,67':'74,94,119',levels=[storm?.92:.6,storm?.63:.26,storm?.31:.1,storm?.2:.04];
+  const stops=[0,.35,.64,1].map((x,i)=>[x,'rgba('+tone+','+levels[i]+')']);
+  const strip=landscapeGradientStrip('veil:'+tone+':'+levels.join(','),2048,stops);
+  strips.push([strip,weights[w]*(1-night*.7)*(snow?.veil??1)*ctx.globalAlpha])
+ }
+ if(strips.length<2)return false;
+ // Every component is uniform across x. Source-over compose only two
+ // columns at actual backing height, then touch the full meadow once.
+ if(!v82VeilStrip)v82VeilStrip=document.createElement('canvas');
+ const c=v82VeilStrip;if(c.width!==2||c.height!==h){c.width=2;c.height=h}
+ const q=c.getContext('2d');q.globalCompositeOperation='source-over';q.globalAlpha=1;q.clearRect(0,0,2,h);
+ q.imageSmoothingEnabled=ctx.imageSmoothingEnabled;q.imageSmoothingQuality=ctx.imageSmoothingQuality;
+ for(const [im,a] of strips){q.globalAlpha=a;q.drawImage(im,0,0,2,h)}
+ q.globalAlpha=1;ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.imageSmoothingEnabled=false;ctx.drawImage(c,0,0,map.width,h);ctx.restore();
+ v82RasterStats.weatherBatches++;v82RasterStats.weatherLayers+=strips.length;return true
+}
 function weatherVeil(t){
  const weights=weatherMixAt(),night=clamp01(darkness)
- for(let w=0;w<weights.length;w++)if(weights[w]>.004&&(w!==2||s.c.world!==0))paintWeatherAtmosphere(t,w,night,weights[w])
+ if(!v82WeatherVeils(weights,night))for(let w=0;w<weights.length;w++)if(weights[w]>.004&&(w!==2||s.c.world!==0))paintWeatherAtmosphere(t,w,night,weights[w])
  paintThunderMeadowFlash(ctx,t,weights,night)
  paintMovingClouds(t,weights,night)
  paintDistantLightning(t,weights,night)
@@ -61899,6 +62050,9 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
    ['hanStaticPairV80','Сезон: native scratch / физ. кадр'],
    ['paintValleyPlate','Фон: сезонная плоскость'],
    ['paintValleyBlendV81','Фон: готовые экранные сезоны'],
+   ['v82GroundBlit','Фон: снег/грунт V82'],
+   ['v82LandmarkBlend','Сезон: стены/террасы V82'],
+   ['v82WeatherVeils','Погода: переход V82'],
    ['valleyBlendV81Endpoint','Фон: подготовка сезона'],
 
 
@@ -62023,7 +62177,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const resumeStats=window.iskraVisualResumeStats?.(),resumeInfo=resumeStats?['Возвраты вкладки: '+resumeStats.resumes+'; отброшено фоновых задач '+resumeStats.droppedJobs+'; пауза прогрева '+Math.round(resumeStats.graceMs)+' мс']:[];
     const cacheRetryInfo=[...(shadowProbation&&epoch===1?['Тени декора: '+shadowProbation.first+' одноразовых / '+shadowProbation.repeat+' повторных ключей; отменено '+shadowProbation.stale]:[]),...(artRetry?['Спрайты: '+artRetry.ready+' готово; повторов '+artRetry.retries+'; ошибок '+artRetry.failed]:[])];
     const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...(performance.memory?['JS heap: '+n(performance.memory.usedJSHeapSize/1048576)+' / '+n(performance.memory.totalJSHeapSize/1048576)+' МиБ (не включает GPU)']:[]),...(
- epoch===1?['Кеш цвета: '+sceneToneTiles.size+' · '+n(sceneTonePixels*4/1048576)+' МиБ; исходные цвета: '+sceneToneArchAlbedo.size+' · '+n(sceneToneArchBytes/1048576)+' МиБ / '+sceneToneArchStats.hits+' hit; свет: '+hanRearPool.size+' · '+n(hanRearPoolBytes/1048576)+' МиБ; статика: '+(hanStaticRaster.size+hanStaticCastRaster.size)+' · '+n((hanStaticRasterPixels+hanStaticCastRasterPixels)*4/1048576)+' МиБ']:[]),...stableInfo,...cacheRetryInfo,...resumeInfo,...silkInfo,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...growthPhysicalInfo,...(()=>{const z=window.iskraGrowthWinterCropStats(),b=window.iskraGrowthPhysicalStats();return ['V80 A/B: рост '+(iskraV80GrowthOff?'OFF':'ON')+' · снег '+(iskraV80SnowOff?'OFF':'ON')+' · сезон '+(iskraV80BlendOff?'OFF':'ON'),'Рост: нативные зимние +'+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer; кэш '+z.entries+'; sync '+b.daySyncBakes+' / пик '+n(b.daySyncMax)+' мс']})(),...(()=>{const z=window.iskraRootSnowV80Stats();return ['V80 снег: '+z.entries+' · '+n(z.bytes/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.offers+' offer / '+z.evictions+' drop; зима '+z.terrainHits+' hit / '+z.terrainLoads+' lookup']})(),...(()=>{const z=window.iskraHanPairV80Stats();return ['V80 сезон: '+z.entries+' · '+n(z.pixels*4/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer / '+z.evictions+' drop']})(),'V80 raster: '+map.width+'×'+map.height+' DPR '+devicePixelRatio+' · quality '+ctx.imageSmoothingQuality+' · движ. '+(iskraV80MotionMedium?'medium':'native'),...(()=>{const z=window.iskraValleyBlendV81Stats(),p=window.iskraHanStaticStats?.();return ['V81: фон '+(iskraV81TerrainOff?'OFF':'ON')+' · источники '+(iskraV81SourceOff?'OFF':'ON'),'Фон: '+z.frames+' кадров / '+z.hits+' hit / '+z.bakes+' bake / '+z.skips+' fallback; пик '+n(z.peakBakeMs)+' мс; +'+n(z.bytes/1048576)+' МиБ','V81 источники: '+['storage','storageWarm','campBody','campContact'].map(k=>k+' '+(p?.callers?.[k]?.hits||0)+' hit/'+(p?.callers?.[k]?.misses||0)+' bake').join(' · ')]})(),...researchInfo,...constructionInfo,...hudInfo,...wheatInfo,...riverInfo,...cadence,...decorDetailsText(fs,n),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
+ epoch===1?['Кеш цвета: '+sceneToneTiles.size+' · '+n(sceneTonePixels*4/1048576)+' МиБ; исходные цвета: '+sceneToneArchAlbedo.size+' · '+n(sceneToneArchBytes/1048576)+' МиБ / '+sceneToneArchStats.hits+' hit; свет: '+hanRearPool.size+' · '+n(hanRearPoolBytes/1048576)+' МиБ; статика: '+(hanStaticRaster.size+hanStaticCastRaster.size)+' · '+n((hanStaticRasterPixels+hanStaticCastRasterPixels)*4/1048576)+' МиБ']:[]),...stableInfo,...cacheRetryInfo,...resumeInfo,...silkInfo,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...growthPhysicalInfo,...(()=>{const z=window.iskraGrowthWinterCropStats(),b=window.iskraGrowthPhysicalStats();return ['V80 A/B: рост '+(iskraV80GrowthOff?'OFF':'ON')+' · снег '+(iskraV80SnowOff?'OFF':'ON')+' · сезон '+(iskraV80BlendOff?'OFF':'ON'),'Рост: нативные зимние +'+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer; кэш '+z.entries+'; sync '+b.daySyncBakes+' / пик '+n(b.daySyncMax)+' мс']})(),...(()=>{const z=window.iskraRootSnowV80Stats();return ['V80 снег: '+z.entries+' · '+n(z.bytes/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.offers+' offer / '+z.evictions+' drop; зима '+z.terrainHits+' hit / '+z.terrainLoads+' lookup']})(),...(()=>{const z=window.iskraHanPairV80Stats();return ['V80 сезон: '+z.entries+' · '+n(z.pixels*4/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer / '+z.evictions+' drop']})(),'V80 raster: '+map.width+'×'+map.height+' DPR '+devicePixelRatio+' · quality '+ctx.imageSmoothingQuality+' · движ. '+(iskraV80MotionMedium?'medium':'native'),...(()=>{const z=window.iskraValleyBlendV81Stats(),p=window.iskraHanStaticStats?.();return ['V81: фон '+(iskraV81TerrainOff?'OFF':'ON')+' · источники '+(iskraV81SourceOff?'OFF':'ON'),'Фон: '+z.frames+' кадров / '+z.hits+' hit / '+z.bakes+' bake / '+z.skips+' fallback; пик '+n(z.peakBakeMs)+' мс; +'+n(z.bytes/1048576)+' МиБ','V81 источники: '+['storage','storageWarm','campBody','campContact'].map(k=>k+' '+(p?.callers?.[k]?.hits||0)+' hit/'+(p?.callers?.[k]?.misses||0)+' bake').join(' · ')]})(),...(()=>{const z=window.iskraV82VisualStats();return ['V82: '+(iskraV82AllOff?'OFF':'ON')+' · снимки '+z.frames+' · сезоны '+z.earthHits+'/'+z.earthReads+' · погода '+z.weatherHits+'/'+z.weatherReads+' · свет '+z.lightHits+'/'+z.lightReads,'V82: земля '+z.groundHits+'/'+z.groundBakes+' · стена '+z.wallHits+'/'+z.wallBakes+' · Лунцзи '+z.longjiHits+'/'+z.longjiBakes+' · погода '+z.weatherBatches+' пакетов/'+z.weatherLayers+' слоёв · '+n(z.activeBytes/1048576)+' МиБ']})(),...researchInfo,...constructionInfo,...hudInfo,...wheatInfo,...riverInfo,...cadence,...decorDetailsText(fs,n),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
   // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
   // Pause the battle clock at the same arrival phase for every sample.
   // The queued records, depth order, terrain, weather and all other actors
