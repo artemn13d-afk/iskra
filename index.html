@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V80"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V81"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -21485,7 +21485,7 @@ function hanCampBody(season,snow){
    spot(213,277,71,26,.17)
    spot(82,281,34,13,.18)
   }
-  ctx.drawImage(hanCampContact,g.x,g.y,g.w,g.h)
+  if(!iskraV81SourceOff)hanStaticPhysical(hanCampContact,[g.x,g.y,g.w,g.h],null,hanCampContact,'campContact');else ctx.drawImage(hanCampContact,g.x,g.y,g.w,g.h)
  }
 
  // Ancient China only. All wheel geometry rotates in its own plane, then
@@ -21989,17 +21989,28 @@ function forge(t,d,night,snow){
   const workerFrame=hanDroughtWorkerFrame(rec,abandonPlate,abandonBand),workerRevision=abandonBand?rec.poseRevision+':abandon:'+abandonBand:rec.poseRevision
   const weathered=part==='ground'||!wearBand?workerFrame:droughtWeatheredHanFrame(i,workerFrame,caster,workerRevision,wearBand)
   const revision=wearBand?workerRevision+':dry:'+wearBand:workerRevision
-  const frame=part==='ground'?workerFrame:hanRelightBody(weathered,caster,x,y,false,revision)
+  const frame=part==='ground'?workerFrame:hanRelightBody(weathered,caster,x,y,false,revision,id==='camp'&&!wearBand&&!abandonBand);
+  // Only the static camp fuel/stone body may publish a physical raster.
+  // The ready relight record is immutable identity for its exact plate/rev,
+  // even when a native output Canvas is subsequently reused for a new rev.
+  const drawBody=()=>{
+   if(id==='camp'&&!iskraV81SourceOff&&!wearBand&&!abandonBand){
+    const ready=caster?hanSourceRelightReady.get(caster):null;
+    const owner=ready?.out===frame?ready:frame===rec.frame?frame:null;
+    if(owner){hanStaticPhysical(frame,[g.x,g.y,g.w,g.h],null,owner,'campBody');return}
+   }
+   ctx.drawImage(frame,g.x,g.y,g.w,g.h)
+  };
   if(part!=='ground')rec.bootAbandonedBody=abandonBand===60&&abandonPlate?frame:null
   if(id==='river'||id==='saw'&&sawBake.staticLoaded||part==='full'||!snow){
    if(id==='saw'&&part!=='ground')sawBake.crewShadows(g,abandonBand);
-   ctx.drawImage(frame,g.x,g.y,g.w,g.h)
+   drawBody()
    if(id==='farm'){paintFarmBedSelfShadow(d,g,x,y,true);paintHanFarmActors(rec,g,part)}
    if(id==='camp'&&part!=='ground')drawParticleHearth(ms/1000,g.x+g.w*.50,g.y+g.h*194/352,g.w*.91,g.h*.86,activeFlood(),x,y)
    return true
   }
   ctx.save();ctx.clip(hanGroundBoundary(rec,id,part==='ground'))
-  ctx.drawImage(frame,g.x,g.y,g.w,g.h);ctx.restore()
+  drawBody();ctx.restore()
   // Snow ground and body are split by the existing rim mask. Draw the
   // farmer once, after those passes, so the ground shadow cannot cover him.
   if(id==='farm')paintHanFarmActors(rec,g,part)
@@ -27161,6 +27172,9 @@ window.iskraVisualResumeStats=()=>({...visualResumeState,graceMs:Math.max(0,visu
 const iskraV80Lab=location.pathname.endsWith('/event-lab.html');
 const iskraV80Query=iskraV80Lab?new URLSearchParams(location.search):null;
 const iskraV80AllOff=iskraV80Query?.get('v80off')==='1';
+ const iskraV81AllOff=iskraV80Query?.get('v81off')==='1';
+ const iskraV81TerrainOff=iskraV81AllOff||iskraV80Query?.get('terrainoff')==='1';
+ const iskraV81SourceOff=iskraV81AllOff||iskraV80Query?.get('sourceblitoff')==='1';
 const iskraV80GrowthOff=iskraV80AllOff||iskraV80Query?.get('growthoff')==='1';
 const iskraV80SnowOff=iskraV80AllOff||iskraV80Query?.get('snowoff')==='1';
 const iskraV80BlendOff=iskraV80AllOff||iskraV80Query?.get('blendoff')==='1';
@@ -31624,14 +31638,72 @@ function paintHistoricForegroundTrees(v,flood,slot=-1){
 }
 // Keep the seasonal mountain's original texture. Only the terrain raster
 // is cached here: camera movement, crossfades, sky and weather draw live.
-const valleyPlateScreen={canvas:null,draw:null,plate:null,matrix:null,valid:false}
+// ISKRA_V81_TERRAIN_ENDPOINTS — a seasonal fade only changes opacity.
+// Previously both 1536×1024 terrain endpoints were repeatedly resampled
+// on every fade frame; maintain the two exact device-space opaque plates.
+// Keep the original grade-before-scale order during a fade and the
+// existing stable-path grade order outside it. One additional screen
+// surface at most; fallback for camera motion or very large backing store.
+const valleyPlateScreen={canvas:null,draw:null,plate:null,matrix:null,valid:false,blend:false,next:null};
+const valleyBlendV81Stats={frames:0,bakes:0,hits:0,skips:0,pixels:0,peakBakeMs:0};
+function valleyBlendV81ResetNext(){
+ const p=valleyPlateScreen;
+ if(p.next?.canvas){p.next.canvas.width=0;p.next.canvas.height=0}
+ p.next=null;
+ if(p.blend){p.valid=false;p.blend=false}
+}
+function valleyBlendV81Endpoint(r,raw,season,grade,m,w,h){
+ if(!r.canvas){r.canvas=document.createElement('canvas');r.draw=r.canvas.getContext('2d')}
+ const c=r.canvas,q=r.draw;
+ if(c.width!==w||c.height!==h){c.width=w;c.height=h;r.valid=false}
+ const old=r.matrix,quality=ctx.imageSmoothingQuality,smooth=ctx.imageSmoothingEnabled;
+ if(r.valid&&r.plate===raw&&r.grade===grade&&old&&old.a===m.a&&old.b===m.b&&old.c===m.c&&old.d===m.d&&old.e===m.e&&old.f===m.f&&
+    ((r.blend&&r.quality===quality&&r.smooth===smooth)||(!r.blend&&grade==='none'&&quality==='high'&&smooth))){
+  r.blend=true;r.quality=quality;r.smooth=smooth;valleyBlendV81Stats.hits++;return c;
+ }
+ const started=performance.now();
+ // Identical immutable native RGB grade used by the original fade branch.
+ // Keep raw identity, never retain a freed native graded-canvas pointer.
+ const source=grade==='none'?raw:cinematicTerrainTile(raw,season);
+ if(!source?.width||!source?.height)return null;
+ q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,w,h);
+ q.setTransform(m);q.imageSmoothingEnabled=smooth;q.imageSmoothingQuality=quality;q.globalAlpha=1;
+ q.globalCompositeOperation='source-over';q.filter='none';q.drawImage(source,0,0,W,H);
+ r.plate=raw;r.grade=grade;r.matrix=m;r.valid=true;r.blend=true;r.quality=quality;r.smooth=smooth;
+ valleyBlendV81Stats.bakes++;valleyBlendV81Stats.pixels+=w*h;valleyBlendV81Stats.peakBakeMs=Math.max(valleyBlendV81Stats.peakBakeMs,performance.now()-started);
+ return c
+}
+function paintValleyBlendV81(plate,next,t,visual,grade){
+ if(iskraV81TerrainOff||!next||!visual||s.c.world!==0||epoch>1||(!firstSparkEconomy()&&!(epoch===1&&historicalEarth()))||quakeView[2]!==1||lastEvent===2||
+  ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return false;
+ const m=ctx.getTransform(),w=map.width,h=map.height;
+ // Only a full-screen registered authored meadow. All four published
+ // seasonal plates are opaque at every pixel. Camera/focus/quake and
+ // unusual textures keep the exact original path.
+ if(m.b||m.c||m.e||m.f||Math.abs(m.a*W-w)>.001||Math.abs(m.d*H-h)>.001||w*h>1600000||
+    plate.width!==1536||plate.height!==1024||next.width!==1536||next.height!==1024)return false;
+ const p=valleyPlateScreen,b=p.next??(p.next={});
+ const nextGrade=grade==='none'?'none':cinematicSeasonFilter(visual.b.key);
+ const A=valleyBlendV81Endpoint(p,plate,visual.a.key,grade,m,w,h),B=valleyBlendV81Endpoint(b,next,visual.b.key,nextGrade,m,w,h);
+ if(!A||!B)return false;
+ const k1=t,k0=1-t;ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.imageSmoothingEnabled=false;
+ // Sampling and opacity order are identical to paintOpaqueSeason:
+ // opaque first plate replaces terrain, then the second fades over it.
+ if(k0){ctx.globalAlpha=k0/(1-k1);ctx.drawImage(A,0,0)}
+ if(k1){ctx.globalAlpha=k1;ctx.drawImage(B,0,0)}
+ ctx.restore();valleyBlendV81Stats.frames++;return true
+}
+window.iskraValleyBlendV81Stats=()=>({...valleyBlendV81Stats,bytes:(valleyPlateScreen.next?.canvas?.width||0)*(valleyPlateScreen.next?.canvas?.height||0)*4,active:!!valleyPlateScreen.next});
 function resetValleyPlateScreen(){
  const p=valleyPlateScreen
  if(p.canvas&&(p.canvas.width||p.canvas.height)){p.canvas.width=0;p.canvas.height=0}
- p.plate=p.matrix=null;p.valid=false
+ valleyBlendV81ResetNext();p.plate=p.matrix=null;p.valid=false
 }
 function paintValleyPlate(plate,next,t,visual=null){
  const grade=cinematicGradeOn()&&visual?cinematicSeasonFilter(visual.a.key):'none'
+ if(next&&paintValleyBlendV81(plate,next,t,visual,grade))return;
+ if(next)valleyBlendV81Stats.skips++;
+ if(valleyPlateScreen.next||valleyPlateScreen.blend)valleyBlendV81ResetNext();
  if(!(firstSparkEconomy()||epoch===1&&historicalEarth())||!plate?.width||next||quakeView[2]!==1||lastEvent===2||
   ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'){
   if(grade!=='none')return paintOpaqueSeason(ctx,cinematicTerrainTile(plate,visual.a.key),next?cinematicTerrainTile(next,visual.b.key):null,t)
@@ -39088,7 +39160,9 @@ function forgeStoreGuardQueue(p,ms,flood,add){
 }
 function forgeStoreQueue(v,flood,add,ms=performance.now()){
  const m=forgeStore;m.visibleFrame=false;const p=forgeStoreProgress();if(!p)return;const plate=forgeStoreBake(p,v);if(!plate)return;const o=forgeStoreSites[epoch],dst=forgeStoreRect();m.visibleFrame=true;
- add(o.y,'forge-resource-store',()=>{ctx.save();if(flood)clipFloodBuilding(flood,o.y,o.x,17);ctx.drawImage(plate,...dst);ctx.restore();forgeStore.draws++;},3);
+ add(o.y,'forge-resource-store',()=>{ctx.save();if(flood)clipFloodBuilding(flood,o.y,o.x,17);
+  if(!iskraV81SourceOff&&epoch===1&&s.c.world===0)hanStaticPhysical(plate,dst,null,plate,'storage');else ctx.drawImage(plate,...dst);
+  ctx.restore();forgeStore.draws++;},3);
  forgeStoreGuardQueue(p,ms,flood,add);
 }
 // ISKRA_FORGE_STORE_SHADOW_FOREGROUND_V2 — narrow, surveyed storage overlap only.
@@ -39119,7 +39193,9 @@ function forgeStoreShadow(v,shade,skyLights,opacity=ctx.globalAlpha,snow=shadowS
 function forgeStoreNight(flood){
  if(flood||darkness<.18||!forgeStore.visibleFrame||!forgeStoreHere()||!forgeStore.record||forgeStore.record.ms<45000||activeFirstIce()||activeGreatDrought())return;
  const m=forgeStore,light=forgeStoreLightPlate(),lamps=forgeStoreImage('store-lamps');if(!light||!lamps)return;const [x,y,w,h]=forgeStoreRect(),alpha=seasonEase(clamp01((darkness-.17)/.67));
- ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha*=alpha*.55;ctx.drawImage(light,x,y,w,h);ctx.restore();
+ ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha*=alpha*.55;
+ if(!iskraV81SourceOff&&epoch===1&&s.c.world===0)hanStaticPhysical(light,[x,y,w,h],null,light,'storageWarm');else ctx.drawImage(light,x,y,w,h);
+ ctx.restore();
  // The physical flame is emitted after the shared night multiplier. Only the small
  // actual flame sprite is drawn bright, not an external glow or the whole structure.
  ctx.save();ctx.globalAlpha*=alpha;ctx.drawImage(lamps,48,epoch*96,48,21,x+w*175.5/384,y+h*64/192,w*33/384,h*66/192*21/96);ctx.restore();m.lights++;
@@ -41525,7 +41601,7 @@ function hanSourceRelightPlate(body,x,w,h,face,bounce,lights,cover){
  if(isBarracks){hanBarracksLightStats.bytes+=bytes;hanBarracksLightStats.builds++}else hanSourceRelightStats.bytes+=bytes;
  hanSourceRelightStats.builds++;return row
 }
-function hanRelightBody(frame,body,x,y,authoredRim=false,poseRevision=null){
+function hanRelightBody(frame,body,x,y,authoredRim=false,poseRevision=null,stableCamp=false){
  if(!frame||!body)return frame
  const lights=hanHutRearLights(),cover=solarCloudCoverAt(x,y)
  let face=0,rim=false
@@ -41540,7 +41616,7 @@ function hanRelightBody(frame,body,x,y,authoredRim=false,poseRevision=null){
   const w=frame.width,h=frame.height,plate=hanSourceRelightPlate(body,x,w,h,face,bounce,lights,cover)
   // Two size-stable outputs alternate, avoiding mutation of the immediately
   // preceding terrain draw. Construction art retains its former path below.
-  const use=window.iskraHanReadySourceOptOut!==true&&(darkness<.18||body.hanBarracksCaster&&poseRevision===0)&&poseRevision!==null
+  const use=window.iskraHanReadySourceOptOut!==true&&(darkness<.18||body.hanBarracksCaster&&poseRevision===0||stableCamp&&!iskraV81SourceOff)&&poseRevision!==null
   const rev=typeof ImageBitmap!=='undefined'&&frame instanceof ImageBitmap?null:poseRevision
   const prev=use?hanSourceRelightReady.get(body):null
   if(prev&&prev.frame===frame&&prev.plate===plate&&prev.x===x&&prev.y===y&&prev.rev===rev){hanSourceRelightReadyStats.hits++;return prev.out}
