@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V88"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V90"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -5178,7 +5178,8 @@ body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-fi
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-i18n-v1.js?v=1"></script>
-<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=79"></script>
+<script src="./dawn-yeti-v5.js?v=90c"></script>
+<script src="./wa56-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=89"></script>
 <script src="./dawn-intake-v2.js?v=88"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
@@ -30000,11 +30001,57 @@ function dawnResidentialLamp(body,id,mirror,bright=false,mask=-1,coreOnly=false)
  g.globalCompositeOperation='destination-in';g.drawImage(body,0,0);g.globalCompositeOperation='source-over'
  const result=mirror?dawnHutReflected(c):c;variants[key]=result;dawnResidentialNightStats.tiles++;return result
 }
-function queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright=false,mask=-1,coreOnly=false,lot=null){
+/* ISKRA_DAWN_ROUND_APERTURE_ALPHA_V90 — only lots 4 and 19; the native
+ * foreground tree silhouette, never a coarse canopy bounding box, cuts
+ * the real opening emission. Cache a 182×167 raster only on overlap. */
+const dawnRoundApertureMasks=new Map(),dawnRoundApertureStats={casts:0,clear:0,masked:0,hits:0,bakes:0};
+function dawnRoundLampOcclusion(raw,dst,depth,mirror){
+ const [u,v,w,h]=dst,[cx,cy,aw,ah]=dawnResidentialOpenings[1][0],px=u+(mirror?raw.width-cx:cx)*w/raw.width,py=v+(cy+.15*ah)*h/raw.height,
+  left=px-aw*1.48*w/raw.width,right=px+aw*1.48*w/raw.width,top=py-ah*1.48*h/raw.height,bottom=py+ah*1.48*h/raw.height;
+ const overlaps=(x,y,W0,H0,pad=0)=>left<x+W0+pad&&right>x-pad&&top<y+H0+pad&&bottom>y-pad;
+ const oc=[],storeRect=forgeStoreHere()?forgeStoreRect():null;
+ for(const node of sceneryQueue){
+  // Same depth as the native tree queue. Its default rank 6 draws after
+  // a hut of rank 3 even when their depths are equal.
+  if(!node.leaf||introTreeOutside(node.leaf)||forgeStoreLeftTreeDepth(node.leaf,node.y,storeRect)<depth)continue;
+  for(const a of node.leaf.firstForestBatch??[node.leaf]){
+   if(!a.source||!a.foot||introTreeOutside(a))continue;
+   const [fx,fy]=a.foot,original=a.displaySource??a.source;
+   const [ox,oy,ow,oh]=original,tx0=(a.flip?2*fx-ox-ow:ox)*W/1536,ty0=oy*H/1024,tw0=ow*W/1536,th0=oh*H/1024;
+   // Broad-phase only; it is never used to reject the whole aperture.
+   if(!overlaps(tx0,ty0,tw0,th0,Math.max(1.2,tw0*.13)))continue;
+   const hasGrowth=growthHasStage(a),grown=hasGrowth?growthFrame(a):null;if(hasGrowth&&!grown)continue;
+   const rect=grown?.rect??original;
+   const [sx,sy,sw,sh]=rect,tx=(a.flip?2*fx-sx-sw:sx)*W/1536,ty=sy*H/1024,tw=sw*W/1536,th=sh*H/1024;
+   if(!overlaps(tx,ty,tw,th,.35))continue;
+   const mask=grown?.mask??(a.grove?earlyGroveTile(a,false):leafCycleTile(a,hanDroughtLeafProfile(seasonTime(),a.index)));
+   // If the actual tree is not drawn yet, it cannot occlude the opening.
+   if(mask?.width&&mask?.height)oc.push({mask,tx,ty,tw,th,flip:!!a.flip});
+  }
+ }
+ dawnRoundApertureStats.casts++;
+ if(!oc.length){dawnRoundApertureStats.clear++;return raw}
+ const key=[dawnLightImageId(raw),plotKey,u,v,w,h,depth,+mirror,...oc.map(a=>[dawnLightImageId(a.mask),a.tx,a.ty,a.tw,a.th,+a.flip].join(':'))].join('/');
+ const old=dawnRoundApertureMasks.get(key);if(old){dawnRoundApertureMasks.delete(key);dawnRoundApertureMasks.set(key,old);dawnRoundApertureStats.hits++;return old}
+ const c=detachedTreeCanvas(raw.width,raw.height),q=c.getContext('2d');q.drawImage(raw,0,0);
+ q.globalCompositeOperation='destination-out';q.scale(c.width/w,c.height/h);q.translate(-u,-v);
+ for(const a of oc){
+  q.save();if(a.flip){q.translate(2*a.tx+a.tw,0);q.scale(-1,1)}
+  // Slight padding is local to the real silhouette, not its entire box.
+  q.drawImage(a.mask,a.tx-.18,a.ty-.18,a.tw+.36,a.th+.36);q.restore()
+ }
+ q.globalCompositeOperation='source-over';dawnRoundApertureMasks.set(key,c);
+ while(dawnRoundApertureMasks.size>8)dawnRoundApertureMasks.delete(dawnRoundApertureMasks.keys().next().value);
+ dawnRoundApertureStats.masked++;dawnRoundApertureStats.bakes++;return c
+}
+window.iskraDawnRoundApertureStats=()=>({...dawnRoundApertureStats,entries:dawnRoundApertureMasks.size});
+
+function queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright=false,mask=-1,coreOnly=false,lot=null,hutDepth=null){
  const level=seasonEase(clamp01((darkness-.17)/.67));if(level<.005||window.iskraDawnResidentialNightOptOut||mask===0)return
- const body=dawnCottagePerspectiveCrop((isEarthBlend(v)&&v.t>.5?v.b:v.a).village,frame,id,lot),glow=dawnResidentialLamp(body,id,mirror,bright,mask,coreOnly);if(!glow)return
+ const body=dawnCottagePerspectiveCrop((isEarthBlend(v)&&v.t>.5?v.b:v.a).village,frame,id,lot);let glow=dawnResidentialLamp(body,id,mirror,bright,mask,coreOnly);if(!glow)return
+ if(id===1&&(lot===4||lot===19)&&Number.isFinite(hutDepth))glow=dawnRoundLampOcclusion(glow,dst,hutDepth,mirror);
  const rec=dawnResidentialEmit[dawnResidentialEmitCount]??(dawnResidentialEmit[dawnResidentialEmitCount]={});dawnResidentialEmitCount++
- rec.glow=glow;rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;rec.bright=bright;rec.mask=mask;dawnResidentialNightStats.queued++
+ rec.glow=glow;rec.dest=dst;rec.x=x;rec.y=y;rec.alpha=level;rec.bright=bright;rec.mask=mask;rec.lot=lot;rec.hutDepth=hutDepth;dawnResidentialNightStats.queued++
 }
 function paintDawnResidentialWindows(flood){
  if(epoch!==0||s.c.world||darkness<.18||!dawnResidentialEmitCount)return
@@ -30014,8 +30061,14 @@ function paintDawnResidentialWindows(flood){
  for(let j=0;j<dawnResidentialEmitCount;j++){const r=dawnResidentialEmit[j];ctx.save();clipFloodBuilding(flood,r.y,r.x,17);ctx.globalAlpha=r.alpha*(r.bright?.95:.73);ctx.drawImage(r.glow,...r.dest);ctx.restore();dawnResidentialNightStats.draws++}
  ctx.restore()
 }
-window.iskraDawnResidentialNightStats=()=>({...dawnResidentialNightStats,active:epoch===0&&!s.c.world,queuedCurrent:dawnResidentialEmitCount,brightCurrent:dawnResidentialEmit.slice(0,dawnResidentialEmitCount).filter(r=>r.bright).map(r=>({x:r.x,y:r.y,mask:r.mask})),darkness})
-function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null,uncovered=false,visibleWindows=0){
+window.iskraDawnResidentialNightStats=()=>({...dawnResidentialNightStats,active:epoch===0&&!s.c.world,queuedCurrent:dawnResidentialEmitCount,brightCurrent:dawnResidentialEmit.slice(0,dawnResidentialEmitCount).filter(r=>r.bright).map(r=>({x:r.x,y:r.y,mask:r.mask,lot:r.lot,depth:r.hutDepth})),darkness})
+// ISKRA_DAWN_ROUND_HUT_LIGHT_V89 — keep the two copied round dwellings' real doorway
+// on the same cached, depth-safe post-night emission path as the original.
+function dawnResidentialBrightLot(art,lot){
+ const style=dawnCottageStyleLot(lot);
+ return (art===1&&(lot===4||lot===19))||(art===4&&(style===4||style===13))||(art===0&&style===14);
+}
+function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=false,shadowHutId=null,uncovered=false,visibleWindows=0,hutDepth=null){
  const frame=valleyAtlas[id],v=physicalBuildingVisual(visual??earthVisual());if(!frame||!v.a.village.naturalWidth)return false
  const w=h*frame[2]/frame[3]*Math.min(1,aspect)*widthFactor
  const dst=[x-w/2,y-h,w,h]
@@ -30025,13 +30078,13 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
  const band=sceneNightBand()
  if(!epoch&&!s.c.world){
   const styleLot=dawnCottageStyleLot(shadowHutId)
-  const bright=!window.iskraDawnResidentialNightOptOut&&((id===4&&(styleLot===4||styleLot===13))||(id===0&&styleLot===14))
+  const bright=!window.iskraDawnResidentialNightOptOut&&dawnResidentialBrightLot(id,shadowHutId)
   const tent=!window.iskraDawnTentMaterialOptOut&&id===0&&(styleLot===0||styleLot===14)&&band<1
   const projected=dawnCottagePerspectiveEnabled(id,shadowHutId)
   const tile=set=>{
    const roof=projected?dawnCottagePerspectiveCrop(set.village,frame,id,shadowHutId):null
    const image=roof||set.village,source=roof?[0,0,roof.width,roof.height]:frame
-   const im=band?sceneTone(image,'archMoon:'+band*.80+':dawnHut:'+id+(bright?':brightWindows'+(styleLot===4?':wideCore':''):'')+(tent?':tentMaterial':'')+(window.iskraDawnResidentialNightOptOut?'':':residentialV2'),...source):tent?sceneTone(image,'dawnTentMaterialDay',...source):roof
+   const im=band?sceneTone(image,'archMoon:'+band*.80+':dawnHut:'+id+(bright?':brightWindows'+(id===4&&styleLot===4?':wideCore':''):'')+(tent?':tentMaterial':'')+(window.iskraDawnResidentialNightOptOut?'':':residentialV2'),...source):tent?sceneTone(image,'dawnTentMaterialDay',...source):roof
    // Grade the authentic window emission in its native atlas coordinates,
    // then flip that prepared frame. The firstHut pass casts the world-space
    // sun rim *after* this so the sunlight never changes direction.
@@ -30039,7 +30092,8 @@ function valleyBuilding(id,x,y,h,flood=null,widthFactor=1,visual=null,mirror=fal
   }
   firstHut(dst,tile(v.a),isEarthBlend(v)?tile(v.b):null,v.t)
   if(shadowHutId!==null&&!activeFlood())paintDawnHutApronShadow(shadowHutId)
-  if(uncovered)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright,-1,false,shadowHutId)
+  if(id===1&&(shadowHutId===4||shadowHutId===19)&&bright&&Number.isFinite(hutDepth))queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,true,-1,false,shadowHutId,hutDepth)
+  else if(uncovered)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,bright,-1,false,shadowHutId)
   else if(bright&&visibleWindows)queueDawnResidentialLamp(v,id,frame,dst,x,y,mirror,true,visibleWindows,true,shadowHutId)
  }else if(band){
   const drying=droughtLifeShare(),tile=set=>{const im=drying&&hanDroughtWindowPresence(id,drying)<=.004?shadowableDecorCrop(set.village,frame):sceneTone(set.village,'archMoon:'+band*(epoch===1&&s.c.world===0?.45:.63),...frame);return drying?wholeSeasonSprite(hanDroughtHomeWear(im||shadowableDecorCrop(set.village,frame),drying)):im?wholeSeasonSprite(im):[set.village,...frame]}
@@ -36701,7 +36755,14 @@ function visibleDawnHutTrails(){
  const paths=[]
  for(const h of visible){
   const p=dawnHutTrail(h,all)
-  if(p.length>1)paths.push(Object.assign(p.slice(),{kind:'path',hanHut:true}))
+  if(p.length>1){
+   const route=p.slice();
+   if(epoch===0&&s.c.world===0)route.push(dawnDwellingPathThreshold(h));
+   paths.push(Object.assign(route,{kind:'path',hanHut:true,hutLot:h.id}))
+  }
+  if(epoch===0&&s.c.world===0&&h.id===19&&sourceOnField(2)){
+   const spur=dawnDwellingTrailSpur(h,all);if(spur?.length>1)paths.push(Object.assign([...spur,dawnDwellingPathThreshold(h)],{kind:'path',hanHut:true,hutLot:h.id,hutSpur:true}));
+  }
  }
  r.plan=all;r.key=key;r.paths=paths;r.geometry=paths.flat(1).map(p=>p.join(',')).join(':')
  return r
@@ -40182,6 +40243,7 @@ function paintValleyDecorShadows(){
  const treeNightSoft=seasonEase(clamp01(darkness/.70))*.95,lightPowerSum=lights.reduce((v,l)=>v+l.alpha*l.alpha,0)
  if(epoch===1)hanHutReuseRearLights(lights)
  if(epoch>=1&&epoch<7)for(const [x,y] of historicTrailLamps())paintHistoricTorchShadow(x,y,historicTorchHeight(y),lights)
+ if(epoch===0&&s.c.world===0)for(const [x,y,h] of dawnDwellingTorchSites())paintHistoricTorchShadow(x,y,h,lights,.85*seasonEase(clamp01((darkness-.17)/.67)))
  if(epoch===0&&darkness>.47)for(const i of [4,16]){
   const site=firstWorkTorchSite(i);if(site)paintHistoricTorchShadow(...site,lights,seasonEase(clamp01((darkness-.47)/.48)))
  }
@@ -42332,6 +42394,7 @@ function dawnHutFieldConflict(x,y,w=0,h=0){
  return x+dx>fx&&x-dx<fx+fw&&y+2>fy&&y-h<fy+fh
 }
 function dawnHutDoorApproach(hut){
+ if(epoch===0&&s.c.world===0)return dawnDwellingDoor(hut);
  if(!dawnHutMirrored(hut.id))return [hut.x,hut.y+1.6]
  const art=dawnCottageSource(hut.id),frame=valleyAtlas[art]
  // Actual centre of the doorway in the original 185px architectural
@@ -42707,7 +42770,7 @@ function queueDawnDecorHuts(v,flood,add){
    }
   }
   const artId=dawnCottageSource(id),mirror=dawnHutMirrored(id)
-  const styleLot=dawnCottageStyleLot(id),visibleWindows=epoch===0&&phase===4&&depth!==y&&((artId===4&&(styleLot===4||styleLot===13))||(artId===0&&styleLot===14))?dawnVisibleWindows(artId,x,y,h,mirror,depth):0
+  const visibleWindows=epoch===0&&phase===4&&depth!==y&&darkness>.17&&!window.iskraDawnResidentialNightOptOut&&dawnResidentialBrightLot(artId,id)&&!(artId===1&&(id===4||id===19))?dawnVisibleWindows(artId,x,y,h,mirror,depth):0
   add(depth,'dawn-decor-hut-'+id,()=>{
    if(epoch===1){drawHanHut(v,flood,id,x,y,h,phase,depth===y);return}
    if(flood){
@@ -42721,7 +42784,7 @@ function queueDawnDecorHuts(v,flood,add){
    }
    ctx.save();clipFloodBuilding(flood,y,x,17)
    if(phase<4)drawDawnHutConstruction(v,artId,x,y,w,h,phase,flood,mirror)
-   else valleyBuilding(artId,x,y,h,null,1,v,mirror,id,depth===y,visibleWindows)
+   else valleyBuilding(artId,x,y,h,null,1,v,mirror,id,depth===y,visibleWindows,depth)
    ctx.restore()
   },3)
  }
@@ -42867,10 +42930,157 @@ function dawnHutAlternateTrail(hut,all){
  }finally{const ms=performance.now()-started;hutRouteColdStats.lastAltMS=ms;hutRouteColdStats.maxAltMS=Math.max(hutRouteColdStats.maxAltMS,ms)}
 }
 
+/* ISKRA_DAWN_DWELLING_PATHS_V90 — surveyed cottage approaches, one route per
+ * occupied dwelling, with the older native route search retained as fallback. */
+const dawnDwellingRouteStats={routes:0,preferred:0,fallback:0,spurs:0,failed:0};
+const dawnDwellingSpurCache=new Map();
+function dawnDwellingDoor(hut){
+ const art=dawnCottageSource(hut.id),frame=valleyAtlas[art],door=dawnResidentialOpenings[art]?.[0];
+ const w=frame?hut.h*frame[2]/frame[3]*Math.min(1,aspect):hut.w;
+ return [hut.x+(frame&&door?(door[0]/frame[2]-.5)*(dawnHutMirrored(hut.id)?-1:1)*w:0),hut.y+1.6];
+}
+function dawnDwellingPathThreshold(hut){
+ const [x,y]=dawnDwellingDoor(hut),art=dawnCottageSource(hut.id),frame=valleyAtlas[art],opening=dawnResidentialOpenings[art]?.[0];
+ return [x,opening&&frame?hut.y-hut.h*Math.max(.015,1-(opening[1]+opening[3]*.88)/frame[3]):y];
+}
+function dawnDwellingRouteContext(hut,all,onlyVisible=false){
+ const trees=sceneryQueue.flatMap(o=>o.leaf?.firstForestBatch??(o.leaf?.foot?[o.leaf]:[])).filter(t=>t.foot&&!introTreeOutside(t)).map(t=>uxy(t.foot));
+ const lots=earthSourceAnchors.flatMap((p,i)=>appearanceStartEras[i]===0||sourceOnField(i)?[uxy(p)]:[]);
+ const buildings=all.filter(o=>!onlyVisible||dawnDecorHutPhase(o.id)).map(o=>{
+  const art=dawnCottageSource(o.id),f=valleyAtlas[art],w=f?o.h*f[2]/f[3]*Math.min(1,aspect):o.w;
+  return {x:o.x,y:o.y,w,h:o.h,id:o.id};
+ });
+ const treeHit=hutRouteCircleIndex(trees,1,1.25,2.35),lotHit=hutRouteCircleIndex(lots,1,1.3,7.4),hutHit=hutRouteBoxIndex(buildings,hut,.50,1.1,.80,1.5),own=buildings.find(o=>o.id===hut.id);
+ const raw=(x,y)=>
+  x<16||x>384||y<114||y>334||
+  (x>15&&dawnHutFieldConflict(x,y))||
+  treeHit(x,y)||lotHit(x,y)||hutHit(x,y)||
+  (own&&Math.abs(x-own.x)<own.w*.50+1.1&&y>own.y-own.h*.80&&y<own.y+.35);
+ const blocked=memoHutRouteProbe(raw);
+ const clear=(a,b)=>{const d=Math.hypot(b[0]-a[0],b[1]-a[1]),n=Math.max(1,Math.ceil(d/1.05));for(let i=0;i<=n;i++){const f=i/n;if(blocked(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f))return false}return true};
+ const findOpen=(p,max=11)=>{
+  if(!blocked(...p))return p;let best=null,min=Infinity;
+  for(let dy=-max;dy<=max;dy+=1.5)for(let dx=-max;dx<=max;dx+=1.5){const r=Math.hypot(dx,dy);if(r>=min||r>max)continue;const q=[p[0]+dx,p[1]+dy];if(!blocked(...q)){best=q;min=r}}
+  return best;
+ };
+ const door=dawnDwellingDoor(hut),start=findOpen(door,7);
+ const roads=valleyRoadPaths().filter(p=>p.length>1);
+ return {blocked,clear,findOpen,start,door,roads};
+}
+function dawnDwellingRoadJoins(c,point){
+ const d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),seen=new Set(),rows=[];
+ const add=p=>{const key=Math.round(p[0]/2)+':'+Math.round(p[1]/2);if(seen.has(key)||c.blocked(...p))return;seen.add(key);rows.push({p,d:d(p,point)})};
+ for(const path of c.roads)for(let j=1;j<path.length;j++){
+  const a=path[j-1],b=path[j],dx=b[0]-a[0],dy=b[1]-a[1],t=clamp01(((point[0]-a[0])*dx+(point[1]-a[1])*dy)/(dx*dx+dy*dy||1));
+  add([a[0]+dx*t,a[1]+dy*t]);add(a);add(b);
+ }
+ rows.sort((a,b)=>a.d-b.d);return rows;
+}
+function dawnDwellingConnect(c,a,b){
+ if(!a||!b)return null;if(c.clear(a,b))return [a,b];
+ const step=2.2,D=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]),L=Math.min(a[0],b[0])-33,R=Math.max(a[0],b[0])+33,T=Math.min(a[1],b[1])-28,B=Math.max(a[1],b[1])+32;
+ const node={ix:0,iy:0,p:a,cost:0,total:D(a,b)},open=new HutRouteOpenExact(node),known=new Map([['0,0',0]]);
+ let end=null;
+ for(let n=0;open.length&&n<1800;n++){
+  const k=open.take();if(k.cost>known.get(k.ix+','+k.iy)+.001)continue;
+  if(D(k.p,b)<step*1.6&&c.clear(k.p,b)){end=k;break}
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+   if(!dx&&!dy)continue;const ix=k.ix+dx,iy=k.iy+dy,p=[a[0]+ix*step,a[1]+iy*step];
+   if(p[0]<L||p[0]>R||p[1]<T||p[1]>B||!c.clear(k.p,p))continue;
+   const key=ix+','+iy,cost=k.cost+step*Math.hypot(dx,dy);
+   if(known.has(key)&&known.get(key)<=cost)continue;
+   known.set(key,cost);open.push({ix,iy,p,cost,total:cost+D(p,b)*1.03,parent:k});
+  }
+ }
+ if(!end)return null;
+ const points=[b];for(let n=end;n;n=n.parent)points.push(n.p);points.reverse();
+ // Simplify only when the complete swept segment is free. Curves are drawn
+ // from the same route, with small bounded rounding around clear corners.
+ const out=[points[0]];for(let i=0;i<points.length-1;){let j=points.length-1;while(j>i+1&&!c.clear(points[i],points[j]))j--;out.push(points[j]);i=j}
+ return out;
+}
+function dawnDwellingRouteFrom(c,waypoints=[]){
+ if(!c.start)return null;const p=[c.start];
+ for(const guide of waypoints){const v=c.findOpen(guide,8);if(!v)return null;const part=dawnDwellingConnect(c,p.at(-1),v);if(!part)return null;p.push(...part.slice(1))}
+ const joins=dawnDwellingRoadJoins(c,p.at(-1));if(!joins.length)return null;
+ let joined=null;
+ // Direct paths are cheap and used first, avoid repeated pathfinding.
+ for(const j of joins.slice(0,14))if(c.clear(p.at(-1),j.p)){joined=[p.at(-1),j.p];break}
+ if(!joined)for(const j of joins.slice(0,6)){joined=dawnDwellingConnect(c,p.at(-1),j.p);if(joined)break}
+ if(!joined)return null;
+ p.push(...joined.slice(1));
+ // The path painter uses these collision-checked sampled arcs, not
+ // unconstrained quadratic interpolation at corners near trunk/house.
+ const smooth=[p[0]];
+ for(let i=1;i<p.length-1;i++){
+  const a=p[i-1],b=p[i],z=p[i+1],d=Math.hypot(a[0]-b[0],a[1]-b[1]),e=Math.hypot(z[0]-b[0],z[1]-b[1]),r=Math.min(2.1,d*.24,e*.24);
+  if(r<.25){smooth.push(b);continue}
+  const u=[b[0]+(a[0]-b[0])*r/d,b[1]+(a[1]-b[1])*r/d],v=[b[0]+(z[0]-b[0])*r/e,b[1]+(z[1]-b[1])*r/e],curve=[u];
+  for(let k=1;k<=5;k++){const f=k/5,g=1-f;curve.push([g*g*u[0]+2*f*g*b[0]+f*f*v[0],g*g*u[1]+2*f*g*b[1]+f*f*v[1]])}
+  if(c.clear(smooth.at(-1),u)&&curve.every((q,k)=>!k||c.clear(curve[k-1],q))&&c.clear(v,z))smooth.push(...curve);else smooth.push(b);
+ }
+ smooth.push(p.at(-1));return smooth.reverse();
+}
+function dawnDwellingGuides(hut,spur=false){
+ const xy=(x,y)=>[x*W/867,y*H/579],door=dawnDwellingDoor(hut);
+ const expected={0:xy(203,335),4:xy(289,306),19:xy(220,402)}[hut.id];
+ if(!expected||Math.hypot(door[0]-expected[0],door[1]-expected[1])>25)return [];
+ if(hut.id===0)return [xy(235,347),xy(267,349),xy(287,354)];
+ if(hut.id===4)return [xy(287,337),xy(287,354)];
+ if(hut.id===19)return spur?[xy(180,402),xy(146,389),xy(104,372)]:[xy(245,405),xy(267,396),xy(305,389)];
+ return [];
+}
+function dawnDwellingSafeRoute(hut,all,spur=false){
+ if(spur&&hut.id!==19)return null;
+ const guides=dawnDwellingGuides(hut,spur);
+ if(spur&&!guides.length)return null;
+ let c=dawnDwellingRouteContext(hut,all),p=guides.length?dawnDwellingRouteFrom(c,guides):null;
+ if(p){dawnDwellingRouteStats.preferred++;if(spur)dawnDwellingRouteStats.spurs++;else dawnDwellingRouteStats.routes++;return p}
+ if(spur)return null;
+ p=dawnDwellingRouteFrom(c);
+ if(!p){
+  c=dawnDwellingRouteContext(hut,all,true);p=dawnDwellingRouteFrom(c);
+ }
+ if(p){dawnDwellingRouteStats.routes++;return p}
+ dawnDwellingRouteStats.failed++;return null;
+}
+function dawnDwellingTrailSpur(hut,all){
+ const key=[plotKey,hut.id,hut.x,hut.y,...all.flatMap(h=>[h.id,h.x,h.y])].join(':');
+ if(dawnDwellingSpurCache.has(key))return dawnDwellingSpurCache.get(key);
+ const p=dawnDwellingSafeRoute(hut,all,true);
+ dawnDwellingSpurCache.set(key,p);
+ if(dawnDwellingSpurCache.size>8)dawnDwellingSpurCache.delete(dawnDwellingSpurCache.keys().next().value);
+ return p;
+}
+window.iskraDawnDwellingPathStats=()=>({...dawnDwellingRouteStats,visible:visibleDawnHutTrails().paths.map(p=>({lot:p.hutLot,spur:!!p.hutSpur,points:p.length,start:p[0],end:p.at(-1)}))});
+/* Doorside torches are at the entrance shoulder, outside path centre;
+ * use the immutable existing flame texture and shadow stamp. */
+function dawnDwellingTorchSites(){
+ if(epoch!==0||s.c.world!==0||darkness<.18)return [];
+ const all=dawnHutDecorPlan(),out=[];
+ for(const a of all){
+  if((a.id!==4&&a.id!==19)||dawnDecorHutPhase(a.id)!==4)continue;
+  const [x,y]=dawnDwellingDoor(a),f=valleyAtlas[dawnCottageSource(a.id)],w=a.h*(f?f[2]/f[3]:1)*Math.min(1,aspect);
+  // Feet just outside the front silhouette; the pole sits to the side of
+  // the actual center of the doorway, never blocking a visitor.
+  const pad=Math.max(2.8,w*.17),side=a.id===19?-1:1;
+  out.push([x+side*pad,y+1.85,Math.max(3.8,historicTorchHeight(y)*.88),430+a.id]);
+ }
+ return out;
+}
+function paintDawnDwellingTorches(t,flood){
+ for(const [x,y,h,id] of dawnDwellingTorchSites())paintHistoricTrailTorch(x,y,h,t,id,flood);
+}
+
 const dawnHutTrailCache=new Map()
 function dawnHutTrail(hut,all){
- const approach=dawnHutDoorApproach(hut),key=[plotKey,hut.id,hut.x,hut.y,...approach,...all.flatMap(a=>[a.x,a.y])].join(':')
+ const approach=dawnHutDoorApproach(hut),key=[plotKey,hut.id,hut.x,hut.y,...approach,...all.flatMap(a=>[a.x,a.y,epoch===0?Number(!!dawnDecorHutPhase(a.id)):0])].join(':')
  if(dawnHutTrailCache.has(key))return dawnHutTrailCache.get(key)
+ if(epoch===0&&s.c.world===0){
+  const route=dawnDwellingSafeRoute(hut,all);
+  if(route?.length>1){if(dawnHutTrailCache.size>=24)dawnHutTrailCache.delete(dawnHutTrailCache.keys().next().value);dawnHutTrailCache.set(key,route);return route}
+  dawnDwellingRouteStats.fallback++;
+ }
  const optimize=window.iskraHutRouteHeapOptOut!==true;const started=performance.now();hutRouteColdStats.main++;try{
  let near=Infinity,join=null
  for(const path of streets)for(let i=1;i<path.length;i++){
@@ -42956,17 +43166,18 @@ function paint_paintDawnHutPaths(q){
   let geometry=dawnHutPathGeometry.get(p)
   if(!geometry){
    geometry=new Path2D();geometry.moveTo(...p[0])
-   for(let k=1;k+1<p.length;k++){
+   if(epoch===0&&s.c.world===0&&p.hutLot!==undefined){for(let k=1;k<p.length;k++)geometry.lineTo(...p[k])}else for(let k=1;k+1<p.length;k++){
     const [x,y]=p[k],[u,v]=p[k+1]
     geometry.quadraticCurveTo(x,y,(x+u)/2,(y+v)/2)
    }
    geometry.lineTo(...p.at(-1));dawnHutPathGeometry.set(p,geometry)
   }
   q.save();q.lineJoin='round';q.lineCap='round'
-  q.strokeStyle=snow>.4?'#b8b8b977':'#88744d79';q.lineWidth=2.3;q.stroke(geometry)
-  q.strokeStyle=snow>.4?'#d1c7b78a':'#b59d64a2';q.lineWidth=1.2;q.stroke(geometry)
+  const localDepth=epoch===0&&s.c.world===0?Math.max(.70,Math.min(1.17,.64+.35*roadDepth((p[0][1]+p.at(-1)[1])*.5))):1;
+  q.strokeStyle=snow>.4?'#b8b8b977':'#88744d79';q.lineWidth=2.3*localDepth;q.stroke(geometry)
+  q.strokeStyle=snow>.4?'#d1c7b78a':'#b59d64a2';q.lineWidth=1.2*localDepth;q.stroke(geometry)
   const soil=firstSoilPattern(q)
-  if(soil){q.globalAlpha*=.73*(1-.75*snow);q.strokeStyle=soil;q.lineWidth=1.43;q.stroke(geometry)}
+  if(soil){q.globalAlpha*=.73*(1-.75*snow);q.strokeStyle=soil;q.lineWidth=1.43*localDepth;q.stroke(geometry)}
   q.restore()
  }
 }
@@ -44203,6 +44414,7 @@ function paintGroundDepth(t,ms,flood,historic){
   pushMeadowTypedDepth(H,'left-river-boulder',7,null,8)
   if(dawnFX.active()||(epoch===1&&s.c.world===0))pushMeadowTypedDepth(H,'dawn-native-foreground-rock',8,null,8)
  }
+ if(historic)window.iskraQueueDawnYeti?.(add,flood,t);
  if(historic)queueHanDroughtWind(t,add,flood);
  const sortedDepth=sortMeadowDepth(queue)
  meadowActorLighting=historic&&!flood?true:null
@@ -49758,7 +49970,7 @@ function graphClick(e){
   if(Math.abs(x-u)<=Math.max(.63*w,34*W/(r.width*z))&&y>=v-h-12*H/(r.height*z)&&y<=v+20*H/(r.height*z))
    return [x,y,'cast',0]
  }
- if(apparition&&dist(apparition.x,apparition.y-6)<24)return [x,y,"secret"]
+ if(apparition&&(apparition.i===5?window.iskraDawnYetiV5?.hit(apparition,x,y):dist(apparition.x,apparition.y-6)<24))return [x,y,"secret"]
  if(guestPoint&&dist(...guestPoint)<19)return [x,y,'visitor']
  if(meadowWonderHit?.kind==='sky'&&wonderHitAt(x,y))return [x,y,'wonder',meadowWonderHit.id]
  const aerial=airTargetAt(x,y,r.width*z,r.height*z);if(aerial)return [x,y,'air',aerial]
@@ -57907,6 +58119,7 @@ function paintTrailDayLamp(id,x,y,h){
 }
 function lamps(t,flood){
  lightWellStream()
+ if(epoch===0&&s.c.world===0){paintDawnDwellingTorches(t,flood);return}
  if(epoch<1)return
  const historical=historicalEarth()
  const spots=historical?historicTrailLamps():streets.filter(r=>r.kind!=='path'&&r.length>14).map(r=>{
