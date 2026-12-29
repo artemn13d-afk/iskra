@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V84"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V86"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -10396,7 +10396,32 @@ function floodPuddleTexture(variant,night,road){
  q.strokeStyle=night?'#7896a850':'#c6d6c867';q.lineWidth=.86;q.stroke(outline)
  const pair={water:c,fringe};floodPuddleSprites.set(key,pair);return pair
 }
-function floodPuddleStrength(tail,index){
+// V85: drying accumulates exposure, not current weather multiplied by
+ // the entire age. A cloud or a calm interval cannot resurrect an already
+ // dried puddle. Reconstruct the same history on reload from game slots.
+ const floodPuddleDryState={owner:null,era:-1,end:0,at:0,age:0,shown:0,rate:1};
+ function puddleDryRate(code,temp,wind,night){
+  const wet=[3,4,5,10,wetSnowCode,snowShowerCode,freezingRainCode,grainWeatherCode].includes(code)||snowWeatherCodes.includes(code);
+  if(wet)return .25;
+  const sun=(code===0||code===7||code===11)?1-clamp01(night):0;
+  return Math.max(.45,Math.min(3.2,.82+.50*sun+.70*clamp01((temp-8)/28)+.87*clamp01((Math.abs(wind)-.34)/.53)+(code===7?.50:0)));
+ }
+ function puddleWeatherRate(at,live=false){
+  const code=live?visibleAir():air(skyCycle(at),at),temp=weatherAirTemperature(at,code),wind=weatherWindStrength(code,live?lastEvent:-1,at),night=dusk(at);
+  return puddleDryRate(code,temp,wind,night);
+ }
+ function floodPuddleEffectiveTail(end,now){
+  const tail=(now-end)/1000;if(tail<=0)return tail;
+  const z=floodPuddleDryState;
+  if(z.owner!==s.c||z.era!==epoch||z.end!==end||z.at>now){z.owner=s.c;z.era=epoch;z.end=end;z.at=end;z.age=0;z.shown=0;z.rate=1}
+  // Actual weather samples are cached in 1s steps; a load/tab return uses
+  // a bounded reconstruction in 4s steps, no per-frame loop over history.
+  if(now-z.at>4000){while(z.at+1000<=now&&z.age<56){const dt=Math.min(4000,Math.floor((now-z.at)/1000)*1000),mid=z.at+dt*.5;z.rate=puddleWeatherRate(mid,false);z.age+=dt/1000*z.rate;z.at+=dt}}
+  else if(now-z.at>=1000){const dt=Math.floor((now-z.at)/1000)*1000;z.rate=puddleWeatherRate(now,true);z.age+=dt/1000*z.rate;z.at+=dt}
+  return z.shown=Math.max(z.shown,Math.min(56,z.age+Math.max(0,now-z.at)/1000*z.rate));
+ }
+ window.iskraFloodPuddleDrying=()=>({age:floodPuddleDryState.age,rate:floodPuddleDryState.rate,end:floodPuddleDryState.end});
+ function floodPuddleStrength(tail,index){
  const lifetime=[39,54,43,48,42,55][index]
  const f=clamp01((tail-5)/(lifetime-5))
  const surface=1-f*f*(3-2*f)
@@ -10406,9 +10431,10 @@ function floodPuddleStrength(tail,index){
 function paintFloodPuddles(t,city){
  // The finished disaster remains in save data until the next event. Using
  // its end time works across reloads without creating a new gameplay timer.
- const end=s.weatherEnd,tail=(clockNow()-end)/1000
- if(s.c.world!==0||s.weather!==0||!(end>0)||tail<-5.5||tail>=56)return
- const flood=tail<0?floodState(eventSeconds(0)+tail):null
+ const end=s.weatherEnd,now=clockNow(),realTail=(now-end)/1000
+ if(s.c.world!==0||s.weather!==0||!(end>0)||realTail<-5.5||realTail>=240)return
+ const tail=floodPuddleEffectiveTail(end,now);if(tail>=56)return;
+ const flood=realTail<0?floodState(eventSeconds(0)+realTail):null
  const list=floodPuddleSites[Number(city)],alpha=ctx.globalAlpha
  const dark=clamp01(darkness),night=dark>.55,quiet=calamityReduced()
  for(let j=0;j<list.length;j++){
@@ -16596,8 +16622,8 @@ function drawFinishedSource(q,im,x,y,w,h,tone='none'){
  // Grade the source identity once; weather/solar tone can still vary every frame.
  const art=sourceSurfaceArt(im);drawTonedSprite(q,epoch===0&&s.c.world===0?dawnFinishedArt(art):art,x,y,w,h,tone)
 }
-function houseLightSpec(im,i,nightOverride=null){
- const v=earthVisual(),first=s.c.world===0&&epoch===0,cycle=first?null:mapDayCycle()
+function houseLightSpec(im,i,nightOverride=null,visualOverride=null){
+ const v=visualOverride||earthVisual(),first=s.c.world===0&&epoch===0,cycle=first?null:mapDayCycle()
  let season=Math.max(0,earthSeasonNames.indexOf(v.a.key)),next=Math.max(0,earthSeasonNames.indexOf(v.b.key)),shift=Math.round(v.t*8)/8
  // The saturated blend is exactly the next season's plate; likewise a
  // zero mix never depends on which seasonal textures are queued.
@@ -17007,6 +17033,17 @@ function stepHouseLightWarm(deadline){
    if(stable.key!==row.signature)continue
    if(!row.window){row.window=true;valleyIndoorTexture(row.im);wakeHouseLightWarm();return}
    const cache=houseLightBank(row.im),parts=dawnWarmLightKeyParts(stable)
+   // Near the season boundary prepare exactly the next existing 1/8
+   // palette grade (not a new quantization) at the current light band.
+   if(!window.iskraV85CacheOff&&!activeFirstIce()){
+    const time=seasonTime(),n=Math.floor(time),f=time-n,from=earthSeasonNames[n%4],to=earthSeasonNames[(n+1)%4];
+    if(f>=EARTH_WARM_START&&f<.995){
+     const phase=f<EARTH_BLEND_START?0:seasonEase((f-EARTH_BLEND_START)/(1-EARTH_BLEND_START));
+     const step=Math.min(8,Math.round(phase*8)+1)/8;
+     const spec=houseLightSpec(row.im,i,center/8,{a:{key:from},b:{key:to},t:step});
+     if(!cache.has(spec.key)&&(!candidate||candidate.distance>1.5))candidate={spec,cache,distance:1.5,signature:row.signature};
+    }
+   }
    for(let bin=0;bin<=8;bin++){
     const night=bin/8,key=dawnWarmLightKey(stable,night,parts)
     if(cache.has(key))continue
@@ -20132,7 +20169,7 @@ const dawnLightFrames=new Map(),dawnLightScratch=new Map(),dawnLightEdges=new Ma
  }
  function dawnDrawPublished(slot,g){
   if(slot.bitmap)dawnSourceOpt.bitmapHits++
-  ctx.drawImage(slot.bitmap||slot.q.canvas,g.x,g.y,g.w,g.h)
+  if(!slot.bitmap||!v85RepeatBlit(slot.bitmap,[g.x,g.y,g.w,g.h],slot.bitmap,'source'))ctx.drawImage(slot.bitmap||slot.q.canvas,g.x,g.y,g.w,g.h)
  }
 let dawnLightFrameBytes=0,dawnLightOwner=null,dawnLightEra=-1,dawnLightWorld=-1,dawnLightOrdinal=0,dawnLightFrameNumber=0
 function dawnLightFrameSide(g){
@@ -31855,13 +31892,67 @@ function paintHistoricForegroundTrees(v,flood,slot=-1){
 // surface at most; fallback for camera motion or very large backing store.
 const valleyPlateScreen={canvas:null,draw:null,plate:null,matrix:null,valid:false,blend:false,next:null};
 const valleyBlendV81Stats={frames:0,bakes:0,hits:0,skips:0,pixels:0,peakBakeMs:0};
-function valleyBlendV81ResetNext(){
+// ISKRA_V85_SEASON_AHEAD: prepare both exact transition endpoints and
+ // the new steady plate before the season changes. Bounded and idle only.
+ const v85SeasonBank={owner:null,era:-1,w:0,h:0,key:null,rows:new Map(),done:new Set(),queued:false,at:-Infinity,hits:0,bakes:0,bytes:0};
+ function v85SeasonDiscard(){
+  const v=v85SeasonBank;for(const r of v.rows.values()){r.canvas.width=0;r.canvas.height=0}
+  v.rows.clear();v.done.clear();v.bytes=0;v.key=null
+ }
+ function v85SeasonMatch(r,raw,grade,m,w,h,kind){
+  const k=r?.matrix;return !!(r?.valid&&r.plate===raw&&r.grade===grade&&r.canvas.width===w&&r.canvas.height===h&&k&&k.a===m.a&&k.b===m.b&&k.c===m.c&&k.d===m.d&&k.e===m.e&&k.f===m.f&&r.blend===(kind==='blend'))
+ }
+ function v85SeasonTake(r,raw,grade,m,w,h,kind){
+  const z=v85SeasonBank;if(z.owner!==s.c||z.era!==epoch)return false;
+  for(const [key,p] of z.rows){if(!v85SeasonMatch(p,raw,grade,m,w,h,kind))continue;
+   z.rows.delete(key);z.bytes-=p.canvas.width*p.canvas.height*4;
+   if(r.canvas&&r.canvas!==p.canvas){r.canvas.width=0;r.canvas.height=0}
+   Object.assign(r,p);z.hits++;return true
+  }
+  return false
+ }
+ function v85SeasonAhead(ms){
+  const z=v85SeasonBank;
+  if(window.iskraV85CacheOff||s.c.world!==0||epoch>1||!booted||document.hidden||overlayPause||!visualWarmResumeAllowed()||typeof requestIdleCallback!=='function')return;
+  if(z.owner!==s.c||z.era!==epoch||z.w!==map.width||z.h!==map.height){v85SeasonDiscard();z.owner=s.c;z.era=epoch;z.w=map.width;z.h=map.height}
+  if(z.queued||ms-z.at<250)return;z.at=ms;
+  const season=seasonWarmState();if(!season){const t=seasonTime();if(z.key&&Math.floor(t)>parseInt(z.key,10)&&t%1>.05)v85SeasonDiscard();return}
+  if(!historicalEarth()||map.width*map.height>1600000||!map.width||!map.height)return;
+  const key=season.n+'/'+season.key+'/'+Number(cinematicGradeOn());
+  if(z.key!==key){v85SeasonDiscard();z.key=key}
+  if(z.done.size>=3)return;
+  const before=preloadEarthSet(earthSeasonNames[season.n%4]),after=preloadEarthSet(season.key);
+  if(!earthSceneAvailable(before)||!earthSceneAvailable(after))return;
+  z.queued=true;requestIdleCallback(deadline=>{
+   z.queued=false;
+   if(deadline.timeRemaining()<11||document.hidden||mobileControlsBusy(performance.now())||mobileInputPending()||!visualWarmResumeAllowed()||
+    z.owner!==s.c||z.era!==epoch||z.w!==map.width||z.h!==map.height||z.key!==key||seasonWarmState()?.n!==season.n)return;
+   const w=z.w,h=z.h,m=ctx.getTransform(),limit=(mobileMeadow.matches?6:14)*1048576;
+   if(m.b||m.c||m.e||m.f||Math.abs(m.a*W-w)>.001||Math.abs(m.d*H-h)>.001||ctx.imageSmoothingQuality!=='high'||!ctx.imageSmoothingEnabled||z.bytes+w*h*4>limit)return;
+   const next=[['a',before,'blend'],['b',after,'blend'],['steady',after,'steady']].find(([id])=>!z.done.has(id));if(!next)return;
+   const [id,art,kind]=next,raw=art.terrain,grade=cinematicGradeOn()?cinematicSeasonFilter(art.key):'none';
+   if(!raw?.naturalWidth)return;
+   if(v85SeasonMatch(valleyPlateScreen,raw,grade,m,w,h,kind)||v85SeasonMatch(valleyPlateScreen.next,raw,grade,m,w,h,kind)){z.done.add(id);return}
+   const r={};
+   if(kind==='blend'){
+    const c=valleyBlendV81Endpoint(r,raw,art.key,grade,m,w,h);if(!c)return;
+   }else{
+    const c=r.canvas=document.createElement('canvas');c.width=w;c.height=h;const q=r.draw=c.getContext('2d');
+    q.setTransform(m);q.imageSmoothingEnabled=true;q.imageSmoothingQuality='high';q.filter=grade;paintOpaqueSeason(q,raw,null,0);q.filter='none';
+    Object.assign(r,{plate:raw,grade,matrix:m,valid:true,blend:false,quality:'high',smooth:true});
+   }
+   z.rows.set(id,r);z.done.add(id);z.bytes+=w*h*4;z.bakes++;
+  });
+ }
+ window.iskraV85SeasonBank=()=>({entries:v85SeasonBank.rows.size,bytes:v85SeasonBank.bytes,bakes:v85SeasonBank.bakes,hits:v85SeasonBank.hits});
+ function valleyBlendV81ResetNext(){
  const p=valleyPlateScreen;
  if(p.next?.canvas){p.next.canvas.width=0;p.next.canvas.height=0}
  p.next=null;
  if(p.blend){p.valid=false;p.blend=false}
 }
 function valleyBlendV81Endpoint(r,raw,season,grade,m,w,h){
+ if(v85SeasonTake(r,raw,grade,m,w,h,'blend'))return r.canvas;
  if(!r.canvas){r.canvas=document.createElement('canvas');r.draw=r.canvas.getContext('2d')}
  const c=r.canvas,q=r.draw;
  if(c.width!==w||c.height!==h){c.width=w;c.height=h;r.valid=false}
@@ -31920,6 +32011,7 @@ function paintValleyPlate(plate,next,t,visual=null){
  }
  releaseCinematicTerrain()
  const p=valleyPlateScreen,m=ctx.getTransform(),w=map.width,h=map.height
+ v85SeasonTake(p,plate,grade,m,w,h,'steady');
  if(!p.canvas){p.canvas=document.createElement('canvas');p.draw=p.canvas.getContext('2d')}
  const c=p.canvas,q=p.draw
  if(c.width!==w||c.height!==h){c.width=w;c.height=h;p.valid=false}
@@ -32548,7 +32640,42 @@ function v82GroundBlit(im,src,dst){
  v82Blit(c,g);return true
 }
 // V84: same high-quality native resample for the immutable I-era warehouse.
-function v84StoreBlit(im,dst){
+// ISKRA_V85_NATIVE_DRAW_BANK. No change to sprite, angle, alpha, blur, resolution,
+ // transform, clip or layer order. Only reuse the identical resampling.
+ const v85DrawBank={rows:new Map(),seen:new Map(),ids:new WeakMap(),next:0,owner:null,era:-1,w:0,h:0,bytes:0,frame:-1,bakesFrame:0,hits:0,bakes:0,misses:0,evicted:0};
+ function v85DrawBankClear(){
+  const z=v85DrawBank;for(const r of z.rows.values()){r.canvas.width=0;r.canvas.height=0}
+  z.rows.clear();z.seen.clear();z.ids=new WeakMap();z.next=0;z.bytes=0;z.frame=-1;z.bakesFrame=0;
+ }
+ function v85DrawBankContext(){
+  const z=v85DrawBank;
+  if(z.owner!==s.c||z.era!==epoch||z.w!==map.width||z.h!==map.height){v85DrawBankClear();z.owner=s.c;z.era=epoch;z.w=map.width;z.h=map.height}
+  if(z.frame!==bakedTreeRenderFrame){z.frame=bakedTreeRenderFrame;z.bakesFrame=0}
+  return z
+ }
+ function v85RepeatBlit(im,dst,owner=im,kind='static'){
+  if(epoch!==0||s.c.world!==0||window.iskraV85CacheOff||!im?.width||!im?.height||!owner)return false;
+  const g=v82RasterGeometry(dst);if(!g||g.width*g.height>180000)return false;
+  const z=v85DrawBankContext(),norm=v=>Math.round(v*1e8)/1e8;
+  let id=z.ids.get(owner);if(id===undefined){id=++z.next;z.ids.set(owner,id)}
+  const key=[kind,id,g.width,g.height,norm(g.tx),norm(g.ty),norm(g.dw),norm(g.dh),+g.smooth,g.quality].join('/');
+  let row=z.rows.get(key);if(row){z.rows.delete(key);z.rows.set(key,row);z.hits++;v82Blit(row.canvas,g);return true}
+  z.misses++;const was=z.seen.get(key);z.seen.delete(key);z.seen.set(key,z.frame);
+  while(z.seen.size>512)z.seen.delete(z.seen.keys().next().value);
+  // One-off animation/light states use the unchanged native renderer. A
+  // repeated state earns its cache only on another frame; bound warm work.
+  if(was===undefined||was===z.frame||z.frame-was>120||z.bakesFrame>=2||!visualWarmResumeAllowed())return false;
+  const bytes=g.width*g.height*4,limit=(mobileMeadow.matches?4:8)*1048576;
+  if(bytes>limit*.25)return false;
+  while(z.rows.size&&(z.rows.size>=160||z.bytes+bytes>limit)){
+   const k=z.rows.keys().next().value,e=z.rows.get(k);z.rows.delete(k);z.bytes-=e.bytes;e.canvas.width=0;e.canvas.height=0;z.evicted++;
+  }
+  const canvas=document.createElement('canvas');canvas.width=g.width;canvas.height=g.height;
+  try{v82Endpoint(canvas,im,[0,0,im.width,im.height],g)}catch{canvas.width=0;canvas.height=0;return false}
+  z.rows.set(key,{canvas,bytes});z.bytes+=bytes;z.bakes++;z.bakesFrame++;v82Blit(canvas,g);return true
+ }
+ window.iskraV85DrawBank=()=>({entries:v85DrawBank.rows.size,bytes:v85DrawBank.bytes,hits:v85DrawBank.hits,bakes:v85DrawBank.bakes,misses:v85DrawBank.misses,evicted:v85DrawBank.evicted});
+ function v84StoreBlit(im,dst){
  const g=v82RasterGeometry(dst);if(!g||!im?.width||!im?.height)return false;
  const r=v82RasterRow('storeI',g,1);if(!r)return false;const c=r.surfaces[0];
  if(r.a!==im){v82Endpoint(c,im,[0,0,im.width,im.height],g);r.a=im;v82RasterStats.storeBakes=(v82RasterStats.storeBakes||0)+1}
@@ -37428,7 +37555,7 @@ function paintDawnShadowJoin(q,rim,g,ray,strength){
  if(q===ctx&&hanNightSourceContactCapture){hanNightSourceContactRecord(q,mask,g,strength);return}
  if(q===ctx&&epoch===0&&s.c.world===0&&!decorGLShadowOptIn&&!window.iskraSourceShadowAlphaOptOut){
   const before=q.globalAlpha;q.globalAlpha=before*strength;
-  try{if(window.iskraSourceShadowTraceDraw)window.iskraSourceShadowTraceDraw('Тень: draw contact',q,mask,g.x,g.y,g.w,g.h*1.18);else q.drawImage(mask,g.x,g.y,g.w,g.h*1.18)}
+  try{if(!v85RepeatBlit(mask,[g.x,g.y,g.w,g.h*1.18],mask,'contact')){if(window.iskraSourceShadowTraceDraw)window.iskraSourceShadowTraceDraw('Тень: draw contact',q,mask,g.x,g.y,g.w,g.h*1.18);else q.drawImage(mask,g.x,g.y,g.w,g.h*1.18)}}
   finally{q.globalAlpha=before}
   return
  }
@@ -37915,8 +38042,10 @@ function paintDawnSourceShadow(i,im,x,y,side,lights,t=performance.now()/1000){
   const p=dawnShadowDirection(light,x,y,rx,ry),cast=dawnUnifiedCast(i,caster,m,p,light.lunar,soft)
   ctx.globalAlpha=opacity*a
   if(!window.iskraSourceShadowLeaseOptOut)retainBuildingShadow(cast.c)
-  if(window.iskraSourceShadowTraceDraw)window.iskraSourceShadowTraceDraw('Тень: draw cast',ctx,cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
-  else ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+  if(!v85RepeatBlit(cast.c,[cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy],cast,'source-cast')){
+   if(window.iskraSourceShadowTraceDraw)window.iskraSourceShadowTraceDraw('Тень: draw cast',ctx,cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+   else ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+  }
   if(spinning){
    if(window.iskraSourceShadowTraceRotor)window.iskraSourceShadowTraceRotor(ctx,g.w/288,p.x,p.y,1)
    else window.dawnRotor.cast(ctx,g.w/288,p.x,p.y,1)
@@ -39984,7 +40113,7 @@ function paintDawnHutGroundCast(raw,dst,id,art,mirror,lights,diffuse,diffuseMix,
   const p=dawnShadowDirection(light,x,y,1,1),cast=dawnUnifiedCast(-1,c,m,p,light.lunar,soft)
   retainBuildingShadow(cast.c);ctx.globalAlpha=opacity*a
   if(decorGLShadowOptIn)decorGLShadowDraw(ctx,cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
-  else ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
+  else if(!v85RepeatBlit(cast.c,[cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy],cast,'decor'))ctx.drawImage(cast.c,cast.left*dx,cast.top*dy,cast.c.width*dx,cast.c.height*dy)
   frame.casts.push({cast,a});record.dir.push([p.x,p.y,a,light===diffuse?'diffuse':light.lunar?'moon':'sun'])
   strongest=Math.max(strongest,a);dawnHutShadeStats.casts++
  }
@@ -40068,7 +40197,7 @@ function paintConstructionStageShadow(im,dst,skyLights,opacity=ctx.globalAlpha,s
   if(a<.002)return;
   const ray=dawnShadowDirection(light,x,y,1,1);ctx.globalAlpha=opacity*a;
   if(epoch===1&&!decorGLShadowOptIn)hanStaticCast(im,m,ray,!!light.lunar,soft,[dx,dy]);
-  else{const mask=dawnUnifiedCast(-1,im,m,ray,!!light.lunar,soft);if(!decorGLShadowOptIn&&!window.iskraDecorShadowLeaseOptOut)retainBuildingShadow(mask.c);if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);else ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);}
+  else{const mask=dawnUnifiedCast(-1,im,m,ray,!!light.lunar,soft);if(!decorGLShadowOptIn&&!window.iskraDecorShadowLeaseOptOut)retainBuildingShadow(mask.c);if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);else if(!v85RepeatBlit(mask.c,[mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy],mask,'decor'))ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);}
   strongest=Math.max(strongest,a);
  };
  for(const light of skyLights){if(light.alpha<=.002)continue;const soft=Math.max(lightShadowCover(light.soft,cover),night*.45);cast(light,Math.min(.65,soft),Math.min(.68,Math.max(valleyCastCover(light.alpha*shadeLightVisibility(soft,cover)),floor*light.alpha*light.alpha/(sum||1))*direct));}
@@ -40168,7 +40297,7 @@ if(m&&!decorGLShadowOptIn&&!window.iskraDecorShadowLeaseOptOut)retainBuildingSha
    if(a<.002)continue
    const ray=dawnShadowDirection(light,x,y,1,1)
    ctx.globalAlpha=opacity*a
-   if(epoch===1&&!decorGLShadowOptIn)hanStaticCast(im,m,ray,light.lunar,soft,[dx,dy]);else {const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft);if(!decorGLShadowOptIn&&!window.iskraDecorShadowLeaseOptOut)retainBuildingShadow(mask.c);if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);else ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);}
+   if(epoch===1&&!decorGLShadowOptIn)hanStaticCast(im,m,ray,light.lunar,soft,[dx,dy]);else {const mask=dawnUnifiedCast(-1,im,m,ray,light.lunar,soft);if(!decorGLShadowOptIn&&!window.iskraDecorShadowLeaseOptOut)retainBuildingShadow(mask.c);if(decorGLShadowOptIn)decorGLShadowDraw(ctx,mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);else if(!v85RepeatBlit(mask.c,[mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy],mask,'decor'))ctx.drawImage(mask.c,mask.left*dx,mask.top*dy,mask.c.width*dx,mask.c.height*dy);}
    strongest=Math.max(strongest,a)
   }
   ctx.globalAlpha=opacity
@@ -41464,6 +41593,7 @@ function seasonWarmState(){
 }
 function queueSeasonWarm(ms){
  if(!visualWarmResumeAllowed())return;
+ v85SeasonAhead(ms);v85WeatherWarm(ms);
  if(mobileGroundAsync()){
   if(ms-seasonWarmAt<85)return
   seasonWarmAt=ms
@@ -41629,6 +41759,8 @@ function paintTwilightValleyGrade(){
  ctx.fillStyle=evening?'#e98b65':'#fbd08d';ctx.fillRect(-W,-H,3*W,3*H);ctx.restore();
 }
 function drawWorldFrame(ms,animate){
+ if(v85DrawBank.rows.size&&(v85DrawBank.owner!==s.c||v85DrawBank.era!==epoch||epoch!==0||s.c.world!==0))v85DrawBankClear();
+ if(v85SeasonBank.rows.size&&(v85SeasonBank.owner!==s.c||v85SeasonBank.era!==epoch||epoch>1||s.c.world!==0))v85SeasonDiscard();
  if(v82RasterSlots.size&&(epoch>1||s.c.world!==0||[...v82RasterSlots.values()].some(r=>r.owner!==s.c||r.era!==epoch)))v82RasterClear();
 if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!==s.c||window.iskraHanSeasonalStableOptOut))hanSeasonalStableClear();
  if(foregroundMoonOwner&&(foregroundMoonOwner!==s.c||epoch!==0||s.c.world!==0))resetForegroundMoonBanks()
@@ -42238,8 +42370,14 @@ const dawnCopiedHuts=Object.freeze([
  {id:17,art:0,from:0,point:[660,412],survey:[869,583]},
  {id:18,art:4,from:13,point:[690,348],survey:[869,583]}
 ])
-function dawnCottageSource(id){return dawnCopiedHuts.find(h=>h.id===id)?.art??id}
-function dawnCottageStyleLot(id){return dawnCopiedHuts.find(h=>h.id===id)?.from??id}
+// ISKRA_V86_PRIMITIVE_DWELLINGS — replace exactly the two red-box I-era houses.
+// IDs 4 / 12 keep their world anchor, separate income gates, path geometry
+// and builder phases; the arrow-referenced round hut (1) / tent (0) bring
+// the existing four seasonal plates, three construction phases, night
+// entrance glow and matching silhouette/contact shadows automatically.
+const dawnPrimitiveRedrawLots=Object.freeze({4:1,12:0});
+function dawnCottageSource(id){return (epoch===0&&s.c.world===0?dawnPrimitiveRedrawLots[id]:undefined)??dawnCopiedHuts.find(h=>h.id===id)?.art??id}
+function dawnCottageStyleLot(id){return (epoch===0&&s.c.world===0?dawnPrimitiveRedrawLots[id]:undefined)??dawnCopiedHuts.find(h=>h.id===id)?.from??id}
 // Reserve the native field even before it is built, including the path.
 // This does not read the crop's animation or require the wheat addon.
 const dawnHutFieldRect=()=>window.iskraWheatFieldBounds?.()??[1049*W/1536+44,972*H/1024-74,75,82]
@@ -42356,6 +42494,13 @@ function dawnHutDecorPlan(){
  if(epoch===0){
   for(const hut of chosen){const scale=hut.id===1?1.40:1.43;hut.h*=scale;hut.w*=scale}
   dawnCopyTargets(chosen,roads)
+  for(const hut of chosen){
+   const art=dawnPrimitiveRedrawLots[hut.id];if(art===undefined)continue;
+   const f=valleyAtlas[art];
+   // Match the native photographic aspect at the planned depth; the very
+   // slightly wider tent fits in the same original footprint without warp.
+   hut.h=Math.min(hut.h,hut.w*f[3]/f[2]);
+  }
  }
  // Match the near cottages' window scale to the upper row, without moving the lots.
  if(epoch===1){
@@ -56900,7 +57045,13 @@ function paintWeatherAtmosphereNative(t,w,night,amount){
 }
 // Separate near, middle and distant rain. Paths are batched by depth, not drawn drop by drop.
 const rainProfiles={3:[40,50,24,82],4:[145,186,91,149],5:[168,218,108,169],[freezingRainCode]:[45,63,29,92]}
-function paintRain(t,night,w,q=ctx,quiet=calamityReduced()){
+const v85RainBank=[[],[],[]];
+ function v85RainSeed(j,k){
+  const a=v85RainBank[k];let seed=a[j];if(seed)return seed;
+  let hash=Math.imul(j+71+k*421,0x9e3779b1);hash=Math.imul(hash^(hash>>>16),0x85ebca6b);hash=(hash^(hash>>>13))>>>0;
+  seed=[hash&2047,(hash>>>14)&2047,.66+((hash>>>25)&127)*.0042];if(j<1024)a[j]=seed;return seed;
+ }
+ function paintRain(t,night,w,q=ctx,quiet=calamityReduced()){
  if(quiet)return
  const p=rainProfiles[w],narrow=map.clientWidth<500,alpha=q.globalAlpha
  const density=(narrow?.79:1)*(1+.50*precipitationBurst(w))
@@ -56912,10 +57063,9 @@ function paintRain(t,night,w,q=ctx,quiet=calamityReduced()){
   q.globalAlpha=alpha*(.25+.13*k)*(1-.18*night)
   q.strokeStyle=w===freezingRainCode?(k?'#effdff':'#a9d8ff'):(k?'#dceefa':'#c6daea');q.lineWidth=.21+k*.135;q.lineCap='round';q.beginPath()
   for(let j=0;j<n;j++){
-   let hash=Math.imul(j+71+k*421,0x9e3779b1);hash=Math.imul(hash^(hash>>>16),0x85ebca6b);hash=(hash^(hash>>>13))>>>0
-   const z=.66+((hash>>>25)&127)*.0042
-   const x=blizzardWrap((hash&2047)*(W+38)/2048+wind*(w===3?8:27)*z,W+38)-19
-   const y=blizzardWrap(((hash>>>14)&2047)*(H+32)/2048+t*p[3]*depth*z,H+32)-16
+   const [seedX,seedY,z]=v85RainSeed(j,k);
+   const x=blizzardWrap(seedX*(W+38)/2048+wind*(w===3?8:27)*z,W+38)-19
+   const y=blizzardWrap(seedY*(H+32)/2048+t*p[3]*depth*z,H+32)-16
    const L=(w===3?3.2:5.8)*depth*z,D=L*(w===3?.07:.13+.15*gust)
    q.moveTo(x,y);q.lineTo(x-D,y-L)
   }
@@ -57371,7 +57521,38 @@ function paintDistantLightning(t,weights,night,q=ctx){
 }
 window.iskraDistantLightning=()=>{const p=distantLightningWindow(clockNow(),visualWeatherTarget(),weatherMixAt());return {...farLightningStats,active:!!p,pose:p,flash:p?distantLightningEnvelope(p.age,p.slot):0}}
 let v82VeilStrip=null;
-function v82WeatherVeils(weights,night){
+const v85WeatherAhead={owner:null,era:-1,key:null,jobs:[],queued:false,at:-Infinity,warmed:0};
+ function v85WeatherWarm(ms){
+  const z=v85WeatherAhead;if(window.iskraV85CacheOff||!booted||epoch>1||s.c.world!==0||document.hidden||!visualWarmResumeAllowed()||typeof requestIdleCallback!=='function')return;
+  if(ms-z.at<400||z.queued)return;z.at=ms;
+  const at=clockNow(),current=visualWeatherTarget(),forecast=weatherNextSlot(at),key=[current,forecast].join('/');
+  if(z.owner!==s.c||z.era!==epoch||z.key!==key){
+   z.owner=s.c;z.era=epoch;z.key=key;z.jobs=[];
+   for(const w of new Set([current,forecast])){
+    if(w==null)continue;const storm=[4,5,9,10,snowShowerCode,freezingRainCode,grainWeatherCode].includes(w),snow=snowProfiles[w],fog=w===2;
+    if(storm||snow||[1,2,3].includes(w)){
+     const tone=snow?'185,204,217':fog?'198,207,212':w===5?'24,40,67':'74,94,119',levels=[storm?.92:.6,fog?.73:storm?.63:.26,fog?.42:storm?.31:.1,fog?.14:storm?.2:.04];
+     z.jobs.push(()=>landscapeGradientStrip('veil:'+tone+':'+levels.join(','),2048,[0,.35,.64,1].map((x,i)=>[x,'rgba('+tone+','+levels[i]+')'])));
+    }
+    if([2,3,4].includes(w)){
+     // The forecast needs day and night endpoints of the actual possible
+     // fog profiles; retain each small immutable texture.
+     for(const i of [0,1,2,3])for(const night of [false,true]){
+      if(!fogTextures.has(i+'|'+Number(night)+'|0'))z.jobs.push(()=>fogTexture(i,night,false));
+      if(fogModes[i].wisps&&!fogTextures.has(i+'|'+Number(night)+'|1'))z.jobs.push(()=>fogTexture(i,night,true));
+     }
+    }
+    if(rainProfiles[w])z.jobs.push(()=>{for(let k=0;k<3;k++)for(let j=0;j<Math.ceil(rainProfiles[w][k]*1.5);j++)v85RainSeed(j,k)});
+   }
+  }
+  if(!z.jobs.length)return;
+  z.queued=true;requestIdleCallback(deadline=>{
+   z.queued=false;if(document.hidden||mobileInputPending()||mobileControlsBusy(performance.now())||!visualWarmResumeAllowed()||z.owner!==s.c||z.era!==epoch||z.key!==key||deadline.timeRemaining()<7)return;
+   const job=z.jobs.shift();if(job){job();z.warmed++}
+  })
+ }
+ window.iskraV85WeatherWarm=()=>({queued:v85WeatherAhead.jobs.length,warmed:v85WeatherAhead.warmed});
+ function v82WeatherVeils(weights,night){
  if(iskraV82AllOff||s.c.world!==0||epoch>1||ctx.globalCompositeOperation!=='source-over'||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return false;
  const m=ctx.getTransform(),h=map.height;
  if(m.b||m.c||m.e||m.f||Math.abs(m.a*W-map.width)>.001||Math.abs(m.d*H-h)>.001||h>1800)return false;
@@ -60588,7 +60769,7 @@ function mammothAtlas(name){
  return mammothAssets[name].naturalWidth?mammothAssets[name]:null
 }
 const mammothSession={last:null,clock:0,next:55,cycle:0,job:null,missing:-1,replaceAt:0,key:null,stamp:-1,entryAt:0,depart:null,lastPos:[]}
-const mammothTrailHome=()=>dawnHutDecorPlan().filter(h=>h.id===dawnCottageSource(h.id)&&dawnDecorHutPhase(h.id)===4).sort((a,b)=>b.x-a.x)[0]??null
+const mammothTrailHome=()=>dawnHutDecorPlan().filter(h=>!dawnCopiedHuts.some(copy=>copy.id===h.id)&&dawnDecorHutPhase(h.id)===4).sort((a,b)=>b.x-a.x)[0]??null
 const mammothDirection=(dx,dy,fallback=0)=>Math.hypot(dx,dy)<.018?fallback:((Math.round(Math.atan2(dy,dx)/Math.PI*4)+8)%8)
 function mammothHerdPose(clock,i){
  const m=mammothMembers[i],loop=clock/58+m.phase,a=loop*Math.PI*2
@@ -62252,7 +62433,7 @@ const delay=setInterval(()=>{if(!booted)return;clearInterval(delay);if(mobileWel
     const resumeStats=window.iskraVisualResumeStats?.(),resumeInfo=resumeStats?['Возвраты вкладки: '+resumeStats.resumes+'; отброшено фоновых задач '+resumeStats.droppedJobs+'; пауза прогрева '+Math.round(resumeStats.graceMs)+' мс']:[];
     const cacheRetryInfo=[...(shadowProbation&&epoch===1?['Тени декора: '+shadowProbation.first+' одноразовых / '+shadowProbation.repeat+' повторных ключей; отменено '+shadowProbation.stale]:[]),...(artRetry?['Спрайты: '+artRetry.ready+' готово; повторов '+artRetry.retries+'; ошибок '+artRetry.failed]:[])];
     const text=['FPS '+n(elapsed>0?(fs.length-1)*1000/elapsed:0)+'  Бойцов '+(f?.drawn??0)+'  '+(f?.phase??''),head,...(performance.memory?['JS heap: '+n(performance.memory.usedJSHeapSize/1048576)+' / '+n(performance.memory.totalJSHeapSize/1048576)+' МиБ (не включает GPU)']:[]),...(
- epoch===1?['Кеш цвета: '+sceneToneTiles.size+' · '+n(sceneTonePixels*4/1048576)+' МиБ; исходные цвета: '+sceneToneArchAlbedo.size+' · '+n(sceneToneArchBytes/1048576)+' МиБ / '+sceneToneArchStats.hits+' hit; свет: '+hanRearPool.size+' · '+n(hanRearPoolBytes/1048576)+' МиБ; статика: '+(hanStaticRaster.size+hanStaticCastRaster.size)+' · '+n((hanStaticRasterPixels+hanStaticCastRasterPixels)*4/1048576)+' МиБ']:[]),...stableInfo,...cacheRetryInfo,...resumeInfo,...silkInfo,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...growthPhysicalInfo,...(()=>{const z=window.iskraGrowthWinterCropStats(),b=window.iskraGrowthPhysicalStats();return ['V80 A/B: рост '+(iskraV80GrowthOff?'OFF':'ON')+' · снег '+(iskraV80SnowOff?'OFF':'ON')+' · сезон '+(iskraV80BlendOff?'OFF':'ON'),'Рост: нативные зимние +'+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer; кэш '+z.entries+'; sync '+b.daySyncBakes+' / пик '+n(b.daySyncMax)+' мс']})(),...(()=>{const z=window.iskraRootSnowV80Stats();return ['V80 снег: '+z.entries+' · '+n(z.bytes/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.offers+' offer / '+z.evictions+' drop; зима '+z.terrainHits+' hit / '+z.terrainLoads+' lookup']})(),...(()=>{const z=window.iskraHanPairV80Stats();return ['V80 сезон: '+z.entries+' · '+n(z.pixels*4/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer / '+z.evictions+' drop']})(),'V80 raster: '+map.width+'×'+map.height+' DPR '+devicePixelRatio+' · quality '+ctx.imageSmoothingQuality+' · движ. '+(iskraV80MotionMedium?'medium':'native'),...(()=>{const z=window.iskraValleyBlendV81Stats(),p=window.iskraHanStaticStats?.();return ['V81: фон '+(iskraV81TerrainOff?'OFF':'ON')+' · источники '+(iskraV81SourceOff?'OFF':'ON'),'Фон: '+z.frames+' кадров / '+z.hits+' hit / '+z.bakes+' bake / '+z.skips+' fallback; пик '+n(z.peakBakeMs)+' мс; +'+n(z.bytes/1048576)+' МиБ','V81 источники: '+['storage','storageWarm','campBody','campContact'].map(k=>k+' '+(p?.callers?.[k]?.hits||0)+' hit/'+(p?.callers?.[k]?.misses||0)+' bake').join(' · ')]})(),...(()=>{const z=window.iskraV82VisualStats();return ['V82: '+(iskraV82AllOff?'OFF':'ON')+' · снимки '+z.frames+' · сезоны '+z.earthHits+'/'+z.earthReads+' · погода '+z.weatherHits+'/'+z.weatherReads+' · свет '+z.lightHits+'/'+z.lightReads,'V82: земля '+z.groundHits+'/'+z.groundBakes+' · стена '+z.wallHits+'/'+z.wallBakes+' · Лунцзи '+z.longjiHits+'/'+z.longjiBakes+' · погода '+z.weatherBatches+' пакетов/'+z.weatherLayers+' слоёв · '+n(z.activeBytes/1048576)+' МиБ']})(),'V84: нативный растр '+map.width+'×'+map.height+' · цель 40 FPS',...researchInfo,...constructionInfo,...hudInfo,...wheatInfo,...riverInfo,...cadence,...decorDetailsText(fs,n),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
+ epoch===1?['Кеш цвета: '+sceneToneTiles.size+' · '+n(sceneTonePixels*4/1048576)+' МиБ; исходные цвета: '+sceneToneArchAlbedo.size+' · '+n(sceneToneArchBytes/1048576)+' МиБ / '+sceneToneArchStats.hits+' hit; свет: '+hanRearPool.size+' · '+n(hanRearPoolBytes/1048576)+' МиБ; статика: '+(hanStaticRaster.size+hanStaticCastRaster.size)+' · '+n((hanStaticRasterPixels+hanStaticCastRasterPixels)*4/1048576)+' МиБ']:[]),...stableInfo,...cacheRetryInfo,...resumeInfo,...silkInfo,...weatherHead,...plate,...war,...wp,...diagnostic,...castI,...(shadowBySource?['Тени: hit/bake по источникам (накоплено) '+shadowBySource]:[]),...sceneMemo,...growthPhysicalInfo,...(()=>{const z=window.iskraGrowthWinterCropStats(),b=window.iskraGrowthPhysicalStats();return ['V80 A/B: рост '+(iskraV80GrowthOff?'OFF':'ON')+' · снег '+(iskraV80SnowOff?'OFF':'ON')+' · сезон '+(iskraV80BlendOff?'OFF':'ON'),'Рост: нативные зимние +'+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer; кэш '+z.entries+'; sync '+b.daySyncBakes+' / пик '+n(b.daySyncMax)+' мс']})(),...(()=>{const z=window.iskraRootSnowV80Stats();return ['V80 снег: '+z.entries+' · '+n(z.bytes/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.offers+' offer / '+z.evictions+' drop; зима '+z.terrainHits+' hit / '+z.terrainLoads+' lookup']})(),...(()=>{const z=window.iskraHanPairV80Stats();return ['V80 сезон: '+z.entries+' · '+n(z.pixels*4/1048576)+' МиБ; '+z.hits+' hit / '+z.bakes+' bake / '+z.deferred+' defer / '+z.evictions+' drop']})(),'V80 raster: '+map.width+'×'+map.height+' DPR '+devicePixelRatio+' · quality '+ctx.imageSmoothingQuality+' · движ. '+(iskraV80MotionMedium?'medium':'native'),...(()=>{const z=window.iskraValleyBlendV81Stats(),p=window.iskraHanStaticStats?.();return ['V81: фон '+(iskraV81TerrainOff?'OFF':'ON')+' · источники '+(iskraV81SourceOff?'OFF':'ON'),'Фон: '+z.frames+' кадров / '+z.hits+' hit / '+z.bakes+' bake / '+z.skips+' fallback; пик '+n(z.peakBakeMs)+' мс; +'+n(z.bytes/1048576)+' МиБ','V81 источники: '+['storage','storageWarm','campBody','campContact'].map(k=>k+' '+(p?.callers?.[k]?.hits||0)+' hit/'+(p?.callers?.[k]?.misses||0)+' bake').join(' · ')]})(),...(()=>{const z=window.iskraV82VisualStats();return ['V82: '+(iskraV82AllOff?'OFF':'ON')+' · снимки '+z.frames+' · сезоны '+z.earthHits+'/'+z.earthReads+' · погода '+z.weatherHits+'/'+z.weatherReads+' · свет '+z.lightHits+'/'+z.lightReads,'V82: земля '+z.groundHits+'/'+z.groundBakes+' · стена '+z.wallHits+'/'+z.wallBakes+' · Лунцзи '+z.longjiHits+'/'+z.longjiBakes+' · погода '+z.weatherBatches+' пакетов/'+z.weatherLayers+' слоёв · '+n(z.activeBytes/1048576)+' МиБ']})(),'V85: нативный растр '+map.width+'×'+map.height+' · цель 40 FPS',...(()=>{const a=window.iskraV85DrawBank(),b=window.iskraV85SeasonBank(),c=window.iskraV85WeatherWarm();return ['V85: точные растры '+a.hits+' hit / '+a.bakes+' bake · '+n(a.bytes/1048576)+' МБ','V85: сезоны вперед '+b.hits+' hit / '+b.bakes+' bake · '+n(b.bytes/1048576)+' МБ; погода '+c.warmed+' готово / '+c.queued+' ожид.']})(),...researchInfo,...constructionInfo,...hudInfo,...wheatInfo,...riverInfo,...cadence,...decorDetailsText(fs,n),'Кадр median '+n(quant(dt,.5))+' мс; p95 '+n(quant(dt,.95))+' мс','CPU median '+n(quant(cp,.5))+' мс; max '+n(p.peak)+' мс','CPU вне отмеченных слоёв: '+n(quant(uncovered,.5))+' мс (median)','Долгие задачи '+p.long.length+'; max '+n(p.long.length?Math.max(...p.long):0)+' мс',...loaf,'Внутри кадра, последние 3 с (вложенные слои):',...Object.entries(layerNow).sort((a,b)=>b[1].total-a[1].total).map(([k,v])=>k+': '+n(v.total/Math.max(1,fs.length))+' мс; пик '+n(v.max))].join('\n');p.lastText=text;pre.textContent=labRussian(text);};
   // ISKRA_LAB_WAR_AB_V1: read-only diagnostic, only inside the isolated lab.
   // Pause the battle clock at the same arrival phase for every sample.
   // The queued records, depth order, terrain, weather and all other actors
