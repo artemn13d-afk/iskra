@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V77"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V78"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -5185,7 +5185,7 @@ html body #mobileDevelopment #eventTray :is(h3,p,li){font-size:var(--read-body)!
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-rotor-bitmap-lab-v1.js?v=1"></script>
-<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=77"></script>
+<script src="./event-lab-addon-i18n-hearth-v5-fps-ignition-travelers-v2-chronites-v1-required-retry-v1-flame-v1-actor-lease-v1-mill-shadow-v3.js?v=78"></script>
 <script>
 /* ISKRA_QUEST_GROUNDED_TRACKS_V1 */
 /* Physical quest actors and evidence. Coordinates are in the same W×H world
@@ -21599,7 +21599,7 @@ function draw(t,opt={},dry=false){
    }
    farmTag.onerror=()=>complete(null)
   })
-  farmTag.src='han-farm-v73.js?rev=fields73-04'
+  farmTag.src='han-farm-v78.js?rev=farmer-depth78-01'
   document.head.append(farmTag)
   tag.onload=async()=>{
    try{
@@ -21844,6 +21844,15 @@ function forge(t,d,night,snow){
  }
 
  function displaySeason(){return groundBuildingSeason()}
+ // The worker can return an earlier exact scene pose; use those same time
+ // and options instead of advancing the actor independently of its shadow.
+ function paintHanFarmActors(rec,g,part){
+  if(part==='ground'||!farming?.paintActors||activeGreatDrought()||activeFlood())return;
+  const worker=hanWorker?.results.get('farm'),exact=worker?.bitmap===rec.frame?worker:null;
+  const options=exact?.options??rec.options,time=exact?.time??rec.farmActorTime;
+  if(!options.farmDeferActors||!Number.isFinite(time))return;
+  ctx.save();try{ctx.translate(g.x,g.y);ctx.scale(g.w/320,g.h/352);farming.paintActors(ctx,time,options)}finally{ctx.restore()}
+ }
  function paint(i,x,y,side,ms,part='full'){
   if(!active(i))return false
   start()
@@ -21888,7 +21897,7 @@ function forge(t,d,night,snow){
    const sample=tick+i*19,options=rec.options
    if(hanSunFrame!==ms){hanSunFrame=ms;hanSunX=clamp01(skyObjectPose(clockNow()).sun.x/W)*1.5-.75}
    options.season=season;options.night=night;options.snow=snow;options.green=season!=='winter';options.wellMs=((sample%100)+100)%100*50;options.sunX=hanSunX
-   if(id==='farm'){const weather=visibleAir();options.farmAge=Math.floor(((seasonTime()%4+4)%4)*120)/120;options.farmRain=weather===3||weather===4;
+   if(id==='farm'){const weather=visibleAir();options.farmDeferActors=!!farming?.paintActors;rec.farmActorTime=sample/20;options.farmAge=Math.floor(((seasonTime()%4+4)%4)*120)/120;options.farmRain=weather===3||weather===4;
  const wind=weatherWindStrength(weather),power=Math.min(1,Math.abs(wind)),age=options.farmAge;
  const flow=!calamityReduced()&&!snow&&age>1.38&&age<2.46&&!activeGreatDrought()&&!activeFlood();
  const elapsed=rec.fieldTick==null?0:Math.min(5,Math.max(0,tick-rec.fieldTick));
@@ -21918,12 +21927,15 @@ function forge(t,d,night,snow){
   if(id==='river'||id==='saw'&&sawBake.staticLoaded||part==='full'||!snow){
    if(id==='saw'&&part!=='ground')sawBake.crewShadows(g,abandonBand);
    ctx.drawImage(frame,g.x,g.y,g.w,g.h)
-   if(id==='farm')paintFarmBedSelfShadow(d,g,x,y,true)
+   if(id==='farm'){paintFarmBedSelfShadow(d,g,x,y,true);paintHanFarmActors(rec,g,part)}
    if(id==='camp'&&part!=='ground')drawParticleHearth(ms/1000,g.x+g.w*.50,g.y+g.h*194/352,g.w*.91,g.h*.86,activeFlood(),x,y)
    return true
   }
   ctx.save();ctx.clip(hanGroundBoundary(rec,id,part==='ground'))
   ctx.drawImage(frame,g.x,g.y,g.w,g.h);ctx.restore()
+  // Snow ground and body are split by the existing rim mask. Draw the
+  // farmer once, after those passes, so the ground shadow cannot cover him.
+  if(id==='farm')paintHanFarmActors(rec,g,part)
   if(id==='camp'&&part!=='ground')drawParticleHearth(ms/1000,g.x+g.w*.50,g.y+g.h*194/352,g.w*.91,g.h*.86,activeFlood(),x,y)
   return true
  }

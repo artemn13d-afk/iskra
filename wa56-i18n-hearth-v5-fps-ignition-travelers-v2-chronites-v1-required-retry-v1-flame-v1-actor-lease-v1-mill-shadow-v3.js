@@ -4010,13 +4010,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const [x,y,w,h] of [[304,224,45,11],[358,225,65,13],[430,225,47,10]]){q.fillStyle='#362f2355';q.fillRect(x-4,y+1,w+9,h+4);q.fillStyle=season===3?'#a9a9a1':'#8c7c61';q.fillRect(x,y,w,h);q.strokeStyle='#b9ac8a';q.lineWidth=2;q.strokeRect(x+1,y+1,w-2,h-2);q.strokeStyle='#5e503c';q.beginPath();q.moveTo(x,y+h);q.lineTo(x+w,y+h);q.stroke()}
   cityStageFoundations.set(season,c);return c}
  function cityStageTile(im,stage){const mask=cityStageMask(stage);if(!mask)return im;const q=im.getContext('2d');q.globalCompositeOperation='destination-in';q.drawImage(mask,0,0);q.globalCompositeOperation='source-over';return im}
-// ISKRA_DISTANT_HAN_CITY_CAST_SHADOW_V2 — surveyed local roofs, not a
+// ISKRA_DISTANT_HAN_CITY_CAST_SHADOW_V3 — surveyed local roofs, not a
  // single facade mask. Each roof casts from its own ground depth and height.
  const cityRoofGroups=[[88,133,221,42],[126,166,227,35],[161,201,229,37],[193,239,234,41],[228,267,236,34],[259,305,240,33],[296,330,242,37],[325,421,242,64],[420,456,242,37],[445,497,241,42],[490,535,239,48],[530,565,238,45],[559,603,232,44],[596,638,230,41],[634,674,229,42],[98,157,200,30],[153,203,203,32],[205,251,196,34],[252,300,196,31],[293,334,193,35],[340,397,190,43],[399,447,194,41],[451,491,193,30],[493,541,190,32],[541,584,190,36],[588,630,185,29],[635,675,192,34],[205,260,169,32],[275,329,164,28],[350,407,151,35],[416,470,156,40],[490,545,167,28],[568,610,166,24],[620,650,169,24]],cityFoundationGroups=[[304,349,235,8],[358,423,238,10],[430,477,235,7]];
  const cityStageShadows=new Map(),cityCastCache=new Map();let cityShadowDraws=0,cityShadowBakes=0;
- // 996x364 native survey area including safe margins, rendered at 1/4 scale.
- // The soft 249x91 tiles preserve distant silhouettes without visible aliasing.
- const cityShadowDst=[box.x-16,box.y-10/6,166,364/6];
+ // 1044x416 native survey area including safe margins, rendered at 1/4 scale.
+ // The soft 261x104 tiles preserve distant silhouettes without visible aliasing.
+ const cityShadowDst=[box.x-20,box.y-10/6,174,416/6];
  function cityStageRoofGroups(stage){
   if(cityStageShadows.has(stage))return cityStageShadows.get(stage).groups;
   const min=stage===2?294:86,max=stage===2?484:stage===3?579:680;
@@ -4030,8 +4030,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   cityStageShadows.set(stage,{groups,contact:null});return groups;
  }
  function cityShadowPrototype(){
-  const c=document.createElement('canvas');c.width=249;c.height=91;
-  const q=c.getContext('2d');q.setTransform(.25,0,0,.25,24,2.5);
+  const c=document.createElement('canvas');c.width=261;c.height=104;
+  const q=c.getContext('2d');q.setTransform(.25,0,0,.25,30,2.5);
   q.fillStyle='#252830';q.filter='blur(.56px)';return {c,q};
  }
  function cityContactPlate(stage){
@@ -4041,8 +4041,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const [x,w,y,h] of groups){
    // Individual short contact ovals stay under their local walls and do not
    // connect into a uniform dark ground strip across the city.
-   const rx=w*.29,ry=stage===1?1.8:2.5;
-   q.moveTo(x+rx,y);q.ellipse(x,y,rx,ry,0,0,Math.PI*2);
+   const rx=w*.28,ry=stage===1?3.2:4.7,groundY=y+(stage===1?1.5:2.7);
+   q.moveTo(x+rx,groundY);q.ellipse(x,groundY,rx,ry,0,0,Math.PI*2);
   }
   q.fill();q.filter='none';return z.contact=c;
  }
@@ -4066,30 +4066,34 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  function paintCityShadow(stage,sky){
   if(stage<1||stage>4)return;
-  // Light geometry matches the existing valley but is compressed to the
-  // actual distant scale, never a near-object shadow projected at full depth.
+  // Direct light projects from each surveyed roof's true foot. The previous
+  // .56 depth multiplier compressed even front-roof shadows behind the
+  // opaque city sprite. Preserve height variation and cast onto visible
+  // ground; use a short, low-contrast local cast under diffuse skies.
   const x=box.x+box.w*.5,y=box.y+box.h*.84,lights=valleyKeyLights(),
     cover=solarCloudCoverAt(x,y),snow=shadowSnowStrength(),opacity=ctx.globalAlpha;
   let peak=0;for(const light of lights)peak=Math.max(peak,light.alpha);
   const direct=seasonEase(clamp01(peak/.28));
+  ctx.save();ctx.globalCompositeOperation='source-over';
   const draw=(plate,a)=>{if(a<.006)return;ctx.globalAlpha=opacity*a;ctx.drawImage(plate,...cityShadowDst);cityShadowDraws++};
-  const cast=(light,a)=>{
-   if(a<.006)return;
-   const ray=dawnShadowDirection(light,x,y,Math.min(1,aspect),Math.min(1,1/aspect));
-   draw(cityRoofCastPlate(stage,{x:ray.x*.62,y:ray.y*.56}),a);
-  };
-  if(direct>.004)for(const light of lights){
-   if(light.alpha<=.002)continue;const soft=lightShadowCover(light.soft,cover);
-   cast(light,Math.min(.40,valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))*.79)*direct);
+  for(const light of lights){
+   if(light.alpha<=.002||direct<.004)continue;
+   const ray=dawnShadowDirection(light,x,y,Math.min(1,aspect),Math.min(1,1/aspect)),soft=lightShadowCover(light.soft,cover);
+   const strength=Math.max(.20,Math.min(.46,valleyCastCover(light.alpha*shadeLightVisibility(soft,cover))*1.12))*direct;
+   // Correct perspective: keep the vertical reach sufficient to clear the
+   // opaque front walls, but retain solar azimuth and long low-sun casts.
+   draw(cityRoofCastPlate(stage,{x:ray.x*.92,y:Math.max(.44,ray.y*1.03)}),strength);
   }
-  // Diffuse sky gives a subtle short cast only; separate wall contacts retain
-  // depth in overcast/moonless scenes without painting a rectangular strip.
   if(1-direct>.006){
+   // Diffuse sky is substantially shorter and softly supports the
+   // frontmost feet. It remains perceptible in overcast, even when both
+   // directional sources are blocked by surrounding mountains.
    const b=darkness>.52?sky.moon:sky.sun;
-   cast({x:b?.x??W*.5,y:b?.y??H*.06,reach:.19},(.16+.025*snow-.03*darkness)*(1-direct));
+   const ray=dawnShadowDirection({x:b?.x??W*.5,y:b?.y??H*.06,reach:.46},x,y,Math.min(1,aspect),Math.min(1,1/aspect));
+   draw(cityRoofCastPlate(stage,{x:ray.x*.52,y:.48}),(.21+.025*snow-.045*darkness)*(1-direct));
   }
-  draw(cityContactPlate(stage),.20+.035*snow+.018*darkness);
-  ctx.globalAlpha=opacity;
+  draw(cityContactPlate(stage),.25+.035*snow+.018*darkness);
+  ctx.restore();
  }
  const load=()=>{
  if(!source.length)source.push(...data.map(()=>new Image()));
