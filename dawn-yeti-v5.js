@@ -1,6 +1,7 @@
-/* ISKRA_YETI_V89: authored Work V5 body and synchronized mouth steam, real swept U route. */
+/* ISKRA_YETI_V91: authored Work V5 body and synchronized mouth steam, real swept U route. */
 window.iskraDawnYetiV5=(()=>{
- const marks=[[380,297],[430,345],[445,388],[470,404],[520,409],[563,358],[624,297]].map(([x,y])=>[(x-4)*400/870,(y-94)*340/581]);
+ const marks=[[296,204],[354,222],[402,226],[436,238],[438,267],[429,300],[427,335],[475,355],[522,343],[539,297],[560,267],[595,246],[617,202]].map(([x,y])=>[x*400/866,y*340/581]);
+ const STOP=7,CORRIDOR=.065;
  const P=2, pause=16.2;
  let diag={phase:"idle",spawns:0,queueCalls:0,drawCalls:0,stamps:0,reason:"",route:0,halt:null};
  const height=y=>walkerSceneH(y)*1.70;
@@ -58,7 +59,8 @@ window.iskraDawnYetiV5=(()=>{
   // The actual U is a preferred corridor: each half has a small per-meter
   // penalty for leaving the drawn centerline. Search both halves from all
   // nearby entrance/exit candidates, then select a common halt once.
-  const halt=waypoints[3],head=waypoints.slice(0,4),tail=waypoints.slice(3);
+  const targetStop=Math.min(STOP,waypoints.length-2);
+  const halt=waypoints[targetStop],head=waypoints.slice(0,targetStop+1),tail=waypoints.slice(targetStop);
   const pd=(p,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],f=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p[0]-a[0]-dx*f,p[1]-a[1]-dy*f)};
   const corridor=(p,chain)=>Math.min(...chain.slice(1).map((b,i)=>pd(p,chain[i],b)));
   function field(seed,chain){
@@ -74,22 +76,23 @@ window.iskraDawnYetiV5=(()=>{
     if(dev<=25){ds[i]=dev*3.5+Math.max(0,dev-12)*4;push([ds[i],i])}
    }
    while(heap.length){const [g,i]=pop();if(g!==ds[i])continue;
-    each(i,(j,c)=>{const g2=g+c*(1+.024*(soft[i]+soft[j])*.5);if(g2<ds[j]){ds[j]=g2;prev[j]=i;push([g2,j])}});
+    each(i,(j,c)=>{const g2=g+c*(1+CORRIDOR*(soft[i]+soft[j])*.5);if(g2<ds[j]){ds[j]=g2;prev[j]=i;push([g2,j])}});
    }
    return {ds,prev,soft};
   }
   const f=field(waypoints[0],head),g=field(waypoints.at(-1),tail);
-  let nearestHalt=Infinity;
+  let nearestHalt=Infinity,reachableCount=0;
   const reachable=i=>free[i]&&Number.isFinite(f.ds[i])&&Number.isFinite(g.ds[i]);
-  for(let i=0;i<N;i++)if(reachable(i))nearestHalt=Math.min(nearestHalt,d(xy(i),halt));
+  for(let i=0;i<N;i++)if(reachable(i)){reachableCount++;nearestHalt=Math.min(nearestHalt,d(xy(i),halt));}
+  diag.nearestHalt=Number.isFinite(nearestHalt)?Math.round(nearestHalt*10)/10:null;diag.reachable=reachableCount;
   // Preserve the conspicuous bottom of the U, not a shallow straight
   // shortcut above the village. Only enlarge the target if no safe stop
   // within 20 units is physically connected to both entrances.
-  const haltRadius=Math.min(35,Math.max(20,nearestHalt+3));
+  const haltRadius=Math.min(35,Math.max(10,nearestHalt+3));
   let stop=-1,bestCost=Infinity;
   for(let i=0;i<N;i++)if(reachable(i)){
    const delta=d(xy(i),halt);if(delta>haltRadius)continue;
-   const score=f.ds[i]+g.ds[i]+delta*3.8+Math.max(0,halt[1]-xy(i)[1]-10)*3;
+   const score=f.ds[i]+g.ds[i]+delta*5.5+Math.max(0,halt[1]-xy(i)[1]-5)*3;
    if(score<bestCost){bestCost=score;stop=i}
   }
   if(stop<0){diag.reason="no connected halt between entrances";return null;}
@@ -101,7 +104,7 @@ window.iskraDawnYetiV5=(()=>{
    const out=[c[0]];
    for(let k=0;k<c.length-1;){
     let j=c.length-1;
-    const cost=(a,b)=>{let l=d(a,b),sum=0,n=Math.max(1,Math.ceil(l/2));for(let i=0;i<=n;i++){const f=i/n;sum+=Math.min(40,corridor([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f],chain));}return l*(1+.024*sum/(n+1))};
+    const cost=(a,b)=>{let l=d(a,b),sum=0,n=Math.max(1,Math.ceil(l/2));for(let i=0;i<=n;i++){const f=i/n;sum+=Math.min(40,corridor([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f],chain));}return l*(1+CORRIDOR*sum/(n+1))};
     const cum=[0];for(let z=k+1;z<c.length;z++)cum.push(cum.at(-1)+cost(c[z-1],c[z]));
     while(j>k+1&&(!clear(c[k],c[j],boxes)||cost(c[k],c[j])>cum[j-k]*1.015+.05))j--;
     out.push(c[j]);k=j;
@@ -118,7 +121,7 @@ window.iskraDawnYetiV5=(()=>{
  }
  function build(boxes,waypoints=marks){
   const solution=connectedRoute(boxes,waypoints);
-  if(!solution){diag.reason="no connected route";return null;}
+  if(!solution){diag.reason=diag.reason||"no connected route";return null;}
   const {path,stopIndex}=solution;
   // Rounding is constrained by swept collision; authored halt remains fixed.
   const dense=[path[0]];let stopDense=0;
@@ -135,50 +138,93 @@ window.iskraDawnYetiV5=(()=>{
   const stopDistance=dense.slice(1,stopDense+1).reduce((n,p,i)=>n+d(dense[i],p),0)
   return {segments,total,stopDistance,stop:dense[stopDense],start:dense[0],end:dense.at(-1)};
  }
+ // Visible buildings and actual ground contacts are different shapes.
+ // The walker is tiny near the forest, while base footprints remain solid.
  function obstacles(){
-  const q=[], trees=[];
-  const body=(x,y,w,h)=>{const actor=height(y),pad=actor*.40*Math.max(1,aspect)+1.4;return [x-w*.5-pad,y-h-1,x+w*.5+pad,y+actor+1]};
-  for(const a of dawnHutDecorPlan())if(dawnDecorHutPhase(a.id)>0)q.push(body(a.x,a.y,a.w,a.h));
+  const strict=[],ground=[],sites=[];
+  const low=marks[STOP][1],high=Math.max(marks[0][1],marks.at(-1)[1]);
+  const actorH=y=>{const t=Math.max(0,Math.min(1,(y-high)/Math.max(1,low-high)));return height(y)*(.22+.78*t*t*(3-2*t))};
+  const body=(x,y,w,h,footW=w*.83,type='hut',left=x-w*.5,top=y-h)=>{
+   if(![x,y,w,h,footW,left,top].every(Number.isFinite)||w<=0||h<=0)return;
+   const actor=actorH(y),visualPad=actor*.25*Math.max(1,aspect)+.5;
+   // Cover visible art, but not a whole actor-height area in front of it.
+   strict.push([left-visualPad,top-.8,left+w+visualPad,y+1.6]);
+   // Roofs and distant walls may overlap a pedestrian behind them by
+   // painter's order. Only the complete base footprint is impassable.
+   const footPad=Math.max(.55,actor*.075)*Math.max(1,aspect);
+   ground.push([x-footW*.5-footPad,y-Math.max(2.5,h*.22)-footPad,x+footW*.5+footPad,y+Math.max(1.7,h*.08)+footPad]);
+   sites.push({type,x,y,w,h,footW});
+  };
+  for(const a of dawnHutDecorPlan())if(dawnDecorHutPhase(a.id)>0)body(a.x,a.y,a.w,a.h,a.w*.83,'hut:'+a.id);
   for(const a of sceneryQueue){
-   if(a.valley){const f=valleyAtlas[a.id];if(f)q.push(body(a.x,a.y,a.h*f[2]/f[3],a.h));continue;}
+   if(a.valley){const f=valleyAtlas[a.id];if(f){const w=a.h*f[2]/f[3]*Math.min(1,aspect);body(a.x,a.y,w,a.h,w*.83,'valley:'+a.id)}continue;}
    if(a.leaf)for(const z of a.leaf.firstForestBatch??[a.leaf]){
     if(!z.source||!z.foot||introTreeOutside(z))continue;
-    const [x,y]=uxy(z.foot),[u,v,w,h]=z.displaySource??z.source,
-      l=(z.flip?2*z.foot[0]-u-w:u)*W/1536,t=v*H/1024,wi=w*W/1536,he=h*H/1024;
-    trees.push({x,y,l,t,r:l+wi,b:t+he,depth:a.y});
-    // Tree roots are physical obstacles; crowns are occluders, not walls.
-    q.push([x-2.7,y-1.6,x+2.7,y+1.5]);
+    const [x,y]=uxy(z.foot),r=[x-2.7,y-1.6,x+2.7,y+1.5];
+    strict.push(r);ground.push(r); // physical roots, never entire tree crowns
    }
   }
-  // Existing source footprints are kept clear. Only those near the U can matter.
   for(const i of order)if(sourceOnField(i)){
-   const [x,y]=worldSourceFoot(i);if(x<125||x>330||y<85||y>235)continue;
+   const [x,y]=worldSourceFoot(i);if(x<75||x>350||y<55||y>280)continue;
    const size=earlyVisualSide(i),art=buildingArt(i),g=art?.width>0&&art?.height>0?seatGeometry(art,x,y,size):null;
-   q.push(body(x,y,Math.max(size*.7,g?.half*2||0),size*.75))
+   if(g?.w>0&&g?.h>0){body(x,y,g.w,g.h,Math.max(g.half*2||0,g.w*.50),'source:'+i,g.x,g.y)}
+   else body(x,y,size*.7,size*.75,size*.60,'source:'+i)
   }
-  return {q,trees};
+  return {strict,ground,sites};
  }
  function position(path,distance){
   const s=path.segments.find(r=>distance<=r.to+.00001)??path.segments.at(-1); if(!s)return null;
   const f=Math.max(0,Math.min(1,(distance-s.from)/s.len));return [s.a[0]+(s.b[0]-s.a[0])*f,s.a[1]+(s.b[1]-s.a[1])*f,s.angle];
  }
- function treeDepth(a){
-  let depth=a.y;const h=height(a.y),w=h*.32;
-  // A canopy on the surveyed U is foreground even if its trunk is farther;
-  // use the actual native queue depth (including grouped forest trees).
-  for(const node of sceneryQueue)if(node.leaf)for(const z of node.leaf.firstForestBatch??[node.leaf]){
-   if(!z.source||!z.foot||introTreeOutside(z))continue;
-   const [u,v,sw,sh]=z.displaySource??z.source, l=(z.flip?2*z.foot[0]-u-sw:u)*W/1536,t=v*H/1024,r=l+sw*W/1536,b=t+sh*H/1024;
-   if(a.x-w<r&&a.x+w>l&&a.y-h<b&&a.y>t){depth=Math.min(depth,forgeStoreLeftTreeDepth(node.leaf,node.y,forgeStoreHere()?forgeStoreRect():null)-.05)}
-  }return depth;
+ // Native depth: only the feet determine foreground/background.
+ function treeDepth(a){return a.y}
+ // Some distant trees are drawn as a single cached cluster at the last
+ // trunk depth. Split only a nearby cluster whose trunks straddle the
+ // actor's feet. Preserve native record indices and sort actual feet.
+ function splitForestDepth(a){
+  const n=meadowDepthQueue.length;let count=0;
+  for(let i=0;i<n;i++){
+   const o=meadowDepthQueue[i],leaf=o.kind===1&&o.payload?.leaf,trees=leaf?.firstForestBatch;
+   if(!trees?.length||!leaf.bounds)continue;
+   const [l,,r]=leaf.bounds,k=W/1536;
+   if(a.x+a.h*.46*aspect<l*k||a.x-a.h*.46*aspect>r*k)continue;
+   const feet=trees.map(z=>uxy(z.foot)[1]);
+   if(!feet.some(y=>y<a.y)||!feet.some(y=>y>a.y))continue;
+   const payload=o.payload,rank=o.rank;
+   // Reuse existing record for tree 0 (its queue sequence stays valid).
+   o.y=feet[0];o.id=trees[0].id;o.payload={...payload,leaf:trees[0],y:feet[0]};
+   for(let j=1;j<trees.length;j++)pushMeadowTypedDepth(feet[j],trees[j].id,1,{...payload,leaf:trees[j],y:feet[j]},rank);
+   count++;
+  }
+  return count;
+ }
+ function sizeFactor(a){
+  const p=a.path,forestY=Math.max(p.start[1],p.end[1]);
+  // One curve for both legs: at identical world Y the scale is identical.
+  const t=Math.max(0,Math.min(1,(a.y-forestY)/Math.max(1,p.stop[1]-forestY)));
+  return .22+.78*t*t*(3-2*t);
  }
  const ACTIONS=[0,0,0,0,0,0,0,1,1,2,2,3,3,4,4,5,5,5,5,5,5,5,4,4,3,3,2,2,1,1,6,6,6,6,6,6,7,7,8,8,9,9,10,10,11,11,11,11,11,11,11,11,11,11,11,11,10,10,9,9,8,8,7,7,12,12,12,12,12,12,12,13,13,14,14,15,15,16,16,17,17,18,18,18,18,19,19,20,20,21,21,22,22,23,23,0,0,0,0,0,0,0,0,0,0,0,0,0];
  let image=null,failed=false;
  function warm(){if(image&&!failed)return;failed=false;image=new Image();image.onerror=()=>{failed=true};image.src='./dawn-yeti-v5.webp?v=89';}
  const ready=()=>!!image?.complete&&image.naturalWidth===768;
  function make(){warm();diag={phase:"spawned",spawns:diag.spawns+1,queueCalls:0,drawCalls:0,stamps:0,reason:"",route:0,halt:null};return {i:5,age:0,life:999,ready:false,pending:0,x:marks[0][0],y:marks[0][1],distance:0,gait:0,pauseAge:0,stopped:false,done:false,opacity:0,dir:1}}
- function begin(a){const {q}=obstacles(),path=build(q);diag.boxes=q.length;if(!path){diag.phase="failed";a.done=true;return false}a.path=path;a.ready=true;diag.phase="walking";diag.route=path.total;diag.halt=path.stop;locate(a);return true;}
- function locate(a){const p=position(a.path,a.distance);if(!p){a.done=true;return}a.x=p[0];a.y=p[1];a.angle=p[2];a.dir= Math.cos(p[2])>0?-1:1;a.h=height(a.y);a.opacity=Math.min(1,a.distance/5,(a.path.total-a.distance)/5)}
+ function begin(a){
+  const {strict,ground,sites}=obstacles();diag.boxes=ground.length;diag.sites=sites;diag.mode="visual";
+  let path=build(strict),visual=path,strictStats={reason:diag.reason,nearestHalt:diag.nearestHalt,reachable:diag.reachable,knots:diag.knots,snap:diag.snap};
+  // Keep the visible silhouette clearance whenever feasible; don't turn a
+  // nearby roof into a region-wide wall or force a huge backtrack.
+  if(!path||path.total>320||d(path.stop,marks[STOP])>15){
+   diag.reason="";diag.mode="footprint";path=build(ground);
+   if(visual&&(!path||visual.total<=path.total*1.12+8&&d(visual.stop,marks[STOP])<=d(path.stop,marks[STOP])+3)){
+    path=visual;diag.mode="visual";Object.assign(diag,strictStats)
+   }
+  }
+  diag.strict=!!visual;
+  if(!path){diag.phase="failed";diag.reason=(diag.reason||"no connected route")+" nearest="+(diag.nearestHalt??"-")+" reachable="+diag.reachable;a.done=true;return false}
+  a.path=path;a.ready=true;diag.phase="walking";diag.route=path.total;diag.halt=path.stop;locate(a);return true;
+ }
+ function locate(a){const p=position(a.path,a.distance);if(!p){a.done=true;return}a.x=p[0];a.y=p[1];a.angle=p[2];a.dir= Math.cos(p[2])>0?-1:1;a.h=height(a.y)*sizeFactor(a);a.opacity=Math.min(1,a.distance/5,(a.path.total-a.distance)/5)}
  function currentFrame(a){if(a.standing){const n=Math.min(ACTIONS.length-1,Math.floor(a.pauseAge*20+1e-6)%ACTIONS.length);return {body:20+ACTIONS[n],breath:n>=44&&n<60?n-44:-1}}return {body:Math.floor(a.gait+1e-6)%20,breath:-1}}
  function advance(a,dt,stamp){
   if(!a.ready||a.done)return;
@@ -189,7 +235,7 @@ window.iskraDawnYetiV5=(()=>{
     if(a.pauseAge>=pause-1e-6){a.stopped=true;a.standing=false;a.gait=5}continue
    }
    a.standing=false;
-   const v=160*height(a.y)/214/Math.hypot(Math.cos(a.angle)/Math.max(.1,aspect),Math.sin(a.angle));
+   const v=160*a.h/214/Math.hypot(Math.cos(a.angle)/Math.max(.1,aspect),Math.sin(a.angle));
    const gaitEnd=Math.floor(a.gait+1e-6)+1;
    const limit=a.stopped||a.skipPause?a.path.total:a.path.stopDistance;
    const u=Math.min(dt,(gaitEnd-a.gait)/20,Math.max(0,limit-a.distance)/v);
@@ -199,7 +245,7 @@ window.iskraDawnYetiV5=(()=>{
    if(a.gait>=gaitEnd-1e-6){a.gait=gaitEnd;const c=gaitEnd%20;if(c===0||c===10){
      const side=c===0?-1:1,lead=a.h*.12*Math.max(.7,aspect),lateral=a.h*.045;
      const p=position(a.path,Math.min(a.path.total,a.distance+lead)),angle=p[2];
-     diag.stamps++;stamp({x:p[0]-Math.sin(angle)*side*lateral,y:p[1]+Math.cos(angle)*side*lateral,dir:Math.cos(angle)>0?1:-1,angle:angle*180/Math.PI,fade:a.opacity});
+     diag.stamps++;stamp({x:p[0]-Math.sin(angle)*side*lateral,y:p[1]+Math.cos(angle)*side*lateral,dir:Math.cos(angle)>0?1:-1,angle:angle*180/Math.PI,fade:a.opacity,scale:sizeFactor(a)});
    }}
    if(a.distance>=a.path.total-1e-6){a.done=true;diag.phase="completed";return}
   }
@@ -221,11 +267,11 @@ window.iskraDawnYetiV5=(()=>{
   if(!a.ready){if(failed){diag.phase="failed";diag.reason="asset error";a.done=true;return}if(!ready()){diag.phase="waiting image";return;}if(!begin(a))return;}
   const ms=performance.now();const dt=a.lastMS==null?0:Math.min(.20,Math.max(0,(ms-a.lastMS)/1000));a.lastMS=ms;
   if(allowed()){if(!a.done)diag.phase=a.standing?"halt":"walking";advance(a,dt,stamp);}else diag.phase="paused";
-  diag.pos=[a.x,a.y].map(x=>Math.round(x*10)/10);diag.pause=a.pauseAge;diag.distance=a.distance;diag.opacity=a.opacity;
-  if(!a.done&&a.opacity>.01)add(treeDepth(a),'yeti-mystic',()=>paint(a),2);
+  diag.pos=[a.x,a.y].map(x=>Math.round(x*10)/10);diag.pause=a.pauseAge;diag.distance=a.distance;diag.opacity=a.opacity;diag.height=a.h;diag.scale=sizeFactor(a);
+  if(!a.done&&a.opacity>.01){diag.splits=splitForestDepth(a);add(treeDepth(a),'yeti-mystic',()=>paint(a),2);}
  }
  function hit(a,x,y){const h=a?.h||0;return a?.i===5&&a.ready&&!a.done&&a.opacity>.12&&Math.abs(x-a.x)<h*.46*Math.max(1,aspect)&&y>=a.y-h-1&&y<=a.y+2}
  function depart(a){return {...a,skipPause:true,stopped:true,standing:false,lastMS:null}}
  const status=()=>({...diag,ready:ready(),failed,loaded:image?.naturalWidth||0});
- return {warm,ready,make,queue,hit,depart,build,position,marks,advance,currentFrame,locate,status,actions:ACTIONS};
+ return {warm,ready,make,queue,hit,depart,build,position,marks,advance,currentFrame,locate,status,treeDepth,sizeFactor,splitForestDepth,obstacles,begin,actions:ACTIONS};
 })();

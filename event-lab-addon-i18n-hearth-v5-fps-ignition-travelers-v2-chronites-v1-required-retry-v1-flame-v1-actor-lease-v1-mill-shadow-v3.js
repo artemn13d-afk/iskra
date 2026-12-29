@@ -235,7 +235,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  function stamp(p){
   if(!footprints)footprints=trackWindow(clockNow())
-  if(footprints.path.length<160){footprints.path.push([p.x,p.y,p.dir,p.angle,p.fade]);if(footprints.path.length%4===0)persistTracks()}
+  if(footprints.path.length<160){footprints.path.push([p.x,p.y,p.dir,p.angle,p.fade,p.scale]);if(footprints.path.length%4===0)persistTracks()}
  }
  // ISKRA_MIRAGE_V1 — distant inferior mirage, no marker or extra simulation.
  const mirageFrames=[];let mirageCard=null;
@@ -337,17 +337,18 @@ document.addEventListener('DOMContentLoaded',()=>{
     trackDrawCells=[];
     // Older saves may contain a route from the former direction. Their
     // coordinates remain unchanged; orient their toes to the current trail.
-    for(const [x,y,dir,angle,alpha] of trackDrawPath){
-     if(trackDrawCells.some(p=>Math.hypot(x-p[0],y-p[1])<1.6))continue;
+    for(const [x,y,dir,angle,alpha,footScale] of trackDrawPath){
+     const size=Number.isFinite(footScale)?Math.max(.22,Math.min(1,footScale)):1;
+     if(trackDrawCells.some(p=>Math.hypot(x-p[0],y-p[1])<1.6*Math.min(size,p[5]||1)))continue;
      const key=x.toFixed(3)+'/'+y.toFixed(3);if(seen.has(key))continue;seen.add(key);
      const tangent=Number.isFinite(angle)?(dir<0?-angle:angle):(x<268?30:-30);
      const cell=Math.round(Math.max(-60,Math.min(60,tangent))/10)+6;
-     const fade=Number.isFinite(alpha)?alpha:trackFade(x);if(fade>.015)trackDrawCells.push([x,y,cell,fade,dir]);
+     const fade=Number.isFinite(alpha)?alpha:trackFade(x);if(fade>.015)trackDrawCells.push([x,y,cell,fade,dir,size]);
     }
    }
    const baseAlpha=ctx.globalAlpha;
-   for(const [x,y,cell,fade,dir] of trackDrawCells){
-    const scale=(.72+Math.max(0,Math.min(1,(y-120)/68))*.41)*(.27+.73*fade),w=5.8*scale,h=3.35*scale;
+   for(const [x,y,cell,fade,dir,size] of trackDrawCells){
+    const scale=(.72+Math.max(0,Math.min(1,(y-120)/68))*.41)*(.27+.73*fade),w=5.8*scale*size,h=3.35*scale*size;
     ctx.globalAlpha=baseAlpha*fade;ctx.save();ctx.translate(x,y);ctx.scale(dir<0?-1:1,1);ctx.drawImage(trackPrint,cell*96,0,96,64,-w/2,-h/2,w,h);ctx.restore()
    }
    ctx.globalAlpha=baseAlpha;
@@ -424,8 +425,8 @@ document.addEventListener('DOMContentLoaded',()=>{
  function footprintHit(e){
   if(!allowed()||!visibleTracks())return false
   const r=map.getBoundingClientRect(),[dx,dy,z]=meadowView
-  return footprints.path.some(([x,y,dir,angle,alpha])=>{
-   const fade=Number.isFinite(alpha)?alpha:trackFade(x);return fade>=.16&&Math.hypot(e.clientX-r.left-(x*z+dx)*r.width/W,e.clientY-r.top-(y*z+dy)*r.height/H)<=14*(.35+.65*fade)
+  return footprints.path.some(([x,y,dir,angle,alpha,size])=>{
+   const fade=Number.isFinite(alpha)?alpha:trackFade(x);return fade>=.16&&Math.hypot(e.clientX-r.left-(x*z+dx)*r.width/W,e.clientY-r.top-(y*z+dy)*r.height/H)<=14*(.35+.65*fade)*(Number.isFinite(size)?Math.max(.22,Math.min(1,size)):1)
   })
  }
  function inspectFootprints(e){
