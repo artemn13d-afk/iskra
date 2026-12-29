@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V79"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V80"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -15257,8 +15257,12 @@ const dawnMortarOffsets=[13,13,14,14,14,14,14,14,14,14,14,14,14,14,14.5,16,15,14
 function dawnMortarState(t){
  const event=activeFirstIce(),ice=event?firstIceShare(event):0;
  const sleeping=darkness>=.5||ice>=.95;
- const f=cityGeneratorMotionPreference.matches?0:((Math.floor(t*20+1e-6)%60)+60)%60,n=f%20,k=f%30;
- const route=k<22?0:dawnMortarRoute[k-22],x=f<30?134-36*route:98+36*route;
+ // ISKRA_MORTAR_PORTER_HALF_SPEED_V80: six-second porter loop, independent 20 FPS worker.
+ const still=cityGeneratorMotionPreference.matches,phase=still?0:((t*10+1e-6)%60+60)%60;
+ const f=Math.floor(phase),n=still?0:((Math.floor(t*20+1e-6)%20)+20)%20,k=f%30;
+ // Interpolate the foot position between authored samples while maintaining pose and cargo state.
+ const nf=(f+1)%60,nk=nf%30,route=k<22?0:dawnMortarRoute[k-22],nextRoute=nk<22?0:dawnMortarRoute[nk-22];
+ const x0=f<30?134-36*route:98+36*route,x1=nf<30?134-36*nextRoute:98+36*nextRoute,x=x0+(x1-x0)*(phase-f);
  return {f,n,k,x,y:219,workerX:163+dawnMortarOffsets[n],workerY:207,loaded:f>=14&&f<38,turning:k>=14&&k<22,m:k<14?k+6:dawnMortarPhase[k-22],mirror:k<14?f<30:f>=30,turn:f<30?k-14:21-k,sleeping,ice}
 }
 function dawnMortarWorker(q,id,n,h=80){dawnMortarBlit(q,id,n%5*64,Math.floor(n/5)*80,64,h,-32,-76,64,h)}
@@ -22040,7 +22044,7 @@ function forge(t,d,night,snow){
 
 // ISKRA_DAWN_FARM_AUTHORED_V79: new photo assets, same source and supply route.
 var dawnFarmV79=(()=>{
- const S={im:null,ready:false,failed:false,poster:null,roof:null,masks:new Map(),draws:0,actors:0};
+ const S={im:null,ready:false,failed:false,poster:null,roof:null,lamp:null,masks:new Map(),draws:0,actors:0};
  const active=()=>s.c.world===0&&epoch===0;
  const canvas=(w,h=w)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
  const plate=i=>[S.im,i%4*320,Math.floor(i/4)*320,320,320];
@@ -22068,7 +22072,7 @@ var dawnFarmV79=(()=>{
  }
  function reset(){
   if(active()||!S.im)return;
-  S.im=null;S.ready=false;S.failed=false;S.poster=null;S.roof=null;S.masks.clear()
+  S.im=null;S.ready=false;S.failed=false;S.poster=null;S.roof=null;S.lamp=null;S.masks.clear()
  }
  function artwork(){load();return S.ready?S.poster:null}
  function icon(node,identity,slot){
@@ -22107,8 +22111,10 @@ var dawnFarmV79=(()=>{
    if(v.rain||v.night){
     q.save();q.globalCompositeOperation='source-atop';
     if(v.rain){q.fillStyle='rgba(40,38,28,'+(v.rain*.13)+')';q.fillRect(0,0,320,320)}
-    if(v.night){q.fillStyle='rgba(10,25,48,'+(v.night*.59)+')';q.fillRect(0,0,320,320);
-     const door=q.createRadialGradient(182,171,2,182,171,22);door.addColorStop(0,'rgba(255,176,77,'+(.60*v.night)+')');door.addColorStop(1,'rgba(255,170,70,0)');q.fillStyle=door;q.fillRect(157,146,49,49)}
+    // The global meadow light already multiplies the whole scene. Match
+    // ordinary Dawn buildings (14% local exposure), rather than stacking
+    // a second strong blue wash over timber and winter snow.
+    if(v.night){q.fillStyle='rgba(0,0,0,'+(v.night*.14)+')';q.fillRect(0,0,320,320)}
     q.restore()
    }
   }
@@ -22160,12 +22166,35 @@ var dawnFarmV79=(()=>{
   paintFarmBedSelfShadow(art,g,x,y,false);
   paintActors(g,x,y,t,v)
  }
+ // A single cached local light pass, drawn after the global night grade.
+ // The doorway is fabric and timber, not a glass window: light leaks at
+ // its seam and softly catches the lintel and nearby wall; the roof is
+ // left moonlit, with no floating halo on the landscape.
+ function nightLamp(){
+  if(S.lamp)return S.lamp;
+  const c=S.lamp=canvas(320),q=c.getContext('2d');
+  const clip=(pts)=>{q.beginPath();for(let j=0;j<pts.length;j++)j?q.lineTo(...pts[j]):q.moveTo(...pts[j]);q.closePath();q.clip()};
+  const glow=(x,y,r,stops)=>{const a=q.createRadialGradient(x,y,1,x,y,r);for(const [at,col] of stops)a.addColorStop(at,col);q.fillStyle=a;q.fillRect(x-r,y-r,r*2,r*2)};
+  q.save();clip([[137,148],[158,133],[207,124],[232,130],[237,170],[224,180],[205,187],[161,189],[137,183]]);
+  glow(178,168,50,[[0,'rgba(255,179,73,.66)'],[.32,'rgba(255,145,54,.43)'],[.68,'rgba(235,111,40,.16)'],[1,'rgba(223,95,24,0)']]);q.restore();
+  // Warm interior visible around the top/left seam of the hanging hide.
+  q.save();clip([[163,143],[208,138],[209,142],[168,148],[169,181],[165,185],[163,180]]);
+  glow(174,151,35,[[0,'rgba(255,222,127,.72)'],[.55,'rgba(255,161,53,.43)'],[1,'rgba(255,115,31,.07)']]);q.restore();
+  q.save();clip([[155,180],[168,185],[207,177],[226,181],[219,194],[196,204],[167,205],[154,198]]);
+  glow(184,184,30,[[0,'rgba(255,164,50,.44)'],[.5,'rgba(238,129,40,.21)'],[1,'rgba(235,115,30,0)']]);q.restore();
+  return c
+ }
+ function paintNight(g,strength){
+  if(strength<=.005||!S.ready)return;
+  ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=strength;
+  ctx.drawImage(nightLamp(),g.x,g.y,g.w,g.h);ctx.restore()
+ }
  function cast(x,y,side,study,art){
   const g=seatGeometry(art,x,y,side),rx=Math.min(1,aspect),ry=Math.min(1,1/aspect);
   const fx=x+(g.x+spec.fx*g.z-x)*rx,fy=y+(g.y+spec.fy*g.z-y)*ry;
   paintDawnSourceShadow(15,S.roof,fx,fy,side,study)
  }
- return {active,load,reset,artwork,icon,paint,cast,spec,get ready(){return S.ready},get failed(){return S.failed},stats:()=>({ready:S.ready,failed:S.failed,draws:S.draws,actors:S.actors,masks:S.masks.size})}
+ return {active,load,reset,artwork,icon,paint,paintNight,cast,spec,get ready(){return S.ready},get failed(){return S.failed},stats:()=>({ready:S.ready,failed:S.failed,draws:S.draws,actors:S.actors,masks:S.masks.size})}
 })();
 window.iskraDawnFarmV79=()=>dawnFarmV79.stats();
 
@@ -27128,6 +27157,18 @@ function visualResumeVisibility(now=performance.now()){
 }
 document.addEventListener('visibilitychange',()=>visualResumeVisibility());
 window.iskraVisualResumeStats=()=>({...visualResumeState,graceMs:Math.max(0,visualResumeState.graceUntil-performance.now())});
+// ISKRA_V80_AB_FLAGS — only the isolated test entry accepts these flags.
+const iskraV80Lab=location.pathname.endsWith('/event-lab.html');
+const iskraV80Query=iskraV80Lab?new URLSearchParams(location.search):null;
+const iskraV80AllOff=iskraV80Query?.get('v80off')==='1';
+const iskraV80GrowthOff=iskraV80AllOff||iskraV80Query?.get('growthoff')==='1';
+const iskraV80SnowOff=iskraV80AllOff||iskraV80Query?.get('snowoff')==='1';
+const iskraV80BlendOff=iskraV80AllOff||iskraV80Query?.get('blendoff')==='1';
+ // ISKRA_V80_RENDER_DIAGNOSTIC: lab-only explicit quality/DPR experiments.
+ // No production path accepts these parameters.
+ const iskraV80MotionMedium=iskraV80Lab&&iskraV80Query.get('movingquality')==='medium';
+ const iskraV80AllMedium=iskraV80Lab&&iskraV80Query.get('worldquality')==='medium';
+ const iskraV80Dpr=iskraV80Lab&&['1','1.5'].includes(iskraV80Query.get('dpr'))?Number(iskraV80Query.get('dpr')):null;
 const grownPhysical={bank:new Map(),probation:new Map(),daySeen:new Map(),daySignals:new WeakMap(),queue:new Map(),idle:0,frameAt:0,lastSweep:0,staleRetired:0,staleQueue:0,dayProbeSkips:0,dayHits:0,dayOffers:0,dayBakes:0,idleBakes:0,idleMaxMs:0,demand:0,reused:0,gate:false,gates:0,ids:new WeakMap(),next:0,owner:null,era:-1,bytes:0,stamp:-1,bakes:0,hits:0,misses:0,deferred:0,coldSkips:0};
 const grownPhysicalRetired=[];let grownPhysicalRetirePending=false;
 function grownPhysicalRetire(im){grownPhysicalRetired.push(im);if(!grownPhysicalRetirePending){grownPhysicalRetirePending=true;setTimeout(()=>{grownPhysicalRetirePending=false;for(const image of grownPhysicalRetired)image.close?.();grownPhysicalRetired.length=0},0)}}
@@ -27234,10 +27275,18 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean,art,cell){
  if(day&&!r){
   const frame=bakedTreeRenderFrame,seen=b.daySeen.get(key);
   b.misses++;
-  if(seen!==undefined&&seen<frame&&frame-seen<=72)grownPhysicalOffer(key,job);
-  else b.coldSkips++;
+  const eligible=seen!==undefined&&seen<frame&&frame-seen<=72;
   if(seen!==frame){b.daySeen.delete(key);b.daySeen.set(key,frame);if(b.daySeen.size>512)b.daySeen.delete(b.daySeen.keys().next().value)}
-  return false
+  // Native exact draw remains the cold fallback. A repeated key is
+  // demonstrably reusable and a small synchronous bake avoids indefinite
+  // idle starvation; cap both pixels and count and honor resume grace.
+  if(!iskraV80GrowthOff&&eligible&&bytes<=65536&&visualWarmResumeAllowed()&&b.daySyncStamp!==frame){
+   const started=performance.now();b.daySyncStamp=frame;
+   r=grownPhysicalBake(key,job);
+   b.daySyncBakes=(b.daySyncBakes||0)+Number(!!r);
+   b.daySyncMax=Math.max(b.daySyncMax||0,performance.now()-started)
+  }
+  if(!r){if(eligible)grownPhysicalOffer(key,job);else b.coldSkips++;return false}
  }
  // ISKRA_GROWTH_ADMISSION_V1: adapt only when the exact physical-key
  // hit rate is very low. Under stable wind or no wind retain eager caching.
@@ -27269,17 +27318,36 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean,art,cell){
  }
  // No save/transform/restore on the busy world canvas. The current base
  // matrix maps this cached rectangle exactly back to integer screen pixels.
- ctx.drawImage(r.im,(left-m.e)/m.a,(top-m.f)/m.d,width/m.a,height/m.d);
+ const exact=epoch===1&&!iskraV80GrowthOff&&ctx.imageSmoothingEnabled;
+ if(exact)ctx.imageSmoothingEnabled=false;
+ try{ctx.drawImage(r.im,(left-m.e)/m.a,(top-m.f)/m.d,width/m.a,height/m.d)}finally{if(exact)ctx.imageSmoothingEnabled=true}
  return true;
 }
-window.iskraGrowthPhysicalStats=()=>({entries:grownPhysical.bank.size,bytes:grownPhysical.bytes,hits:grownPhysical.hits,bakes:grownPhysical.bakes,misses:grownPhysical.misses,deferred:grownPhysical.deferred,probation:grownPhysical.probation.size,coldSkips:grownPhysical.coldSkips,gate:grownPhysical.gate,gates:grownPhysical.gates,dayHits:grownPhysical.dayHits,dayBakes:grownPhysical.dayBakes,dayOffers:grownPhysical.dayOffers,idleBakes:grownPhysical.idleBakes,idleMaxMs:grownPhysical.idleMaxMs,pending:grownPhysical.queue.size,dayProbeSkips:grownPhysical.dayProbeSkips,staleRetired:grownPhysical.staleRetired,staleQueue:grownPhysical.staleQueue});
+window.iskraGrowthPhysicalStats=()=>({entries:grownPhysical.bank.size,bytes:grownPhysical.bytes,hits:grownPhysical.hits,bakes:grownPhysical.bakes,misses:grownPhysical.misses,deferred:grownPhysical.deferred,probation:grownPhysical.probation.size,coldSkips:grownPhysical.coldSkips,gate:grownPhysical.gate,gates:grownPhysical.gates,dayHits:grownPhysical.dayHits,dayBakes:grownPhysical.dayBakes,dayOffers:grownPhysical.dayOffers,idleBakes:grownPhysical.idleBakes,idleMaxMs:grownPhysical.idleMaxMs,pending:grownPhysical.queue.size,dayProbeSkips:grownPhysical.dayProbeSkips,daySyncBakes:grownPhysical.daySyncBakes||0,daySyncMax:grownPhysical.daySyncMax||0,staleRetired:grownPhysical.staleRetired,staleQueue:grownPhysical.staleQueue});
 
+// ISKRA_GROWTH_WINTER_NATIVE_CROP_V80 — use the existing exact native
+// crop cache for packed winter cells, with no RGB alteration or rescaling.
+// Cold draws keep the old atlas path; two small crops per visible frame
+// ensure the cache warms even when requestIdleCallback is starved by low FPS.
+const growthWinterCropStats={frame:-1,createdFrame:0,hits:0,bakes:0,deferred:0,bytes:0};
+function growthWinterNativeCrop(v){
+ if(iskraV80GrowthOff||window.iskraGrowthWinterCropOptOut===true||epoch!==1||s.c.world!==0||v.legacy||v.cleanMatte||!v.cell||!v.image?.iskraGrowthDecoded||typeof v.tileKey!=='string')return null;
+ const n=growthWinterCropStats;
+ if(growthTiles.has(v.tileKey)){n.hits++;return v.tile}
+ const frame=bakedTreeRenderFrame;
+ if(n.frame!==frame){n.frame=frame;n.createdFrame=0}
+ if(n.createdFrame>=2||!visualWarmResumeAllowed()){n.deferred++;return null}
+ n.createdFrame++;const art=v.tile;
+ if(art){n.bakes++;n.bytes+=art.width*art.height*4}
+ return art||null;
+}
+window.iskraGrowthWinterCropStats=()=>({...growthWinterCropStats,entries:growthTiles.size});
 function paintTreeGrowthStage(a,flood,city=false,reflection=false){
  const v=growthFrame(a);if(!v)return false
  const [x,y,w,h]=v.rect,to=[x*W/1536,y*H/1024,w*W/1536,h*H/1024]
  const [fx,fy]=uxy(a.foot),cut=floodCutY(flood,fy)
  if(cut!==null&&cut<=to[1])return true
-  const tile=v.legacy||v.cleanMatte,art=tile?v.tile:v.image,cell=tile?null:v.cell;
+  const winterNative=growthWinterNativeCrop(v),tile=v.legacy||v.cleanMatte||!!winterNative,art=winterNative||(tile?v.tile:v.image),cell=tile?null:v.cell;
  if(flood)floodDecorRipples(flood,fx,fy,to,art,cell,31,fx,a.flip)
  const stump=v.stage==='broken'||v.stage==='sawn',bora=stump?0:boraTreeLean(fx,fy)*(a.flip?-1:1),lean=stump||bora?0:growthWind(a,v,fx),state=!!flood||!!a.flip||lean!==0||bora!==0
  const droughtArt=!stump&&hanDroughtTreeTint(art,cell);
@@ -37678,6 +37746,7 @@ function hanStaticBakeAllowed(area){
 }
 const hanStaticContactMasks=new WeakSet()
 function hanStaticRelease(){
+ hanPairV80Clear();
  hanCastRepeatSeen.clear();
  hanShadowIdleClearV44();hanShadowContactBankV44.clear();hanShadowWarmDecorDoneV44.clear();
  for(const row of hanStaticRaster.values())row.bitmap?.close()
@@ -37824,13 +37893,67 @@ function hanStaticMixDiscard(key,row){
  if(prefix)for(const [k,p] of hanStaticRaster){if(!k.startsWith(prefix)||p.kind!=='seasonMix')continue;hanStaticRaster.delete(k);hanStaticRasterPixels-=p.width*p.height;p.bitmap?.close();hanStaticCaller(p.kind).evictions++;hanStaticStats.mixPhysicalRetired++}
  row.bitmap?.close()
 }
+// ISKRA_V80_SEASON_PAIR_SCRATCH — native premultiplied mix and exact
+// device-space resampling remain in the original order. Keep pair-owned
+// native scratch private: only the finished, physical bitmap is submitted
+// to the visible canvas. Do not retain native bitmaps for every blend step
+// and rebuild a second independent physical cache for those same owners.
+const hanPairV80={bank:new Map(),pixels:0,owner:null,hits:0,bakes:0,evictions:0,deferred:0,nativePixels:0,physicalPixels:0};
+function hanPairV80Drop(key,row){
+ hanPairV80.bank.delete(key);hanPairV80.pixels-=row.cost;row.bitmap?.close();hanPairV80.evictions++;
+}
+function hanPairV80Clear(){
+ for(const row of hanPairV80.bank.values())row.bitmap?.close();
+ hanPairV80.bank.clear();hanPairV80.pixels=0;hanPairV80.owner=null;
+}
+function hanStaticPairV80(a,b,p,dst){
+ if(iskraV80BlendOff||epoch!==1||s.c.world!==0||window.iskraHanPairScratchOptOut||hanStaticRuns.capture||
+    typeof OffscreenCanvas!=='function'||typeof OffscreenCanvas.prototype.transferToImageBitmap!=='function'||a.width!==b.width||a.height!==b.height||!a.width||!a.height||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return false;
+ const m=ctx.getTransform(),[x,y,w,h]=dst,left=Math.floor(m.a*x+m.e)-1,top=Math.floor(m.d*y+m.f)-1,
+  width=Math.ceil(m.a*(x+w)+m.e)-left+1,height=Math.ceil(m.d*(y+h)+m.f)-top+1,nativeArea=a.width*a.height,area=width*height;
+ // Only worthwhile larger, downscaled authored immutable pairs. No
+ // rotated/mirrored/sheared geometry takes this path. Preserve legacy
+ // path on tiny or enlarged plates, and when its existing bake budget is exhausted.
+ if(m.b||m.c||m.a<=0||m.d<=0||width<=0||height<=0||nativeArea<12000||area>nativeArea*.72||area>400000||nativeArea>1200000)return false;
+ const r=hanPairV80;if(r.owner!==s.c){hanPairV80Clear();r.owner=s.c}
+ const norm=n=>Math.round(n*1e8)/1e8,tx=norm(m.a*x+m.e-left),ty=norm(m.d*y+m.f-top),dw=norm(m.a*w),dh=norm(m.d*h),
+  key=[dawnLightImageId(a),dawnLightImageId(b),tx,ty,dw,dh,width,height,ctx.imageSmoothingQuality,+ctx.imageSmoothingEnabled].join('|');
+ let row=r.bank.get(key);
+ if(row&&row.p===p&&row.bitmap){
+  r.bank.delete(key);r.bank.set(key,row);r.hits++;hanStaticRunsBarrier();hanPhysicalBlit(row.bitmap,left,top,m);return true;
+ }
+ if(nativeArea+area*2>1200000||!hanStaticBakeAllowed(nativeArea+area)){r.deferred++;return false}
+ if(!row){
+  const cost=nativeArea+area*2;
+  if(cost>1200000)return false;
+  while(r.bank.size&&(r.bank.size>=24||r.pixels+cost>1200000)){const [k,v]=r.bank.entries().next().value;hanPairV80Drop(k,v)}
+  const native=hanStaticSurface(a.width,a.height),device=hanStaticSurface(width,height);
+  row={native,device,cost,p:-1,bitmap:null};r.pixels+=cost;
+ }else r.bank.delete(key);
+ const n=row.native.q,d=row.device.q;
+ // Identical to original hanStaticPair: native pixels first. Reset the
+ // scratch because it may contain a previous blend, but never read back.
+ n.globalAlpha=1;n.globalCompositeOperation='source-over';n.clearRect(0,0,a.width,a.height);
+ n.globalAlpha=1-p/255;n.drawImage(a,0,0,a.width,a.height);n.globalCompositeOperation='lighter';n.globalAlpha=p/255;n.drawImage(b,0,0,a.width,a.height);
+ n.globalCompositeOperation='source-over';n.globalAlpha=1;
+ // Identical transform, high quality and fractional device origin to
+ // hanStaticPhysical, bypassing only the redundant native transfer/owner.
+ d.imageSmoothingEnabled=ctx.imageSmoothingEnabled;d.imageSmoothingQuality=ctx.imageSmoothingQuality;
+ d.clearRect(0,0,width,height);d.drawImage(row.native.c,tx,ty,dw,dh);
+ const bitmap=row.device.c.transferToImageBitmap();
+ hanStaticRunsBarrier();row.bitmap?.close();row.bitmap=bitmap;row.p=p;r.bank.set(key,row);r.bakes++;r.nativePixels+=nativeArea;r.physicalPixels+=area;
+ hanPhysicalBlit(bitmap,left,top,m);return true;
+}
+window.iskraHanPairV80Stats=()=>({entries:hanPairV80.bank.size,pixels:hanPairV80.pixels,hits:hanPairV80.hits,bakes:hanPairV80.bakes,evictions:hanPairV80.evictions,deferred:hanPairV80.deferred,nativePixels:hanPairV80.nativePixels,physicalPixels:hanPairV80.physicalPixels});
 function hanStaticPair(a,b,mix,dst){
  if(!a)return
  if(!b||a===b||mix<.005)return hanStaticPhysical(a,dst,null,a,'season')
  if(mix>.995)return hanStaticPhysical(b,dst,null,b,'season')
  // 256 premultiplied-alpha steps, less than one channel level per step,
  // same as the native seasonal crossfade; no opaque/alpha thresholding.
- const p=Math.round(clamp01(mix)*255),key=[dawnLightImageId(a),dawnLightImageId(b),p].join('/')
+ const p=Math.round(clamp01(mix)*255);
+ if(hanStaticPairV80(a,b,p,dst))return;
+ const key=[dawnLightImageId(a),dawnLightImageId(b),p].join('/')
  let row=hanStaticMix.get(key)
  if(row){hanStaticStats.mixHits++;hanStaticMix.delete(key);hanStaticMix.set(key,row)}
  else{
@@ -41084,7 +41207,7 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  // Derived Han rasters are useful only in II. Retire the decoded device
  // bitmaps and seasonal rims at a scene boundary rather than retaining
  // the old epoch's full raster working set.
- if((epoch!==1||s.c.world!==0)&&(hanStaticRaster.size||hanStaticCastRaster.size||hanStaticMix.size||hanStaticRims.size||hanContainedRims.size))hanStaticRelease()
+ if((epoch!==1||s.c.world!==0)&&(hanStaticRaster.size||hanStaticCastRaster.size||hanStaticMix.size||hanStaticRims.size||hanContainedRims.size||hanPairV80.bank.size))hanStaticRelease()
 
  if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
  if((epoch>1||s.c.world!==0||landscapeDecorOwner!==s.c||landscapeDecorEra!==epoch||epoch===0&&window.iskraDawnCastLRUOptOut===true)&&(landscapeDecorLRU.size||landscapeSourceLRU.size))landscapeDecorClear()
@@ -41115,6 +41238,7 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  }
  const cssW=map.clientWidth,cssH=map.clientHeight
  if(document.body.classList.contains('iskra-map-zoom')||innerHeight>=innerWidth||mobileRailLayout.matches)dpr=Math.max(1,Math.min(dpr,1536/Math.max(1,cssW)))
+ if(iskraV80Dpr!==null)dpr=Math.min(dpr,iskraV80Dpr)
  const targetW=Math.round(cssW*dpr),targetH=Math.round(cssH*dpr)
  if(!targetW||!targetH)return
  const [width,height]=stableMeadowRaster(targetW,targetH,performance.now(),animate)
@@ -41126,7 +41250,7 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  ctx.setTransform(width/W,0,0,height/H,0,0);
  const fullOpaquePlate=window.iskraOpaqueClearOptOut!==true&&epoch<=1&&historicalEarth()&&lastCleanValley?.owner===s.c&&lastCleanValley.entry?.plate?.width>0&&lastEvent!==2&&!urbanEnabled()&&ctx.globalAlpha===1&&ctx.globalCompositeOperation==='source-over';
  if(!fullOpaquePlate)ctx.clearRect(0,0,W,H)
- aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high"
+ aspect=height/width*W/H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality=iskraV80AllMedium?"medium":"high"
  nightWorkshopFire.length=0;nightFlameRecords.reset()
  ctx.save()
  quakeView=[0,0,1]
@@ -42355,6 +42479,15 @@ function dispatchMeadowDepth(o,t,ms,flood,historic,scene,droughtShare=hanDrought
  }finally{ctx.restore()}
  }
  function dispatchMeadowDepthNative(o,t,ms,flood,historic,scene){
+ // A/B only: moving figures, transport and warriors. Static scenery and
+ // buildings still use their original high-quality resampling.
+ if(iskraV80MotionMedium&&[3,4,10,13].includes(o.kind)&&ctx.imageSmoothingQuality!=='medium'){
+  const quality=ctx.imageSmoothingQuality;ctx.imageSmoothingQuality='medium';
+  try{return dispatchMeadowDepthBody(o,t,ms,flood,historic,scene)}finally{ctx.imageSmoothingQuality=quality}
+ }
+ return dispatchMeadowDepthBody(o,t,ms,flood,historic,scene)
+}
+function dispatchMeadowDepthBody(o,t,ms,flood,historic,scene){
  const p=o.payload
  switch(o.kind){
   case 1:return paintPhenologyTree(p.leaf,p.flood)
@@ -47288,7 +47421,7 @@ window.iskraSnowBankStableStats=()=>({terrainReads:snowBankTerrain.reads,readyFr
  ...snowBankStableStats});
 const snowBankStableStats={textureUpdates:0,reused:0,colorUpdates:0,shapeUpdates:0,duplicateSkips:0,kernels:0};
 function captureSnowBankMeadow(ms,flood){
- if(flood||objectSnowDepth()<.024){if(snowBankDisplay.sites.size)snowBankDisplay.sites.clear();snowBankStableSites.clear();snowBankTerrain.frame=null;return}
+ if(flood||objectSnowDepth()<.024){if(snowBankDisplay.sites.size)snowBankDisplay.sites.clear();snowBankStableSites.clear();snowBankTerrain.frame=null;if(snowBankRootMixV80.bank.size||snowBankRootMixV80.seen.size){snowBankRootMixV80.bank.clear();snowBankRootMixV80.seen.clear();snowBankRootMixV80.bytes=0}return}
  if(snowBankStableTerrainNow()){snowBankTerrain.cloudReady=true;snowBankTerrain.readyFrames++;return}
  if(s.c.world===0&&epoch<=1)snowBankTerrain.fallbackFrames++
  const b=snowBankPalette,w=map.width,h=map.height
@@ -47398,10 +47531,43 @@ function snowBankGeometry(owner,rim,level,low,terrain,native,direction){
  const result={y0,indices:new Uint16Array(indices),lights:new Float64Array(lights),alphas:new Uint8ClampedArray(alphas)};
  if(bank.size>=12)bank.delete(bank.keys().next().value);bank.set(key,result);snowBankStableStats.kernels++;return result
 }
+// ISKRA_V80_ROOT_SNOW_ADMISSION — root drifts have an identical surveyed
+// kernel. Only repeat keys actually seen in the SAME frame gain an immutable
+// shared texture. Unique local colors stay on original fixed live slots,
+// avoiding allocation churn. RGB, exact 1/64 depth blend, wind and source
+// compositing are unchanged.
+const snowBankRootMixV80={bank:new Map(),seen:new Map(),owner:null,era:-1,terrain:null,serial:-1,hits:0,bakes:0,offers:0,evictions:0,bytes:0};
+const snowBankWinterLookupV80={owner:null,era:-1,serial:-1,terrain:null,hits:0,loads:0};
+function snowBankWinterTerrainV80(){
+ if(iskraV80SnowOff||epoch!==1||s.c.world!==0)return preloadEarthSet('winter').terrain;
+ const r=snowBankWinterLookupV80,serial=snowBankTerrain.serial;
+ if(r.owner===s.c&&r.era===epoch&&r.serial===serial){r.hits++;return r.terrain}
+ r.owner=s.c;r.era=epoch;r.serial=serial;r.loads++;return r.terrain=preloadEarthSet('winter').terrain;
+}
+function snowBankRootSharedV80(key,terrain,offer=null){
+ const r=snowBankRootMixV80,serial=snowBankTerrain.serial;
+ if(r.owner!==s.c||r.era!==epoch||r.terrain!==terrain){
+  r.bank.clear();r.seen.clear();r.bytes=0;r.owner=s.c;r.era=epoch;r.terrain=terrain;r.serial=serial;
+ }
+ if(r.serial!==serial){r.serial=serial;r.seen.clear()}
+ let hit=r.bank.get(key);
+ if(hit){r.bank.delete(key);r.bank.set(key,hit);if(!offer)r.hits++;return hit}
+ if(offer){if(!r.seen.has(key)&&r.seen.size<128){r.seen.set(key,{c:offer.c,y0:offer.y0});r.offers++}return null}
+ const first=r.seen.get(key);if(!first)return null;
+ // Same-frame root seats are painted once. The first root's mutable slot
+ // is still exact and unchanged. Snapshot it before any later frame can
+ // overwrite that slot. Future users only see the immutable copy.
+ const c=document.createElement('canvas');c.width=first.c.width;c.height=first.c.height;
+ const q=c.getContext('2d');q.globalCompositeOperation='copy';q.drawImage(first.c,0,0);q.globalCompositeOperation='source-over';
+ hit={c,y0:first.y0};r.bank.set(key,hit);r.bakes++;r.bytes+=c.width*c.height*4;
+ while(r.bank.size>64){const [k,v]=r.bank.entries().next().value;r.bank.delete(k);r.bytes-=v.c.width*v.c.height*4;r.evictions++}
+ return hit;
+}
+window.iskraRootSnowV80Stats=()=>({hits:snowBankRootMixV80.hits,bakes:snowBankRootMixV80.bakes,offers:snowBankRootMixV80.offers,evictions:snowBankRootMixV80.evictions,entries:snowBankRootMixV80.bank.size,bytes:snowBankRootMixV80.bytes,terrainHits:snowBankWinterLookupV80.hits,terrainLoads:snowBankWinterLookupV80.loads});
 function snowBankTexture(owner,rim,level,night,low,local,direction=blizzardStreet.bankWind||1){
  let cache=snowBankArt.get(owner);
  if(!cache){cache=new Map();snowBankArt.set(owner,cache)}
- const terrain=preloadEarthSet('winter').terrain,native=terrain?.complete&&terrain.naturalWidth>100;
+ const terrain=snowBankWinterTerrainV80(),native=terrain?.complete&&terrain.naturalWidth>100;
  const key=[level,local?.join("/")??night,low,native,direction].join(":");
  if(cache.has(key))return cache.get(key);
  const shape=snowBankGeometry(owner,rim,level,low,terrain,native,direction),c=document.createElement('canvas');c.width=152;c.height=76;
@@ -47421,7 +47587,7 @@ function snowBankTexture(owner,rim,level,night,low,local,direction=blizzardStree
 // shape. A real upgrade/new footprint may still use the existing smooth
 // shape transition, without restarting it for color/depth changes.
 function snowBankPreparedShape(r,im,root,low){
- const t=preloadEarthSet('winter').terrain,native=!!(t?.complete&&t.naturalWidth>100),direction=blizzardStreet.bankWind||1;
+ const t=snowBankWinterTerrainV80(),native=!!(t?.complete&&t.naturalWidth>100),direction=blizzardStreet.bankWind||1;
  if(r.body===im&&r.shape&&r.root===root&&r.low===low&&r.shape.native===native&&r.shape.direction===direction)return r.shape;
  const rim=root?snowBankRootRim:dawnSeatedShadowMask(im).contactEdge;if(rim.length<2)return null;
  const signature=(root?'root':rim.map(p=>Math.round(p[0]*8192)+','+Math.round(p[1]*8192)).join(';'))+':'+Number(low)+':'+Number(native)+':'+direction;
@@ -47460,10 +47626,22 @@ function snowBankPreparedFrame(shape,depth,night,low,color){
  // only is 1/64, preserving the original native twelve shapes.
  const value=Math.max(1,Math.min(12,depth*12)),lo=Math.floor(value),
   hi=Math.min(12,lo+1),mix=Math.round((value-lo)*64)/64;
- const direction=blizzardStreet.bankWind||1,terrain=preloadEarthSet('winter').terrain,native=terrain?.complete&&terrain.naturalWidth>100;
+ const direction=blizzardStreet.bankWind||1,terrain=snowBankWinterTerrainV80(),native=terrain?.complete&&terrain.naturalWidth>100;
  const colorKey=color?.join('/')??night;
  const key=[lo,hi,mix,colorKey,direction,native].join(':');
- if(shape.renderKey===key&&shape.frame){snowBankStableStats.reused++;return shape.frame}
+ const shareRoot=!iskraV80SnowOff&&iskraV80Lab&&iskraV80Query.get('snowshare')==='1'&&epoch===1&&s.c.world===0&&shape.owner===snowBankRootRim,sharedKey=key+':'+Number(low);
+ if(shape.renderKey===key&&shape.frame){
+  if(shareRoot)snowBankRootSharedV80(sharedKey,terrain,shape.frame);
+  snowBankStableStats.reused++;return shape.frame
+ }
+ if(shareRoot){
+  const hit=snowBankRootSharedV80(sharedKey,terrain);
+  if(hit){
+   if(shape.colorKey!==colorKey){shape.colorKey=colorKey;snowBankStableStats.colorUpdates++}
+   const frame=shape.frame??={c:hit.c,y0:hit.y0};frame.c=hit.c;frame.y0=hit.y0;shape.renderKey=key;
+   snowBankStableStats.textureUpdates++;return frame;
+  }
+ }
  // Static RGB shares the old immutable texture cache. A changing site alone earns its own two raster slots.
  const live=!!shape.liveSlots||!!shape.frame&&shape.colorKey!==colorKey;
  if(shape.colorKey!==colorKey){shape.colorKey=colorKey;snowBankStableStats.colorUpdates++}
@@ -47482,6 +47660,7 @@ function snowBankPreparedFrame(shape,depth,night,low,color){
  // This object identity is stable across color and accumulation changes.
  // The existing time tween now runs only when the actual footprint changes.
  const frame=shape.frame??={c,y0:a.y0};frame.c=c;frame.y0=a.y0;shape.renderKey=key;
+ if(shareRoot)snowBankRootSharedV80(sharedKey,terrain,frame);
  snowBankStableStats.textureUpdates++;return frame
 }
 function paintObjectSnowBank(im,g,flood=null,low=false,root=false,site=null){
@@ -48785,6 +48964,12 @@ function paintValleyIndoorLight(flood,ms){
   if(!sourceOnField(i)||!targets[i])continue
   let art=buildingArt(i);if(!art)continue
   if(i===1)art=art.fieldBody||art
+  if(i===15&&epoch===0&&art.dawnFarmV79){
+   const [x,y]=targets[i],size=groundSourceSide(i,stage(i),true),rect=seatGeometry(art,x,y,size),lift=sourceUpgradeLift(i,ms);
+   ctx.save();clipFloodBuilding(flood,y,x,30);ctx.translate(x,y);ctx.scale(Math.min(1,aspect)*lift,Math.min(1,1/aspect)*lift);
+   dawnFarmV79.paintNight({x:rect.x-x,y:rect.y-y,w:rect.w,h:rect.h},strength);
+   ctx.restore();continue
+  }
   const lamp=valleyIndoorTexture(art);if(!lamp)continue
   const [x,y]=targets[i],size=groundSourceSide(i,stage(i),true),rect=seatGeometry(art,x,y,size)
   ctx.save();clipFloodBuilding(flood,y,x,30)
@@ -60480,6 +60665,7 @@ if(typeof window.iskraTraceWrap==='function'){
  lighting=m('Ночной слой',lighting);weatherArt=m('Погода',weatherArt)
  render=m('Интерфейс',render);tick=m('Расчёт игры',tick);weatherTick=m('Расчёт погоды',weatherTick)
 }
+
 artBind()
 // Startup addons install their game-calendar and art hooks at DOMContentLoaded.
 // Start after those callbacks; otherwise the real-world holiday fallback can
