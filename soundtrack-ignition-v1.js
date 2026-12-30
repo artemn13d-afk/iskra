@@ -45,11 +45,14 @@
  function trackMode(mode){
   return mode==='auto'||mode==='shuffle'||tracks.includes(mode)?mode:'auto';
  }
- function create({getContext,canPlay,getMode,getEra,getHistory,getVolume,getShuffleTracks=()=>[],notify,directory='./music/'}){
+ function create({getContext,canPlay,getMode,getEra,getHistory,getVolume,getShuffleTracks=()=>[],notify,directory='./music/',preferNativeVolume=()=>false}){
   let element=null,gain=null,track='',queueKey='',bag=[],lastTrack='',rotation=0;
   let armed=false,awaiting=false,blocked=false,failed=false,empty=false,serial=0;
   let shufflePool='',allowed=[];
-  const getStatus=()=>({track,active:!!(element&&!element.paused&&!failed),failed,blocked,empty});
+  const getStatus=()=>{
+   const contextBlocked=!!gain&&gain.context.state!=='running';
+   return {track,active:!!(element&&!element.paused&&!failed&&!contextBlocked),failed,blocked,empty,contextBlocked};
+  };
   const update=()=>notify?.(getStatus());
   // ISKRA_FOUNDING_MUSIC_FADE_V1: start the fade on the real media playing event,
 // not on the input timestamp while audio may still be buffering.
@@ -97,10 +100,11 @@ element.addEventListener('waiting',()=>{fadeHold();update()});
     failed=true;
     update();
    });
-   // Bind the soundtrack to the same context used by game audio so the
-   // music slider also works on devices which ignore HTMLMediaElement.volume.
+   // Native volume avoids routing desktop music through a possibly
+   // suspended effects AudioContext; retain Web Audio gain on touch
+   // devices (some ignore HTMLMediaElement.volume).
    try{
-    const ctx=getContext?.();
+    const ctx=preferNativeVolume()?null:getContext?.();
     if(ctx?.createMediaElementSource){
      const bus=ctx.createGain(),source=ctx.createMediaElementSource(element);
      bus.gain.value=(Number(getVolume())||0)*.52*fadePart;source.connect(bus);bus.connect(ctx.destination);
@@ -159,12 +163,17 @@ fadeHold();if(element&&!element.paused)element.pause();
     element.src=directory+(files.get(id)||id)+'.mp3';
     update();
    }
+   // A media element can be playing even when its AudioContext is
+   // interrupted/suspended. Never report that as audible or skip recovery
+   // merely because element.paused is false. Try on genuine gestures and
+   // the normal resume path, before checking the media playback state.
+   try{if(gain?.context.state!=='running'&&(force||!element.paused))gain?.context.resume().catch(()=>{});}catch{}
    if((blocked&&!force)||failed||awaiting||!element.paused)return;
    const local=serial;
    awaiting=true;
    // Call play directly in the gesture path; don't wait on resume(), which
    // can consume the browser's short user-activation window.
-   try{if(gain?.context.state!=='running')gain?.context.resume().catch(()=>{});}catch{}
+   try{if(!force&&gain?.context.state!=='running')gain?.context.resume().catch(()=>{});}catch{}
    try{
     Promise.resolve(element.play()).then(()=>{
      if(local!==serial)return;

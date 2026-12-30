@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V101"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V102"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -5174,7 +5174,7 @@ body :is(#progressNav,#landscapeFooter,footer) :is(#research,#pocketLab)[data-fi
 <script src="./vk-bridge.min.js"></script>
 <!-- ISKRA_APPROVED_AUDIO_V2: legacy audio removed -->
 <!-- ISKRA_APPROVED_AUDIO_V2: only approved audio -->
-<script src="./soundtrack-ignition-v1.js?era=china2rome2"></script>
+<script src="./soundtrack-ignition-v1.js?era=china2rome2-audio102"></script>
 <script src="./wheat-wind-paged-shadow-v1.js?v=1"></script>
 <script src="./fuel-art-v2-visible.js?v=1"></script>
 <script src="./dawn-mill-composition-i18n-v1.js?v=1"></script>
@@ -11707,6 +11707,10 @@ const soundtrack=soundtrackModule?.create({
   const AudioContext=window.AudioContext||window.webkitAudioContext
   return audio??(AudioContext?(audio=new AudioContext()):null)
  },
+ // Desktop HTMLMediaElement.volume works natively. Avoid a Web Audio media
+ // source there: a suspended shared effects context can silently mute an
+ // otherwise playing music element. Keep the gain path on touch devices.
+ preferNativeVolume:()=>matchMedia('(hover:hover) and (pointer:fine)').matches,
  canPlay:()=>booted&&musicEnabled&&!firstHearthUnlit()&&!archiveAudioBlocked(),
  getMode:()=>song.value,
  getEra:()=>epoch,
@@ -11745,12 +11749,22 @@ song.onchange=()=>{
  if(musicEnabled)startMusic()
 }
 function musicGesture(e){
- if(!booted||!musicEnabled||firstHearthUnlit()||soundtrackPulse&&!soundtrack?.status().blocked&&!soundtrack?.status().failed)return
+ if(!e.isTrusted||document.hidden||!booted||!musicEnabled||firstHearthUnlit())return
  if(e.target instanceof Element&&e.target.closest('#musicEnabledSwitch'))return
  if(e.type==='keydown'&&(e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.key==='Escape'))return
- startMusic()
+ // On desktop, including an embedded game, a real input can be received
+ // after blur without a corresponding window focus notification. It is
+ // safe to recover focus only from a real, visible-page user interaction.
+ if(!archiveAudioFocused){archiveAudioFocused=true;syncArchiveAudio()}
+ if(archiveAudioBlocked())return
+ const state=soundtrack?.status();
+ if(!soundtrackPulse||!state?.active||state.blocked||state.failed||state.contextBlocked)startMusic()
 }
+// Mouse activation starts on pointerdown; touch starts on pointerup. The
+// genuine click fallback also covers keyboard-driven buttons.
+document.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')musicGesture(e)},{capture:true,passive:true})
 document.addEventListener('pointerup',musicGesture,{capture:true,passive:true})
+document.addEventListener('click',musicGesture,{capture:true,passive:true})
 document.addEventListener('keydown',musicGesture,true)
 function syncArchiveAudio(){
  if(archiveAudioBlocked()){soundtrack?.pause();if(audio){soundReset();audio.suspend().catch(()=>{})}}
@@ -15145,7 +15159,7 @@ if(!isExpanded&&gateText){
 if(gate.textContent!==window.IskraI18n.t(gateText))gate.textContent=window.IskraI18n.t(gateText)
 if(gate.title!==gateFull){gate.title=gateFull;if(gateFull)gate.setAttribute('aria-label',window.IskraI18n.t(gateFull));else gate.removeAttribute('aria-label')}
 if(gate.hidden===!!gateText)gate.hidden=!gateText
-const p=i&&l?read.power(i):0,yieldText='Выработка:\n'+(i?fmt(p*yieldGlobal,true)+' ϟ/с':hearthGain+' ϟ/'+iskraInputText('клик')+(firstHearthBaseRate()?' · +'+fmt(firstHearthBaseRate()*comfortProductionFactor(yieldNow),true)+' ϟ/s':''));if(sourceYield.textContent!==window.IskraI18n.t(yieldText))sourceYield.textContent=window.IskraI18n.t(yieldText)
+const p=i&&l?read.power(i):0,yieldText=(isExpanded?'Выработка:\n':'')+(i?fmt(p*yieldGlobal,true)+' ϟ/с':hearthGain+' ϟ/'+iskraInputText('клик')+(firstHearthBaseRate()?' · +'+fmt(firstHearthBaseRate()*comfortProductionFactor(yieldNow),true)+' ϟ/s':''));if(sourceYield.textContent!==window.IskraI18n.t(yieldText))sourceYield.textContent=window.IskraI18n.t(yieldText)
 if(isExpanded){
 const linked=links[i],gain=s.l[linked[0]]+s.l[linked[1]],next=sourceNextDiscovery(i,l)
 const extra='<small style="color:var(--tone)">'+branches[sector[i]]+'</small>'+
@@ -19867,7 +19881,7 @@ function syncActorMaskEra(){
  meadowActorMaskEra=epoch;meadowActorMaskWorld=s.c.world
 }
 function rememberActorMask(entry){
-const bytes=entry.c.width*entry.c.height*4,budget=(epoch===0||epoch===1)&&s.c.world===0&&firstViewCacheLimits().roomy?18*1048576:mobileMeadow.matches?6*1048576:12*1048576
+const bytes=entry.c.width*entry.c.height*4,budget=(epoch===0||epoch===1)&&s.c.world===0&&firstViewCacheLimits().roomy?(v102RoomyDesktop()?28:18)*1048576:mobileMeadow.matches?6*1048576:12*1048576
  while(meadowActorMaskBytes+bytes>budget&&meadowActorMaskLRU.size){
    forgetActorMask(meadowActorMaskLRU.keys().next().value);meadowActorMaskProfile.evicted++
  }
@@ -27371,8 +27385,8 @@ function grownPhysicalAllowed(){
 function grownPhysicalBake(key,z,idle=false){
  const b=grownPhysical,{art,cell,to,ax,cx,dy,ex,ey,left,top,width,height,bytes,smoothing,quality,day}=z;
  if(b.bank.has(key))return b.bank.get(key);
- const limit=(mobileMeadow.matches?8:24)*1048576;
- while(b.bank.size&&(b.bytes+bytes>limit||b.bank.size>=512)){const [k,v]=b.bank.entries().next().value;b.bank.delete(k);b.bytes-=v.bytes;grownPhysicalRetire(v.im)}
+ const limit=(mobileMeadow.matches?8:v102RoomyDesktop()?40:24)*1048576;
+ while(b.bank.size&&(b.bytes+bytes>limit||b.bank.size>=(v102RoomyDesktop()?768:512))){const [k,v]=b.bank.entries().next().value;b.bank.delete(k);b.bytes-=v.bytes;grownPhysicalRetire(v.im)}
  try{
   const c=new OffscreenCanvas(width,height),q=c.getContext('2d');q.imageSmoothingEnabled=smoothing;q.imageSmoothingQuality=quality;
   q.setTransform(ax,0,cx,dy,ex-left,ey-top);
@@ -27436,6 +27450,15 @@ function grownPhysicalSweep(ms){
  for(const [key,frame] of b.daySeen)if(bakedTreeRenderFrame-frame>72)b.daySeen.delete(key);
  for(const [key,frame] of b.probation)if(bakedTreeRenderFrame-frame>96)b.probation.delete(key)
 }
+// ISKRA_V102_GROWTH_ADMISSION — prepare only repeatable destination
+// rasters during real wind. A unique angular key earns no texture upload.
+// The original unrounded wind/crown draw remains the cold fallback.
+function grownPhysicalDawnAdmission(b,key,frame){
+ const seen=b.probation.get(key);
+ const repeated=seen!==undefined&&seen<frame&&frame-seen<=120;
+ if(seen!==frame){b.probation.delete(key);b.probation.set(key,frame);if(b.probation.size>768)b.probation.delete(b.probation.keys().next().value)}
+ return repeated;
+}
 function grownPhysicalDraw(a,v,to,fx,fy,lean,art,cell){
  if(window.iskraGrowthPhysicalOptOut||!grownPhysicalAllowed()||epoch===1&&window.iskraBootPreview||s.c.world||typeof OffscreenCanvas!=='function'||quakeView[2]!==1||ctx.globalCompositeOperation!=='source-over'||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return false;
  const b=grownPhysical;if(b.owner!==s.c||b.era!==epoch)grownPhysicalClear();
@@ -27473,7 +27496,11 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean,art,cell){
  }
  // ISKRA_GROWTH_ADMISSION_V1: adapt only when the exact physical-key
  // hit rate is very low. Under stable wind or no wind retain eager caching.
- const adaptive=!day&&window.iskraGrowthEagerCache!==true&&lean!==0;
+ const movingDawn=epoch===0&&lean!==0&&window.iskraV102GrowthAdmissionOptOut!==true;
+ if(movingDawn&&!r&&!grownPhysicalDawnAdmission(b,key,bakedTreeRenderFrame)){
+  b.misses++;b.coldSkips++;b.dawnOneOffAvoided=(b.dawnOneOffAvoided||0)+1;return false;
+ }
+ const adaptive=!movingDawn&&!day&&window.iskraGrowthEagerCache!==true&&lean!==0;
  let recent=false;
  if(adaptive){
   const frame=bakedTreeRenderFrame,seen=b.probation.get(key);
@@ -27494,8 +27521,8 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean,art,cell){
  else{
   b.misses++;
   if(b.stamp!==bakedTreeRenderFrame){b.stamp=bakedTreeRenderFrame;b.bakesFrame=0}
-  if(b.bakesFrame>=(epoch===1?1:4)||epoch===1&&bytes>131072){
-   b.deferred++;if(epoch===1)grownPhysicalOffer(key,job);return false
+  if(b.bakesFrame>=(epoch===1||movingDawn?1:4)||epoch===1&&bytes>131072){
+   b.deferred++;if(epoch===1||movingDawn)grownPhysicalOffer(key,job);return false
   }
   r=grownPhysicalBake(key,job);if(!r)return false;b.bakesFrame++;
  }
@@ -27506,7 +27533,7 @@ function grownPhysicalDraw(a,v,to,fx,fy,lean,art,cell){
  try{ctx.drawImage(r.im,(left-m.e)/m.a,(top-m.f)/m.d,width/m.a,height/m.d)}finally{if(exact)ctx.imageSmoothingEnabled=true}
  return true;
 }
-window.iskraGrowthPhysicalStats=()=>({entries:grownPhysical.bank.size,bytes:grownPhysical.bytes,hits:grownPhysical.hits,bakes:grownPhysical.bakes,misses:grownPhysical.misses,deferred:grownPhysical.deferred,probation:grownPhysical.probation.size,coldSkips:grownPhysical.coldSkips,gate:grownPhysical.gate,gates:grownPhysical.gates,dayHits:grownPhysical.dayHits,dayBakes:grownPhysical.dayBakes,dayOffers:grownPhysical.dayOffers,idleBakes:grownPhysical.idleBakes,idleMaxMs:grownPhysical.idleMaxMs,pending:grownPhysical.queue.size,dayProbeSkips:grownPhysical.dayProbeSkips,daySyncBakes:grownPhysical.daySyncBakes||0,daySyncMax:grownPhysical.daySyncMax||0,staleRetired:grownPhysical.staleRetired,staleQueue:grownPhysical.staleQueue});
+window.iskraGrowthPhysicalStats=()=>({entries:grownPhysical.bank.size,bytes:grownPhysical.bytes,hits:grownPhysical.hits,bakes:grownPhysical.bakes,misses:grownPhysical.misses,deferred:grownPhysical.deferred,probation:grownPhysical.probation.size,coldSkips:grownPhysical.coldSkips,dawnOneOffAvoided:grownPhysical.dawnOneOffAvoided||0,gate:grownPhysical.gate,gates:grownPhysical.gates,dayHits:grownPhysical.dayHits,dayBakes:grownPhysical.dayBakes,dayOffers:grownPhysical.dayOffers,idleBakes:grownPhysical.idleBakes,idleMaxMs:grownPhysical.idleMaxMs,pending:grownPhysical.queue.size,dayProbeSkips:grownPhysical.dayProbeSkips,daySyncBakes:grownPhysical.daySyncBakes||0,daySyncMax:grownPhysical.daySyncMax||0,staleRetired:grownPhysical.staleRetired,staleQueue:grownPhysical.staleQueue});
 
 // ISKRA_GROWTH_WINTER_NATIVE_CROP_V80 — use the existing exact native
 // crop cache for packed winter cells, with no RGB alteration or rescaling.
@@ -28511,10 +28538,10 @@ function activeEarthSet(){
  const wanted=preloadEarthSet(key)
  if(earthSceneAvailable(wanted))lastEarthSet=wanted
  // Decode before the turn; keep the old complete pack on screen until all new parts are ready.
- if(time-now>EARTH_WARM_START)preloadEarthSet(earthSeasonNames[(now+1)%4])
+ if(time-now>earthAssetWarmStart())preloadEarthSet(earthSeasonNames[(now+1)%4])
  if(earthSeasonSets.size>2){
   for(const [id,art] of earthSeasonSets){
-   if(art===wanted||art===lastEarthSet||id===earthSeasonNames[(now+1)%4]&&time-now>EARTH_WARM_START)continue
+   if(art===wanted||art===lastEarthSet||id===earthSeasonNames[(now+1)%4]&&time-now>earthAssetWarmStart())continue
    earthSeasonSets.delete(id)
    if(earthSeasonSets.size<=2)break
   }
@@ -28524,6 +28551,10 @@ function activeEarthSet(){
 
 /* Phase-locked transition; gameplay seasons and weather still use the existing calendar. */
 const EARTH_BLEND_START=.70,EARTH_WARM_START=.47
+// Start reading next-season assets earlier on desktop. Keep the existing
+// mobile working set and all real transition timing unchanged.
+function earthAssetWarmStart(){return !mobileMeadow.matches&&epoch<=1?.22:EARTH_WARM_START}
+function v102RoomyDesktop(){return !mobileMeadow.matches&&Number(navigator.deviceMemory)>=8&&Number(navigator.hardwareConcurrency)>=4}
 const seasonEase=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
 let lastEarthVisualSet=null
 function earthVisualBeforeGrains(){
@@ -31907,7 +31938,7 @@ const valleyBlendV81Stats={frames:0,bakes:0,hits:0,skips:0,pixels:0,peakBakeMs:0
    z.queued=false;
    if(deadline.timeRemaining()<11||document.hidden||mobileControlsBusy(performance.now())||mobileInputPending()||!visualWarmResumeAllowed()||
     z.owner!==s.c||z.era!==epoch||z.w!==map.width||z.h!==map.height||z.key!==key||seasonWarmState()?.n!==season.n)return;
-   const w=z.w,h=z.h,m=ctx.getTransform(),limit=(mobileMeadow.matches?6:14)*1048576;
+   const w=z.w,h=z.h,m=ctx.getTransform(),limit=(mobileMeadow.matches?6:v102RoomyDesktop()?22:14)*1048576;
    if(m.b||m.c||m.e||m.f||Math.abs(m.a*W-w)>.001||Math.abs(m.d*H-h)>.001||ctx.imageSmoothingQuality!=='high'||!ctx.imageSmoothingEnabled||z.bytes+w*h*4>limit)return;
    const next=[['a',before,'blend'],['b',after,'blend'],['steady',after,'steady']].find(([id])=>!z.done.has(id));if(!next)return;
    const [id,art,kind]=next,raw=art.terrain,grade=cinematicGradeOn()?cinematicSeasonFilter(art.key):'none';
@@ -37561,15 +37592,17 @@ function dawnShadowDirection(body,x,y,rx=Math.min(1,aspect),ry=Math.min(1,1/aspe
 // ISKRA_LANDSCAPE_IMMUTABLE_CACHE_V2 — cached static gradients, tree weather
 // tint crops and exact cast masks. No changes to weather logic or map geometry.
 const landscapeCacheStats={veilHits:0,veilBakes:0,fogDraws:0,treeHits:0,treeBakes:0,treeBytes:0,decorHits:0,decorBakes:0,decorBytes:0,sourceCastHits:0,sourceCastBakes:0,sourceCastBytes:0,treeShadowHits:0,treeShadowBakes:0,treeShadowBytes:0,pathBakes:0,pathDraws:0,paletteMemo:0}
-const landscapeVeils=new Map(),landscapeFogSprite={im:null}
+const landscapeVeils=new Map(),landscapeFixedVeils=new Map(),landscapeFogSprite={im:null}
 function landscapeGradientStrip(key,height,stops){
- let c=landscapeVeils.get(key);if(c){landscapeVeils.delete(key);landscapeVeils.set(key,c);landscapeCacheStats.veilHits++;return c}
+ const fixed=key.startsWith('veil:'),bank=fixed?landscapeFixedVeils:landscapeVeils;
+ let c=bank.get(key);if(c){bank.delete(key);bank.set(key,c);landscapeCacheStats.veilHits++;return c}
  c=document.createElement('canvas');c.width=2;c.height=height;
  const q=c.getContext('2d'),g=q.createLinearGradient(0,0,0,height);
  for(const [x,color] of stops)g.addColorStop(x,color)
  q.fillStyle=g;q.fillRect(0,0,2,height);
- if(landscapeVeils.size>=24)landscapeVeils.delete(landscapeVeils.keys().next().value);
- landscapeVeils.set(key,c);landscapeCacheStats.veilBakes++;return c
+ const limit=fixed?16:v102RoomyDesktop()?64:24;
+ if(bank.size>=limit)bank.delete(bank.keys().next().value);
+ bank.set(key,c);landscapeCacheStats.veilBakes++;return c
 }
 function landscapeFog(){
  if(landscapeFogSprite.im)return landscapeFogSprite.im;
@@ -37640,6 +37673,8 @@ window.iskraTreeTintLifeStats=()=>({...landscapeTreeTintLife,bytes:landscapeTree
 // Exact physical destination tint: apply the same source sampling, scale,
 // pixel phase and filter in a size-stable tile, then blit it without filtering.
 const dawnTreePhysicalBanks=new WeakMap(),dawnTreePhysicalLRU=new Map();
+let v102TreePhysicalSeen=new WeakMap(),v102TreePhysicalFrame=-1,v102TreePhysicalBakes=0;
+const v102TreePhysicalStats={hits:0,bakes:0,cold:0,deferred:0};
 let dawnTreePhysicalBytes=0,dawnTreePhysicalOwner=null,dawnTreePhysicalEra=-1;
 const dawnTreePhysicalStats={hits:0,bakes:0,evicted:0,fallback:0,retired:0,retiredBytes:0};
 const dawnTreePhysicalRetired=[];let dawnTreePhysicalRetirePending=false;
@@ -37656,40 +37691,58 @@ function dawnTreePhysicalDrop(r,sourceRetired=false){
 }
 function dawnTreePhysicalReleaseSource(im){
  if(!im)return
+ v102TreePhysicalSeen.delete(im);
  const bank=dawnTreePhysicalBanks.get(im)
  if(bank){for(const r of bank.values())dawnTreePhysicalDrop(r,true);dawnTreePhysicalBanks.delete(im)}
 }
 function dawnTreePhysicalClear(){
  for(const r of dawnTreePhysicalLRU.keys())dawnTreePhysicalDrop(r)
- dawnTreePhysicalBytes=0
+ dawnTreePhysicalBytes=0;v102TreePhysicalSeen=new WeakMap();v102TreePhysicalFrame=-1;v102TreePhysicalBakes=0;
 }
 window.iskraDawnTreePhysicalStats=()=>({...dawnTreePhysicalStats,bytes:dawnTreePhysicalBytes,size:dawnTreePhysicalLRU.size});
-function dawnTreePhysicalTint(q,im,coords){
- if(!im||q.globalCompositeOperation!=='source-over'||q.shadowBlur!==0||q.shadowOffsetX!==0||q.shadowOffsetY!==0||!/^brightness\((?:0?\.88|88%)\) saturate\((?:0?\.86|86%)\)$/.test(q.filter)||coords.length!==4&&coords.length!==8)return false;
+// V102: reuse the exact same physical result for a recurring *immutable*
+// source-atlas cell. Do not retain continuously moving positions, mutable
+// materialized plates, camera/shear transforms or changes to opacity.
+function dawnTreePhysicalTint(q,im,coords,plain=false){
+ if(!im?.width||!im?.height||q.globalCompositeOperation!=='source-over'||q.shadowBlur!==0||q.shadowOffsetX!==0||q.shadowOffsetY!==0||(plain?(q.filter!=='none'||q.globalAlpha!==1):!/^brightness\((?:0?\.88|88%)\) saturate\((?:0?\.86|86%)\)$/.test(q.filter))||coords.length!==4&&coords.length!==8)return false;
  const m=q.getTransform();if(m.b||m.c||!m.a||!m.d)return false;
  const dst=coords.slice(-4),[x,y,w,h]=dst;if(!(w>0&&h>0))return false;
  const l=Math.floor(Math.min(m.a*x+m.e,m.a*(x+w)+m.e))-2,t=Math.floor(Math.min(m.d*y+m.f,m.d*(y+h)+m.f))-2;
  const r=Math.ceil(Math.max(m.a*x+m.e,m.a*(x+w)+m.e))+2,b=Math.ceil(Math.max(m.d*y+m.f,m.d*(y+h)+m.f))+2;
- const width=r-l,height=b-t,bytes=width*height*4,limit=(mobileMeadow.matches?8:20)*1048576;
+ const width=r-l,height=b-t,bytes=width*height*4,limit=(mobileMeadow.matches?8:v102RoomyDesktop()?40:20)*1048576;
  if(width<=0||height<=0||bytes>Math.min(limit,1048576)){dawnTreePhysicalStats.fallback++;return false}
  if(dawnTreePhysicalOwner!==s.c||dawnTreePhysicalEra!==epoch){dawnTreePhysicalClear();dawnTreePhysicalOwner=s.c;dawnTreePhysicalEra=epoch}
  const filter=q.filter,key=[...coords,m.a,m.d,m.e-l,m.f-t,width,height,filter,+q.imageSmoothingEnabled,q.imageSmoothingQuality].join('/');
  let bank=dawnTreePhysicalBanks.get(im);if(!bank){bank=new Map();dawnTreePhysicalBanks.set(im,bank)}
  let hit=bank.get(key);
- if(hit){dawnTreePhysicalLRU.delete(hit);dawnTreePhysicalLRU.set(hit,true);dawnTreePhysicalStats.hits++}
+ if(hit){dawnTreePhysicalLRU.delete(hit);dawnTreePhysicalLRU.set(hit,true);dawnTreePhysicalStats.hits++;if(plain)v102TreePhysicalStats.hits++}
  else{
+  if(plain){
+   const frame=bakedTreeRenderFrame;
+   let seen=v102TreePhysicalSeen.get(im);if(!seen){seen=new Map();v102TreePhysicalSeen.set(im,seen)}
+   const before=seen.get(key);
+   if(before!==frame){seen.delete(key);seen.set(key,frame);if(seen.size>512)seen.delete(seen.keys().next().value)}
+   if(before===undefined||before===frame||frame-before>240){v102TreePhysicalStats.cold++;return false}
+   if(v102TreePhysicalFrame!==frame){v102TreePhysicalFrame=frame;v102TreePhysicalBakes=0;}
+   // Current display never waits for a new tile. Only two small repeated
+   // native resamples per complete frame; every other pose draws directly.
+   if(v102TreePhysicalBakes>=2||bytes>262144||!visualWarmResumeAllowed()){v102TreePhysicalStats.deferred++;return false}
+  }
   while(dawnTreePhysicalBytes+bytes>limit&&dawnTreePhysicalLRU.size)dawnTreePhysicalDrop(dawnTreePhysicalLRU.keys().next().value)
   try{
    const temp=typeof OffscreenCanvas==='function'?new OffscreenCanvas(width,height):Object.assign(document.createElement('canvas'),{width,height}),p=temp.getContext('2d');
    p.setTransform(m.a,0,0,m.d,m.e-l,m.f-t);p.filter=filter;p.imageSmoothingEnabled=q.imageSmoothingEnabled;p.imageSmoothingQuality=q.imageSmoothingQuality;p.drawImage(im,...coords);
-   const c=typeof temp.transferToImageBitmap==='function'?temp.transferToImageBitmap():temp;hit={bank,key,c,bytes};bank.set(key,hit);dawnTreePhysicalLRU.set(hit,true);dawnTreePhysicalBytes+=bytes;dawnTreePhysicalStats.bakes++;
+   const c=typeof temp.transferToImageBitmap==='function'?temp.transferToImageBitmap():temp;hit={bank,key,c,bytes};bank.set(key,hit);dawnTreePhysicalLRU.set(hit,true);dawnTreePhysicalBytes+=bytes;dawnTreePhysicalStats.bakes++;if(plain){v102TreePhysicalBakes++;v102TreePhysicalStats.bakes++;}
   }catch{dawnTreePhysicalStats.fallback++;return false}
  }
  q.save();q.setTransform(1,0,0,1,0,0);q.filter='none';q.drawImage(hit.c,l,t);q.restore();
  return true;
 }
+window.iskraV102TreePhysicalStats=()=>({...v102TreePhysicalStats,bytes:dawnTreePhysicalBytes,entries:dawnTreePhysicalLRU.size});
 function landscapeTreeWeatherDraw(q,im,...coords){
- if(epoch===0&&s.c.world===0&&window.iskraDawnTreePhysicalOptOut!==true&&dawnTreePhysicalTint(q,im,coords))return;
+ if(epoch===0&&s.c.world===0&&window.iskraDawnTreePhysicalOptOut!==true&&q.filter!=='none'&&dawnTreePhysicalTint(q,im,coords))return;
+ if(epoch<=1&&s.c.world===0&&!mobileMeadow.matches&&window.iskraDawnTreePhysicalOptOut!==true&&window.iskraV102TreePhysicalOptOut!==true&&
+    coords.length===8&&typeof ImageBitmap==='function'&&im instanceof ImageBitmap&&q.filter==='none'&&dawnTreePhysicalTint(q,im,coords,true))return;
 
  if(!im||epoch!==1||s.c.world!==0||!/^brightness\((?:0?\.88|88%)\) saturate\((?:0?\.86|86%)\)$/.test(q.filter))return q.drawImage(im,...coords)
  if(landscapeTreeTintOwner!==s.c||landscapeTreeTintEra!==epoch){landscapeTreeTintClear();landscapeTreeTintOwner=s.c;landscapeTreeTintEra=epoch}
@@ -38263,6 +38316,7 @@ const hanStaticRaster=new Map(),hanStaticCastRaster=new Map(),hanStaticMix=new M
 let hanStaticRasterPixels=0,hanStaticCastRasterPixels=0,hanStaticMixPixels=0
 const hanStaticCallerStats=Object.create(null)
 const hanStaticLimits={entries:400,pixels:2400000,castEntries:160,castPixels:800000}
+const hanStaticDesktopLimits={entries:640,pixels:3840000,castEntries:256,castPixels:1280000}
 function hanStaticCaller(name){return hanStaticCallerStats[name]||(hanStaticCallerStats[name]={hits:0,misses:0,evictions:0,fallback:0})}
 function hanStaticDrop(bank){
  if(!bank.size)return false
@@ -38272,7 +38326,7 @@ function hanStaticDrop(bank){
  hanStaticCaller(drop.kind).evictions++;drop.bitmap?.close();return true
 }
 function hanStaticRoom(bank,area){
- const l=hanStaticLimits,cast=bank===hanStaticCastRaster
+ const l=v102RoomyDesktop()?hanStaticDesktopLimits:hanStaticLimits,cast=bank===hanStaticCastRaster
  // Hard combined budget matches previous 400 plates / 2.4M pixels. Casts
  // use a bounded share, so fast-moving sun never displaces every static plate.
  if(cast)while(bank.size>=l.castEntries||hanStaticCastRasterPixels+area>l.castPixels){if(!hanStaticDrop(bank))break}
@@ -41474,11 +41528,14 @@ const meadowFpsMeter=new URLSearchParams(location.search).get('fps')==='1'?(()=>
   previous=now
  }
 })():null
-let nextMobileMeadowFrame=null
-const mobileMeadowPeriod=1000/40
-// V84: keep the full-resolution canvas. Only the render-rate target changes.
-function meadowFrameDue(ms,period=mobileMeadowPeriod){
- if(nextMobileMeadowFrame===null)nextMobileMeadowFrame=ms;
+let nextMobileMeadowFrame=null,meadowTargetPeriod=0
+const mobileMeadowPeriod=1000/40,desktopMeadowPeriod=1000/60
+function meadowRenderPeriod(){return mobileMeadow.matches?mobileMeadowPeriod:desktopMeadowPeriod}
+// ISKRA_V102_DESKTOP_60 — the old 40 Hz limit also applied to desktops.
+// Keep full resolution and the existing elapsed-time simulation; only lift
+// the desktop target. Never catch up by drawing a burst of missed frames.
+function meadowFrameDue(ms,period=meadowRenderPeriod()){
+ if(nextMobileMeadowFrame===null||period!==meadowTargetPeriod){nextMobileMeadowFrame=ms;meadowTargetPeriod=period}
  if(ms+1.25<nextMobileMeadowFrame)return false;
  nextMobileMeadowFrame+=period*(1+Math.max(0,Math.floor((ms+1.25-nextMobileMeadowFrame)/period)));return true;
 }
@@ -41594,7 +41651,7 @@ function advanceWorldHud(ms,force=false){
  if(!o.camera||o.owner!==s||o.era!==epoch)return
  // The HUD follows the 40 Hz target. A desktop scroll or delayed world
  // frame need not stall the HUD, and a tooltip/label never queues a world draw.
- if(!force&&(ms-o.at<mobileMeadowPeriod-1.25||worldHudNeedsWorldOrder()))return
+ if(!force&&(ms-o.at<meadowRenderPeriod()-1.25||worldHudNeedsWorldOrder()))return
  const q=o.q,m=o.camera
  if(o.dirty){q.setTransform(1,0,0,1,0,0);for(const [y,h] of o.dirty)q.clearRect(0,y,worldHudCanvas.width,h)}
  o.dirty=worldHudBounds(m,ms,o.mode);o.at=ms
@@ -41605,7 +41662,7 @@ let seasonWarmPending=false,seasonWarmAt=-Infinity,seasonWarmJob=null
 function seasonWarmState(){
  if(!booted||s.c.world||document.hidden||overlayPause||vkHidden||activeFirstIce())return null
  const time=seasonTime(),n=Math.floor(time),f=time-n
- if(f<EARTH_WARM_START||f>=.91)return null
+ if(f<earthAssetWarmStart()||f>=.995)return null
  const key=earthSeasonNames[(n+1)%4]
  return {n,key,owner:s.c,era:epoch}
 }
@@ -41647,14 +41704,24 @@ function queueSeasonWarm(ms){
    const ground=leafCleanTerrain(art,true)
    if(ground){job.ground=ground;job.stage++}
   }else if(job.stage===1){
-   if(era>=5&&urbanEnabled()){
+   if(era<=1&&s.c.world===0){
+    // The modern I/II renderer uses the authored terrain directly, not the
+    // old Dawn composited plate. Avoid building a redundant legacy raster.
+    if(art.terrain?.naturalWidth){job.plate=art.terrain;job.stage++}
+   }else if(era>=5&&urbanEnabled()){
     const city=cityComposition(art,true)
     if(city){job.plate=city;job.stage++;queueCityNightWarm(city,true)}
    }else{
     const plate=dawnFX.landscape(art,job.ground,true,era===1)
     if(plate){job.plate=plate;job.stage++}
    }
-  }else if(riverSheet.naturalWidth===riverTile.w*4&&riverSource(art,true))job.stage++
+  }else if(riverSheet.naturalWidth===riverTile.w*4){
+   // The river generator yields native-resolution row slices. Use available
+   // idle time rather than making one tiny step per 85 ms; never use a
+   // partially computed river or spend the rest of the frame on preparation.
+   const until=performance.now()+Math.min(4,Math.max(0,deadline.timeRemaining()-2));
+   do{if(riverSource(art,true,job.ground)){job.stage++;break}}while(performance.now()<until&&!mobileInputPending())
+  }
  },{timeout:430})
 }
 // ISKRA_MOBILE_INPUT_FIRST: keep the full raster and animate by elapsed
@@ -41787,7 +41854,7 @@ if(hanSeasonalStable.owner&&(epoch!==1||s.c.world!==0||hanSeasonalStable.owner!=
  if(epoch!==1||s.c.world!==0){if(landscapeTreeTintLRU.size)landscapeTreeTintClear();if(landscapeTreeShadowLRU.size)landscapeTreeShadowClear()}
  if((epoch>1||s.c.world!==0||landscapeDecorOwner!==s.c||landscapeDecorEra!==epoch||epoch===0&&window.iskraDawnCastLRUOptOut===true)&&(landscapeDecorLRU.size||landscapeSourceLRU.size))landscapeDecorClear()
  if((epoch>1||s.c.world!==0)&&cloudDensityWorker)cloudDensityDispose();
- if((epoch!==0||s.c.world!==0||window.iskraDawnTreePhysicalOptOut===true)&&dawnTreePhysicalLRU.size)dawnTreePhysicalClear()
+ if((epoch>1||s.c.world!==0||dawnTreePhysicalOwner!==s.c||dawnTreePhysicalEra!==epoch||window.iskraDawnTreePhysicalOptOut===true)&&dawnTreePhysicalLRU.size)dawnTreePhysicalClear()
  if((epoch!==1||s.c.world!==0)&&marketPhysicalFrames.size)clearMarketPhysicalFrames()
  if((epoch!==1||s.c.world!==0)&&hanDefenceBlendBank.size)hanDefenceBlendClear()
  syncActorMaskEra()
@@ -57498,37 +57565,59 @@ function paintDistantLightning(t,weights,night,q=ctx){
 }
 window.iskraDistantLightning=()=>{const p=distantLightningWindow(clockNow(),visualWeatherTarget(),weatherMixAt());return {...farLightningStats,active:!!p,pose:p,flash:p?distantLightningEnvelope(p.age,p.slot):0}}
 let v82VeilStrip=null;
-const v85WeatherAhead={owner:null,era:-1,key:null,jobs:[],queued:false,at:-Infinity,warmed:0};
- function v85WeatherWarm(ms){
-  const z=v85WeatherAhead;if(window.iskraV85CacheOff||!booted||epoch>1||s.c.world!==0||document.hidden||!visualWarmResumeAllowed()||typeof requestIdleCallback!=='function')return;
-  if(ms-z.at<400||z.queued)return;z.at=ms;
-  const at=clockNow(),current=visualWeatherTarget(),forecast=weatherNextSlot(at),key=[current,forecast].join('/');
-  if(z.owner!==s.c||z.era!==epoch||z.key!==key){
-   z.owner=s.c;z.era=epoch;z.key=key;z.jobs=[];
-   for(const w of new Set([current,forecast])){
-    if(w==null)continue;const storm=[4,5,9,10,snowShowerCode,freezingRainCode,grainWeatherCode].includes(w),snow=snowProfiles[w],fog=w===2;
-    if(storm||snow||[1,2,3].includes(w)){
-     const tone=snow?'185,204,217':fog?'198,207,212':w===5?'24,40,67':'74,94,119',levels=[storm?.92:.6,fog?.73:storm?.63:.26,fog?.42:storm?.31:.1,fog?.14:storm?.2:.04];
-     z.jobs.push(()=>landscapeGradientStrip('veil:'+tone+':'+levels.join(','),2048,[0,.35,.64,1].map((x,i)=>[x,'rgba('+tone+','+levels[i]+')'])));
+// ISKRA_V102_WEATHER_WARM — exact immutable weather art in bounded
+// idle tasks, including frost fog and both daylight and night cloud bands.
+// Current/forecast jobs are always first; desktop then warms the rest.
+const v85WeatherAhead={owner:null,era:-1,key:null,jobs:[],queued:false,at:-Infinity,warmed:0,attempts:0};
+function v85WeatherWarm(ms){
+ const z=v85WeatherAhead;if(window.iskraV85CacheOff||!booted||epoch>1||s.c.world!==0||document.hidden||overlayPause||!visualWarmResumeAllowed()||typeof requestIdleCallback!=='function')return;
+ if(ms-z.at<125||z.queued)return;z.at=ms;
+ const at=clockNow(),current=visualWeatherTarget(),forecast=weatherNextSlot(at),desk=!mobileMeadow.matches,key=[current,forecast,desk].join('/');
+ if(z.owner!==s.c||z.era!==epoch||z.key!==key){
+  z.owner=s.c;z.era=epoch;z.key=key;z.jobs=[];
+  const keys=new Set();
+  const offer=(id,run)=>{if(!keys.has(id)){keys.add(id);z.jobs.push({run,retries:0})}};
+  const codes=new Set(desk?[current,forecast,...cloudWeatherProfiles.keys()]:[current,forecast]);
+  for(const w of codes){
+   if(w==null)continue;const storm=[4,5,9,10,snowShowerCode,freezingRainCode,grainWeatherCode].includes(w),snow=snowProfiles[w],fog=w===2;
+   if(storm||snow||[1,2,3].includes(w)){
+    const tone=snow?'185,204,217':fog?'198,207,212':w===5?'24,40,67':'74,94,119',levels=[storm?.92:.6,fog?.73:storm?.63:.26,fog?.42:storm?.31:.1,fog?.14:storm?.2:.04];
+    const id='veil:'+tone+':'+levels.join(',');
+    if(!landscapeFixedVeils.has(id))offer(id,()=>landscapeGradientStrip(id,2048,[0,.35,.64,1].map((x,i)=>[x,'rgba('+tone+','+levels[i]+')'])));
+   }
+   if([2,3,4].includes(w)){
+    // Ice fog modes 4–7 use different native daytime RGBs.
+    for(const i of [0,1,2,3,4,5,6,7])for(const night of [false,true]){
+     const id=i+'|'+Number(night)+'|0';if(!fogTextures.has(id))offer('fog:'+id,()=>fogTexture(i,night,false));
+     const wisp=i+'|'+Number(night)+'|1';if(fogModes[i%4].wisps&&!fogTextures.has(wisp))offer('fog:'+wisp,()=>fogTexture(i,night,true));
     }
-    if([2,3,4].includes(w)){
-     // The forecast needs day and night endpoints of the actual possible
-     // fog profiles; retain each small immutable texture.
-     for(const i of [0,1,2,3])for(const night of [false,true]){
-      if(!fogTextures.has(i+'|'+Number(night)+'|0'))z.jobs.push(()=>fogTexture(i,night,false));
-      if(fogModes[i].wisps&&!fogTextures.has(i+'|'+Number(night)+'|1'))z.jobs.push(()=>fogTexture(i,night,true));
-     }
-    }
-    if(rainProfiles[w])z.jobs.push(()=>{for(let k=0;k<3;k++)for(let j=0;j<Math.ceil(rainProfiles[w][k]*1.5);j++)v85RainSeed(j,k)});
+    if(!fogCrystalTile)offer('fog:crystal',fogCrystal);
+   }
+   if(rainProfiles[w]){
+    const counts=rainProfiles[w];
+    if(counts.slice(0,3).some((n,k)=>v85RainBank[k].length<Math.ceil(n*1.5)))offer('rain:'+w,()=>{for(let k=0;k<3;k++)for(let j=0;j<Math.ceil(counts[k]*1.5);j++)v85RainSeed(j,k);return true});
+   }
+   for(const [id] of (cloudWeatherProfiles[w]||[]).slice(1))for(const night of [false,true]){
+    const code=id*2+Number(night);
+    if(!cloudFieldTiles.get(code)?.tile)offer('cloud:'+code,()=>!!cloudBandTexture(id,night));
    }
   }
-  if(!z.jobs.length)return;
-  z.queued=true;requestIdleCallback(deadline=>{
-   z.queued=false;if(document.hidden||mobileInputPending()||mobileControlsBusy(performance.now())||!visualWarmResumeAllowed()||z.owner!==s.c||z.era!==epoch||z.key!==key||deadline.timeRemaining()<7)return;
-   const job=z.jobs.shift();if(job){job();z.warmed++}
-  })
+  if(desk){for(const night of [false,true])if(!farLightningArt[+night])offer('farLightning:'+night,()=>farLightningTexture(night))}
  }
- window.iskraV85WeatherWarm=()=>({queued:v85WeatherAhead.jobs.length,warmed:v85WeatherAhead.warmed});
+ if(!z.jobs.length)return;
+ z.queued=true;requestIdleCallback(deadline=>{
+  z.queued=false;if(document.hidden||mobileInputPending()||mobileControlsBusy(performance.now())||!visualWarmResumeAllowed()||z.owner!==s.c||z.era!==epoch||z.key!==key||deadline.timeRemaining()<5)return;
+  // Up to 3 cheap jobs if the browser reports genuine free time, never a
+  // forced timeout. Async cloud decoding is retried finitely.
+  const until=performance.now()+2;let count=0;
+  do{
+   const job=z.jobs.shift();if(!job)break;
+   z.attempts++;
+   try{if(job.run()!==false)z.warmed++;else if(job.retries++<8)z.jobs.push(job)}catch{}
+  }while(++count<3&&performance.now()<until&&deadline.timeRemaining()>4&&!mobileInputPending())
+ });
+}
+window.iskraV85WeatherWarm=()=>({queued:v85WeatherAhead.jobs.length,warmed:v85WeatherAhead.warmed,attempts:v85WeatherAhead.attempts,fixedVeils:landscapeFixedVeils.size,fog:fogTextures.size,clouds:[...cloudFieldTiles.values()].filter(x=>x.tile).length});
  function v82WeatherVeils(weights,night){
  if(iskraV82AllOff||s.c.world!==0||epoch>1||ctx.globalCompositeOperation!=='source-over'||ctx.filter!=='none'||ctx.shadowBlur||ctx.shadowOffsetX||ctx.shadowOffsetY)return false;
  const m=ctx.getTransform(),h=map.height;
@@ -59670,7 +59759,7 @@ function resizeWeatherCalendar(){
  // Use actual calendar width rather than window width, including split view
  // and the physical landscape phone preview. Do not involve the world canvas.
  const w=calendarHud.clientWidth||Math.floor(innerWidth*.67),h=calendarHud.clientHeight||32;
- const mode=w<=460?(h>=52?'two':'compact'):'wide';
+ const mode=w<345&&h>=34?'two':w<560?'compact':'wide';
  const modeKey=mode+':'+Number(mode==='compact'&&h>=27);
  if(forgeWeatherLayout===modeKey)return;
  forgeWeatherLayout=modeKey;calendarHud.dataset.resourceLayout=mode;
@@ -59684,7 +59773,7 @@ function resizeWeatherCalendar(){
   area('pocketSettings','1/1/2/2');area('forgeResourceHud','1/2/2/11');area('walletBadge','1/11/2/13');
   area('hudSeason','2/1/3/4');area('hudDayPart','2/4/3/5');area('hudWeather','2/5/3/13');
  }else{
-  prop(calendarHud,'grid-template-columns','clamp(24px,2.4vw,36px) minmax(0,1.20fr) clamp(36px,9%,72px) clamp(36px,9%,82px) clamp(22px,4%,40px) minmax(0,1.25fr)');
+  prop(calendarHud,'grid-template-columns',mode==='compact'?'19px minmax(0,1.10fr) 31px 43px 20px minmax(0,1.45fr)':'clamp(24px,2.4vw,36px) minmax(0,1.20fr) clamp(36px,9%,72px) clamp(36px,9%,82px) clamp(22px,4%,40px) minmax(0,1.25fr)');
   prop(calendarHud,'grid-template-rows','minmax(0,1fr)');
   for(const [id,col] of [['pocketSettings',1],['forgeResourceHud',2],['walletBadge',3],['hudSeason',4],['hudDayPart',5],['hudWeather',6]])area(id,'1/'+col+'/2/'+(col+1))
  }
@@ -61877,11 +61966,23 @@ html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>#mobileDevel
 </style>
 <script id="iskra-tablet-viewport-js-v1">
 (function(){
- function budget(w,h){
-  var hud=h>=570?85:h>=500?64:58,news=h>=570?35:h>=500?26:20;
-  var rail=Math.min(340,Math.max(240,Math.round(w*.27)));
-  var mapW=Math.max(3,Math.floor(Math.min(w-rail,(h-hud-news)*1.5)/3)*3);
-  return {w:w,h:h,hud:hud,news:news,mapW:mapW,mapH:mapW*2/3};
+ function budget(w,h,resources){
+  var short=h<=450,small=h<=340,nav=small?24:short?27:33,footer=small?25:short?28:35;
+  var rail=Math.min(w*.43,Math.max(w*.245,Math.min(270,w*.36))),news=small?16:short?20:27;
+  var two=resources&&w-rail<345,calendar=two?(small?36:44):(small?20:short?25:32);
+  var income=small?23:short?25:34,hud=calendar+income+2;
+  var fit=Math.max(3,Math.floor((h-hud-news)*1.5/3)*3),mapW=Math.round(Math.max(w*.60,Math.min(w-rail,fit)));
+  two=resources&&mapW<345;
+  calendar=two?(small?36:44):(small?20:short?25:32);hud=calendar+income+2;
+  fit=Math.max(3,Math.floor((h-hud-news)*1.5/3)*3);
+  mapW=Math.round(Math.max(w*.60,Math.min(w-rail,fit)));
+  var worldW=Math.floor(Math.min(mapW,fit)/3)*3;
+  return {w,h,hud,news,mapW,worldW,mapH:worldW*2/3,calendar,
+    events:small?35:short?49:82,nav,footer,icon:small?12:short?14:18,hudtext:small?10:short?12:15,
+    weatherText:small?9:short?11:13,total:small?15:short?20:28,rate:small?10:short?12:14,
+    railText:small?10:short?11:12,thumb:small?31:short?37:49,
+    sourceHead:small?32:short?38:49,sourceTitle:small?10:short?11:13,sourceSub:small?11:short?12:14,
+    price:small?22:short?24:29,action:small?22:short?25:29,research:small?42:short?50:60};
  }
  var pending=0,last='';
  function sync(){
@@ -61889,18 +61990,378 @@ html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>#mobileDevel
   if(!b)return;
   var w=Math.floor(window.innerWidth),h=Math.floor(window.innerHeight);
   if(v&&Math.abs(v.scale-1)<.01){w=Math.min(w,Math.floor(v.width));h=Math.min(h,Math.floor(v.height));}
-  var touch=(navigator.maxTouchPoints||0)>0||matchMedia('(pointer:coarse)').matches;
-  var legacy=!window.CSS||!CSS.supports('height','100dvh')||!CSS.supports('width','1cqh');
-  var enabled=w>h&&w>=600&&w<=1600&&h>=300&&(touch||legacy);
-  var key=[enabled,w,h].join('/');if(key===last)return;last=key;
+  var resources=!!b.querySelector('#forgeResourceHud:not([hidden])');
+  var enabled=w>h&&w>=480&&h>=230;
+  var key=[enabled,w,h,resources].join('/');if(key===last)return;last=key;
   b.classList.toggle('iskra-tablet-viewport',enabled);
   if(!enabled)return;
-  var x=budget(w,h);
-  Object.keys({width:x.w,height:x.h,hud:x.hud,news:x.news,'map-width':x.mapW,'scene-height':x.mapH}).forEach(function(k){var val={width:x.w,height:x.h,hud:x.hud,news:x.news,'map-width':x.mapW,'scene-height':x.mapH}[k];b.style.setProperty('--tablet-'+k,val+'px')});
+  var x=budget(w,h,resources);
+  var props={width:x.w,height:x.h,hud:x.hud,news:x.news,'map-width':x.mapW,'world-width':x.worldW,'scene-height':x.mapH,
+   calendar:x.calendar,events:x.events,nav:x.nav,footer:x.footer,icon:x.icon,hudtext:x.hudtext,'weather-text':x.weatherText,
+   total:x.total,rate:x.rate,'rail-text':x.railText,thumb:x.thumb,'source-head':x.sourceHead,'source-title':x.sourceTitle,
+   'source-sub':x.sourceSub,price:x.price,action:x.action,research:x.research};
+  Object.keys(props).forEach(function(k){b.style.setProperty('--tablet-'+k,props[k]+'px')});
+
  }
  function queue(){if(!pending)pending=requestAnimationFrame(sync)}
  window.addEventListener('resize',queue,{passive:true});window.addEventListener('orientationchange',queue,{passive:true});
  if(window.visualViewport)window.visualViewport.addEventListener('resize',queue,{passive:true});
- document.addEventListener('DOMContentLoaded',queue);sync();
+ document.addEventListener('DOMContentLoaded',queue);
+ var resource=document.getElementById('forgeResourceHud');
+ if(resource&&typeof MutationObserver==='function')new MutationObserver(queue).observe(resource,{attributes:true,attributeFilter:['hidden']});
+ sync();
+})();
+</script>
+
+<style id="iskra-compact-layout-v102">
+html{-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}
+/* One height budget for landscape on desktop AND touch. No scaling transforms,
+   no canvas/DPR settings, no controls moved to another tab. */
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus){
+ --landscape-width:var(--tablet-map-width)!important;--iskra-rail-w:calc(var(--tablet-width) - var(--tablet-map-width))!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>main{
+ grid-template-rows:var(--tablet-hud) minmax(0,1fr) var(--tablet-news)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>main>#readouts#readouts{
+ display:grid!important;grid-template-rows:var(--tablet-calendar) minmax(0,1fr)!important;
+ grid-template-columns:minmax(0,1fr) var(--tablet-events)!important;
+ align-items:stretch!important;gap:0 2px!important;padding:1px 3px!important;
+ overflow:hidden!important;z-index:9!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>main>#sceneViewport{
+ height:100%!important;max-height:100%!important;min-height:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>main #scene{
+ width:var(--tablet-world-width)!important;height:var(--tablet-scene-height)!important;
+ max-width:100%!important;max-height:100%!important;aspect-ratio:3/2!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #readouts#readouts #calendar#calendar{
+ grid-area:1/1/2/-1!important;display:grid!important;align-content:stretch!important;align-items:stretch!important;
+ height:100%!important;min-height:0!important;max-height:100%!important;
+ min-width:0!important;width:100%!important;box-sizing:border-box!important;overflow:hidden!important;padding:0!important;margin:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #calendar#calendar :is(#pocketSettings,#hudSeason,#hudDayPart,#hudWeather){
+ height:100%!important;min-height:0!important;max-height:100%!important;min-width:0!important;max-width:100%!important;
+ width:100%!important;margin:0!important;padding:0 2px!important;align-self:stretch!important;font-size:var(--tablet-hudtext)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #calendar#calendar #hudWeather>b{
+ min-height:0!important;height:auto!important;max-height:100%!important;font-size:var(--tablet-weather-text)!important;
+ gap:1px!important;padding:0!important;line-height:1!important;flex-direction:row!important;min-width:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #calendar#calendar #hudWeather>b>span{
+ height:auto!important;min-height:0!important;font-size:var(--tablet-weather-text)!important;line-height:1!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #calendar#calendar #hudWeather>b>svg{
+ width:var(--tablet-icon)!important;height:var(--tablet-icon)!important;flex:0 0 auto!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #calendar#calendar #pocketSettings svg{
+ width:var(--tablet-icon)!important;height:var(--tablet-icon)!important;
+}
+html body.iskra-tablet-viewport #calendar#calendar[data-resource-layout="compact"] #hudWeather>b>svg{
+ width:10px!important;height:10px!important;
+}
+html body.iskra-tablet-viewport #calendar#calendar[data-resource-layout="compact"] #forgeResourceHud#forgeResourceHud{
+ gap:1px!important;
+}
+/* Gem + count always inline, no backgrounds. Chronites retain button styling. */
+html body.iskra-tablet-viewport #calendar#calendar #forgeResourceHud#forgeResourceHud .forge-hud-cell{
+ display:flex!important;flex-flow:row nowrap!important;justify-content:center!important;align-items:center!important;
+ gap:2px!important;border:0!important;padding:0!important;min-width:0!important;
+}
+html body.iskra-tablet-viewport #calendar#calendar #forgeResourceHud#forgeResourceHud .forge-gem-icon,
+html body.iskra-tablet-viewport #calendar#calendar #walletBadge svg{
+ width:var(--tablet-icon)!important;height:var(--tablet-icon)!important;flex:0 0 auto!important;
+}
+html body.iskra-tablet-viewport #calendar#calendar #forgeResourceHud#forgeResourceHud .forge-hud-count,
+html body.iskra-tablet-viewport #calendar#calendar #walletBadge #walletCount{
+ font:700 var(--tablet-weather-text)/1 Arial,sans-serif!important;white-space:nowrap!important;
+}
+html body.iskra-tablet-viewport #calendar#calendar #walletBadge:not([data-progress-locked]){
+ flex-flow:row nowrap!important;gap:2px!important;height:100%!important;min-height:0!important;max-height:100%!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #readouts#readouts #hud#hud{
+ grid-area:2/1!important;height:100%!important;min-height:0!important;max-height:100%!important;
+ margin:0!important;padding:0 2px!important;overflow:hidden!important;align-items:center!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #readouts#readouts #hud#hud #total{
+ font-size:var(--tablet-total)!important;line-height:1!important;min-height:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #readouts#readouts #hud#hud #rate{
+ font-size:var(--tablet-rate)!important;line-height:1.04!important;max-height:100%!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #readouts#readouts #eventHudControls#eventHudControls{
+ grid-area:2/2!important;align-self:stretch!important;height:100%!important;min-height:0!important;max-height:100%!important;
+ width:100%!important;max-width:100%!important;overflow:hidden!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #readouts#readouts #eventHudControls button{
+ height:auto!important;min-height:0!important;max-height:100%!important;font-size:10px!important;padding:1px 2px!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>#mobileDevelopment#mobileDevelopment{
+ padding:2px 4px!important;gap:3px!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>#mobileDevelopment#mobileDevelopment :is(#progressNav,#sourceTools,#modes):not([hidden]){
+ flex:0 0 auto!important;gap:3px!important;padding:0!important;margin:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>#mobileDevelopment#mobileDevelopment :is(#progressNav,#sourceTools,#modes) :is(#bulk,#encyclopedia,#sidebarInfoToggle,#filterBar,#openBoard,#timeline,#researchView){
+ height:var(--tablet-nav)!important;min-height:var(--tablet-nav)!important;max-height:var(--tablet-nav)!important;
+ padding:1px 4px!important;line-height:1.1!important;font-size:var(--tablet-rail-text)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>#mobileDevelopment#mobileDevelopment>#collect:not([hidden]):not([data-progress-locked]){
+ height:var(--tablet-nav)!important;min-height:var(--tablet-nav)!important;max-height:var(--tablet-nav)!important;
+ flex:0 0 var(--tablet-nav)!important;line-height:1!important;font-size:var(--tablet-rail-text)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>#mobileDevelopment#mobileDevelopment #landscapeFooter{
+ flex:0 0 var(--tablet-footer)!important;height:var(--tablet-footer)!important;min-height:var(--tablet-footer)!important;max-height:var(--tablet-footer)!important;
+ gap:3px!important;padding:1px 0!important;margin:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>#mobileDevelopment#mobileDevelopment #landscapeFooter :is(#pocketSources,#pocketLab,#pocketMore){
+ height:100%!important;min-height:0!important;max-height:100%!important;font-size:var(--tablet-rail-text)!important;line-height:1!important;padding:1px 3px!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus)>#mobileDevelopment#mobileDevelopment :is(#lab,#list):not([hidden]){
+ display:grid!important;grid-template-columns:minmax(0,1fr)!important;grid-auto-rows:max-content!important;
+ gap:3px!important;align-content:start!important;overflow:auto!important;padding:0!important;margin:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #lab#lab .row.research-card{
+ width:100%!important;min-height:var(--tablet-research)!important;height:auto!important;
+ padding:3px 4px!important;gap:4px!important;margin:0!important;font-size:var(--tablet-rail-text)!important;line-height:1.12!important;
+ border-radius:6px!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #lab#lab .row.research-card :is(b,span,small,p){
+ font-size:var(--tablet-rail-text)!important;line-height:1.14!important;padding:1px 2px!important;margin:1px 0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #lab#lab .row.research-card> :is(canvas,img.ui-raster){
+ width:var(--tablet-thumb)!important;height:var(--tablet-thumb)!important;min-width:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #lab#lab .tech-batch{
+ position:relative!important;top:auto!important;padding:4px!important;gap:3px 4px!important;margin:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #lab#lab .tech-batch :is(span,small){
+ font-size:var(--tablet-rail-text)!important;line-height:1.16!important;margin:0!important;letter-spacing:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #lab#lab .tech-batch :is(#buyAllTech,#closeResearch){
+ height:var(--tablet-action)!important;min-height:var(--tablet-action)!important;max-height:var(--tablet-action)!important;
+ font-size:var(--tablet-rail-text)!important;padding:1px 3px!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #lab#lab .workshop-jump{
+ min-height:var(--tablet-action)!important;height:auto!important;font-size:var(--tablet-rail-text)!important;padding:3px!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #landscapeFooter svg,
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #progressNav svg{
+ width:var(--tablet-icon)!important;height:var(--tablet-icon)!important;max-height:100%!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #lab#lab .tech-batch>div{
+ padding:0!important;margin:0!important;min-height:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #lab#lab .tech-batch>div :is(span,small){
+ padding:0!important;margin:0!important;
+}
+/* Restore the reference full-width cards; compact on short phones using one
+   small top row + action bar. Expanded cards retain their detailed layout. */
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([hidden]):not([data-expanded="true"]){
+ --source-thumb:var(--tablet-thumb);--source-toggle:var(--tablet-action);--stable-head:var(--tablet-source-head);
+ --stable-title-line:var(--tablet-source-title);--stable-level-line:var(--tablet-source-sub);--stable-gate-line:var(--tablet-source-sub);
+ --stable-price:var(--tablet-price);--stable-action:var(--tablet-action);
+ padding:3px 4px!important;gap:2px 4px!important;border-radius:6px!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"]) :is(.source-title,.source-level,.source-gate){
+ font-size:var(--tablet-rail-text)!important;line-height:var(--tablet-source-sub)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-meta{
+ grid-template-rows:auto var(--tablet-source-sub) var(--tablet-source-sub)!important;gap:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"]) .source-title{
+ height:auto!important;max-height:calc(var(--tablet-source-sub)*2)!important;line-height:var(--tablet-source-sub)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"]) .source-gate[hidden]{display:none!important}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-meta:has(.source-gate[hidden]){
+ grid-template-rows:auto var(--tablet-source-sub)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.cost>:is(span,.source-yield){
+ font-size:var(--tablet-rail-text)!important;line-height:1.05!important;padding:1px!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-expand{
+ width:var(--tablet-action)!important;height:var(--tablet-action)!important;min-height:0!important;padding:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"]) :is(.source-ability-button,.source-ability-info,#offlineFuelHud,.purchase){
+ font-size:var(--tablet-rail-text)!important;line-height:1.1!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card[data-source-id="0"]:has(>#offlineFuelHud:not([hidden])){
+ --fuel-stock-row:var(--tablet-action);
+}
+@media (orientation:landscape) and (max-height:450px){
+ html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([hidden]):not([data-expanded="true"]){
+  grid-template:'art meta sourcecost toggle' minmax(var(--tablet-source-head),auto) / var(--tablet-thumb) minmax(0,1fr) minmax(53px,30%) var(--tablet-action)!important;
+ }
+ html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:is([data-has-ability],[data-source-mode="buy"]):not([hidden]):not([data-expanded="true"]){
+  grid-template:'art meta sourcecost toggle' minmax(var(--tablet-source-head),auto) 'action action action action' var(--tablet-action) / var(--tablet-thumb) minmax(0,1fr) minmax(53px,30%) var(--tablet-action)!important;
+ }
+ html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.cost{
+  grid-template:'price' minmax(14px,auto) 'yield' minmax(14px,auto) / minmax(0,1fr)!important;
+  max-height:none!important;align-content:center!important;gap:0!important;
+ }
+ html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.cost>:is(span,.source-yield){
+  height:auto!important;min-height:0!important;max-height:none!important;
+ }
+ html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #readouts#readouts #hud#hud:has(#iskraExtraHud>button:not([hidden])){
+  --hud-ark-width:72px;--hud-happy-width:43px;
+ }
+ html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #hud#hud #iskraExtraHud#iskraExtraHud .iskra-hud-mini{
+  height:100%!important;min-height:0!important;font-size:9px!important;
+ }
+}
+</style>
+
+
+<style id="iskra-source-metrics-v102">
+/* Collapsed source rows use a single, full-width metrics line. Keep the
+   original DOM and accessible text; expanded details stay unchanged. */
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list{
+ width:100%!important;max-width:100%!important;scrollbar-gutter:auto!important;box-sizing:border-box!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([hidden]):not([data-expanded="true"]){
+ --metrics-title:clamp(23px,3.8vh,38px);
+ --metrics-line:clamp(16px,2.4vh,20px);
+ --source-thumb:var(--metrics-title);--source-thumb-gap:4px;
+ grid-template:'art title title toggle' minmax(var(--metrics-title),auto) 'level price yield yield' minmax(var(--metrics-line),auto) /
+ minmax(42px,.78fr) minmax(0,1.22fr) minmax(0,1.24fr) var(--tablet-action)!important;
+ min-height:0!important;height:auto!important;max-height:none!important;
+ padding:2px 3px!important;gap:2px 3px!important;align-items:center!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-meta,
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.cost{
+ display:contents!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-meta>.source-title{
+ grid-area:title!important;display:block!important;align-self:center!important;
+ height:auto!important;max-height:none!important;line-height:1.13!important;margin:0!important;
+ font-size:clamp(10px,1.55vh,13px)!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-meta>.source-level,
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.cost>:is(span,.source-yield){
+ display:block!important;align-self:center!important;text-align:center!important;height:auto!important;min-height:0!important;max-height:none!important;
+ width:100%!important;min-width:0!important;max-width:100%!important;
+ white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere!important;
+ font:650 clamp(9px,1.4vh,11px)/1.12 Arial,sans-serif!important;
+ padding:1px!important;margin:0!important;letter-spacing:0!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-meta>.source-level{grid-area:level!important}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.cost>span{grid-area:price!important}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.cost>.source-yield{grid-area:yield!important}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-meta>.source-gate:not([hidden]){
+ display:block!important;grid-column:1/-1!important;grid-row:auto!important;
+ height:auto!important;max-height:none!important;min-height:0!important;font-size:10px!important;line-height:1.1!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-meta>.source-gate[hidden],
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.source-meta>.source-detail[hidden],
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>.cost>.about[hidden]{display:none!important}
+/* Keep a distinct lower row only when an actual control is visible. */
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:is([data-has-ability],[data-source-mode="buy"]):not([hidden]):not([data-expanded="true"]){
+ grid-template:'art title title toggle' minmax(var(--metrics-title),auto) 'level price yield yield' minmax(var(--metrics-line),auto) 'action action action action' var(--tablet-action) /
+ minmax(42px,.78fr) minmax(0,1.22fr) minmax(0,1.24fr) var(--tablet-action)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card[data-source-id="0"]:has(>#offlineFuelHud:not([hidden])):not([data-expanded="true"]){
+ grid-template:'art title title toggle' minmax(var(--metrics-title),auto) 'level price yield yield' minmax(var(--metrics-line),auto) 'fuel fuel fuel fuel' var(--tablet-action) /
+ minmax(42px,.78fr) minmax(0,1.22fr) minmax(0,1.24fr) var(--tablet-action)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card[data-source-id="0"]:not([data-expanded="true"])>#offlineFuelHud:not([hidden]){
+ grid-area:fuel!important;grid-row:3!important;font-size:clamp(10px,1.5vh,12px)!important;
+}
+html body.iskra-tablet-viewport.landscape-one:not(.iskra-map-focus) #mobileDevelopment #list#list>.source-card:not([data-expanded="true"])>img:first-child{
+ width:var(--metrics-title)!important;height:var(--metrics-title)!important;min-width:0!important;max-width:100%!important;min-height:0!important;max-height:100%!important;
+}
+html body.iskra-tablet-viewport #calendar#calendar[data-resource-layout="compact"] #hudSeason>span{
+ font-size:10px!important;line-height:1!important;letter-spacing:0!important;
+}
+</style>
+
+
+<style id="iskra-v102-no-cut">
+html body.iskra-tablet-viewport #calendar#calendar[data-resource-layout="compact"] #hudSeason>span{
+ max-width:100%!important;width:auto!important;min-width:0!important;white-space:nowrap!important;overflow:visible!important;text-overflow:clip!important;font-size:10px!important;
+}
+html body.iskra-tablet-viewport #calendar#calendar[data-resource-layout="compact"] #hudSeason{
+ font-size:10px!important;padding:0!important;min-width:0!important;
+}
+html body.iskra-tablet-viewport #readouts#readouts #hud#hud:has(#iskraExtraHud>button:not([hidden]))>#total,
+html body.iskra-tablet-viewport #readouts#readouts #hud#hud:has(#iskraExtraHud>button:not([hidden]))>#rate{
+ text-overflow:clip!important;
+}
+@media (orientation:landscape) and (max-height:450px){
+ html body.iskra-tablet-viewport #hud#hud #iskraExtraHud#iskraExtraHud #arkOpen:not([hidden]){
+  font-size:9px!important;gap:1px!important;padding:0 1px!important;
+ }
+ html body.iskra-tablet-viewport #hud#hud #iskraExtraHud#iskraExtraHud #arkOpen svg{width:12px!important;height:12px!important;flex-basis:12px!important}
+}
+</style>
+<script id="iskra-v102-text-fit">
+/* Only fit the live one-line HUD values when their displayed text or actual
+   width changes. No polling, no canvas/world work, no global zoom. */
+(function(){
+ const b=document.body,targets=['#hud #total','#hud #rate','#calendar #hudSeason>span','#calendar #walletCount','#calendar .forge-hud-count','#calendar #hudWeather>b>span','#hud #arkOpen .ark-hud-label'];
+ let frame=0;const sizes=new WeakMap();
+ function fit(){
+  frame=0;if(!b.classList.contains('iskra-tablet-viewport')||b.classList.contains('iskra-map-focus')||document.hidden)return;
+  for(const el of document.querySelectorAll(targets.join(','))){
+   const parent=el.parentElement;if(!parent||!el.getClientRects().length)continue;
+   const box=el.getBoundingClientRect(),pb=parent.getBoundingClientRect();
+   const isLabel=el.matches('#hudWeather>b>span,#hudSeason>span,#walletCount,.forge-hud-count,.ark-hud-label');
+   const free=isLabel?Math.max(1,pb.width-[...parent.children].filter(x=>x!==el&&getComputedStyle(x).display!=='none').reduce((n,x)=>n+x.getBoundingClientRect().width,0)-3):Math.max(1,box.width-4);
+   const id=el.textContent+'|'+Math.round(free)+'|'+innerHeight;
+   if(sizes.get(el)?.id===id)continue;
+   const prior=sizes.get(el);if(prior&&el.style.getPropertyValue('font-size')===prior.set)el.style.removeProperty('font-size');
+   const range=document.createRange();range.selectNodeContents(el);
+   const used=Math.max(...[...range.getClientRects()].filter(r=>r.width>0).map(r=>r.width),0);
+   const css=parseFloat(getComputedStyle(el).fontSize)||10;
+   let set='';
+   if(used>free+1&&css>8){set=Math.max(8,Math.floor(css*free/used*10)/10)+'px';el.style.setProperty('font-size',set,'important')}
+   sizes.set(el,{id,set});
+  }
+ }
+ function queue(){if(!frame)frame=requestAnimationFrame(fit)}
+ const root=document.getElementById('readouts');
+ if(root&&typeof ResizeObserver==='function')new ResizeObserver(queue).observe(root);
+ if(root&&typeof MutationObserver==='function')new MutationObserver(queue).observe(root,{childList:true,subtree:true,characterData:true});
+ addEventListener('resize',queue,{passive:true});document.addEventListener('visibilitychange',queue);queue();
+})();
+</script>
+
+<style id="iskra-v102-fit-cards">
+html body.iskra-tablet-viewport #mobileDevelopment #list#list>.source-card:not([data-expanded="true"]) :is(.source-title,.source-level,.cost>span,.source-yield){
+ font-size:var(--v102-fit-font,clamp(9px,1.48vh,11px))!important;
+}
+html body.iskra-tablet-viewport #mobileDevelopment #list#list>.source-card:not([data-expanded="true"]) .source-title{
+ font-size:var(--v102-fit-font,clamp(11px,1.6vh,13px))!important;
+}
+html body.iskra-tablet-viewport #mobileDevelopment :is(#researchView,#bulk,#filterBar,#openBoard,#timeline,#pocketLab,#pocketMore,#buyAllTech,#closeResearch){
+ font-size:var(--v102-fit-font,var(--tablet-rail-text))!important;
+}
+</style>
+<script id="iskra-v102-fit-cards-js">
+(function(){
+ const rail=document.getElementById('mobileDevelopment'),list=document.getElementById('list');
+ if(!rail)return;
+ const measure=document.createElement('canvas').getContext('2d'),memo=new WeakMap();
+ const selectors='#list>.source-card:not([hidden]):not([data-expanded="true"]) :is(.source-title,.source-level,.cost>span,.source-yield),#researchView,#bulk,#filterBar,#openBoard,#timeline,#pocketLab,#pocketMore,#buyAllTech,#closeResearch';
+ let token=0;
+ function fit(){
+  token=0;if(!document.body.classList.contains('iskra-tablet-viewport')||document.hidden||!measure)return;
+  for(const el of rail.querySelectorAll(selectors)){
+   const r=el.getBoundingClientRect();if(!r.width||!r.height)continue;
+   const content=el.tagName==='SELECT'?(el.selectedOptions[0]?.textContent||''):el.textContent.trim();
+   const css=getComputedStyle(el),pad=parseFloat(css.paddingLeft||0)+parseFloat(css.paddingRight||0),width=Math.max(1,r.width-pad-4);
+   const id=content+'|'+Math.round(width)+'|'+innerHeight;
+   if(memo.get(el)===id)continue;memo.set(el,id);
+   el.style.removeProperty('--v102-fit-font');
+   const font=getComputedStyle(el),base=parseFloat(font.fontSize)||11;
+   measure.font=font.fontWeight+' '+base+'px '+font.fontFamily;
+   const needed=measure.measureText(content).width;
+   if(needed>width){const target=Math.max(8,Math.min(base,Math.floor(base*width/needed*10)/10));el.style.setProperty('--v102-fit-font',target+'px')}
+  }
+ }
+ function queue(){if(!token)token=requestAnimationFrame(fit)}
+ if(typeof ResizeObserver==='function')new ResizeObserver(queue).observe(rail);
+ if(typeof MutationObserver==='function')new MutationObserver(queue).observe(rail,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','data-expanded']});
+ addEventListener('resize',queue,{passive:true});document.addEventListener('visibilitychange',queue);queue();
 })();
 </script>
