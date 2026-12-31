@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.1"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.2"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -33003,6 +33003,76 @@ function queueHanDroughtWind(t,add,flood){
  }
 }
 
+// Iskra: registered front woodland, plate units 1536 x 1024.
+const frontWood106=(()=>{
+ const tiles=[[0,203,224,323],[224,203,126,236],[350,219,614,217],[964,227,572,211]].map(([x,y,w,h],i)=>({x,y,w,h,src:'forest-front-v1/Iskra-Forest-0'+(i+1)+'.png'}));
+ const rootKnots=[[0,467],[45,451],[65,428],[108,415],[130,382],[160,372],[195,360],[207,361],[208,404],[250,412],[276,402],[291,378],[307,377],[321,363],[350,361],[964,361],[1190,365],[1390,373],[1536,375]];
+ let requested=false,prepared=false,bakes=0,key='',planes=[],cache=null,ink=null,silhouette=null;
+ function load(){
+  if(requested)return;
+  requested=true;
+  for(const t of tiles){t.im=new Image();t.im.decoding='async';t.im.addEventListener('load',prepare);requestManagedSceneImage(t.im,t.src,t.w,t.h)}
+ }
+ function surface(w,h){return Object.assign(document.createElement('canvas'),{width:w,height:h})}
+ function prepare(){
+  if(prepared||!tiles.every(t=>t.im?.naturalWidth===t.w&&t.im.naturalHeight===t.h))return;
+  silhouette=surface(1536,324);ink=surface(1536,344);
+  const c=silhouette.getContext('2d');
+  for(const t of tiles)c.drawImage(t.im,t.x,t.y-203);
+  c.globalCompositeOperation='source-in';c.fillStyle='#182234';c.fillRect(0,0,1536,324);
+  for(let i=1;i<rootKnots.length;i++){
+   const [x0,y0]=rootKnots[i-1],[x1,y1]=rootKnots[i];
+   if(x0===207&&x1===208)continue;
+   const step=x0<350?50:80;
+   for(let x=x0;x<x1;){
+    const t=tiles.find(a=>a.x+a.w>x),end=Math.min(x+step,x1,t.x+t.w),mid=(x+end)*.5;
+    const root=y0+(y1-y0)*(mid-x0)/(x1-x0)-2;
+    planes.push({x,w:end-x,mid,root,t,slope:(y1-y0)/(x1-x0)});x=end
+   }
+  }
+  cache=surface(1536,344);prepared=true
+ }
+ function paint(v){
+  if(s.c.world!==0||epoch>1||epoch<0)return;
+  load();if(!prepared)return;
+  const lights=valleyKeyLights(),snow=shadowSnowStrength(),sx=W/1536,sy=H/1024;
+  const flood=activeFlood(),submerged=clamp01(flood?.level||0);
+  const old=ctx.globalAlpha;
+  const sig=[epoch,aspect,Math.round(snow*40),Math.round(darkness*40),...lights.flatMap(l=>[Math.round(l.x*3),Math.round(l.y*3),Math.round(l.alpha*128),Math.round(l.reach*200),Math.round(l.soft*40)]),...tiles.map(t=>Math.round(solarCloudCoverAt((t.x+t.w/2)*sx,365*sy)*20))].join(':');
+  if(sig!==key){
+   const final=cache.getContext('2d'),q=ink.getContext('2d');final.clearRect(0,0,1536,344);q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,1536,344);
+   // Each strip pivots on the bank or treeline, never on a bounding-box corner.
+   // Source height already contains perspective. Compress only the cast on the ground.
+   const plan=dawnWaterCastPlan(lights,W*.5,H*.36);
+   for(const entry of plan){
+    q.setTransform(1,0,0,1,0,0);q.clearRect(0,0,1536,344);
+    for(const {x,w,mid,root,slope} of planes){
+     const z=cityDepth(root*sy)/cityDepth(H*.83),ray=dawnShadowDirection(entry.light,mid*sx,root*sy);
+     const dx=ray.x*sy/sx*z*.74,dy=Math.max(.052,ray.y*z*z*1.35);
+     const foot=root-slope*w*.5,pad=x<350?5:13;
+     q.setTransform(1+dx*slope,(1+dy)*slope,-dx,-dy,x,foot-342);
+     q.drawImage(silhouette,x-pad,0,w+pad*2,324,-pad,203-foot,w+pad*2,324)
+    }
+    final.globalAlpha=Math.min(.52,entry.a*.79*(1-.38*entry.soft));
+    final.drawImage(ink,0,0)
+   }
+   key=sig;bakes++
+  }
+  ctx.save();ctx.scale(sx,sy);ctx.globalAlpha=old*(1-.82*submerged);
+  ctx.drawImage(cache,0,342);
+  // Snow, autumn, spring and Han drought use the registered native seasonal
+  // canopy under the same four masks. Never tint frozen woods green.
+  const summer=(v.a.key==='summer'?1-v.t:0)+(v.b.key==='summer'?v.t:0);
+  const mix=summer*(1-snow)*(1-(epoch===1?hanDroughtVisualShare():0));
+  if(mix>.001){
+   ctx.globalAlpha=old*mix;
+   for(const t of tiles)ctx.drawImage(t.im,t.x,t.y,t.w,t.h)
+  }
+  ctx.restore()
+ }
+ return {paint,load,stats:()=>({ready:prepared,bakes,parts:tiles.length})}
+})();
+
 function drawValleyTerrain(t){
  const requested=earthVisual(),async=mobileGroundAsync(),modern=!s.c.world
  const prepared=modern?modernValleyFrame(requested,async):null
@@ -33021,7 +33091,7 @@ paintWetSnowPatches(v);
  if(modern)paintLocalGlazeGround(plate,next,v.t)
  paintHanLongji(v)
  if(!modern&&!dawnFX.active())paintForegroundWind(base,alt,v.t)
- darkness=urbanNightLevel();paintHanGreatWall(v,t);paintCelestialSky();paintSummit();paintGameMeteorCrater()
+ darkness=urbanNightLevel();frontWood106.paint(v);paintHanGreatWall(v,t);paintCelestialSky();paintSummit();paintGameMeteorCrater()
  const mix=previous<0?1:clamp01((performance.now()-changedAt)/1200)
  if(mix<1&&previous<5)drawHistoricBackdrop(v,1-mix,previous,oldLeader,t)
  const route=typeof cityDevelopmentRoute==='function'?cityDevelopmentRoute():null
@@ -59382,6 +59452,7 @@ function activeDefenceAssets(){
  return assets
 }
 function firstScene(){
+ if(s.c.world===0&&epoch<=1)frontWood106.load();
  warmLaterArt(epoch)
  const map=new Map(),add=(label,im,optional=false)=>{if(im&&!map.has(im)){im.fetchPriority=optional?'auto':'high';map.set(im,{label,im,optional})}}
  let key='world:'+s.c.world+'|'+epoch,description=worlds[s.c.world]+' · '+cityTitle(epoch,leader)
