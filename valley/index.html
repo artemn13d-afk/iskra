@@ -3,8 +3,8 @@
 *{box-sizing:border-box}body{margin:0;color:#e8e7dc;background:#10181a;font:15px system-ui}main{max-width:1536px;margin:auto}nav,footer{display:flex;align-items:center;gap:12px;padding:12px;flex-wrap:wrap}strong{color:#edc58a;letter-spacing:.1em;margin-right:auto}button,select{font:inherit;background:#253135;color:inherit;border:1px solid #495557;border-radius:20px;padding:6px 13px;cursor:pointer}button[aria-pressed=true]{color:#102a31;background:#ffd694}input{accent-color:#ffc879;width:108px}label{display:flex;align-items:center;gap:5px}section{position:relative;margin:auto;width:min(100%,115vh);background:repeating-conic-gradient(#2c3538 0 25%,#343f42 0 50%) 0 0/24px 24px}canvas{display:block;width:100%;touch-action:none}#front{position:absolute;inset:0;cursor:grab}small{color:#b4c6cb}output{font-variant-numeric:tabular-nums}footer{justify-content:center}@media(max-width:700px){nav,footer{gap:6px}body{font-size:13px}strong{width:100%}}
 nav{justify-content:center;gap:7px;padding:7px}strong{margin-right:8px}.meteo{background:#192629;margin-bottom:6px}#status{color:#ffd694;min-width:16ch}#advance{width:min(20vw,220px)}@media(max-height:500px){nav{font-size:12px;padding:3px;gap:4px}button,select{padding:3px 6px}strong{display:none}input{width:75px}section{width:min(100%,108vh)}}
 </style>
-<main><nav><strong>ИСКРА · ДОЛИНА</strong><select id=s><option>Весна<option selected>Лето<option>Осень<option>Зима</select><label><output id=h></output><input id=t type=range min=0 max=1439 value=299></label><button id=dawn>Рассвет</button><button id=noon>День</button><button id=dusk>Закат</button><button id=night>Полночь</button><label>Луна<input id=moon type=range min=0 max=100 value=100><output id=m></output></label><label>Облака<input type=range id=cloud min=0 max=100 value=48><output id=density style="width:4ch">48%</output></label><button id=wind aria-pressed=true>Ветер</button></nav>
-<nav class="meteo"><select id=dir aria-label="Направление ветра"><option value="0">Слева направо</option><option value="2">Справа налево</option></select>
+<main><nav><strong>ИСКРА · ДОЛИНА</strong><select id=s><option>Весна<option selected>Лето<option>Осень<option>Зима</select><label><output id=h></output><input id=t type=range min=0 max=1439 value=299></label><button id=dawn>Рассвет</button><button id=noon>День</button><button id=dusk>Закат</button><button id=night>Полночь</button><label>Луна<input id=moon type=range min=0 max=100 value=100><output id=m></output></label><label>Облака<input type=range id=cloud min=0 max=100 value=48><output id=density style="width:4ch">48%</output></label><button id=wind aria-pressed=true>Движение</button></nav>
+<nav class="meteo"><label>Ветер <input type=range id=speed min=0 max=40 step=1 value=8><output id=velocity style="min-width:6ch">8 м/с</output></label><select id=dir aria-label="Направление ветра"><option value="0">Слева направо</option><option value="2">Справа налево</option></select>
 <select id=kind aria-label="Погода"><option value="1">Дождевой фронт</option><option value="2">Грозовой фронт</option><option value="3">Снежный фронт</option><option value="0">Без фронта</option></select>
 <button id=audioBtn aria-pressed=true>Гром</button><button id=again>Сначала</button><label>Фронт<input id=advance aria-label="Положение фронта" type=range min=0 max=1000 value=0></label><output id=status></output></nav>
 <section><canvas id=world width=1536 height=1024></canvas><canvas id=front width=1536 height=1024></canvas></section>
@@ -66,6 +66,15 @@ float frontMask(vec2 p,float progress){
  float x=frontOffset(p,progress);
  return 1.-smoothstep(-128.,118.,x-.004*(p.y-95.)*(p.y-95.));
 }
+float lowOpacity(vec2 xy,float coverF,out float billowLow){
+   float lowStrength=max(smoothstep(.22,.96,clouds),coverF);
+   float trailLow=deck(xy,545.,121.,137.,1.61,2.);
+   billowLow=deck(xy+vec2(91.,8.),357.,148.,153.,2.05,3.);
+   float fringe=smoothstep(52.,100.,xy.y)*(1.-smoothstep(158.,230.,xy.y));
+   float gaps=smoothstep(.09,.50,trailLow+.48*billowLow);
+   return fringe*lowStrength*mix(.08,.84,gaps)*min(1.,.51*trailLow+.78*billowLow);
+
+}
 float drops(vec2 p,float size,float speed,bool snow){
  p.x-=p.y*.19;
  if(snow)p.x+=sin(p.y*.014+spanTime*1.6)*6.;
@@ -88,7 +97,7 @@ void main(){
      vec2 ray=orb.xy+vec2(cos(ang),sin(ang))*sqrt(float(j))*6.;
      float cloudDepth=column(ray)*(2.5+clouds*2.7);
      float cover=flowData.w>.5?frontMask(ray,flowData.z):0.;
-     flux+=exp(-cloudDepth-4.2*cover);
+     float lowMass;float frontOpacity=ray.y>52.?lowOpacity(ray,cover,lowMass):0.;flux+=exp(-cloudDepth-4.2*cover)*(1.-frontOpacity);
    }
    outColor=vec4(vec3(.032+.968*flux/7.*(1.-smoothstep(.42,1.,clouds)*.97)),1.);
    return;
@@ -221,9 +230,18 @@ if(xy.y<360. && mode.x>.5){
  }
  vec3 base=mix(sky,result,smoothstep(232.,278.,xy.y));
  result=mix(base,mt.rgb*(1.-.22*veil)*mix(vec3(1.),vec3(.65,.71,.83),orb.z),mt.a);
- // Storm remains behind terrain; no translucent shelf spilling across the peaks.
+
  result+=shine*strength*direct*.14*exp(-r*.29);
  result+=amber*direct*(1.-fm)*vec3(.25,.136,.047)*exp(-length((xy-orb.xy)/vec2(294.,57.)))*mt.a;
+ // Separate near stratus on the camera side of the ridge. Its altitude is
+ // fixed in valley coordinates; opacity comes from the same drifting banks.
+ if(xy.y>52. && xy.y<230. && (clouds>.22||fm>.001)){
+   float billowLow;
+   float nearA=lowOpacity(xy,fm,billowLow);
+   vec3 tintLow=mix(vec3(.81,.85,.89),vec3(.31,.38,.48),max(clouds*.54,fm));
+   tintLow+=.115*billowLow-.05+vec3(.18,.05,-.10)*amber;
+   result=mix(result,tintLow*(1.-.77*orb.z),nearA);
+ }
 }
 #endif
 if(flowData.w>.5&&mode.x>.5){
@@ -296,7 +314,7 @@ function sprite(o,ctx){let i=by('s').selectedIndex,[x,y]=[[586,518],[878,518],[8
 function scale(o){return (.31+(o.y-420)*.00104)*(o===well?1.18:1)}
 
 let cached='',paint;
-let drift=0,lastSky=0,elapsed=0,weatherTime=0;
+let nearStart=null,drift=0,lastSky=0,elapsed=0,weatherTime=0;
 let lastShade='';const windLoc=u('windX'),flowLoc=u('flowData'),timeLoc=u('spanTime');
 const probeTarget=gl.createFramebuffer(),probeLoc=u('probeLight');
 gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,textures[8]);
@@ -335,13 +353,14 @@ function unlock(){
  if(ac.state==='suspended')ac.resume().catch(()=>{});
 }
 function silence(){if(activeRumble){activeRumble.stop();activeRumble=null}litAt=-1000}
-function resetStorm(){silence();lastBolt=-1;previousGround=-9}
+function resetStorm(){nearStart=null;silence();lastBolt=-1;previousGround=-9}
 document.addEventListener('pointerdown',unlock,{passive:true});
 document.addEventListener('keydown',unlock);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)silence()});
 function lightning(){
  const t=weatherTime;
- const index=t<7.5?-1:t<11?0:t<17?1:2+Math.floor((t-17)/10);
+ if(t>=17&&nearStart===null)nearStart=elapsed;
+ const index=t<7.5?-1:t<11?0:t<17?1:2+Math.floor((elapsed-nearStart)/10);
  if(index!==lastBolt){
   lastBolt=index;
   if(index>=0&&+by('kind').value===2&&on('wind')&&on('back')&&!document.hidden){
@@ -379,8 +398,9 @@ let lastFence=null;function moveSky(ts){
  if(redrawQueued){redrawQueued=false;draw();lastFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);return}
  if(!on('wind')||!on('back')||document.hidden||(+by('kind').value===0&&+by('cloud').value===0))return;
  const dir=+by('dir').value;
- elapsed+=dt;weatherTime+=dt;
- drift+=dt*(dir===0?20:-20);
+ const distance=dt*Number(by('speed').value)/8;
+ elapsed+=dt;weatherTime+=distance;
+ drift+=distance*(dir===0?20:-20);
 
  forecast();drawLitSky();lastFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
 }
@@ -619,6 +639,7 @@ function tex(n,i,data){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE
 const bins=[0,1,2,3,4].map(n=>"../ridge-light-v5/"+n+".bin");
 Promise.all(data.map(async url=>{let im=new Image();im.src=url;await im.decode();return im})).then(async a=>{paint=await setup();assets=a;for(let k of ['dawn','dusk'])by(k).onclick=()=>{let dt=Math.round(720*Math.acos(-Math.tan([0,.409105,0,-.409105][by('s').selectedIndex]))/Math.PI)-42;by('t').value=720+(k==='dawn'?-dt:dt);draw()};by('again').onclick=()=>{resetStorm();weatherTime=elapsed=drift=0;by('wind').setAttribute('aria-pressed','true');draw()};
 for(let id of ['dir','kind'])by(id).onchange=()=>{if(+by('kind').value===2)unlock();resetStorm();weatherTime=0;draw()};
+by('speed').oninput=()=>{by('velocity').value=by('speed').value+' м/с'};
 by('advance').oninput=e=>{resetStorm();weatherTime=+e.target.value*.024;by('wind').setAttribute('aria-pressed','false');requestDraw()};
-tex(2,a[8]);tex(6,a[11]);requestAnimationFrame(moveSky);for(let x=385;x<1055;x+=18)step(x,800+69*Math.sin((x-1060)/157),Math.atan(.44*Math.cos((x-1060)/157)));draw();by('tip').textContent='Ползунок фронта ставит сцену на паузу. «Ветер» продолжает движение.';for(let b of document.querySelectorAll('[aria-pressed]'))b.onclick=()=>{b.setAttribute('aria-pressed',!on(b.id));if(b.id==='audioBtn'&&on(b.id))unlock();if(!on(b.id)&&['wind','back','audioBtn'].includes(b.id))silence();draw()};for(let id of ['s','t','moon','cloud'])by(id).oninput=requestDraw;by('night').onclick=()=>{by('t').value=0;draw()};by('noon').onclick=()=>{by('t').value=720;draw()};by('clear').onclick=()=>{path.clearRect(0,0,W,H);draw()}})
+tex(2,a[8]);tex(6,a[11]);requestAnimationFrame(moveSky);for(let x=385;x<1055;x+=18)step(x,800+69*Math.sin((x-1060)/157),Math.atan(.44*Math.cos((x-1060)/157)));draw();by('tip').textContent='Ползунок фронта ставит сцену на паузу. «Движение» продолжает движение.';for(let b of document.querySelectorAll('[aria-pressed]'))b.onclick=()=>{b.setAttribute('aria-pressed',!on(b.id));if(b.id==='audioBtn'&&on(b.id))unlock();if(!on(b.id)&&['wind','back','audioBtn'].includes(b.id))silence();draw()};for(let id of ['s','t','moon','cloud'])by(id).oninput=requestDraw;by('night').onclick=()=>{by('t').value=0;draw()};by('noon').onclick=()=>{by('t').value=720;draw()};by('clear').onclick=()=>{path.clearRect(0,0,W,H);draw()}})
 .catch(e=>{by('tip').textContent=e.message;console.error(e)})</script>
