@@ -21,17 +21,50 @@ uniform vec4 mode;
 uniform float strength,phase;
 uniform sampler2D skyAtlas;
 uniform float windX,beam;
+// A continuous seed-changing moisture field (no discrete cloud replacements).
+float hash21(vec2 a){vec3 p=fract(vec3(a.xyx)*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
+float noise2(vec2 a){
+ vec2 i=floor(a),u=fract(a);u=u*u*(3.-2.*u);
+ return mix(mix(hash21(i),hash21(i+vec2(1,0)),u.x),mix(hash21(i+vec2(0,1)),hash21(i+1.),u.x),u.y);
+}
+float weatherField(vec2 pt){
+ float age=windX*.0018;
+ vec2 p=pt/vec2(390.,106.)+vec2(-windX*.003,.15);
+ float seed=noise2(p*.65+vec2(age*.4,age*.51));
+ return noise2(p+vec2(seed*.56,age*.7))*.67+noise2(p*1.93+vec2(age*.6,-age*.8))*.33;
+}
+// Puffs change their volume and gradually connect when humidity rises.
 float bank(vec2 pt,float span,float y,float depth,float speed,float tile){
- vec2 st=vec2(fract((pt.x-speed*windX)/span+tile*.317),.5+(pt.y-y)/depth);
- vec2 clip=smoothstep(vec2(0.),vec2(.12),min(st,1.-st));
- return texture(skyAtlas,(clamp(st,.004,.996)+vec2(mod(tile,2.),floor(tile*.5)))*vec2(.5,.25)).r*clip.x*clip.y;
+ float age=windX*.005;
+ float flow=(pt.x-speed*windX)/span;
+ vec2 pos=vec2(flow,(pt.y-y)/depth);
+ float warp=noise2(pos*vec2(3.1,2.4)+vec2(age*.54+tile,age*.34));
+ float warp2=noise2(pos*vec2(4.5,3.8)+vec2(-age*.31,age*.65));
+ float total=0.;
+ for(int j=0;j<2;j++){
+   float offset=float(j)*.5;
+   float x=flow+offset,cell=floor(x);
+   float rng=hash21(vec2(cell,tile+offset*9.));
+   float choice=mod(tile+floor(rng*3.0)*2.,8.);
+   vec2 st=vec2(fract(x),.5+pos.y/(.76+.55*rng));
+   st.x+=(warp-.5)*.24;st.y+=(warp2-.5)*.14;
+   vec2 clip=smoothstep(vec2(0.),vec2(.15),min(st,1.-st));
+   float val=texture(skyAtlas,(clamp(st,.004,.996)+vec2(mod(choice,2.),floor(choice*.5)))*vec2(.5,.25)).r;
+   float growth=.38+.62*noise2(vec2(cell*.67+tile,age*.75+rng*8.));
+   float edge=smoothstep(0.,.16,min(fract(x),1.-fract(x)));total+=val*clip.x*clip.y*growth*edge;
+ }
+ return total;
 }
 float column(vec2 pos){
- float w=smoothstep(.0,.32,clouds), mid=smoothstep(.18,.72,clouds), thick=smoothstep(.6,1.,clouds);
+ float w=smoothstep(0.,.32,clouds),mid=smoothstep(.18,.72,clouds),thick=smoothstep(.6,1.,clouds);
+ float moisture=weatherField(pos);
+ float cover=smoothstep(.58-clouds*.52,.91-clouds*.55,moisture);
  float high=bank(pos,827.,41.,210.,.47,0.)*.63+bank(pos,915.,56.,158.,.56,1.)*.45;
  float low=bank(pos,604.,78.,171.,1.,3.)+bank(pos,789.,47.,175.,1.24,5.);
  float storm=bank(pos,1078.,23.,330.,1.51,7.)+bank(pos,803.,99.,302.,1.72,6.);
- return w*(high*(.65-.45*thick)+low*(.14+mid*.64)*(1.-.72*thick))+thick*(.55+storm*1.52);
+ float detail=noise2(pos/vec2(75.,35.)+vec2(-windX*.012,windX*.002));
+ float vapor=cover*(.045+mid*.105)*smoothstep(.0,.27,detail+moisture*.25)*(1.-smoothstep(110.,215.,pos.y));
+ return w*(high*(.65-.45*thick)+low*(.14+mid*.64)*(1.-.72*thick)+vapor)*mix(.2,1.0,cover)+thick*(.48+storm*1.65+cover*.30);
 }
 out vec4 outColor;
 void main(){
@@ -58,7 +91,7 @@ vec3 result=mix(c,land,a)*tint;
 float veil=0.;
 if(clouds>0. && mode.x>.5 && mode.y>.5){
  vec2 proj=vec2(xy.x*.64+orb.x*.36,xy.y*.13+orb.y*.42);
- veil=1.-exp(-1.85*column(proj));
+ veil=smoothstep(.58-clouds*.43,.89-clouds*.40,weatherField(proj))*clouds;
  result*=1.-.12*veil;
 }
 if(xy.y<360. && mode.x>.5){
@@ -79,11 +112,11 @@ if(xy.y<360. && mode.x>.5){
    vec3 norm=normalize(vec3(-dFdx(mass)*3.,dFdy(mass)*3.,1.));
    float rim=max(0.,dot(norm,normalize(vec3(-q,3.))));
    float storm=smoothstep(.58,1.,clouds);
-   vec3 vapor=mix(vec3(.40,.50,.62),vec3(.94,.94,.936),smoothstep(.06,1.30,mass)*(1.-storm*.83));
-   vapor+=.055*rim-.22*storm+.08*min(2.2,mass);
+   vec3 vapor=mix(vec3(.38,.47,.59),vec3(.85,.87,.89),smoothstep(.06,1.30,mass)*(1.-storm*.83));
+   vapor+=.045*rim-.22*storm+.045*min(1.7,mass);
    vapor*=mix(vec3(1.),vec3(1.,.64,.49),orb.w);
    vapor=mix(vapor,vapor*vec3(.14,.20,.31),orb.z);
-   vapor+=shine*beam*exp(-r*.105)*(.22+.22*rim)*(1.-.64*storm);
+   vapor+=shine*beam*exp(-r*.105)*(.12+.18*rim)*(1.-.64*storm);
    sky=mix(vapor,sky,trans);
  }
  vec3 base=mix(sky,result,smoothstep(232.,278.,xy.y));
@@ -105,7 +138,7 @@ const windLoc=u('windX');
 function moveSky(ts){
  requestAnimationFrame(moveSky);
  if(!on('wind')||!on('back')||+by('cloud').value===0){lastSky=ts;return}
- drift+=Math.min(80,ts-lastSky)*.008;lastSky=ts;
+ drift+=Math.min(80,ts-lastSky)*.020;lastSky=ts;
  gl.uniform1f(windLoc,drift);gl.drawArrays(gl.TRIANGLES,0,3)
 }
 function draw(){
