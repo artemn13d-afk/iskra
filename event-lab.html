@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.9"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.10"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -57630,7 +57630,36 @@ float weatherField(vec2 p){
 }
 
 // Horizontal parallax only. Each bank keeps its own altitude and scale.
+uniform float depthWind;
+float perspectiveBank(vec2 p,float rate,float offset,float tile){
+ float z=178./max(64.,264.-p.y);
+ vec2 plane=vec2((p.x-768.)*z-windX*.12, (z-1.)*280.+depthWind*rate);
+ plane+=vec2(offset,offset*.47);
+ vec2 grid=plane/vec2(462.,154.);
+ vec2 cell=floor(grid);
+ float sum=0.;
+ for(int j=0;j<2;j++)for(int i=0;i<2;i++){
+   vec2 id=cell+vec2(float(i),float(j));
+   float r=hash21(id+tile*8.2);
+   vec2 local=(grid-id)/vec2(1.38+.58*r,1.32+.54*hash21(id+7.13));
+   local.x*=r>.52?-1.:1.;
+   local.y+=.05*sin(local.x*7.+r*15.+spanTime*.09)*rollAmount;
+   vec2 st=local+.5;
+   if(min(st.x,st.y)>0.&&max(st.x,st.y)<1.)sum+=tileCloud(st,r<.35?6.:tile)*(.57+.59*r);
+ }
+ return sum;
+}
+float towardColumn(vec2 p){
+ float thin=1.-smoothstep(.42,.91,clouds);
+ float high=thin>0.?deck(p,860.,94.,31.,.32,0.)*.65*thin:0.;
+ float mid=deck(p,550.,247.,70.,.74,5.)*.50+deck(p,754.,302.,94.,1.,3.)*.72;
+ float low=clouds>.54?deck(p,631.,322.,89.,1.24,7.):0.;
+ float farBank=perspectiveBank(p,.22,343.,2.)*smoothstep(15.,102.,p.y);
+ float upper=perspectiveBank(p,.52,-817.,5.)*(1.-smoothstep(45.,130.,p.y));
+ return smoothstep(.0,.45,clouds)*(.52*high+.52*mid*(.13+.84*clouds)+(.36+.35*clouds)*farBank+.75*upper)+smoothstep(.54,1.,clouds)*(.34+.87*low);
+}
 float column(vec2 p){
+ if(flowData.x==1.)return towardColumn(p);
  float thin=1.-smoothstep(.42,.91,clouds);
  float high=thin>0.?deck(p,802.,125.,16.,1.61,0.)*.47*thin:0.;
  float farBank=deck(p+vec2(343.,0.),273.,101.,121.,.29,2.);
@@ -57652,10 +57681,11 @@ const float cloudLimit=184.;
 float cloudBand(float y){return 1.-smoothstep(129.,cloudLimit,y);}
 float lowOpacity(vec2 xy,float coverF,out float billowLow){
    float lowStrength=max(smoothstep(.22,.96,clouds),coverF);
-   float trailLow=deck(xy,351.,135.,126.,.41,2.);
-   billowLow=deck(xy+vec2(91.,8.),561.,193.,92.,.97,3.);
+   bool toward=flowData.x==1.;
+   float trailLow=toward?deck(xy,545.,121.,137.,1.61,2.):deck(xy,351.,135.,126.,.41,2.);
+   billowLow=toward?deck(xy+vec2(91.,8.),357.,148.,153.,2.05,3.):deck(xy+vec2(91.,8.),561.,193.,92.,.97,3.);
    float dense=smoothstep(.57,.94,max(clouds,coverF));
-   float wrap=dense>0.?deck(xy+vec2(1396.,0.),827.,275.,45.,1.75,7.):0.;
+   float wrap=dense>0.?(toward?perspectiveBank(xy,.83,1396.,7.):deck(xy+vec2(1396.,0.),827.,275.,45.,1.75,7.)):0.;
    float fringe=smoothstep(52.,100.,xy.y)*cloudBand(xy.y);
    float gaps=smoothstep(.09,.50,trailLow+.48*billowLow);
    float veil=fringe*lowStrength*mix(.08,.84,gaps)*min(1.,.51*trailLow+.78*billowLow);
@@ -57771,7 +57801,7 @@ void main(){
 }`);
    g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));
    g.useProgram(p);
-   loc=Object.fromEntries(['gapPass','discLight','rock108','clouds','orb','spanTime','windX','beam','flowData','rollAmount'].map(k=>[k,g.getUniformLocation(p,k)]));
+   loc=Object.fromEntries(['depthWind','gapPass','discLight','rock108','clouds','orb','spanTime','windX','beam','flowData','rollAmount'].map(k=>[k,g.getUniformLocation(p,k)]));
    // Cloud deformation amplitude is independent of advection.
    g.bindTexture(g.TEXTURE_2D,g.createTexture());
    g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);
@@ -57788,8 +57818,8 @@ void main(){
   self.onmessage=({data:d})=>{
    try{
     if(d.photo)init(d.photo,d.rock);
-    g.uniform1f(loc.rollAmount,.10+.20*Math.min(1,Math.max(0,d.cover)));g.uniform1f(loc.clouds,d.cover);g.uniform1f(loc.windX,d.x);g.uniform1f(loc.spanTime,d.time);
-    g.uniform4fv(loc.orb,d.orb);g.uniform1f(loc.beam,d.beam);g.uniform4f(loc.flowData,0,0,d.snow,d.storm);
+    g.uniform1f(loc.rollAmount,.10+.20*Math.min(1,Math.max(0,d.cover)));g.uniform1f(loc.clouds,d.cover);g.uniform1f(loc.windX,d.x);g.uniform1f(loc.depthWind,d.depthWind);g.uniform1f(loc.spanTime,d.time);
+    g.uniform4fv(loc.orb,d.orb);g.uniform1f(loc.beam,d.beam);g.uniform4f(loc.flowData,d.heading,0,d.snow,d.storm);
     if(d.cover>.15&&d.cover<.97&&d.orb[2]<1.&&d.beam>0){
      g.uniform1i(loc.discLight,0);g.uniform1i(loc.gapPass,1);
      g.bindFramebuffer(g.FRAMEBUFFER,fb);g.viewport(0,0,1537,1);g.drawArrays(g.TRIANGLES,0,3)
@@ -57802,7 +57832,7 @@ void main(){
    }catch(e){self.postMessage({error:String(e)})}
   }
  }
- let worker=null,busy=false,frame=null,last=null,x=0,time=0,error='',frames=0,stamp=-1,id=0,prevCover=0;
+ let worker=null,busy=false,frame=null,last=null,x=0,depthWind=0,heading=0,time=0,error='',frames=0,stamp=-1,id=0,prevCover=0;
  function stop(){worker?.terminate();worker=null;frame?.close();frame=null;busy=false;last=null;id++;if(skyRaster?.probe107)skyRaster=null}
  function fail(e){error=String(e);console.warn('Sky107',error);stop()}
  function start(d){
@@ -57833,17 +57863,18 @@ void main(){
   if(error||!skyPhoto.naturalWidth||typeof OffscreenCanvas==='undefined'||typeof Worker==='undefined'||typeof createImageBitmap==='undefined')return false;
   const dt=last===null||quiet?0:Math.min(.1,Math.max(0,t-last));last=t;
   const air=smokeWindState.strength??0;
-  time+=dt;x+=dt*2.5*weatherWindMeters(air)*(window.iskraExtremeNordost?.()||air<-.22?-1:1);
+  time+=dt;depthWind+=dt*2.5*weatherWindMeters(air);x+=dt*2.5*weatherWindMeters(air)*(window.iskraExtremeNordost?.()||air<-.22?-1:1);
   let cover=0;
   for(let i=0;i<weights.length;i++)cover+=weights[i]*(weatherBriefTypes[i]?.[0]??0)/100;
   cover=clamp01(cover);
   if(cover<.002){if(prevCover){id++;frame?.close();frame=null}prevCover=0;skyRaster=null;return true}
+  if(!prevCover)heading=Math.abs(skyCycle(now))%3===1?1:0;
   prevCover=cover;
   const tick=performance.now();
   if(!busy&&tick-stamp>=31){
    stamp=tick;busy=true;
    const pose=skyObjectPose(now),b=night>.5?pose.moon:pose.sun;
-   const d={id,cover,time,x,storm:clamp01(weights[5]+weights[4]+weights[9]+weights[14]+weights[10]),snow:clamp01(cloudWetTone(weights)/4),
+   const d={id,cover,time,x,depthWind,heading,storm:clamp01(weights[5]+weights[4]+weights[9]+weights[14]+weights[10]),snow:clamp01(cloudWetTone(weights)/4),
     orb:[b.x*1536/W,b.y*1024/H,night,clamp01((pose.sun.y-29)/34)*pose.sun.alpha],beam:b.alpha};
    try{if(!worker)start(d);else worker.postMessage(d)}catch(e){fail(e);return false}
   }
@@ -57855,7 +57886,7 @@ void main(){
   q.drawImage(frame,0,212,1536,212,0,0,W,height);
   return true
  }
- return {draw,stats:()=>({frames,error,busy,x,time,cover:prevCover})}
+ return {draw,stats:()=>({frames,error,busy,x,time,heading,cover:prevCover})}
 })();
 
 function paintMovingClouds(t,weights,night,q=ctx){
