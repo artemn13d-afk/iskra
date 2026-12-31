@@ -157,6 +157,13 @@ float column(vec2 p){
  return mass;
 }
 float frontOffset(vec2 p,float progress){
+ if(flowData.x==1.){
+   // An advancing bank grows from the skyline; z matches perspectiveBank.
+   float z=178./max(64.,264.-min(162.,p.y));
+   float lateral=(p.x-768.)/768.;
+   float distanceToEdge=1.76-z+.27*lateral*lateral+.067*sin(p.x*.018)+.042*sin(p.x*.039)+.028*cos(p.x*.071);
+   return (distanceToEdge-(progress*2.00-.23))*1110.;
+ }
  float side=flowData.x==2.?1536.-p.x:p.x;
  return side-(progress*1.72-.16)*1536.;
 }
@@ -266,7 +273,7 @@ float veil=0.;
 #ifdef SKY
    if(xy.y<360.)fm=frontMask(xy,phaseF);
 #endif
-   float path=flowData.x==2.?1.-uv.x:uv.x;
+   float path=flowData.x==1.?clamp((xy.y-145.)/879.,0.,1.):(flowData.x==2.?1.-uv.x:uv.x);
    landF=smoothstep(-.12,.12,phaseF*2.2-.84-path+.08*sin(uv.x*9.+uv.y*5.));
  }
 if(clouds>0. && mode.x>.5 && mode.y>.5){
@@ -370,16 +377,21 @@ if(xy.y<360. && mode.x>.5){
    // Leading edge is the optical depth of the moving layers, not a cut-out.
    if(xf<238.){
      float travel=phaseF*2641.92+flowData.y;
+     bool intoView=flowData.x==1.;
      float x=xf-flowData.y;
-     float driftHigh=x-.17*travel;
      float driftMid=x+.07*travel;
-     float driftLow=x+.24*travel;
-     vec2 top=vec2(driftHigh,xy.y);
-     vec2 middle=vec2(driftMid,xy.y);
-     vec2 lower=vec2(driftLow,xy.y);
-     float upper=deck(top,734.,442.,30.,0.,6.);
-     float billow=deck(middle,557.,308.,61.,0.,3.);
-     float lowerBank=deck(lower,493.,248.,105.,0.,7.);
+     float upper,billow,lowerBank;
+     if(intoView){
+       // Match the phase and scale of each free cloud deck; never wrap a row of sprites.
+       upper=perspectiveBank(xy,.52,-817.,5.);
+       billow=perspectiveBank(xy,.83,1396.,7.);
+       lowerBank=perspectiveBank(xy,.22,343.,2.);
+       driftMid=(xy.x-768.)*178./max(64.,264.-xy.y)-windX*.12;
+     }else{
+       upper=deck(vec2(x-.17*travel,xy.y),734.,442.,30.,0.,6.);
+       billow=deck(vec2(driftMid,xy.y),557.,308.,61.,0.,3.);
+       lowerBank=deck(vec2(x+.24*travel,xy.y),493.,248.,105.,0.,7.);
+     }
      float body=.46*upper+.67*billow+.65*lowerBank;
      float lip=clamp(195.*(body-.45)+12.*sin(driftMid*.022)+.25*(xy.y-85.),-85.,120.);
      float span=xf-lip;
@@ -420,6 +432,7 @@ if(flowData.w>.5&&mode.x>.5){
   result=mix(result,vec3(.54,.62,.71)*(1.-orb.z*.76),veilF);
   float rain=smoothstep(.64,.84,phaseF);
   if(rain>0.){
+   if(flowData.x==1.)rain*=smoothstep(.0,.65,landF);
    float wet=drops(xy,1.,snowy?87.:790.,snowy)+.6*drops(xy,.61,snowy?53.:612.,snowy);
    result=mix(result,vec3(.91,.95,1.),min(.92,rain*wet*(snowy?.85:.43)));
   }
