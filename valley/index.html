@@ -106,7 +106,7 @@ gl.attachShader(prog,shader(gl.VERTEX_SHADER,`#version 300 es
 void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`));
 gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,`#version 300 es
 precision highp float;precision highp usampler2D;
-uniform sampler2D albedo,normals,trees,ridges,hills;
+uniform sampler2D albedo,normals,trees,ridges,hills,original;
 uniform usampler2D heights,rangeH;
 uniform vec3 sun; uniform vec4 phase;uniform vec3 season;
 uniform float useHills,angle,castEnabled,bumpEnabled;
@@ -179,7 +179,7 @@ void main(){
  
  float pine=1.-rock;
  vec4 hill=texelFetch(hills,p,0);
- if(hill.a>.01 && useHills>.5){
+ float slopeLight=1.;if(hill.a>.01 && useHills>.5){
  vec2 n=hill.rg*2.-1.;
  vec3 slopeN=vec3(n,sqrt(max(.001,1.-dot(n,n))));
  vec3 key=normalize(vec3(sun.x,.26+angle*.65,.22+angle*.44));
@@ -194,7 +194,7 @@ void main(){
  float overlap=(q.b-hill.b)*63.75-d*(.085+.54*angle)-.65;
  visible=min(visible,1.-.84*smoothstep(0.,2.8+d*.062,overlap)*q.a);
  }
- lit=mix(lit,.84*nd+.12*lit+.075,hill.a);
+ slopeLight=(.76+.46*nd)*(.72+.28*visible)*(.9+.1*exposureR);lit=mix(lit,.84*nd+.12*lit+.075,hill.a);
  visibility*=mix(1.,visible,hill.a);
  ambient*=mix(vec3(1.),vec3(.46,.59,.78),hill.a*(1.-visible));
  }
@@ -224,6 +224,11 @@ void main(){
  vec3 moonlit=a.rgb*(vec3(.42,.52,.67)+phase.z*vec3(.56,.64,.76)*(.20+lit)*visibility*exposureR);
  vec3 diffuse=a.rgb*mix(vec3(.77,.83,.88),vec3(.45,.54,.67),phase.x);
  terrain=mix(diffuse,mix(terrain,moonlit,phase.x),phase.y);
+ 
+ vec3 originalColor=texelFetch(original,p,0).rgb;
+ vec3 skyTint=mix(mix(vec3(1.),vec3(1.,.79,.61),warmth),vec3(.36,.44,.63),phase.x);
+ vec3 hillsLit=originalColor*mix(mix(vec3(.81,.86,.92),vec3(.16,.22,.35),phase.x),skyTint*slopeLight,phase.y);
+ terrain=mix(terrain,hillsLit,hill.a);
  float fade=1.-smoothstep(257.,349.,pixel.y);
  color=vec4(terrain,a.a*fade);
 }`));
@@ -236,7 +241,7 @@ function tex(n,i,data){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE
 
  const files=['albedo','normals','ridges','heights','rangeH','hills'];
  await Promise.all(files.map(async (n,j)=>{
-  const res=await fetch(j===5?'hills.bin':bins[j]);if(!res.ok)throw Error(n+' HTTP '+res.status);
+  const res=await fetch(j===5?'hills.bin?v=2':bins[j]);if(!res.ok)throw Error(n+' HTTP '+res.status);
   const bytes=await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   if(bytes.byteLength!==1536*360*((j<3||j===5)?4:2))throw Error(n+' size');
   const i=[0,1,4,3,5,6][j];
@@ -246,7 +251,14 @@ function tex(n,i,data){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE
   else tex(n,i,new Uint16Array(bytes))
  }));
  gl.uniform1f(u('castEnabled'),1);gl.uniform1f(u('bumpEnabled'),1);
+ let last=-1,plateTex=gl.createTexture();
  return m=>{
+ let sel=by('s').selectedIndex;
+ if(last!==sel){
+ gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,plateTex);
+ gl.uniform1i(u('original'),7);
+ for(let k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,assets[sel*2]);last=sel;}
   gl.uniform1f(u('useHills'),+on('hill'));gl.uniform1f(u('castEnabled'),m.cast);gl.uniform3fv(u('sun'),m.xyz);gl.uniform1f(u('angle'),m.angle);
   gl.uniform4fv(u('phase'),m.phase);gl.uniform3fv(u('season'),m.season);
   gl.drawArrays(gl.TRIANGLES,0,3);
