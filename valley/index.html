@@ -6,7 +6,7 @@ nav{justify-content:center;gap:7px;padding:7px}strong{margin-right:8px}.meteo{ba
 <main><nav><strong>ИСКРА · ДОЛИНА</strong><select id=s><option>Весна<option selected>Лето<option>Осень<option>Зима</select><label><output id=h></output><input id=t type=range min=0 max=1439 value=299></label><button id=dawn>Рассвет</button><button id=noon>День</button><button id=dusk>Закат</button><button id=night>Полночь</button><label>Луна<input id=moon type=range min=0 max=100 value=100><output id=m></output></label><label>Облака<input type=range id=cloud min=0 max=100 value=48><output id=density style="width:4ch">48%</output></label><button id=wind aria-pressed=true>Движение</button></nav>
 <nav class="meteo"><label>Ветер <input type=range id=speed min=0 max=40 step=1 value=8><output id=velocity style="min-width:6ch">8 м/с</output></label><select id=dir aria-label="Направление ветра"><option value="0">Слева направо</option><option value="2">Справа налево</option></select>
 <select id=kind aria-label="Погода"><option value="1">Дождевой фронт</option><option value="2">Грозовой фронт</option><option value="3">Снежный фронт</option><option value="0">Без фронта</option></select>
-<button id=audioBtn aria-pressed=true>Гром</button><button id=again>Сначала</button><label>Фронт<input id=advance aria-label="Положение фронта" type=range min=0 max=1000 value=0></label><output id=status></output></nav>
+<label>Клубление<input id=rollAmount type=range min=0 max=150 step=5 value=100 style="width:82px"><output id=rollVal style="min-width:4ch">100%</output></label><button id=audioBtn aria-pressed=true>Гром</button><button id=again>Сначала</button><label>Фронт<input id=advance aria-label="Положение фронта" type=range min=0 max=1000 value=0></label><output id=status></output></nav>
 <section><canvas id=world width=1536 height=1024></canvas><canvas id=front width=1536 height=1024></canvas></section>
 <footer><button id=back aria-pressed=true>Фон</button><button id=obj aria-pressed=true>Объекты</button><button id=sh aria-pressed=true>Тени</button><button id=hill aria-pressed=true>Холмы</button><button id=rel aria-pressed=true>Рельеф</button><button id=clear>Убрать следы</button><small id=tip>Загрузка…</small></footer></main>
 <script>
@@ -26,7 +26,7 @@ uniform float strength,phase;
 uniform sampler2D skyAtlas;
 uniform float windX,beam;
 uniform vec4 flowData;
-uniform float spanTime;uniform vec3 flash;uniform vec4 arcData;
+uniform float rollAmount;uniform float spanTime;uniform vec3 flash;uniform vec4 arcData;
 // Weather detail and lightning.
 float hash21(vec2 a){vec3 p=fract(vec3(a.xyx)*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
 float noise2(vec2 a){
@@ -65,15 +65,23 @@ float deck(vec2 p,float width,float height,float centre,float speed,float tile){
    if(tile==7.&&v<.32)variant=3.;
    vec2 st=vec2(.5+local*flip,h);
    float mass=tileCloud(st,variant);
-   if(mass>.012 && (tile==3.||tile==7.||tile==6.) && speed!=1.){
-     float age=spanTime*.23+v*12.;
-     vec2 q=st*vec2(4.6,3.8)+seed;
+   if(rollAmount>0. && (tile==3.||tile==7.||tile==6.||tile==5.) && !(speed==1.&&width==663.)){
+     // Eddies move with each cloud. Deform its source UVs rather than growing
+     // a new noise contour on top of it. Never sample beyond the original cell.
+     float age=spanTime*(.75+.24*jitter)+v*12.;
+     vec2 q=st*vec2(3.35,2.4)+seed;
      float f=cloudCurl(q,age);
-     float g=cloudCurl(q.yx+vec2(3.2,6.7),age*.85);
-     float inner=smoothstep(.012,.30,mass);
-     vec2 disp=vec2(f*.113,g*.145)*inner;
+     float g=cloudCurl(q.yx+vec2(3.2,6.7),age*.81);
+     vec2 delta=(st-vec2(.31+.35*u,.44+.13*v))*vec2(1.7,1.);
+     float spin=sin(age*1.35+dot(delta,delta)*11.)*exp(-dot(delta,delta)*9.);
+     vec2 tangent=vec2(-delta.y*.59,delta.x);
+     float envelope=smoothstep(.015,.205,min(.5-abs(st.x-.5),.5-abs(st.y-.5)));
+     float amount=rollAmount*envelope*(tile==5.?.64:1.);
+     vec2 disp=(vec2(f*.18,g*.22)+.39*spin*tangent)*amount;
      float advected=tileCloud(st+disp,variant);
-     mass=mix(mass,advected,.82*inner)*(1.+.22*inner*(f-g));
+     float back=tileCloud(st+disp*.50+amount*vec2(.022*g,-.038*f),variant);
+     mass=mix(mass,.73*advected+.27*back,min(1.,amount*1.42));
+     mass*=clamp(1.+amount*(.57*(f-g)+.19*spin),.55,1.58);
    }
    sum+=mass*(.62+.37*jitter);
  }
@@ -441,7 +449,7 @@ function lightning(){
 function forecast(){
  lightning();
  const dir=+by('dir').value,k=+by('kind').value,f=k?Math.min(1,weatherTime/24):0;
- set('uniform1f',windLoc,drift);set('uniform1f',timeLoc,elapsed);set('uniform4f',flowLoc,dir,Math.max(0,weatherTime-24)*110.08,f,k);
+ set('uniform1f',windLoc,drift);set('uniform1f',timeLoc,elapsed);set('uniform1f','rollAmount',+by('rollAmount').value/100);set('uniform4f',flowLoc,dir,Math.max(0,weatherTime-24)*110.08,f,k);
  const label=!k?'Без осадков':f<.25?'Фронт на подходе':f<.64?'Осадки вдали':f<.84?'Первые '+(k===3?'снежинки':'капли'):['','Дождь','Гроза','Снегопад'][k];
  if(by('status').value!==label)by('status').value=label;
  if(Math.round(f*1000)!==+by('advance').value)by('advance').value=Math.round(f*1000);
@@ -701,7 +709,7 @@ function tex(n,i,data){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE
 const bins=[0,1,2,3,4].map(n=>"../ridge-light-v5/"+n+".bin");
 Promise.all(data.map(async url=>{let im=new Image();im.src=url;await im.decode();return im})).then(async a=>{paint=await setup();assets=a;for(let k of ['dawn','dusk'])by(k).onclick=()=>{let dt=Math.round(720*Math.acos(-Math.tan([0,.409105,0,-.409105][by('s').selectedIndex]))/Math.PI)-42;by('t').value=720+(k==='dawn'?-dt:dt);draw()};by('again').onclick=()=>{resetStorm();weatherTime=elapsed=drift=0;by('wind').setAttribute('aria-pressed','true');draw()};
 for(let id of ['dir','kind'])by(id).onchange=()=>{if(+by('kind').value===2)unlock();resetStorm();weatherTime=0;draw()};
-by('speed').oninput=()=>{by('velocity').value=by('speed').value+' м/с'};
+by('rollAmount').oninput=()=>{by('rollVal').value=by('rollAmount').value+'%';requestDraw()};by('speed').oninput=()=>{by('velocity').value=by('speed').value+' м/с'};
 by('advance').oninput=e=>{resetStorm();weatherTime=+e.target.value*.024;by('wind').setAttribute('aria-pressed','false');requestDraw()};
-tex(2,a[8]);tex(6,a[11]);requestAnimationFrame(moveSky);for(let x=385;x<1055;x+=18)step(x,800+69*Math.sin((x-1060)/157),Math.atan(.44*Math.cos((x-1060)/157)));draw();by('tip').textContent='Ползунок фронта ставит сцену на паузу. «Движение» продолжает движение.';for(let b of document.querySelectorAll('[aria-pressed]'))b.onclick=()=>{b.setAttribute('aria-pressed',!on(b.id));if(b.id==='audioBtn'&&on(b.id))unlock();if(!on(b.id)&&['wind','back','audioBtn'].includes(b.id))silence();draw()};for(let id of ['s','t','moon','cloud'])by(id).oninput=requestDraw;by('night').onclick=()=>{by('t').value=0;draw()};by('noon').onclick=()=>{by('t').value=720;draw()};by('clear').onclick=()=>{path.clearRect(0,0,W,H);draw()}})
+tex(2,a[8]);tex(6,a[11]);requestAnimationFrame(moveSky);for(let x=385;x<1055;x+=18)step(x,800+69*Math.sin((x-1060)/157),Math.atan(.44*Math.cos((x-1060)/157)));draw();by('tip').textContent='Для проверки клубления: 0 м/с, «Движение» включено.';for(let b of document.querySelectorAll('[aria-pressed]'))b.onclick=()=>{b.setAttribute('aria-pressed',!on(b.id));if(b.id==='audioBtn'&&on(b.id))unlock();if(!on(b.id)&&['wind','back','audioBtn'].includes(b.id))silence();draw()};for(let id of ['s','t','moon','cloud'])by(id).oninput=requestDraw;by('night').onclick=()=>{by('t').value=0;draw()};by('noon').onclick=()=>{by('t').value=720;draw()};by('clear').onclick=()=>{path.clearRect(0,0,W,H);draw()}})
 .catch(e=>{by('tip').textContent=e.message;console.error(e)})</script>
