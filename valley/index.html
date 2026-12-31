@@ -19,20 +19,22 @@ shader(gl.VERTEX_SHADER,`#version 300 es
 void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`)
 shader(gl.FRAGMENT_SHADER,`#version 300 es
 precision highp float;
-uniform sampler2D ridgeTex;uniform vec4 orb;uniform float clouds;uniform sampler2D plate,maps,mask,shadow,trail;
+uniform sampler2D ridgeTex,skyDiffuse,discLight;uniform bool probeLight;uniform vec4 orb;uniform float clouds;uniform sampler2D plate,maps,mask,shadow,trail;
 uniform vec3 tint,sun;
 uniform vec4 mode;
 uniform float strength,phase;
 uniform sampler2D skyAtlas;
 uniform float windX,beam;
 uniform vec4 flowData;
-uniform float spanTime;uniform vec3 flash;
+uniform float spanTime;uniform vec3 flash;uniform vec4 arcData;
 vec2 projectAir(vec2 pt,float speed){
- float d=max(.21,(222.-pt.y)/155.);
+ // Smooth depth travel with finite shear: never turn cloud bodies into radial streaks.
+ // Unlike x/depth(y), this has a bounded, near-unit Jacobian over the visible sky.
+ float facing=abs(flowData.x)==1.?1.:0.;
  float t=flowData.y*speed;
- // Log depth: equal travel near the horizon occupies fewer screen pixels.
- float x=768.+(pt.x-768.)/(.42+.58*d);
- return mix(pt,vec2(x,60.-132.*log(d)+t),abs(flowData.x)==1.?1.:0.);
+ float k=1.+.09*cos(spanTime*.043+speed);
+ float offset=18.*sin(spanTime*.03+speed);
+ return mix(pt,vec2(768.+(pt.x-768.)*k+offset,pt.y*k+t),facing);
 }
 // A continuous seed-changing moisture field (no discrete cloud replacements).
 float hash21(vec2 a){vec3 p=fract(vec3(a.xyx)*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
@@ -89,8 +91,8 @@ float column(vec2 pos){
  float cover=smoothstep(.58-clouds*.52,.91-clouds*.55,moisture);
  vec2 silk=pos+vec2(0.,13.*sin(pos.x*.003+spanTime*.041)+6.*noise2(pos/95.));
  float high=(bank(silk,1370.,32.,82.,.23,0.)*.54+bank(silk,1050.,54.,55.,.33,1.)*.37)*(1.-smoothstep(37.,94.,pos.y));
- float low=(bank(pos,604.,102.,139.,1.,3.)+bank(pos,789.,87.,139.,1.24,5.))*(.22+.78*smoothstep(8.,74.,pos.y));
- float storm=bank(pos,1078.,23.,330.,1.51,7.)+bank(pos,803.,99.,302.,1.72,6.);
+ float low=(bank(pos,420.,102.,200.,1.,3.)+bank(pos,570.,72.,240.,1.24,4.))*(.22+.78*smoothstep(8.,74.,pos.y));
+ float storm=bank(pos,650.,23.,390.,1.51,7.)+bank(pos,610.,99.,372.,1.72,6.);
  float detail=noise2(pos/vec2(75.,35.)+vec2(-windX*.012,windX*.002));
  float vapor=cover*(.045+mid*.105)*smoothstep(.0,.27,detail+moisture*.25)*(1.-smoothstep(110.,215.,pos.y));
  return w*(high*(.65-.45*thick)+low*(.14+mid*.64)*(1.-.72*thick)+vapor)*mix(.2,1.0,cover)+thick*(.48+storm*1.65+cover*.30);
@@ -98,8 +100,8 @@ float column(vec2 pos){
 float frontMask(vec2 p,float progress){
  float x=p.x/1536.,y=p.y/185.;
  float dist=flowData.x==1.?1.-y:flowData.x==-1.?y:flowData.x==2.?1.-x:x;
- float wave=noise2(p/vec2(235.,90.)+vec2(-windX*.003,spanTime*.07))*.23+noise2(p/vec2(61.,39.)-spanTime*.023)*.095;
- return smoothstep(-.16,.16,progress*1.6-.3-dist+wave-.14);
+ float wave=(noise2(p/vec2(160.,115.)+vec2(-windX*.003,spanTime*.07))-.5)*.51+(noise2(p/vec2(51.,48.)-spanTime*.023)-.5)*.18;
+ return smoothstep(-.13,.13,progress*1.9-.3-dist+wave);
 }
 float drops(vec2 p,float size,float speed,bool snow){
  p.x-=p.y*.19;
@@ -110,6 +112,19 @@ float drops(vec2 p,float size,float speed,bool snow){
 }
 out vec4 outColor;
 void main(){
+ if(probeLight){
+   float flux=0.;
+   for(int j=0;j<7;j++){
+     float ang=float(j)*2.39996;
+     vec2 ray=orb.xy+vec2(cos(ang),sin(ang))*sqrt(float(j))*6.;
+     float cloudDepth=column(ray)*(2.5+clouds*2.7);
+     float cover=flowData.w>.5?frontMask(ray,flowData.z):0.;
+     flux+=exp(-cloudDepth-4.2*cover);
+   }
+   outColor=vec4(vec3(.032+.968*flux/7.*(1.-smoothstep(.42,1.,clouds)*.97)),1.);
+   return;
+ }
+ float direct=texelFetch(discLight,ivec2(0),0).r;
 vec2 sz=vec2(1536.,1024.),xy=vec2(gl_FragCoord.x,1024.-gl_FragCoord.y),uv=xy/sz;
 float a=texture(mask,uv).r;
 vec3 c=texture(plate,uv).rgb;
@@ -127,7 +142,7 @@ float steps=texture(trail,uv).a;
 float lip=texture(trail,uv+delta).a-steps;
 vec3 tracks=mix(mix(c,vec3(.43,.29,.145),steps*.54),c*vec3(.71,.81,.95)*(.95-.23*steps)+.12*c,mode.w);
 vec3 land=mix(c,tracks,min(1.,steps*2.))+lip*mix(.065,.19,mode.w);
-land*=1.+strength*(relief-occ*.4*mode.z-.58*shade*mode.y);
+land*=1.+strength*direct*(relief-occ*.4*mode.z-.58*shade*mode.y);
 vec3 result=mix(c,land,a)*tint;
 
 float veil=0.;
@@ -145,7 +160,7 @@ if(clouds>0. && mode.x>.5 && mode.y>.5){
  result*=1.-.12*veil;
 }
 if(xy.y<360. && mode.x>.5){
- vec4 mt=texture(ridgeTex,xy/vec2(1536.,360.));
+ vec4 mt=mix(texture(skyDiffuse,xy/vec2(1536.,360.)),texture(ridgeTex,xy/vec2(1536.,360.)),direct);
  vec2 q=(xy-orb.xy)/16.;
  float r=length(q), disk=1.-smoothstep(.93,1.,r);
  float lit=smoothstep(-.05,.05,q.x-(1.-2.*phase)*sqrt(max(0.,1.-q.y*q.y)));
@@ -171,11 +186,11 @@ if(xy.y<360. && mode.x>.5){
  if(clouds>0.){
    float mass=column(xy);
    float trans=exp(-mass*(2.5+clouds*2.7));
-   vec3 norm=normalize(vec3(-dFdx(mass)*3.,dFdy(mass)*3.,1.));
+   vec3 norm=normalize(vec3(-dFdx(mass)*5.,dFdy(mass)*5.,1.));
    float rim=max(0.,dot(norm,normalize(vec3(-q,3.))));rim=mix(rim,.15,amber*.6);
    float storm=smoothstep(.58,1.,clouds);
    vec3 vapor=mix(vec3(.38,.47,.59),vec3(.85,.87,.89),smoothstep(.06,1.30,mass)*(1.-storm*.83));
-   vapor+=.045*rim-.22*storm+.045*min(1.7,mass);
+   vapor+=.11*rim-.17*storm+.045*min(1.7,mass)-.07*(1.-rim);
    vec3 shadeCloud=mix(vec3(.34,.38,.53),vec3(.19,.19,.32),eve);
    vec3 blush=mix(vec3(1.,.70,.69),vec3(.99,.44,.28),eve);
    vec3 gold=mix(vec3(1.,.87,.66),vec3(1.,.72,.27),eve);
@@ -191,38 +206,35 @@ if(xy.y<360. && mode.x>.5){
    sky=mix(vapor,sky,trans);
    sky+=amber*vec3(1.,.58,.22)*(.46*exp(-r*.53)+.13*halo)*exp(-mass*2.7);
  }
- float deck=0.;vec3 shelf=vec3(0.);
- if(flowData.w>.5){
-   vec2 adv=projectAir(vec2(xy.x,min(xy.y,180.)),.75);
-   float scallop=noise2(vec2(adv.x*.005-windX*.003,spanTime*.064))*.60+noise2(vec2(adv.x*.014-windX*.009,spanTime*.095))*.27+noise2(vec2(adv.x*.052-windX*.03,spanTime*.13))*.13;
-   float lead=flowData.x==1.?phaseF:flowData.x==-1.?1.-phaseF:.60;
-   float baseY=132.+(scallop-.5)*68.+15.*sin(xy.x*.006+spanTime*.09);
-   float lipY=baseY-xy.y;
-   float roll=1.-smoothstep(0.,24.,abs(lipY-11.));
-   float width=flowData.x==1.?smoothstep(.055,.60,lead):flowData.x==-1.?smoothstep(.0,.48,phaseF):.77;
-   float edge=frontMask(vec2(xy.x,123.),phaseF+.018);
-   float grain=noise2(adv/vec2(139.,51.)-windX*.006)*.66+noise2(adv/vec2(46.,23.)-windX*.015)*.34;
-   deck=edge*smoothstep(-9.,6.,lipY)*(1.-smoothstep(7.+width*66.,23.+width*120.,lipY));
-   shelf=mix(vec3(.102,.132,.18),vec3(.39,.46,.54),smoothstep(.20,.91,grain+lipY*.003-.105*roll));
-   shelf+=.09*exp(-abs(lipY-2.)*.18);
-   if(snowy)shelf+=.21;
-   shelf*=1.-orb.z*.62;
- }
  if(fm>0.){
-   vec2 air=projectAir(xy,1.2);
-   float f=noise2(air/vec2(195.,81.)-windX*.003)*.54+noise2(air/vec2(81.,38.)-windX*.006)*.29+noise2(air/vec2(26.,15.)-windX*.01)*.17;
-   float billow=bank(xy,885.,61.,260.,1.12,6.);
-   vec3 thunder=mix(vec3(.095,.135,.21),vec3(.52,.57,.63),clamp(.94*f+.3*billow-.09,0.,1.));
-   thunder+=vec3(.23,.18,.13)*pow(1.-fm,2.)+vec3(.21,.09,.03)*orb.w*(1.-fm);
+   vec2 air=projectAir(xy,1.15);
+   // Three photographic cumulus/layered-storm bands with different speeds,
+   // condensed into a continuous volume. Their own gradients drive scattering.
+   float tall=bank(xy,510.,55.,330.,.76,6.);
+   float rolls=bank(xy+vec2(218.,16.),440.,67.,300.,1.05,7.);
+   float foreground=bank(xy+vec2(-115.,-9.),365.,98.,275.,1.5,4.);
+   vec2 curl=vec2(noise2(air/85.+vec2(4.,spanTime*.025)),noise2(air/93.+vec2(-4.,-spanTime*.021)))-.5;
+   vec2 shape=air+curl*50.;
+   float field=noise2(shape/119.-windX*.003)*.59+noise2(shape/53.+windX*.004)*.26+noise2(shape/21.-windX*.009)*.15;
+   float shadowField=noise2(air/vec2(55.,51.)+vec2(3.1,-windX*.004));
+   float density=.34+tall*.67+rolls*.42+foreground*.44+field*.46;
+   float detail=tall*.6+rolls*.38+foreground*.6;
+   vec3 normCloud=normalize(vec3(-dFdx(field)*30.,dFdy(field)*30.,1.));
+   vec3 lightDir=normalize(vec3((orb.x-xy.x)*.006,-.95,.64));
+   float diffuse=max(0.,dot(normCloud,lightDir));
+   float cavity=smoothstep(.68,1.55,density);
+   float litCloud=clamp(.05+detail*.49+diffuse*.17-cavity*.26+field*.56+shadowField*.06,0.,1.);
+   vec3 thunder=mix(vec3(.065,.085,.12),vec3(.54,.62,.70),litCloud);
+   float mercury=exp(-length((xy-orb.xy)/vec2(118.,72.)));
+   thunder+=vec3(.16,.12,.08)*mercury*(1.-cavity*.68)+vec3(.13,.065,.027)*orb.w*(1.-cavity);
    if(snowy)thunder+=.18;
-   sky=mix(sky,thunder*(1.-orb.z*.74),fm*.98);
+   sky=mix(sky,thunder*(1.-orb.z*.74),fm*(1.-exp(-density*6.)));
  }
- sky=mix(sky,shelf,deck*.97);
  vec3 base=mix(sky,result,smoothstep(232.,278.,xy.y));
  result=mix(base,mt.rgb*(1.-.22*veil)*mix(vec3(1.),vec3(.65,.71,.83),orb.z),mt.a);
- result=mix(result,shelf,deck*mt.a*.33*smoothstep(72.,126.,xy.y));
- result+=shine*strength*.14*exp(-r*.29);
- result+=amber*(1.-fm)*vec3(.25,.136,.047)*exp(-length((xy-orb.xy)/vec2(294.,57.)))*mt.a;
+ // Storm remains behind terrain; no translucent shelf spilling across the peaks.
+ result+=shine*strength*direct*.14*exp(-r*.29);
+ result+=amber*direct*(1.-fm)*vec3(.25,.136,.047)*exp(-length((xy-orb.xy)/vec2(294.,57.)))*mt.a;
 }
 if(flowData.w>.5&&mode.x>.5){
   result*=mix(vec3(1.),vec3(.56,.64,.76),landF*smoothstep(80.,225.,xy.y));
@@ -235,20 +247,39 @@ if(flowData.w>.5&&mode.x>.5){
    result=mix(result,vec3(.91,.95,1.),min(.92,rain*wet*(snowy?.85:.43)));
   }
   if(flash.x>0.){
-   vec2 off=xy-vec2(flash.y,103.);
+   vec2 off=xy-vec2(flash.y,arcData.z);
    float glow=exp(-length(off/vec2(236.,72.)));
    float bolt=0.;
-   if(flash.z>.5&&xy.y>74.&&xy.y<328.){
+   if(arcData.x>1.5&&xy.y>74.&&xy.y<328.){
     float line=off.x-.31*off.y+53.*(noise2(vec2(xy.y*.023,flash.y))-.5)+17.*(noise2(vec2(xy.y*.11,flash.y))-.5)+4.*(noise2(vec2(xy.y*.55,flash.y))-.5);
     bolt=(1.-smoothstep(0.,2.8,abs(line))+.5*exp(-abs(line)*.16))*smoothstep(74.,104.,xy.y)*(1.-smoothstep(257.,324.,xy.y));
    }
-   result+=flash.x*vec3(.71,.81,1.)*(glow*(.60+.5*flash.z)+bolt+.10*flash.z);
+   if(arcData.x>.5&&arcData.x<1.5&&xy.y<180.){
+     float t=off.x/arcData.y+.5;
+     float seed=arcData.w;
+     float mid=16.*(noise2(vec2(t*6.,seed))-.5)+9.*(noise2(vec2(t*19.,seed))-.5)+4.*(noise2(vec2(t*56.,seed))-.5)+1.9*(noise2(vec2(t*143.,seed))-.5);
+     mid+=sin(seed)*31.*(t-.5)+cos(seed)*9.*sin(t*5.);
+     float d=abs(off.y-mid);
+     float ends=smoothstep(0.,.11,min(t,1.-t));
+     float scatter=.16+.84*smoothstep(.22,.7,noise2(vec2(t*9.,seed+41.)));
+     bolt=ends*scatter*(1.55*exp(-d*1.15)+.37*exp(-d*.13));
+     for(int i=0;i<3;i++){
+       float fi=float(i);
+       float base=.19+.26*fi+.06*sin(seed+fi);
+       float u=(t-base)*5.;
+       float branch=mid+u*(15.+8.*sin(seed+fi))*sign(cos(seed+fi*4.))+u*9.*(noise2(vec2(u*6.,seed))-.5);
+       bolt+=.61*exp(-abs(off.y-branch)*1.6)*smoothstep(0.,.07,u)*(1.-smoothstep(.15,1.,u));
+     }
+     bolt*=1.-texture(ridgeTex,xy/vec2(1536.,360.)).a;
+   }
+   float glowDetail=.54+.48*noise2(xy/vec2(91.,42.)+arcData.w);
+   result+=flash.x*vec3(.71,.81,1.)*(glow*glowDetail*(.70+.4*flash.z)+bolt+.052*flash.z);
   }
 }
 outColor=vec4(result,mix(a,1.,mode.x));
 }`)
 gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));gl.useProgram(p)
-const u=k=>gl.getUniformLocation(p,k),textures=['plate','maps','mask','shadow','trail','ridgeTex','skyAtlas'].map((k,i)=>{gl.uniform1i(u(k),i);return gl.createTexture()})
+const u=k=>gl.getUniformLocation(p,k),textures=['plate','maps','mask','shadow','trail','ridgeTex','skyAtlas','skyDiffuse','discLight'].map((k,i)=>{gl.uniform1i(u(k),i);return gl.createTexture()})
 function tex(i,im){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,textures[i]);for(let k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im)}
 let well={x:780,y:669},man={x:1060,y:800},assets,prev=-1,drag,side=1,last
 function sprite(o,ctx){let i=by('s').selectedIndex,[x,y]=[[586,518],[878,518],[842,2],[294,810]][i];if(o===well)ctx.drawImage(assets[9],x,y,288,288,-144,-217,288,288);else ctx.drawImage(assets[10],0,322,81,161,-40,-148,81,161)}
@@ -257,7 +288,31 @@ function scale(o){return (.31+(o.y-420)*.00104)*(o===well?1.18:1)}
 let cached='',paint;
 let drift=0,lastSky=0,depthMove=0,elapsed=0,weatherTime=0;
 const windLoc=u('windX'),flowLoc=u('flowData'),timeLoc=u('spanTime');
-const strikeLoc=u('flash');
+const probeTarget=gl.createFramebuffer(),probeLoc=u('probeLight');
+gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,textures[8]);
+gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,1,1);
+gl.bindFramebuffer(gl.FRAMEBUFFER,probeTarget);
+gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,textures[8],0);
+if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Light target');
+gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+function drawLitSky(){
+ gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,textures[2]);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,probeTarget);gl.viewport(0,0,1,1);
+ gl.uniform1i(probeLoc,1);gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);
+ gl.bindTexture(gl.TEXTURE_2D,textures[8]);gl.uniform1i(probeLoc,0);gl.drawArrays(gl.TRIANGLES,0,3);
+}
+const strikeLoc=u('flash'),arcLoc=u('arcData');
+let kindArc=0,arcSpan=200,arcHeight=50,arcSeed=1,previousGround=-9;
+function chooseArc(index){
+ const pick=Math.random();
+ kindArc=index===0?0:index===1?1:index-previousGround>=5&&pick<.07?2:pick<.49?0:1;
+ if(kindArc===2)previousGround=index;
+ arcSpan=110+Math.random()*470;
+ arcHeight=kindArc===2?93:28+Math.random()*53;
+ arcSeed=1+Math.random()*190;
+ boltX=arcSpan*.5+30+Math.random()*(1476-arcSpan)
+}
 let ac,rumble,secondRoll,activeRumble,lastBolt=-1,litAt=-1000,boltX=0,near=false;
 function unlock(){
  if(!on('audioBtn')||!window.AudioContext)return;
@@ -267,7 +322,7 @@ function unlock(){
  if(ac.state==='suspended')ac.resume().catch(()=>{});
 }
 function silence(){if(activeRumble){activeRumble.stop();activeRumble=null}litAt=-1000}
-function resetStorm(){silence();lastBolt=-1}
+function resetStorm(){silence();lastBolt=-1;previousGround=-9}
 document.addEventListener('pointerdown',unlock,{passive:true});
 document.addEventListener('keydown',unlock);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)silence()});
@@ -278,7 +333,7 @@ function lightning(){
   lastBolt=index;
   if(index>=0&&+by('kind').value===2&&on('wind')&&on('back')&&!document.hidden){
    litAt=elapsed;near=index>=2;
-   boltX=index===0?1055:index===1?396:500+Math.sin(index*3.67)*359+255;
+   chooseArc(index);
    if(near&&ac?.state==='running'&&(rumble||secondRoll)&&on('audioBtn')){
     const src=ac.createBufferSource(),gain=ac.createGain();src.buffer=index%2===0&&secondRoll?secondRoll:rumble||secondRoll;gain.gain.value=.36;
     src.connect(gain);gain.connect(ac.destination);activeRumble=src;const arrival=ac.currentTime+2;gain.gain.setValueAtTime(.36,arrival+5.6);gain.gain.linearRampToValueAtTime(0,arrival+8);src.start(arrival,0,8);
@@ -287,7 +342,7 @@ function lightning(){
   }
  }
  const age=elapsed-litAt;
- gl.uniform3f(strikeLoc,age<.85?(near?1:.49)*Math.exp(-age*5.7):0,boltX,+near)
+ gl.uniform4f(arcLoc,kindArc,arcSpan,arcHeight,arcSeed);gl.uniform3f(strikeLoc,age<.85?(near?1:.49)*Math.exp(-age*5.7):0,boltX,+near)
 }
 function forecast(){
  lightning();
@@ -307,7 +362,7 @@ function moveSky(ts){
  elapsed+=dt;weatherTime+=dt;
  drift+=dt*(dir===0?20:dir===2?-20:2);
  if(Math.abs(dir)===1)depthMove+=dt*dir*8.5;
- forecast();gl.drawArrays(gl.TRIANGLES,0,3)
+ forecast();drawLitSky()
 }
 function draw(){forecast();
 
@@ -326,11 +381,12 @@ function draw(){forecast();
  const syOrb=164-144*Math.pow(v,.43),key=[i,t,phase,on('sh'),on('hill')].join('/');
  if(cached!==key){
  const mt=paint({xyz:[x,(210.82-syOrb)/322.26,v],angle:v,phase:[night,beam,phase,warm],season:[+(i===0),+(i===2),+(i===3)],cast:+on('sh')});
- tex(5,mt);cached=key;
+ tex(5,mt);
+ tex(7,paint({xyz:[x,(210.82-syOrb)/322.26,v],angle:v,phase:[night,0,phase,warm],season:[+(i===0),+(i===2),+(i===3)],cast:0}));cached=key;
  }
  gl.uniform4f(u('orb'),768+x*679.68,syOrb,night,warm);gl.uniform1f(u('clouds'),cloud);gl.uniform1f(u('beam'),beam);by('density').value=by('cloud').value+'%';
  tex(3,cast.canvas);tex(4,path.canvas)
- gl.uniform3fv(u('tint'),tint);gl.uniform3fv(u('sun'),[x,.42-.29*Math.abs(x),v].map(k=>k/Math.hypot(x,.42-.29*Math.abs(x),v)));gl.uniform4f(u('mode'),+on('back'),+on('sh'),+on('rel'),+(i===3));gl.uniform1f(u('strength'),light);gl.uniform1f(u('phase'),phase);gl.drawArrays(gl.TRIANGLES,0,3)
+ gl.uniform3fv(u('tint'),tint);gl.uniform3fv(u('sun'),[x,.42-.29*Math.abs(x),v].map(k=>k/Math.hypot(x,.42-.29*Math.abs(x),v)));gl.uniform4f(u('mode'),+on('back'),+on('sh'),+on('rel'),+(i===3));gl.uniform1f(u('strength'),light);gl.uniform1f(u('phase'),phase);drawLitSky()
 }
 function step(x,y,angle){let r=scale({y}),a=side*7*r;side*=-1;path.save();path.translate(x-a*Math.sin(angle),y+a*Math.cos(angle)*.65);path.rotate(angle);path.scale(r*14,r*6);const g=path.createRadialGradient(0,0,.1,0,0,1);g.addColorStop(0,'#fff');g.addColorStop(.64,'#ffffffcd');g.addColorStop(1,'#ffffff00');path.fillStyle=g;path.fillRect(-1,-1,2,2);path.restore()}
 function coords(e){let r=front.canvas.getBoundingClientRect();return [(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]}
