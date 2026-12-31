@@ -27,61 +27,44 @@ uniform sampler2D skyAtlas;
 uniform float windX,beam;
 uniform vec4 flowData;
 uniform float spanTime;uniform vec3 flash;uniform vec4 arcData;
-// A continuous seed-changing moisture field (no discrete cloud replacements).
+// Weather detail and lightning.
 float hash21(vec2 a){vec3 p=fract(vec3(a.xyx)*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
 float noise2(vec2 a){
  vec2 i=floor(a),u=fract(a);u=u*u*(3.-2.*u);
  return mix(mix(hash21(i),hash21(i+vec2(1,0)),u.x),mix(hash21(i+vec2(0,1)),hash21(i+1.),u.x),u.y);
 }
-float weatherField(vec2 pt){
- float age=spanTime*.024;
- vec2 p=pt/vec2(390.,106.)+vec2(-windX*.003,.15);
- float seed=noise2(p*.65+vec2(age*.4,age*.51));
- return noise2(p+vec2(seed*.56,age*.7))*.67+noise2(p*1.93+vec2(age*.6,-age*.8))*.33;
+// Each cell keeps its atlas frame, scale and opacity for the whole crossing.
+float tileCloud(vec2 st,float tile){
+ vec2 edge=smoothstep(vec2(0.),vec2(.09),min(st,1.-st));
+ return textureLod(skyAtlas,(clamp(st,.004,.996)+vec2(mod(tile,2.),floor(tile*.5)))*vec2(.5,.25),0.).r*edge.x*edge.y;
 }
-// Puffs change their volume and gradually connect when humidity rises.
-float puff(vec2 pt,float span,float y,float depth,float speed,float tile,float age);
-float bank(vec2 pt,float span,float y,float depth,float speed,float tile){
- return puff(pt,span,y,depth,speed,tile,spanTime*.065);
-}
-float puff(vec2 pt,float span,float y,float depth,float speed,float tile,float age){
- float flow=(pt.x-speed*windX)/span;
- vec2 pos=vec2(flow,(pt.y-y)/depth);
- float warp=noise2(pos*vec2(3.1,2.4)+vec2(age*.54+tile,age*.34));
- float warp2=noise2(pos*vec2(4.5,3.8)+vec2(-age*.31,age*.65));
- float total=0.;
- for(int j=0;j<2;j++){
-   float offset=float(j)*.5;
-   float x=flow+offset,cell=floor(x);
-   float rng=hash21(vec2(cell,tile+offset*9.));
-   float choice=mod(tile+floor(rng*3.0)*2.,8.);
-   vec2 st=vec2(fract(x),.5+pos.y/(.76+.55*rng));
-   st.x+=(warp-.5)*.24;st.y+=(warp2-.5)*.14;
-   vec2 clip=smoothstep(vec2(0.),vec2(.15),min(st,1.-st));
-   if(clip.x*clip.y==0.)continue;
-   float val=textureLod(skyAtlas,(clamp(st,.004,.996)+vec2(mod(choice,2.),floor(choice*.5)))*vec2(.5,.25),0.).r;
-   float growth=.38+.62*noise2(vec2(cell*.67+tile,age*.75+rng*8.));
-   float edge=smoothstep(0.,.16,min(fract(x),1.-fract(x)));total+=val*clip.x*clip.y*growth*edge;
+float deck(vec2 p,float width,float height,float centre,float speed,float tile){
+ float x=(p.x-windX*speed)/width+tile*.137;
+ float sum=0.;
+ for(int i=0;i<2;i++){
+  float t=x+float(i)*.5;
+  float r=hash21(vec2(floor(t),tile+float(i)*11.));
+  sum+=tileCloud(vec2(fract(t),.5+(p.y-centre+30.*(r-.5))/(height*(.84+.32*r))),tile)*(.59+.41*r);
  }
- return total;
+ return sum;
 }
-float column(vec2 pos){
- float w=smoothstep(0.,.32,clouds),mid=smoothstep(.18,.72,clouds),thick=smoothstep(.6,1.,clouds);
- float moisture=weatherField(pos);
- float cover=smoothstep(.58-clouds*.52,.91-clouds*.55,moisture);
- vec2 silk=pos+vec2(0.,13.*sin(pos.x*.003+spanTime*.041)+6.*noise2(pos/95.));
- float high=(bank(silk,1370.,32.,82.,.23,0.)*.54+bank(silk,1050.,54.,55.,.33,1.)*.37)*(1.-smoothstep(37.,94.,pos.y));
- float low=(bank(pos,420.,102.,200.,1.,3.)+bank(pos,570.,72.,240.,1.24,4.))*(.22+.78*smoothstep(8.,74.,pos.y));
- float storm=thick==0.?0.:bank(pos,650.,23.,390.,1.51,7.)+bank(pos,610.,99.,372.,1.72,6.);
- float detail=noise2(pos/vec2(75.,35.)+vec2(-windX*.012,windX*.002));
- float vapor=cover*(.045+mid*.105)*smoothstep(.0,.27,detail+moisture*.25)*(1.-smoothstep(110.,215.,pos.y));
- return w*(high*(.65-.45*thick)+low*(.14+mid*.64)*(1.-.72*thick)+vapor)*mix(.2,1.0,cover)+thick*(.48+storm*1.65+cover*.30);
+float weatherField(vec2 p){
+ return .26+.61*deck(p,663.,310.,82.,1.,3.);
+}
+float column(vec2 p){
+ float thin=1.-smoothstep(.42,.91,clouds);
+ float high=thin>0.?deck(p,860.,94.,31.,.32,0.)*.65*thin:0.;
+ float mid=deck(p,550.,247.,70.,.74,5.)*.50+deck(p,754.,302.,94.,1.,3.)*.72;
+ float low=clouds>.54?deck(p,631.,322.,89.,1.24,7.):0.;
+ return smoothstep(.0,.45,clouds)*(high+mid*(.13+.84*clouds))+smoothstep(.54,1.,clouds)*(.34+.87*low);
+}
+float frontOffset(vec2 p,float progress){
+ float side=flowData.x==2.?1536.-p.x:p.x;
+ return side-(progress*1.72-.16)*1536.;
 }
 float frontMask(vec2 p,float progress){
- float x=p.x/1536.,y=p.y/185.;
- float dist=flowData.x==2.?1.-x:x;
- float wave=(noise2(p/vec2(160.,115.)+vec2(-windX*.003,spanTime*.07))-.5)*.51+(noise2(p/vec2(51.,48.)-spanTime*.023)-.5)*.18;
- return smoothstep(-.13,.13,progress*1.9-.3-dist+wave);
+ float x=frontOffset(p,progress);
+ return 1.-smoothstep(-128.,118.,x-.004*(p.y-95.)*(p.y-95.));
 }
 float drops(vec2 p,float size,float speed,bool snow){
  p.x-=p.y*.19;
@@ -178,7 +161,9 @@ if(xy.y<360. && mode.x>.5){
  if(clouds>0. && mt.a<1.){
    float mass=column(xy);
    float trans=exp(-mass*(2.5+clouds*2.7));
-   vec3 norm=normalize(vec3(-dFdx(mass)*5.,dFdy(mass)*5.,1.));
+   vec2 broad=vec2(xy.x-windX,xy.y)/vec2(240.,128.);
+   float shapeN=.7*noise2(broad)+.3*noise2(broad*2.15);
+   vec3 norm=normalize(vec3(-dFdx(shapeN)*45.,dFdy(shapeN)*45.,1.));
    float rim=max(0.,dot(norm,normalize(vec3(-q,3.))));rim=mix(rim,.15,amber*.6);
    float storm=smoothstep(.58,1.,clouds);
    vec3 vapor=mix(vec3(.38,.47,.59),vec3(.85,.87,.89),smoothstep(.06,1.30,mass)*(1.-storm*.83));
@@ -187,7 +172,7 @@ if(xy.y<360. && mode.x>.5){
    vec3 blush=mix(vec3(1.,.70,.69),vec3(.99,.44,.28),eve);
    vec3 gold=mix(vec3(1.,.87,.66),vec3(1.,.72,.27),eve);
    float edgeLight=exp(-mass*3.2);
-   float underside=smoothstep(-.012,.025,-dFdy(mass))*.07;
+   float underside=smoothstep(-.012,.025,-dFdy(shapeN))*.07;
    float scatter=clamp(.17+edgeLight*.68+rim*.12+underside+.32*sideGlow-.4*storm,0.,1.);
    vec3 ember=mix(shadeCloud,blush,scatter*scatter);
    ember=mix(ember,gold,clamp((sideGlow*.54+halo*.65)*edgeLight*(.6+rim),0.,1.));
@@ -195,32 +180,35 @@ if(xy.y<360. && mode.x>.5){
    vapor=mix(vapor,ember,amber);
    vapor=mix(vapor,vapor*vec3(.14,.20,.31),orb.z);
    vapor+=shine*beam*exp(-r*.105)*(.12+.18*rim)*(1.-.64*storm);
+   float thickAir=smoothstep(.57,1.,clouds);
+   float massTone=clamp(.12*shapeN+.34*mass-.06,0.,1.);
+   vec3 rainSky=mix(vec3(.69,.75,.81),vec3(.34,.414,.52),massTone);
+   rainSky+=vec3(.125,.118,.10)*exp(-r*.069)*beam;
+   rainSky*=mix(vec3(1.),vec3(1.,.72,.59),amber);
+   rainSky*=1.-.77*orb.z;
+   vapor=mix(vapor,rainSky,thickAir);
    sky=mix(vapor,sky,trans);
    sky+=amber*vec3(1.,.58,.22)*(.46*exp(-r*.53)+.13*halo)*exp(-mass*2.7);
  }
- if(fm>0. && mt.a<1.){
-   vec2 air=xy;
-   // Three photographic cumulus/layered-storm bands with different speeds,
-   // condensed into a continuous volume. Their own gradients drive scattering.
-   float tall=bank(xy,510.,55.,330.,.76,6.);
-   float rolls=bank(xy+vec2(218.,16.),440.,67.,300.,1.05,7.);
-   float foreground=bank(xy+vec2(-115.,-9.),365.,98.,275.,1.5,4.);
-   vec2 curl=vec2(noise2(air/85.+vec2(4.,spanTime*.025)),noise2(air/93.+vec2(-4.,-spanTime*.021)))-.5;
-   vec2 shape=air+curl*50.;
-   float field=noise2(shape/119.-windX*.003)*.59+noise2(shape/53.+windX*.004)*.26+noise2(shape/21.-windX*.009)*.15;
-   float shadowField=noise2(air/vec2(55.,51.)+vec2(3.1,-windX*.004));
-   float density=.34+tall*.67+rolls*.42+foreground*.44+field*.46;
-   float detail=tall*.6+rolls*.38+foreground*.6;
-   vec3 normCloud=normalize(vec3(-dFdx(field)*30.,dFdy(field)*30.,1.));
-   vec3 lightDir=normalize(vec3((orb.x-xy.x)*.006,-.95,.64));
-   float diffuse=max(0.,dot(normCloud,lightDir));
-   float cavity=smoothstep(.68,1.55,density);
-   float litCloud=clamp(.05+detail*.49+diffuse*.17-cavity*.26+field*.56+shadowField*.06,0.,1.);
-   vec3 thunder=mix(vec3(.065,.085,.12),vec3(.54,.62,.70),litCloud);
-   float mercury=exp(-length((xy-orb.xy)/vec2(118.,72.)));
-   thunder+=vec3(.16,.12,.08)*mercury*(1.-cavity*.68)+vec3(.13,.065,.027)*orb.w*(1.-cavity);
-   if(snowy)thunder+=.18;
-   sky=mix(sky,thunder*(1.-orb.z*.74),fm*(1.-exp(-density*6.)));
+ if(flowData.w>.5 && mt.a<1.){
+   float xf=frontOffset(xy,phaseF);
+   // The whole front starts outside the viewport. The trailing deck travels with it.
+   if(xf<234.){
+     float crown=tileCloud(vec2(.5-xf/475.,.5+(xy.y-76.)/322.),4.);
+     float rear=tileCloud(vec2(.5-(xf+160.)/596.,.5+(xy.y-56.)/364.),6.);
+     float edge=max(fm,smoothstep(.012,.34,crown+rear*.6));
+     float rolls=deck(xy,659.,327.,86.,1.23,7.);
+     float body=deck(xy,540.,303.,77.,1.09,3.);
+     float underside=smoothstep(42.,154.,xy.y);
+     float shape=clamp(crown*.96+rear*.56,0.,1.);
+     float lightness=clamp(.41+.27*body-.26*rolls-.20*underside,0.,1.);
+     float lobes=.32+.54*shape-.20*underside+.22*(1.-smoothstep(.07,.25,shape));
+     lightness=mix(lightness,lobes,smoothstep(.02,.23,shape));
+     vec3 thunder=mix(vec3(.062,.082,.125),vec3(.59,.65,.73),lightness);
+     thunder+=vec3(.15,.10,.045)*amber*(1.-underside);
+     if(snowy)thunder+=.18;
+     sky=mix(sky,thunder*(1.-orb.z*.74),edge);
+   }
  }
  vec3 base=mix(sky,result,smoothstep(232.,278.,xy.y));
  result=mix(base,mt.rgb*(1.-.22*veil)*mix(vec3(1.),vec3(.65,.71,.83),orb.z),mt.a);
