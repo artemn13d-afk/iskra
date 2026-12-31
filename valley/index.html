@@ -2,11 +2,11 @@
 <style>
 *{box-sizing:border-box}body{margin:0;color:#e8e7dc;background:#10181a;font:15px system-ui}main{max-width:1536px;margin:auto}nav,footer{display:flex;align-items:center;gap:12px;padding:12px;flex-wrap:wrap}strong{color:#edc58a;letter-spacing:.1em;margin-right:auto}button,select{font:inherit;background:#253135;color:inherit;border:1px solid #495557;border-radius:20px;padding:6px 13px;cursor:pointer}button[aria-pressed=true]{color:#102a31;background:#ffd694}input{accent-color:#ffc879;width:108px}label{display:flex;align-items:center;gap:5px}section{position:relative;margin:auto;width:min(100%,115vh);background:repeating-conic-gradient(#2c3538 0 25%,#343f42 0 50%) 0 0/24px 24px}canvas{display:block;width:100%;touch-action:none}#front{position:absolute;inset:0;cursor:grab}small{color:#b4c6cb}output{font-variant-numeric:tabular-nums}footer{justify-content:center}@media(max-width:700px){nav,footer{gap:6px}body{font-size:13px}strong{width:100%}}
 </style>
-<main><nav><strong>ИСКРА · ДОЛИНА</strong><select id=s><option>Весна<option selected>Лето<option>Осень<option>Зима</select><label><output id=h></output><input id=t type=range min=0 max=1439 value=530></label><button id=dawn>Утро</button><button id=noon>Полдень</button><button id=dusk>Вечер</button><button id=night>Полночь</button><label>Луна<input id=moon type=range min=0 max=100 value=100><output id=m></output></label><label>Облака<input type=range id=cloud min=0 max=100 value=0></label></nav>
+<main><nav><strong>ИСКРА · ДОЛИНА</strong><select id=s><option>Весна<option selected>Лето<option>Осень<option>Зима</select><label><output id=h></output><input id=t type=range min=0 max=1439 value=530></label><button id=dawn>Утро</button><button id=noon>Полдень</button><button id=dusk>Вечер</button><button id=night>Полночь</button><label>Луна<input id=moon type=range min=0 max=100 value=100><output id=m></output></label><label>Облака<input type=range id=cloud min=0 max=100 value=48><output id=density style="width:4ch">48%</output></label><button id=wind aria-pressed=true>Ветер</button></nav>
 <section><canvas id=world width=1536 height=1024></canvas><canvas id=front width=1536 height=1024></canvas></section>
 <footer><button id=back aria-pressed=true>Фон</button><button id=obj aria-pressed=true>Объекты</button><button id=sh aria-pressed=true>Тени</button><button id=hill aria-pressed=true>Холмы</button><button id=rel aria-pressed=true>Рельеф</button><button id=clear>Убрать следы</button><small id=tip>Загрузка…</small></footer></main>
 <script>
-const data=["../meadow-wide-v1/spring-plate.webp","spring-data.webp","../meadow-wide-v1/summer-plate.webp","summer-data.webp","../meadow-wide-v1/autumn-plate.webp","autumn-data.webp","../meadow-wide-v1/winter-plate.webp","winter-data.webp","ground-alpha.png","../dawn-well-v87.webp","../dawn/views/man2.webp"],by=id=>document.getElementById(id),on=id=>by(id).getAttribute('aria-pressed')==='true',W=1536,H=1024;
+const data=["../meadow-wide-v1/spring-plate.webp","spring-data.webp","../meadow-wide-v1/summer-plate.webp","summer-data.webp","../meadow-wide-v1/autumn-plate.webp","autumn-data.webp","../meadow-wide-v1/winter-plate.webp","winter-data.webp","ground-alpha.png","../dawn-well-v87.webp","../dawn/views/man2.webp","../dawn/skyforms.webp"],by=id=>document.getElementById(id),on=id=>by(id).getAttribute('aria-pressed')==='true',W=1536,H=1024;
 const layer=()=>Object.assign(document.createElement('canvas'),{width:W,height:H}).getContext('2d'),cast=layer(),path=layer(),front=by('front').getContext('2d'),gl=by('world').getContext('webgl2',{alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:true})
 if(!gl)throw Error(by('tip').textContent='Для просмотра нужен WebGL2')
 const p=gl.createProgram()
@@ -19,6 +19,20 @@ uniform sampler2D ridgeTex;uniform vec4 orb;uniform float clouds;uniform sampler
 uniform vec3 tint,sun;
 uniform vec4 mode;
 uniform float strength,phase;
+uniform sampler2D skyAtlas;
+uniform float windX,beam;
+float bank(vec2 pt,float span,float y,float depth,float speed,float tile){
+ vec2 st=vec2(fract((pt.x-speed*windX)/span+tile*.317),.5+(pt.y-y)/depth);
+ vec2 clip=smoothstep(vec2(0.),vec2(.12),min(st,1.-st));
+ return texture(skyAtlas,(clamp(st,.004,.996)+vec2(mod(tile,2.),floor(tile*.5)))*vec2(.5,.25)).r*clip.x*clip.y;
+}
+float column(vec2 pos){
+ float w=smoothstep(.0,.32,clouds), mid=smoothstep(.18,.72,clouds), thick=smoothstep(.6,1.,clouds);
+ float high=bank(pos,827.,41.,210.,.47,0.)*.63+bank(pos,915.,56.,158.,.56,1.)*.45;
+ float low=bank(pos,604.,78.,171.,1.,3.)+bank(pos,789.,47.,175.,1.24,5.);
+ float storm=bank(pos,1078.,23.,330.,1.51,7.)+bank(pos,803.,99.,302.,1.72,6.);
+ return w*(high*(.65-.45*thick)+low*(.14+mid*.64)*(1.-.72*thick))+thick*(.55+storm*1.52);
+}
 out vec4 outColor;
 void main(){
 vec2 sz=vec2(1536.,1024.),xy=vec2(gl_FragCoord.x,1024.-gl_FragCoord.y),uv=xy/sz;
@@ -41,6 +55,12 @@ vec3 land=mix(c,tracks,min(1.,steps*2.))+lip*mix(.065,.19,mode.w);
 land*=1.+strength*(relief-occ*.4*mode.z-.58*shade*mode.y);
 vec3 result=mix(c,land,a)*tint;
 
+float veil=0.;
+if(clouds>0. && mode.x>.5 && mode.y>.5){
+ vec2 proj=vec2(xy.x*.64+orb.x*.36,xy.y*.13+orb.y*.42);
+ veil=1.-exp(-1.85*column(proj));
+ result*=1.-.12*veil;
+}
 if(xy.y<360. && mode.x>.5){
  vec4 mt=texture(ridgeTex,xy/vec2(1536.,360.));
  vec2 q=(xy-orb.xy)/16.;
@@ -50,26 +70,47 @@ if(xy.y<360. && mode.x>.5){
  vec3 sky=mix(vec3(.13,.41,.69),vec3(.88,.93,.95),horizon);
  sky=mix(sky,mix(vec3(.32,.33,.51),vec3(1.,.51,.22),horizon),orb.w);
  sky=mix(sky,mix(vec3(.022,.048,.12),vec3(.19,.28,.4),horizon),orb.z);
- sky=mix(sky,vec3(.65,.69,.74)*(1.-orb.z*.79),clouds*.85);
+ sky=mix(sky,vec3(.65,.69,.74)*(1.-orb.z*.79),clouds*clouds*.72);
  vec3 shine=mix(vec3(1.,.74,.35),vec3(.68,.81,1.),orb.z);
- sky+=shine*strength*(.65*exp(-r*.36)+.18*exp(-r*.061)+disk*mix(1.7,lit*1.65,orb.z));
+ sky+=shine*beam*(.54*exp(-r*.36)+.125*exp(-r*.061)+disk*mix(1.7,lit*1.65,orb.z));
+ if(clouds>0.){
+   float mass=column(xy);
+   float trans=exp(-mass*(2.5+clouds*2.7));
+   vec3 norm=normalize(vec3(-dFdx(mass)*3.,dFdy(mass)*3.,1.));
+   float rim=max(0.,dot(norm,normalize(vec3(-q,3.))));
+   float storm=smoothstep(.58,1.,clouds);
+   vec3 vapor=mix(vec3(.40,.50,.62),vec3(.94,.94,.936),smoothstep(.06,1.30,mass)*(1.-storm*.83));
+   vapor+=.055*rim-.22*storm+.08*min(2.2,mass);
+   vapor*=mix(vec3(1.),vec3(1.,.64,.49),orb.w);
+   vapor=mix(vapor,vapor*vec3(.14,.20,.31),orb.z);
+   vapor+=shine*beam*exp(-r*.105)*(.22+.22*rim)*(1.-.64*storm);
+   sky=mix(vapor,sky,trans);
+ }
  vec3 base=mix(sky,result,smoothstep(232.,278.,xy.y));
- result=mix(base,mt.rgb*mix(vec3(1.),vec3(.65,.71,.83),orb.z),mt.a);
+ result=mix(base,mt.rgb*(1.-.22*veil)*mix(vec3(1.),vec3(.65,.71,.83),orb.z),mt.a);
  result+=shine*strength*.14*exp(-r*.29);
 }
 outColor=vec4(result,mix(a,1.,mode.x));
 }`)
 gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));gl.useProgram(p)
-const u=k=>gl.getUniformLocation(p,k),textures=['plate','maps','mask','shadow','trail','ridgeTex'].map((k,i)=>{gl.uniform1i(u(k),i);return gl.createTexture()})
+const u=k=>gl.getUniformLocation(p,k),textures=['plate','maps','mask','shadow','trail','ridgeTex','skyAtlas'].map((k,i)=>{gl.uniform1i(u(k),i);return gl.createTexture()})
 function tex(i,im){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,textures[i]);for(let k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im)}
 let well={x:780,y:669},man={x:1060,y:800},assets,prev=-1,drag,side=1,last
 function sprite(o,ctx){let i=by('s').selectedIndex,[x,y]=[[586,518],[878,518],[842,2],[294,810]][i];if(o===well)ctx.drawImage(assets[9],x,y,288,288,-144,-217,288,288);else ctx.drawImage(assets[10],0,322,81,161,-40,-148,81,161)}
 function scale(o){return (.31+(o.y-420)*.00104)*(o===well?1.18:1)}
 
 let cached='',paint;
+let drift=0,lastSky=0;
+const windLoc=u('windX');
+function moveSky(ts){
+ requestAnimationFrame(moveSky);
+ if(!on('wind')||!on('back')||+by('cloud').value===0){lastSky=ts;return}
+ drift+=Math.min(80,ts-lastSky)*.008;lastSky=ts;
+ gl.uniform1f(windLoc,drift);gl.drawArrays(gl.TRIANGLES,0,3)
+}
 function draw(){
  const i=by('s').selectedIndex;if(i!==prev){tex(0,assets[2*i]);tex(1,assets[2*i+1]);prev=i}
- const t=+by('t').value/60,pi=Math.PI,dec=[0,.409105,0,-.409105][i],len=Math.acos(-Math.tan(dec))/pi,h=(Math.sin(dec)+Math.cos(dec)*Math.cos(2*pi*(t/24-.5)))*Math.SQRT1_2,day=h>=0,f=day?(t-12)/(12*len):(t>12?t-24:t)/(12*(1-len)),x=f*.97,v=Math.abs(h),phase=day?0:+by('moon').value/100,cloud=by('cloud').value/100,smooth=k=>{k=Math.min(1,Math.max(0,k));return k*k*(3-2*k)},night=1-smooth((h+.19)/.29),light=(day?smooth(h/.105):phase*.79*smooth(-h/.19))*(1-.91*cloud),warm=1-smooth((v-.018)/.315),
+ const t=+by('t').value/60,pi=Math.PI,dec=[0,.409105,0,-.409105][i],len=Math.acos(-Math.tan(dec))/pi,h=(Math.sin(dec)+Math.cos(dec)*Math.cos(2*pi*(t/24-.5)))*Math.SQRT1_2,day=h>=0,f=day?(t-12)/(12*len):(t>12?t-24:t)/(12*(1-len)),x=f*.97,v=Math.abs(h),phase=day?0:+by('moon').value/100,cloud=by('cloud').value/100,smooth=k=>{k=Math.min(1,Math.max(0,k));return k*k*(3-2*k)},night=1-smooth((h+.19)/.29),beam=(day?smooth(h/.105):phase*.79*smooth(-h/.19)),light=beam*(1-.91*cloud),warm=1-smooth((v-.018)/.315),
  tint=[1.02,.99-.24*warm,.98-.47*warm].map((k,j)=>(k*(1-night)+[.16+.21*light,.22+.26*light,.35+.35*light][j]*night)*(1-.23*cloud)),
  length=(1.74-1.43*v),sx=-x*length,sy=(.49-.27*Math.abs(x))*length;
  by('h').value=[Math.floor(t),by('t').value%60].map(k=>String(k).padStart(2,0)).join(':');by('m').value=by('moon').value+'%';
@@ -80,12 +121,12 @@ function draw(){
  if(on('sh')){front.save();front.scale(o===well?122:39,o===well?33:10);let g=front.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'#0e0904df');g.addColorStop(1,'#0e090400');front.fillStyle=g;front.fillRect(-1,-1,2,2);front.restore()}
  front.filter='brightness('+tint[1]+')';sprite(o,front);front.restore()}
 
- const syOrb=164-144*Math.pow(v,.43),key=[i,t,phase,cloud,on('sh'),on('hill')].join('/');
+ const syOrb=164-144*Math.pow(v,.43),key=[i,t,phase,on('sh'),on('hill')].join('/');
  if(cached!==key){
- const mt=paint({xyz:[x,(210.82-syOrb)/322.26,v],angle:v,phase:[night,light,phase,warm],season:[+(i===0),+(i===2),+(i===3)],cast:+on('sh')});
+ const mt=paint({xyz:[x,(210.82-syOrb)/322.26,v],angle:v,phase:[night,beam,phase,warm],season:[+(i===0),+(i===2),+(i===3)],cast:+on('sh')});
  tex(5,mt);cached=key;
  }
- gl.uniform4f(u('orb'),768+x*679.68,syOrb,night,warm);gl.uniform1f(u('clouds'),cloud);
+ gl.uniform4f(u('orb'),768+x*679.68,syOrb,night,warm);gl.uniform1f(u('clouds'),cloud);gl.uniform1f(u('beam'),beam);by('density').value=by('cloud').value+'%';
  tex(3,cast.canvas);tex(4,path.canvas)
  gl.uniform3fv(u('tint'),tint);gl.uniform3fv(u('sun'),[x,.42-.29*Math.abs(x),v].map(k=>k/Math.hypot(x,.42-.29*Math.abs(x),v)));gl.uniform4f(u('mode'),+on('back'),+on('sh'),+on('rel'),+(i===3));gl.uniform1f(u('strength'),light);gl.uniform1f(u('phase'),phase);gl.drawArrays(gl.TRIANGLES,0,3)
 }
@@ -298,5 +339,5 @@ function tex(n,i,data){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE
 }
 
 const bins=[0,1,2,3,4].map(n=>"../ridge-light-v5/"+n+".bin");
-Promise.all(data.map(async url=>{let im=new Image();im.src=url;await im.decode();return im})).then(async a=>{paint=await setup();assets=a;for(let k of ['dawn','dusk'])by(k).onclick=()=>{let dt=[252,330,252,174][by('s').selectedIndex];by('t').value=720+(k==='dawn'?-dt:dt);draw()};tex(2,a[8]);for(let x=385;x<1055;x+=18)step(x,800+69*Math.sin((x-1060)/157),Math.atan(.44*Math.cos((x-1060)/157)));draw();by('tip').textContent='Перетащи жителя или колодец. Фаза Луны видна ночью.';for(let b of document.querySelectorAll('[aria-pressed]'))b.onclick=()=>{b.setAttribute('aria-pressed',!on(b.id));draw()};for(let id of ['s','t','moon','cloud'])by(id).oninput=draw;by('night').onclick=()=>{by('t').value=0;draw()};by('noon').onclick=()=>{by('t').value=720;draw()};by('clear').onclick=()=>{path.clearRect(0,0,W,H);draw()}})
+Promise.all(data.map(async url=>{let im=new Image();im.src=url;await im.decode();return im})).then(async a=>{paint=await setup();assets=a;for(let k of ['dawn','dusk'])by(k).onclick=()=>{let dt=[252,330,252,174][by('s').selectedIndex];by('t').value=720+(k==='dawn'?-dt:dt);draw()};tex(2,a[8]);tex(6,a[11]);requestAnimationFrame(moveSky);for(let x=385;x<1055;x+=18)step(x,800+69*Math.sin((x-1060)/157),Math.atan(.44*Math.cos((x-1060)/157)));draw();by('tip').textContent='Перетащи жителя или колодец. Фаза Луны видна ночью.';for(let b of document.querySelectorAll('[aria-pressed]'))b.onclick=()=>{b.setAttribute('aria-pressed',!on(b.id));draw()};for(let id of ['s','t','moon','cloud'])by(id).oninput=draw;by('night').onclick=()=>{by('t').value=0;draw()};by('noon').onclick=()=>{by('t').value=720;draw()};by('clear').onclick=()=>{path.clearRect(0,0,W,H);draw()}})
 .catch(e=>{by('tip').textContent=e.message;console.error(e)})</script>
