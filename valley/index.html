@@ -192,28 +192,31 @@ if(xy.y<360. && mode.x>.5){
  }
  if(flowData.w>.5 && mt.a<1.){
    float xf=frontOffset(xy,phaseF);
-   // The whole front starts outside the viewport. The trailing deck travels with it.
-   if(xf<234.){
-     float crown=tileCloud(vec2(.5-xf/475.,.5+(xy.y-76.)/322.),4.);
-     float rear=tileCloud(vec2(.5-(xf+160.)/596.,.5+(xy.y-56.)/364.),6.);
-     float opacity=smoothstep(.045,.59,crown+rear*.6);
-     float edge=fm+(1.-fm)*opacity;
-     float rolls=deck(xy,659.,327.,86.,1.23,7.);
-     float body=deck(xy,540.,303.,77.,1.09,3.);
-     float underside=smoothstep(42.,154.,xy.y);
-     float shape=clamp(crown*.96+rear*.56,0.,1.);
-     float lightness=clamp(.41+.27*body-.26*rolls-.20*underside,0.,1.);
-     float lobes=.46+.40*shape-.25*underside;
-     lightness=mix(lightness,lobes,opacity);
-     vec3 thunder=mix(vec3(.062,.082,.125),vec3(.59,.65,.73),lightness);
+   // Leading edge is the optical depth of the moving layers, not a cut-out.
+   if(xf<238.){
+     float travel=phaseF*2641.92+flowData.y;
+     float x=xf-flowData.y;
+     float driftHigh=x+.24*travel;
+     float driftMid=x+.07*travel;
+     float driftLow=x-.17*travel;
+     vec2 top=vec2(driftHigh,xy.y+10.*sin(driftHigh*.012+travel*.002));
+     vec2 middle=vec2(driftMid,xy.y+9.*sin(driftMid*.019-travel*.004));
+     vec2 lower=vec2(driftLow,xy.y+6.*sin(driftLow*.021+travel*.003));
+     float upper=deck(top,734.,442.,30.,0.,6.);
+     float billow=deck(middle,557.,308.,61.,0.,3.);
+     float lowerBank=deck(lower,493.,248.,105.,0.,7.);
+     float body=.46*upper+.67*billow+.65*lowerBank;
+     float lip=clamp(195.*(body-.45)+12.*sin(driftMid*.022)+.25*(xy.y-85.),-85.,120.);
+     float span=xf-lip;
+     float edge=1.-smoothstep(-146.,115.,span);
+     float underside=smoothstep(42.,165.,xy.y+26.*lowerBank);
+     float highlight=clamp(.17+.37*upper+.42*billow+.20*lowerBank,0.,1.);
+     float lit=clamp(.44+.30*upper+.34*billow-.34*lowerBank-.24*underside,0.,1.);
+     lit=mix(lit,.54+.31*highlight-.22*underside,smoothstep(-124.,70.,span));
+     vec3 thunder=mix(vec3(.067,.093,.132),vec3(.62,.67,.76),lit);
      thunder+=vec3(.15,.10,.045)*amber*(1.-underside);
      if(snowy)thunder+=.18;
-     vec3 interior=thunder*(1.-orb.z*.74);
-     // At the feathered silhouette use transmitted sky light, not dark base pigment.
-     float core=smoothstep(.16,.76,shape);
-     vec3 shell=mix(sky,interior,.34+.66*core);
-     float fringe=(1.-smoothstep(.26,.64,shape))*(1.-smoothstep(.35,.85,fm));
-     sky=mix(sky,mix(shell,interior,fm),edge*(1.-.15*fringe));
+     sky=mix(sky,thunder*(1.-orb.z*.74),edge*(1.-.15*(1.-edge)));
    }
  }
  vec3 base=mix(sky,result,smoothstep(232.,278.,xy.y));
@@ -357,7 +360,7 @@ function lightning(){
 function forecast(){
  lightning();
  const dir=+by('dir').value,k=+by('kind').value,f=k?Math.min(1,weatherTime/24):0;
- set('uniform1f',windLoc,drift);set('uniform1f',timeLoc,elapsed);set('uniform4f',flowLoc,dir,0,f,k);
+ set('uniform1f',windLoc,drift);set('uniform1f',timeLoc,elapsed);set('uniform4f',flowLoc,dir,Math.max(0,weatherTime-24)*110.08,f,k);
  const label=!k?'Без осадков':f<.25?'Фронт на подходе':f<.64?'Осадки вдали':f<.84?'Первые '+(k===3?'снежинки':'капли'):['','Дождь','Гроза','Снегопад'][k];
  if(by('status').value!==label)by('status').value=label;
  if(Math.round(f*1000)!==+by('advance').value)by('advance').value=Math.round(f*1000);
