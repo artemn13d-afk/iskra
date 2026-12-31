@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.2"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.3"><script src="./iskra-yandex-sdk-v1.js"></script><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -33073,6 +33073,46 @@ const frontWood106=(()=>{
  return {paint,load,stats:()=>({ready:prepared,bakes,parts:tiles.length})}
 })();
 
+// ISKRA_RIDGE_V5: relight only terrain. No normal/height map is ever displayed.
+const ridgeLightV5=(()=>{
+ let worker=null,busy=false,error='',old=null,img=null,stamp=-1,queued='',last=-Infinity,frames=0,light=null;
+ const drop=()=>{old?.close();img?.close();old=img=null;worker?.terminate();worker=null;busy=false;queued='';last=-Infinity};
+ function fail(msg){error=msg;drop()}
+ function init(){
+  worker=new Worker('./ridge-light-v5/worker.js');
+  worker.onerror=e=>fail(e.message||'worker');
+  worker.onmessage=({data})=>{
+   if(data.error){fail(data.error);return}
+   old?.close();old=img;img=data.image;stamp=performance.now();busy=false;frames++
+  }
+ }
+ function paint(v,t){
+  if(window.iskraBootPreview||error||typeof OffscreenCanvas==='undefined'||typeof Worker==='undefined')return;
+  const now=performance.now(),mix=clamp01((now-stamp)/210);
+  if(!busy&&now-last>300&&(!img||mix>=1)){
+   last=now;
+   const at=clockNow(),p=skyObjectPose(at),n=clamp01(urbanNightLevel()),lunar=p.sun.alpha<.06&&n>.44,b=lunar?p.moon:p.sun;
+   const phase=clamp01(.5-.5*Math.cos(p.phase*Math.PI*2)),d=seasonalSolarDay(at),f=solar(at);
+   const elev=lunar?clamp01((69-b.y)/59):clamp01((Math.sin(d.delta)+Math.cos(d.delta)*Math.cos(2*Math.PI*(f-.5)))*Math.SQRT1_2);
+   const weight=k=>(v.a.key===k?1-v.t:0)+(v.b.key===k?v.t:0);
+   const power=clamp01(skyWeatherVisibility()*b.alpha*(lunar?Math.sqrt(phase):1));
+   const m={xyz:[(b.x-200)/177,Math.max(.001,(70-b.y)/107),Math.max(.015,elev)],angle:elev,
+    phase:[lunar?1:n,power,phase,0],season:[weight('spring'),Math.max(weight('autumn'),epoch===1?hanDroughtVisualShare():0),Math.max(weight('winter'),shadowSnowStrength())]};
+   const key=m.xyz.concat(m.phase,m.season).map(a=>Math.round(a*200)).join('/');
+   light={lunar,phase,power,x:b.x,y:b.y};
+   if(key!==queued){try{if(!worker)init();busy=true;queued=key;worker.postMessage({...m,key})}catch(e){fail(String(e))}}
+  }
+  if(img){
+   const alpha=ctx.globalAlpha;
+   if(old&&mix<1){ctx.drawImage(old,0,0,W,360*H/1024);ctx.globalAlpha=alpha*mix}
+   else{old?.close();old=null;if(mix<1)ctx.globalAlpha=alpha*mix}
+   ctx.drawImage(img,0,0,W,360*H/1024);ctx.globalAlpha=alpha
+  }
+ }
+ addEventListener('pagehide',drop);
+ return {paint,stats:()=>({busy,error,frames,light})}
+})();
+
 function drawValleyTerrain(t){
  const requested=earthVisual(),async=mobileGroundAsync(),modern=!s.c.world
  const prepared=modern?modernValleyFrame(requested,async):null
@@ -33089,6 +33129,7 @@ function drawValleyTerrain(t){
 paintWetSnowPatches(v);
  if(s.c.world===0&&epoch<=1&&objectSnowDepth()>.024)snowBankSetTerrain(plate,next,v,groundOverlay)
  if(modern)paintLocalGlazeGround(plate,next,v.t)
+ if(modern&&epoch<=1)ridgeLightV5.paint(v,t)
  paintHanLongji(v)
  if(!modern&&!dawnFX.active())paintForegroundWind(base,alt,v.t)
  darkness=urbanNightLevel();frontWood106.paint(v);paintHanGreatWall(v,t);paintCelestialSky();paintSummit();paintGameMeteorCrater()
