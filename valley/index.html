@@ -115,15 +115,15 @@ float ht(ivec2 p){return float(texelFetch(heights,p,0).r)/65535.;}
 float heightAt(ivec2 p){return 63.*float(texelFetch(rangeH,p,0).r)/65535.+ht(p)*9.;}
 // Elevation projection in the inclined plane of the valley, independent of fine relief.
 float ridgeShadow(ivec2 p,vec3 L){
- float base=heightAt(p);float exposure=1.;
- vec2 slope=normalize(vec2(1.48*L.x,-max(.37,L.y)));
- float pitch=.105+.285*angle*angle;
+ float base=max(heightAt(p),texelFetch(hills,p,0).b*7.);float exposure=1.;
+ vec2 slope=normalize(vec2(1.1*sun.x,-max(.54,sun.y)));
+ float pitch=.155+.245*angle*angle;
  for(int i=1;i<=88;i++){
   float d=float(i)*1.6+.024*float(i*i);
   ivec2 at=ivec2(floor(vec2(p)+.5+slope*d));
   if(at.y<60)break; at.x=at.x<0?-at.x:(at.x>1535?3070-at.x:at.x);
-  float sampleH=heightAt(at);
-  if(sampleH<.001)break;
+  float sampleH=max(heightAt(at),texelFetch(hills,at,0).b*7.);
+  if(sampleH<.001)continue;
   float excess=sampleH-base-pitch*d;
   float softness=1.5+.048*d;
   exposure=min(exposure,1.-smoothstep(-softness,softness,excess)*smoothstep(8.,30.,d));
@@ -194,7 +194,7 @@ void main(){
  float overlap=(q.b-hill.b)*63.75-d*(.085+.54*angle)-.65;
  visible=min(visible,1.-.84*smoothstep(0.,2.8+d*.062,overlap)*q.a);
  }
- slopeLight=(.76+.46*nd)*(.72+.28*visible)*(.9+.1*exposureR);lit=mix(lit,.84*nd+.12*lit+.075,hill.a);
+ slopeLight=(.76+.46*nd)*(.72+.28*visible)*1.;lit=mix(lit,.84*nd+.12*lit+.075,hill.a);
  visibility*=mix(1.,visible,hill.a);
  ambient*=mix(vec3(1.),vec3(.46,.59,.78),hill.a*(1.-visible));
  }
@@ -225,11 +225,36 @@ void main(){
  vec3 diffuse=a.rgb*mix(vec3(.77,.83,.88),vec3(.45,.54,.67),phase.x);
  terrain=mix(diffuse,mix(terrain,moonlit,phase.x),phase.y);
  
- vec3 originalColor=texelFetch(original,p,0).rgb;
+
+ vec4 grain=texelFetch(original,p,0);
+ float detail=dot(grain,vec4(season.x,1.-season.x-season.y-season.z,season.y,season.z))-.502;
+ vec3 originalColor=mix(vec3(.365,.485,.221),vec3(.36,.485,.214),season.x);
+ originalColor=mix(originalColor,vec3(.61,.385,.157),season.y);
+ originalColor=mix(originalColor,vec3(.73,.81,.875),season.z);
+ originalColor*=1.+detail*.72;
+ float distanceFog=.61*(1.-smoothstep(148.,320.,pixel.y));
+ originalColor=mix(originalColor,vec3(.25,.43,.60),distanceFog);
  vec3 skyTint=mix(mix(vec3(1.),vec3(1.,.79,.61),warmth),vec3(.36,.44,.63),phase.x);
  vec3 hillsLit=originalColor*mix(mix(vec3(.81,.86,.92),vec3(.16,.22,.35),phase.x),skyTint*slopeLight,phase.y);
+ 
+ float hazeBand=1.-smoothstep(185.,340.,pixel.y);
+ hillsLit=mix(hillsLit,vec3(.32,.49,.65)*(1.-.72*phase.x),.28*hazeBand);
+ if(castEnabled>.5 && useHills>.5){
+  vec2 stepDir=vec2(1.05*sun.x,-1.);
+  float shield=0.;
+  for(int j=1;j<=84;j++){
+   float sy=float(j)*3.; ivec2 at=p+ivec2(round(sy*stepDir));
+   if(at.y<65||at.x<0||at.x>1535)break;
+   float reach=(157.-float(at.y))*(3.28-1.74*angle)-sy+hill.b*7.;
+   shield=max(shield,texelFetch(albedo,at,0).a*smoothstep(-11.,14.,reach));
+  }
+  exposureR=min(exposureR,1.-shield);
+  terrain*=1.-.19*phase.y*shield;
+ }
+ float shadowWeight=(1.-exposureR)*phase.y*useHills;
+ hillsLit*=mix(vec3(1.),vec3(.62,.71,.83),shadowWeight);
  terrain=mix(terrain,hillsLit,hill.a);
- float fade=1.-smoothstep(257.,349.,pixel.y);
+ float fade=1.-smoothstep(284.,348.,pixel.y);
  color=vec4(terrain,a.a*fade);
 }`));
 gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
@@ -251,14 +276,14 @@ function tex(n,i,data){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE
   else tex(n,i,new Uint16Array(bytes))
  }));
  gl.uniform1f(u('castEnabled'),1);gl.uniform1f(u('bumpEnabled'),1);
- let last=-1,plateTex=gl.createTexture();
- return m=>{
- let sel=by('s').selectedIndex;
- if(last!==sel){
- gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,plateTex);
- gl.uniform1i(u('original'),7);
+ 
+ const response=await fetch('canopy.bin');
+ const packed=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+ gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());gl.uniform1i(u('original'),7);
  for(let k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);
- gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,assets[sel*2]);last=sel;}
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1536,360,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(packed));
+ return m=>{
+
   gl.uniform1f(u('useHills'),+on('hill'));gl.uniform1f(u('castEnabled'),m.cast);gl.uniform3fv(u('sun'),m.xyz);gl.uniform1f(u('angle'),m.angle);
   gl.uniform4fv(u('phase'),m.phase);gl.uniform3fv(u('season'),m.season);
   gl.drawArrays(gl.TRIANGLES,0,3);
