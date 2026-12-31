@@ -105,11 +105,14 @@ float frontMask(vec2 p,float progress){
  float x=frontOffset(p,progress);
  return 1.-smoothstep(-128.,118.,x-.004*(p.y-95.)*(p.y-95.));
 }
+// Limit in world pixels: the lower edge stays at 20.7% at every CSS size.
+const float cloudLimit=212.;
+float cloudBand(float y){return 1.-smoothstep(149.,cloudLimit,y);}
 float lowOpacity(vec2 xy,float coverF,out float billowLow){
    float lowStrength=max(smoothstep(.22,.96,clouds),coverF);
    float trailLow=deck(xy,545.,121.,137.,1.61,2.);
    billowLow=deck(xy+vec2(91.,8.),357.,148.,153.,2.05,3.);
-   float fringe=smoothstep(52.,100.,xy.y)*(1.-smoothstep(158.,230.,xy.y));
+   float fringe=smoothstep(52.,100.,xy.y)*cloudBand(xy.y);
    float gaps=smoothstep(.09,.50,trailLow+.48*billowLow);
    return fringe*lowStrength*mix(.08,.84,gaps)*min(1.,.51*trailLow+.78*billowLow);
 
@@ -237,7 +240,8 @@ if(xy.y<360. && mode.x>.5){
  sky=mix(sky,vec3(.65,.69,.74)*(1.-orb.z*.79),clouds*clouds*.72);
  vec3 shine=mix(vec3(1.,.74,.35),vec3(.68,.81,1.),orb.z);
  sky+=shine*beam*(.54*exp(-r*.36)+.125*exp(-r*.061)+disk*mix(1.7,lit*1.65,orb.z));
- if(clouds>0. && mt.a<1.){
+ vec3 clearSky=sky;
+ if(xy.y<cloudLimit && clouds>0. && mt.a<1.){
    float mass=column(xy);
    float trans=exp(-mass*(2.5+clouds*2.7));
    vec2 broad=vec2(xy.x-windX,xy.y)/vec2(240.,128.);
@@ -269,7 +273,7 @@ if(xy.y<360. && mode.x>.5){
    sky=mix(vapor,sky,trans);
    sky+=amber*vec3(1.,.58,.22)*(.46*exp(-r*.53)+.13*halo)*exp(-mass*2.7);
  }
- if(flowData.w>.5 && mt.a<1.){
+ if(xy.y<cloudLimit && flowData.w>.5 && mt.a<1.){
    float xf=frontOffset(xy,phaseF);
    // Leading edge is the optical depth of the moving layers, not a cut-out.
    if(xf<238.){
@@ -298,6 +302,7 @@ if(xy.y<360. && mode.x>.5){
      sky=mix(sky,thunder*(1.-orb.z*.74),edge*(1.-.15*(1.-edge)));
    }
  }
+ sky=mix(clearSky,sky,cloudBand(xy.y));
  vec3 base=mix(sky,result,smoothstep(232.,278.,xy.y));
  result=mix(base,mt.rgb*(1.-.22*veil)*mix(vec3(1.),vec3(.65,.71,.83),orb.z),mt.a);
 
@@ -305,7 +310,7 @@ if(xy.y<360. && mode.x>.5){
  result+=amber*direct*(1.-fm)*vec3(.25,.136,.047)*exp(-length((xy-orb.xy)/vec2(294.,57.)))*mt.a;
  // Separate near stratus on the camera side of the ridge. Its altitude is
  // fixed in valley coordinates; opacity comes from the same drifting banks.
- if(xy.y>52. && xy.y<230. && (clouds>.22||fm>.001)){
+ if(xy.y>52. && xy.y<cloudLimit && (clouds>.22||fm>.001)){
    float billowLow;
    float nearA=lowOpacity(xy,fm,billowLow);
    vec3 tintLow=mix(vec3(.81,.85,.89),vec3(.31,.38,.48),max(clouds*.54,fm));
@@ -317,7 +322,7 @@ if(xy.y<360. && mode.x>.5){
 if(flowData.w>.5&&mode.x>.5){
   result*=mix(vec3(1.),vec3(.56,.64,.76),landF*smoothstep(80.,225.,xy.y));
   float wall=texelFetch(discLight,ivec2(int(xy.x)+1,0),0).r;
-  float veilF=wall*exp(-abs(xy.y-215.)*.008)*(.24+.27*noise2(vec2((xy.x-xy.y*.22)*.032,spanTime*.32)));
+  float veilF=cloudBand(xy.y)*wall*exp(-abs(xy.y-172.)*.008)*(.24+.27*noise2(vec2((xy.x-xy.y*.22)*.032,spanTime*.32)));
   result=mix(result,vec3(.54,.62,.71)*(1.-orb.z*.76),veilF);
   float rain=smoothstep(.64,.84,phaseF);
   if(rain>0.){
