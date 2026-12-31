@@ -4,7 +4,7 @@
 </style>
 <main><nav><strong>ИСКРА · ДОЛИНА</strong><select id=s><option>Весна<option selected>Лето<option>Осень<option>Зима</select><label><output id=h></output><input id=t type=range min=0 max=1439 value=530></label><button id=dawn>Утро</button><button id=noon>Полдень</button><button id=dusk>Вечер</button><button id=night>Полночь</button><label>Луна<input id=moon type=range min=0 max=100 value=100><output id=m></output></label><label>Облака<input type=range id=cloud min=0 max=100 value=0></label></nav>
 <section><canvas id=world width=1536 height=1024></canvas><canvas id=front width=1536 height=1024></canvas></section>
-<footer><button id=back aria-pressed=true>Фон</button><button id=obj aria-pressed=true>Объекты</button><button id=sh aria-pressed=true>Тени</button><button id=rel aria-pressed=true>Рельеф</button><button id=clear>Убрать следы</button><small id=tip>Загрузка…</small></footer></main>
+<footer><button id=back aria-pressed=true>Фон</button><button id=obj aria-pressed=true>Объекты</button><button id=sh aria-pressed=true>Тени</button><button id=hill aria-pressed=true>Холмы</button><button id=rel aria-pressed=true>Рельеф</button><button id=clear>Убрать следы</button><small id=tip>Загрузка…</small></footer></main>
 <script>
 const data=["../meadow-wide-v1/spring-plate.webp","spring-data.webp","../meadow-wide-v1/summer-plate.webp","summer-data.webp","../meadow-wide-v1/autumn-plate.webp","autumn-data.webp","../meadow-wide-v1/winter-plate.webp","winter-data.webp","ground-alpha.png","../dawn-well-v87.webp","../dawn/views/man2.webp"],by=id=>document.getElementById(id),on=id=>by(id).getAttribute('aria-pressed')==='true',W=1536,H=1024;
 const layer=()=>Object.assign(document.createElement('canvas'),{width:W,height:H}).getContext('2d'),cast=layer(),path=layer(),front=by('front').getContext('2d'),gl=by('world').getContext('webgl2',{alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:true})
@@ -80,7 +80,7 @@ function draw(){
  if(on('sh')){front.save();front.scale(o===well?122:39,o===well?33:10);let g=front.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'#0e0904df');g.addColorStop(1,'#0e090400');front.fillStyle=g;front.fillRect(-1,-1,2,2);front.restore()}
  front.filter='brightness('+tint[1]+')';sprite(o,front);front.restore()}
 
- const syOrb=106-86*Math.sqrt(v),key=[i,t,phase,cloud,on('sh')].join('/');
+ const syOrb=106-86*Math.sqrt(v),key=[i,t,phase,cloud,on('sh'),on('hill')].join('/');
  if(cached!==key){
  const mt=paint({xyz:[x,(210.82-syOrb)/322.26,v],angle:v,phase:[+!day,light,phase,0],season:[+(i===0),+(i===2),+(i===3)],cast:+on('sh')});
  tex(5,mt);cached=key;
@@ -106,10 +106,10 @@ gl.attachShader(prog,shader(gl.VERTEX_SHADER,`#version 300 es
 void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`));
 gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,`#version 300 es
 precision highp float;precision highp usampler2D;
-uniform sampler2D albedo,normals,trees,ridges;
+uniform sampler2D albedo,normals,trees,ridges,hills;
 uniform usampler2D heights,rangeH;
 uniform vec3 sun; uniform vec4 phase;uniform vec3 season;
-uniform float angle,castEnabled,bumpEnabled;
+uniform float useHills,angle,castEnabled,bumpEnabled;
 out vec4 color;
 float ht(ivec2 p){return float(texelFetch(heights,p,0).r)/65535.;}
 float heightAt(ivec2 p){return 63.*float(texelFetch(rangeH,p,0).r)/65535.+ht(p)*9.;}
@@ -176,7 +176,29 @@ void main(){
  ambient*=mix(vec3(.44,.55,.72),vec3(1.),visibility);
  float exposureR=1.;
  if(castEnabled>.5&&a.a>.03)exposureR=ridgeShadow(p,light);
+ 
  float pine=1.-rock;
+ vec4 hill=texelFetch(hills,p,0);
+ if(hill.a>.01 && useHills>.5){
+ vec2 n=hill.rg*2.-1.;
+ vec3 slopeN=vec3(n,sqrt(max(.001,1.-dot(n,n))));
+ vec3 key=normalize(vec3(sun.x,.26+angle*.65,.22+angle*.44));
+ float nd=clamp(dot(key,slopeN),0.,1.);
+ float visible=1.;
+ vec2 march=normalize(vec2(sun.x,-.32-.46*angle));
+ if(castEnabled>.5)for(int j=1;j<=36;j++){
+ float d=float(j)*(1.2+.102*float(j));
+ ivec2 at=p+ivec2(round(march*d));
+ if(at.x<0||at.x>=1536||at.y<0)break;
+ vec4 q=texelFetch(hills,at,0);
+ float overlap=(q.b-hill.b)*63.75-d*(.085+.54*angle)-.65;
+ visible=min(visible,1.-.84*smoothstep(0.,2.8+d*.062,overlap)*q.a);
+ }
+ lit=mix(lit,.84*nd+.12*lit+.075,hill.a);
+ visibility*=mix(1.,visible,hill.a);
+ ambient*=mix(vec3(1.),vec3(.46,.59,.78),hill.a*(1.-visible));
+ }
+
  float crest=clamp(1.-ridge.a,0.,1.);
  float lee=1.-exposureR;
  // Shadow strength fades with distance; avoid multiplying a second full shadow on rocks.
@@ -212,20 +234,20 @@ function tex(n,i,data){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE
  if(i===3||i===5)gl.texImage2D(gl.TEXTURE_2D,0,gl.R16UI,1536,360,0,gl.RED_INTEGER,gl.UNSIGNED_SHORT,data);
  else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,data)}
 
- const files=['albedo','normals','ridges','heights','rangeH'];
+ const files=['albedo','normals','ridges','heights','rangeH','hills'];
  await Promise.all(files.map(async (n,j)=>{
-  const res=await fetch(bins[j]);if(!res.ok)throw Error(n+' HTTP '+res.status);
+  const res=await fetch(j===5?'hills.bin':bins[j]);if(!res.ok)throw Error(n+' HTTP '+res.status);
   const bytes=await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-  if(bytes.byteLength!==1536*360*(j<3?4:2))throw Error(n+' size');
-  const i=[0,1,4,3,5][j];
-  if(j<3){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());gl.uniform1i(u(n),i);
+  if(bytes.byteLength!==1536*360*((j<3||j===5)?4:2))throw Error(n+' size');
+  const i=[0,1,4,3,5,6][j];
+  if((j<3||j===5)){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());gl.uniform1i(u(n),i);
   for(const k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1536,360,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(bytes))}
   else tex(n,i,new Uint16Array(bytes))
  }));
  gl.uniform1f(u('castEnabled'),1);gl.uniform1f(u('bumpEnabled'),1);
  return m=>{
-  gl.uniform1f(u('castEnabled'),m.cast);gl.uniform3fv(u('sun'),m.xyz);gl.uniform1f(u('angle'),m.angle);
+  gl.uniform1f(u('useHills'),+on('hill'));gl.uniform1f(u('castEnabled'),m.cast);gl.uniform3fv(u('sun'),m.xyz);gl.uniform1f(u('angle'),m.angle);
   gl.uniform4fv(u('phase'),m.phase);gl.uniform3fv(u('season'),m.season);
   gl.drawArrays(gl.TRIANGLES,0,3);
   if(gl.isContextLost()||gl.getError())throw Error('GL');
