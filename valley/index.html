@@ -90,12 +90,34 @@ float deck(vec2 p,float width,float height,float centre,float speed,float tile){
 float weatherField(vec2 p){
  return .26+.61*deck(p,663.,310.,82.,1.,3.);
 }
+
+uniform float depthWind;
+float perspectiveBank(vec2 p,float rate,float offset,float tile){
+ float z=178./max(64.,264.-p.y);
+ vec2 plane=vec2((p.x-768.)*z-windX*.12, (z-1.)*280.+depthWind*rate);
+ plane+=vec2(offset,offset*.47);
+ vec2 grid=plane/vec2(462.,154.);
+ vec2 cell=floor(grid);
+ float sum=0.;
+ for(int j=0;j<2;j++)for(int i=0;i<2;i++){
+   vec2 id=cell+vec2(float(i),float(j));
+   float r=hash21(id+tile*8.2);
+   vec2 local=(grid-id)/vec2(1.38+.58*r,1.32+.54*hash21(id+7.13));
+   local.x*=r>.52?-1.:1.;
+   local.y+=.05*sin(local.x*7.+r*15.+spanTime*.09)*rollAmount;
+   vec2 st=local+.5;
+   if(min(st.x,st.y)>0.&&max(st.x,st.y)<1.)sum+=tileCloud(st,r<.35?6.:tile)*(.57+.59*r);
+ }
+ return sum;
+}
 float column(vec2 p){
  float thin=1.-smoothstep(.42,.91,clouds);
  float high=thin>0.?deck(p,860.,94.,31.,.32,0.)*.65*thin:0.;
  float mid=deck(p,550.,247.,70.,.74,5.)*.50+deck(p,754.,302.,94.,1.,3.)*.72;
  float low=clouds>.54?deck(p,631.,322.,89.,1.24,7.):0.;
- return smoothstep(.0,.45,clouds)*(high+mid*(.13+.84*clouds))+smoothstep(.54,1.,clouds)*(.34+.87*low);
+ float farBank=perspectiveBank(p,.22,343.,2.)*smoothstep(15.,102.,p.y);
+ float upper=perspectiveBank(p,.52,-817.,5.)*(1.-smoothstep(45.,130.,p.y));
+ return smoothstep(.0,.45,clouds)*(.52*high+.52*mid*(.13+.84*clouds)+(.36+.35*clouds)*farBank+.75*upper)+smoothstep(.54,1.,clouds)*(.34+.87*low);
 }
 float frontOffset(vec2 p,float progress){
  float side=flowData.x==2.?1536.-p.x:p.x;
@@ -105,17 +127,46 @@ float frontMask(vec2 p,float progress){
  float x=frontOffset(p,progress);
  return 1.-smoothstep(-128.,118.,x-.004*(p.y-95.)*(p.y-95.));
 }
-// Limit in world pixels: the lower edge stays at 20.7% at every CSS size.
-const float cloudLimit=212.;
-float cloudBand(float y){return 1.-smoothstep(149.,cloudLimit,y);}
+// Limit in world pixels: the lower edge stays at 18% at every CSS size.
+const float cloudLimit=184.;
+float cloudBand(float y){return 1.-smoothstep(129.,cloudLimit,y);}
 float lowOpacity(vec2 xy,float coverF,out float billowLow){
    float lowStrength=max(smoothstep(.22,.96,clouds),coverF);
    float trailLow=deck(xy,545.,121.,137.,1.61,2.);
    billowLow=deck(xy+vec2(91.,8.),357.,148.,153.,2.05,3.);
+   float dense=smoothstep(.57,.94,max(clouds,coverF));
+   float wrap=dense>0.?perspectiveBank(xy,.83,1396.,7.):0.;
    float fringe=smoothstep(52.,100.,xy.y)*cloudBand(xy.y);
    float gaps=smoothstep(.09,.50,trailLow+.48*billowLow);
-   return fringe*lowStrength*mix(.08,.84,gaps)*min(1.,.51*trailLow+.78*billowLow);
+   float veil=fringe*lowStrength*mix(.08,.84,gaps)*min(1.,.51*trailLow+.78*billowLow);
+   float mass=1.24*wrap+.24*trailLow+.13*billowLow;
+   float peak=dense*cloudBand(xy.y)*smoothstep(18.,68.,xy.y)*smoothstep(.15,.55,mass);
+   billowLow=mix(billowLow,wrap,dense);
+   return 1.-(1.-veil*(1.-.54*dense))*(1.-peak);
 
+}
+
+float gap108(float x){
+ vec2 q=vec2(x,39.);
+ return exp(-column(q)*(2.5+clouds*2.7));
+}
+float shaft108(vec2 p,float rock,float relief,float blocked){
+ float light=smoothstep(.15,.43,clouds)*(1.-smoothstep(.72,.97,clouds))*(1.-orb.z)*(1.-blocked)*clamp(beam,0.,1.);
+ if(light<.001||p.y<38.||p.y>211.)return 0.;
+ float delta=p.y-39.;
+ float lateral=(768.-orb.x)/680.;
+ float slope=lateral*1.35+(p.x-768.)*.00045;
+ float x=p.x-delta*slope;
+ if(x<0.||x>1535.)return 0.;
+ float pen=2.+delta*.045;
+ float hole=0.;
+ for(int i=-2;i<=2;i++){
+   int at=int(clamp(x+float(i)*pen,0.,1535.))+1;
+   hole+=texelFetch(discLight,ivec2(at,0),0).g*(3.-abs(float(i)))/9.;
+ }
+ float focused=smoothstep(.065,.41,hole)*(.60+.40*hole);
+ float touch=mix(.16,.34+.17*relief,rock);
+ return smoothstep(0.,65.,min(x,1535.-x))*focused*light*smoothstep(0.,36.,delta)*(1.-smoothstep(134.,211.,p.y))*touch;
 }
 float drops(vec2 p,float size,float speed,bool snow){
  p.x-=p.y*.19;
@@ -131,7 +182,7 @@ void main(){
  {
    if(gl_FragCoord.x>=1.){
     float wall=flowData.w>.5?frontMask(vec2(gl_FragCoord.x-1.,135.),flowData.z-.18)*smoothstep(.28,.56,flowData.z):0.;
-    outColor=vec4(wall,0.,0.,1.);return;
+    outColor=vec4(wall,gap108(gl_FragCoord.x-1.),0.,1.);return;
    }
    float flux=0.;
    for(int j=0;j<7;j++){
@@ -139,7 +190,7 @@ void main(){
      vec2 ray=orb.xy+vec2(cos(ang),sin(ang))*sqrt(float(j))*6.;
      float cloudDepth=column(ray)*(2.5+clouds*2.7);
      float cover=flowData.w>.5?frontMask(ray,flowData.z):0.;
-     float lowMass;float frontOpacity=ray.y>52.?lowOpacity(ray,cover,lowMass):0.;flux+=exp(-cloudDepth-4.2*cover)*(1.-frontOpacity);
+     float lowMass;float frontOpacity=ray.y>18.?lowOpacity(ray,cover,lowMass):0.;flux+=exp(-cloudDepth-4.2*cover)*(1.-frontOpacity);
    }
    outColor=vec4(vec3(.032+.968*flux/7.*(1.-smoothstep(.42,1.,clouds)*.97)),1.);
    return;
@@ -309,9 +360,11 @@ if(xy.y<360. && mode.x>.5){
 
  result+=shine*strength*direct*.14*exp(-r*.29);
  result+=amber*direct*(1.-fm)*vec3(.25,.136,.047)*exp(-length((xy-orb.xy)/vec2(294.,57.)))*mt.a;
+ float beam108=shaft108(xy,mt.a,clamp(dot(mt.rgb,vec3(.6,1.1,.3)),0.,1.),fm);
+ result+=beam108*mix(vec3(1.,.94,.76),vec3(1.,.55,.18),amber)*(1.-result*.82);
  // Separate near stratus on the camera side of the ridge. Its altitude is
  // fixed in valley coordinates; opacity comes from the same drifting banks.
- if(xy.y>52. && xy.y<cloudLimit && (clouds>.22||fm>.001)){
+ if(xy.y>18. && xy.y<cloudLimit && (clouds>.22||fm>.001)){
    float billowLow;
    float nearA=lowOpacity(xy,fm,billowLow);
    vec3 tintLow=mix(vec3(.81,.85,.89),vec3(.31,.38,.48),max(clouds*.54,fm));
@@ -390,7 +443,7 @@ function sprite(o,ctx){let i=by('s').selectedIndex,[x,y]=[[586,518],[878,518],[8
 function scale(o){return (.31+(o.y-420)*.00104)*(o===well?1.18:1)}
 
 let cached='',paint;
-let nearStart=null,drift=0,lastSky=0,elapsed=0,weatherTime=0;
+let nearStart=null,drift=0,depthWind=0,lastSky=0,elapsed=0,weatherTime=0;
 let lastShade='';const windLoc=u('windX'),flowLoc=u('flowData'),timeLoc=u('spanTime');
 const probeTarget=gl.createFramebuffer(),probeLoc=u('probeLight');
 gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,textures[8]);
@@ -455,7 +508,7 @@ function lightning(){
 function forecast(){
  lightning();
  const dir=+by('dir').value,k=+by('kind').value,f=k?Math.min(1,weatherTime/24):0;
- set('uniform1f',windLoc,drift);set('uniform1f',timeLoc,elapsed);set('uniform1f','rollAmount',+by('rollAmount').value/100);set('uniform4f',flowLoc,dir,Math.max(0,weatherTime-24)*110.08,f,k);
+ set('uniform1f',windLoc,drift);set('uniform1f','depthWind',depthWind);set('uniform1f',timeLoc,elapsed);set('uniform1f','rollAmount',+by('rollAmount').value/100);set('uniform4f',flowLoc,dir,Math.max(0,weatherTime-24)*110.08,f,k);
  const label=!k?'Без осадков':f<.25?'Фронт на подходе':f<.64?'Осадки вдали':f<.84?'Первые '+(k===3?'снежинки':'капли'):['','Дождь','Гроза','Снегопад'][k];
  if(by('status').value!==label)by('status').value=label;
  if(Math.round(f*1000)!==+by('advance').value)by('advance').value=Math.round(f*1000);
@@ -476,7 +529,7 @@ let lastFence=null;function moveSky(ts){
  const dir=+by('dir').value;
  const distance=dt*Number(by('speed').value)/8;
  elapsed+=dt;weatherTime+=distance;
- drift+=distance*(dir===0?20:-20);
+ depthWind+=distance*20;drift+=distance*(dir===0?20:-20);
 
  forecast();drawLitSky();lastFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
 }

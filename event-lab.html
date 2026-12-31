@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.7"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.8"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -57544,8 +57544,8 @@ function paintThunderMeadowFlash(q,t,weights,night){
 }
 const sky107=(()=>{
  function workerMain(){
-  let c,g,loc;
-  function init(photo){
+  let c,g,loc,fb,strip;
+  function init(photo,rock){
    c=new OffscreenCanvas(1536,424);
    g=c.getContext('webgl2',{alpha:true,antialias:false,premultipliedAlpha:true,depth:false});
    if(!g)throw Error('WebGL2 sky unavailable');
@@ -57628,12 +57628,34 @@ float deck(vec2 p,float width,float height,float centre,float speed,float tile){
 float weatherField(vec2 p){
  return .26+.61*deck(p,663.,310.,82.,1.,3.);
 }
+
+uniform float depthWind;
+float perspectiveBank(vec2 p,float rate,float offset,float tile){
+ float z=178./max(64.,264.-p.y);
+ vec2 plane=vec2((p.x-768.)*z-windX*.12, (z-1.)*280.+depthWind*rate);
+ plane+=vec2(offset,offset*.47);
+ vec2 grid=plane/vec2(462.,154.);
+ vec2 cell=floor(grid);
+ float sum=0.;
+ for(int j=0;j<2;j++)for(int i=0;i<2;i++){
+   vec2 id=cell+vec2(float(i),float(j));
+   float r=hash21(id+tile*8.2);
+   vec2 local=(grid-id)/vec2(1.38+.58*r,1.32+.54*hash21(id+7.13));
+   local.x*=r>.52?-1.:1.;
+   local.y+=.05*sin(local.x*7.+r*15.+spanTime*.09)*rollAmount;
+   vec2 st=local+.5;
+   if(min(st.x,st.y)>0.&&max(st.x,st.y)<1.)sum+=tileCloud(st,r<.35?6.:tile)*(.57+.59*r);
+ }
+ return sum;
+}
 float column(vec2 p){
  float thin=1.-smoothstep(.42,.91,clouds);
  float high=thin>0.?deck(p,860.,94.,31.,.32,0.)*.65*thin:0.;
  float mid=deck(p,550.,247.,70.,.74,5.)*.50+deck(p,754.,302.,94.,1.,3.)*.72;
  float low=clouds>.54?deck(p,631.,322.,89.,1.24,7.):0.;
- return smoothstep(.0,.45,clouds)*(high+mid*(.13+.84*clouds))+smoothstep(.54,1.,clouds)*(.34+.87*low);
+ float farBank=perspectiveBank(p,.22,343.,2.)*smoothstep(15.,102.,p.y);
+ float upper=perspectiveBank(p,.52,-817.,5.)*(1.-smoothstep(45.,130.,p.y));
+ return smoothstep(.0,.45,clouds)*(.52*high+.52*mid*(.13+.84*clouds)+(.36+.35*clouds)*farBank+.75*upper)+smoothstep(.54,1.,clouds)*(.34+.87*low);
 }
 float frontOffset(vec2 p,float progress){
  float side=flowData.x==2.?1536.-p.x:p.x;
@@ -57643,19 +57665,53 @@ float frontMask(vec2 p,float progress){
  float x=frontOffset(p,progress);
  return 1.-smoothstep(-128.,118.,x-.004*(p.y-95.)*(p.y-95.));
 }
-// Limit in world pixels: the lower edge stays at 20.7% at every CSS size.
-const float cloudLimit=212.;
-float cloudBand(float y){return 1.-smoothstep(149.,cloudLimit,y);}
+// Limit in world pixels: the lower edge stays at 18% at every CSS size.
+const float cloudLimit=184.;
+float cloudBand(float y){return 1.-smoothstep(129.,cloudLimit,y);}
 float lowOpacity(vec2 xy,float coverF,out float billowLow){
    float lowStrength=max(smoothstep(.22,.96,clouds),coverF);
    float trailLow=deck(xy,545.,121.,137.,1.61,2.);
    billowLow=deck(xy+vec2(91.,8.),357.,148.,153.,2.05,3.);
+   float dense=smoothstep(.57,.94,max(clouds,coverF));
+   float wrap=dense>0.?perspectiveBank(xy,.83,1396.,7.):0.;
    float fringe=smoothstep(52.,100.,xy.y)*cloudBand(xy.y);
    float gaps=smoothstep(.09,.50,trailLow+.48*billowLow);
-   return fringe*lowStrength*mix(.08,.84,gaps)*min(1.,.51*trailLow+.78*billowLow);
+   float veil=fringe*lowStrength*mix(.08,.84,gaps)*min(1.,.51*trailLow+.78*billowLow);
+   float mass=1.24*wrap+.24*trailLow+.13*billowLow;
+   float peak=dense*cloudBand(xy.y)*smoothstep(18.,68.,xy.y)*smoothstep(.15,.55,mass);
+   billowLow=mix(billowLow,wrap,dense);
+   return 1.-(1.-veil*(1.-.54*dense))*(1.-peak);
 
 }
+
+
+uniform sampler2D discLight,rock108;uniform bool gapPass;
+
+float gap108(float x){
+ vec2 q=vec2(x,39.);
+ return exp(-column(q)*(2.5+clouds*2.7));
+}
+float shaft108(vec2 p,float rock,float relief,float blocked){
+ float light=smoothstep(.15,.43,clouds)*(1.-smoothstep(.72,.97,clouds))*(1.-orb.z)*(1.-blocked)*clamp(beam,0.,1.);
+ if(light<.001||p.y<38.||p.y>211.)return 0.;
+ float delta=p.y-39.;
+ float lateral=(768.-orb.x)/680.;
+ float slope=lateral*1.35+(p.x-768.)*.00045;
+ float x=p.x-delta*slope;
+ if(x<0.||x>1535.)return 0.;
+ float pen=2.+delta*.045;
+ float hole=0.;
+ for(int i=-2;i<=2;i++){
+   int at=int(clamp(x+float(i)*pen,0.,1535.))+1;
+   hole+=texelFetch(discLight,ivec2(at,0),0).g*(3.-abs(float(i)))/9.;
+ }
+ float focused=smoothstep(.065,.41,hole)*(.60+.40*hole);
+ float touch=mix(.16,.34+.17*relief,rock);
+ return smoothstep(0.,65.,min(x,1535.-x))*focused*light*smoothstep(0.,36.,delta)*(1.-smoothstep(134.,211.,p.y))*touch;
+}
+
 void main(){
+ if(gapPass){outColor=vec4(0.,gap108(gl_FragCoord.x-1.),0.,1.);return;}
  bool nearLayer=gl_FragCoord.y<212.;
  vec2 xy=vec2(gl_FragCoord.x,(nearLayer?212.:424.)-gl_FragCoord.y);
  float amber=orb.w*(1.-orb.z);
@@ -57665,7 +57721,10 @@ void main(){
    float a=lowOpacity(xy,fm,b);
    vec3 tint=mix(vec3(.81,.85,.89),vec3(.31,.38,.48),max(clouds*.54,fm));
    tint+=.115*b-.05+vec3(.18,.05,-.10)*amber;
-   outColor=vec4(tint*(1.-.77*orb.z)*a,a);return;
+   vec4 mt=texelFetch(rock108,ivec2(xy),0);
+   float path=shaft108(xy,mt.a,clamp(dot(mt.rgb,vec3(.6,1.1,.3)),0.,1.),fm);
+   vec3 gold=mix(vec3(1.,.94,.76),vec3(1.,.55,.18),amber);
+   outColor=vec4(tint*(1.-.77*orb.z)*a+gold*path*(1.-a),a+path*(1.-a));return;
  }
  vec2 q=(xy-orb.xy)/16.;
  float r=length(q),eve=smoothstep(520.,1000.,orb.x);
@@ -57730,25 +57789,38 @@ void main(){
 }`);
    g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));
    g.useProgram(p);
-   loc=Object.fromEntries(['clouds','orb','spanTime','windX','beam','flowData','rollAmount'].map(k=>[k,g.getUniformLocation(p,k)]));
+   loc=Object.fromEntries(['gapPass','discLight','rock108','depthWind','clouds','orb','spanTime','windX','beam','flowData','rollAmount'].map(k=>[k,g.getUniformLocation(p,k)]));
    // Cloud deformation amplitude is independent of advection.
    g.bindTexture(g.TEXTURE_2D,g.createTexture());
    g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);
    g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.LINEAR);
-   g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,photo);photo.close()
+   g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,photo);photo.close();
+   g.activeTexture(g.TEXTURE2);g.bindTexture(g.TEXTURE_2D,g.createTexture());
+   g.texStorage2D(g.TEXTURE_2D,1,g.RGBA8,1536,212);
+   g.texSubImage2D(g.TEXTURE_2D,0,0,0,1536,212,g.RGBA,g.UNSIGNED_BYTE,new Uint8Array(rock,0,1536*212*4));
+   g.uniform1i(loc.rock108,2);g.activeTexture(g.TEXTURE1);
+   strip=g.createTexture();g.bindTexture(g.TEXTURE_2D,strip);g.texStorage2D(g.TEXTURE_2D,1,g.RGBA8,1537,1);
+   fb=g.createFramebuffer();g.bindFramebuffer(g.FRAMEBUFFER,fb);g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,strip,0);
+   if(g.checkFramebufferStatus(g.FRAMEBUFFER)!==g.FRAMEBUFFER_COMPLETE)throw Error('sky gap mask');
   }
   self.onmessage=({data:d})=>{
    try{
-    if(d.photo)init(d.photo);
-    g.uniform1f(loc.rollAmount,.10+.20*Math.min(1,Math.max(0,d.cover)));g.uniform1f(loc.clouds,d.cover);g.uniform1f(loc.windX,d.x);g.uniform1f(loc.spanTime,d.time);
+    if(d.photo)init(d.photo,d.rock);
+    g.uniform1f(loc.rollAmount,.10+.20*Math.min(1,Math.max(0,d.cover)));g.uniform1f(loc.clouds,d.cover);g.uniform1f(loc.windX,d.x);g.uniform1f(loc.depthWind,d.depthWind);g.uniform1f(loc.spanTime,d.time);
     g.uniform4fv(loc.orb,d.orb);g.uniform1f(loc.beam,d.beam);g.uniform4f(loc.flowData,0,0,d.snow,d.storm);
+    if(d.cover>.15&&d.cover<.97&&d.orb[2]<1.&&d.beam>0){
+     g.uniform1i(loc.discLight,0);g.uniform1i(loc.gapPass,1);
+     g.bindFramebuffer(g.FRAMEBUFFER,fb);g.viewport(0,0,1537,1);g.drawArrays(g.TRIANGLES,0,3)
+    }
+    g.bindFramebuffer(g.FRAMEBUFFER,null);g.viewport(0,0,1536,424);
+    g.uniform1i(loc.discLight,1);g.uniform1i(loc.gapPass,0);
     g.drawArrays(g.TRIANGLES,0,3);
     if(g.isContextLost()||g.getError())throw Error('Cloud context');
     const bitmap=c.transferToImageBitmap();self.postMessage({bitmap,id:d.id},[bitmap])
    }catch(e){self.postMessage({error:String(e)})}
   }
  }
- let worker=null,busy=false,frame=null,last=null,x=0,time=0,error='',frames=0,stamp=-1,id=0,prevCover=0;
+ let worker=null,busy=false,frame=null,last=null,x=0,depthWind=0,time=0,error='',frames=0,stamp=-1,id=0,prevCover=0;
  function stop(){worker?.terminate();worker=null;frame?.close();frame=null;busy=false;last=null;id++;if(skyRaster?.probe107)skyRaster=null}
  function fail(e){error=String(e);console.warn('Sky107',error);stop()}
  function start(d){
@@ -57762,7 +57834,7 @@ void main(){
    if(r.id!==id){r.bitmap.close();return}
    frame?.close();frame=r.bitmap;frames++
   }
-  createImageBitmap(skyPhoto).then(photo=>{if(w===worker)w.postMessage({...d,photo},[photo]);else photo.close()}).catch(fail)
+  Promise.all([createImageBitmap(skyPhoto),fetch('./ridge-light-v5/0.bin').then(r=>new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())]).then(([photo,rock])=>{if(w===worker)w.postMessage({...d,photo,rock},[photo,rock]);else photo.close()}).catch(fail)
  }
  addEventListener('pagehide',stop)
  function probe107(px,py){
@@ -57779,7 +57851,7 @@ void main(){
   if(error||!skyPhoto.naturalWidth||typeof OffscreenCanvas==='undefined'||typeof Worker==='undefined'||typeof createImageBitmap==='undefined')return false;
   const dt=last===null||quiet?0:Math.min(.1,Math.max(0,t-last));last=t;
   const air=smokeWindState.strength??0;
-  time+=dt;x+=dt*2.5*weatherWindMeters(air)*(window.iskraExtremeNordost?.()||air<-.22?-1:1);
+  time+=dt;depthWind+=dt*2.5*weatherWindMeters(air);x+=dt*2.5*weatherWindMeters(air)*(window.iskraExtremeNordost?.()||air<-.22?-1:1);
   let cover=0;
   for(let i=0;i<weights.length;i++)cover+=weights[i]*(weatherBriefTypes[i]?.[0]??0)/100;
   cover=clamp01(cover);
@@ -57789,7 +57861,7 @@ void main(){
   if(!busy&&tick-stamp>=31){
    stamp=tick;busy=true;
    const pose=skyObjectPose(now),b=night>.5?pose.moon:pose.sun;
-   const d={id,cover,time,x,storm:clamp01(weights[5]+weights[4]+weights[9]+weights[14]+weights[10]),snow:clamp01(cloudWetTone(weights)/4),
+   const d={id,cover,time,x,depthWind,storm:clamp01(weights[5]+weights[4]+weights[9]+weights[14]+weights[10]),snow:clamp01(cloudWetTone(weights)/4),
     orb:[b.x*1536/W,b.y*1024/H,night,clamp01((pose.sun.y-29)/34)*pose.sun.alpha],beam:b.alpha};
    try{if(!worker)start(d);else worker.postMessage(d)}catch(e){fail(e);return false}
   }
@@ -57824,7 +57896,7 @@ function paintMovingClouds(t,weights,night,q=ctx){
    if(!noHighWisps)paintExoticCloud(q,exoticCloudAt(now,weights,flow.lastStorm),sky,lit,opacity,quiet)
    paintThunderCloudGlow(q,t,weights,night,sky);q.restore()
    const {sun,moon,phase}=skyObjectPose(now)
-   paintAmbientSunshaft(sun,night,q,null,1-.94*sunshaftUnit(valleySunshaftLanes[1].light/.115))
+   if(sky107.stats().cover<.15)paintAmbientSunshaft(sun,night,q,null,1-.94*sunshaftUnit(valleySunshaftLanes[1].light/.115))
    paintAmbientSunshaft(moon,night,q,phase)
    paintCloudSunshafts(t,weights,night,q,sun);paintCloudLensFlare(t,weights,night,q,sun)
    return
