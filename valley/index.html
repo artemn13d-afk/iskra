@@ -38,13 +38,44 @@ float tileCloud(vec2 st,float tile){
  vec2 edge=smoothstep(vec2(0.),vec2(.09),min(st,1.-st));
  return textureLod(skyAtlas,(clamp(st,.004,.996)+vec2(mod(tile,2.),floor(tile*.5)))*vec2(.5,.25),0.).r*edge.x*edge.y;
 }
+// Turbulence is evaluated in the moving cloud's own UV space. Never add opacity to clear sky.
+float cloudCurl(vec2 p,float t){
+ vec2 a=mat2(.81,.586,-.586,.81)*p;
+ return .57*noise2(p+vec2(.45*t,-.64*t))+.29*noise2(a*2.08+vec2(-.73*t,.47*t))+.14*noise2(p*4.21+vec2(.6*t,.82*t))-.5;
+}
 float deck(vec2 p,float width,float height,float centre,float speed,float tile){
+ // Scale and offset are properties of a moving cell, never screen coordinates.
  float x=(p.x-windX*speed)/width+tile*.137;
+ float origin=floor(x/.54+.5);
  float sum=0.;
- for(int i=0;i<2;i++){
-  float t=x+float(i)*.5;
-  float r=hash21(vec2(floor(t),tile+float(i)*11.));
-  sum+=tileCloud(vec2(fract(t),.5+(p.y-centre+30.*(r-.5))/(height*(.84+.32*r))),tile)*(.59+.41*r);
+ for(int i=-1;i<=1;i++){
+   float id=origin+float(i);
+   vec2 seed=vec2(id+49.,tile*8.9+centre*.13);
+   float u=hash21(seed),v=hash21(seed+vec2(8.,23.));
+   float jitter=hash21(seed+vec2(18.,-7.));
+   float scaleX=.63+.74*u;
+   float local=(x-id*.54-(jitter-.5)*.19)/scaleX;
+   if(abs(local)>=.5)continue;
+   float scaleY=.62+.43*u+.29*v;
+   float lift=(v-.5)*height*.28;
+   float h=.5+(p.y-centre+lift)/(height*scaleY);
+   float flip=mod(id+tile,2.)<1.?1.:-1.;
+   float variant=tile;
+   if(tile==3.&&v>.68)variant=7.;
+   if(tile==7.&&v<.32)variant=3.;
+   vec2 st=vec2(.5+local*flip,h);
+   float mass=tileCloud(st,variant);
+   if(mass>.012 && (tile==3.||tile==7.||tile==6.) && speed!=1.){
+     float age=spanTime*.23+v*12.;
+     vec2 q=st*vec2(4.6,3.8)+seed;
+     float f=cloudCurl(q,age);
+     float g=cloudCurl(q.yx+vec2(3.2,6.7),age*.85);
+     float inner=smoothstep(.012,.30,mass);
+     vec2 disp=vec2(f*.113,g*.145)*inner;
+     float advected=tileCloud(st+disp,variant);
+     mass=mix(mass,advected,.82*inner)*(1.+.22*inner*(f-g));
+   }
+   sum+=mass*(.62+.37*jitter);
  }
  return sum;
 }
@@ -145,6 +176,37 @@ if(clouds>0. && mode.x>.5 && mode.y>.5){
 #ifdef SKY
 if(xy.y<360. && mode.x>.5){
  vec4 mt=mix(texture(skyDiffuse,xy/vec2(1536.,360.)),texture(ridgeTex,xy/vec2(1536.,360.)),direct);
+ // Atmospheric edge integration only on the ridge silhouette. Accumulate
+ // premultiplied samples, then divide by coverage to avoid dark/light halos.
+ // Pixels deep inside the terrain and the lower fade remain unmodified.
+ float weatherEdge=max(smoothstep(.57,.98,clouds),fm);
+ if(xy.y<193. && weatherEdge>.01){
+   vec2 ridgeUV=xy/vec2(1536.,360.);
+   vec2 deltaR=vec2(2.7+1.5*weatherEdge)/vec2(1536.,360.);
+   vec4 aa=vec4(texture(skyDiffuse,ridgeUV+vec2(deltaR.x,0.)).a,
+                texture(skyDiffuse,ridgeUV-vec2(deltaR.x,0.)).a,
+                texture(skyDiffuse,ridgeUV+vec2(0.,deltaR.y)).a,
+                texture(skyDiffuse,ridgeUV-vec2(0.,deltaR.y)).a);
+   float lo=min(min(aa.x,aa.y),min(aa.z,aa.w));
+   float hi=max(max(aa.x,aa.y),max(aa.z,aa.w));
+   if(max(hi,mt.a)-min(lo,mt.a)>.006){
+     vec3 weighted=mt.rgb*mt.a*.32;
+     float coverage=mt.a*.32;
+     for(int j=0;j<8;j++){
+       float phi=float(j)*.78539816;
+       vec2 at=ridgeUV+vec2(cos(phi),sin(phi))*deltaR;
+       vec4 v=mix(texture(skyDiffuse,at),texture(ridgeTex,at),direct);
+       weighted+=v.rgb*v.a*.085;coverage+=v.a*.085;
+     }
+     if(coverage>.001){
+       float edgeMix=weatherEdge*.83;
+       vec3 weightedBlend=mix(mt.rgb*mt.a,weighted,edgeMix);
+       mt.a=mix(mt.a,coverage,edgeMix);
+       mt.rgb=weightedBlend/max(mt.a,.001);
+     }
+   }
+ }
+
  vec2 q=(xy-orb.xy)/16.;
  float r=length(q), disk=1.-smoothstep(.93,1.,r);
  float lit=smoothstep(-.05,.05,q.x-(1.-2.*phase)*sqrt(max(0.,1.-q.y*q.y)));
