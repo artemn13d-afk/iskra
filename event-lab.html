@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.12"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.13"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -57440,7 +57440,7 @@ function paintCloudSunshafts(t,weights,night,q=ctx,sun=skyObjectPose(clockNow())
   const light=fadeValleySunshaft(lane,target,dt)*day
   if(light<sunshaftVisible)continue
   const width=Math.min(lane.width,54/aspect)
-  q.save();q.globalAlpha=alpha*light*.29
+  q.save();q.globalAlpha=alpha*light*.058
   if(drawForestLengthRay(q,sunshaftSprite(i),angle,sun.y,width,12))visible++
   q.restore()
  }
@@ -57708,14 +57708,20 @@ float gap108(float x){
  return exp(-column(q)*(2.5+clouds*2.7));
 }
 float shaft108(vec2 p,float rock,float relief,float blocked){
- float light=smoothstep(.15,.43,clouds)*(1.-smoothstep(.72,.97,clouds))*(1.-orb.z)*(1.-blocked)*clamp(beam,0.,1.);
- if(light<.001||p.y<38.||p.y>211.)return 0.;
+ float light=.18*smoothstep(.57,.74,clouds)*(1.-smoothstep(.85,.97,clouds))*(1.-orb.z)*(1.-blocked)*clamp(beam,0.,1.);
+ if(light<.001||p.y<39.||p.y>211.)return 0.;
  float delta=p.y-39.;
+ float reach=abs(p.x-orb.x);
+ light*=1.-smoothstep(80.+delta*1.35,205.+delta*2.25,reach);
+ if(light<.001)return 0.;
+ float exposed=0.;
+ for(int j=0;j<7;j++)exposed=max(exposed,texelFetch(discLight,ivec2(j,0),0).b);
+ light*=1.-smoothstep(.004,.028,exposed);
  float lateral=(768.-orb.x)/680.;
  float slope=lateral*1.35+(p.x-768.)*.00045;
  float x=p.x-delta*slope;
  if(x<0.||x>1535.)return 0.;
- float pen=2.+delta*.045;
+ float pen=3.5+delta*.069;
  float hole=0.;
  for(int i=-2;i<=2;i++){
    int at=int(clamp(x+float(i)*pen,0.,1535.))+1;
@@ -57727,7 +57733,13 @@ float shaft108(vec2 p,float rock,float relief,float blocked){
 }
 
 void main(){
- if(gapPass){outColor=vec4(0.,gap108(gl_FragCoord.x-1.),0.,1.);return;}
+ if(gapPass){
+   float j=floor(gl_FragCoord.x);
+   vec2 point=vec2(gl_FragCoord.x-1.,39.);
+   if(j<7.)point=orb.xy+vec2(cos(j*2.39996),sin(j*2.39996))*sqrt(j)*6.;
+   float transmission=exp(-column(point)*(2.5+clouds*2.7));
+   outColor=vec4(0.,j<7.?0.:transmission,transmission,1.);return;
+ }
  bool nearLayer=gl_FragCoord.y<212.;
  vec2 xy=vec2(gl_FragCoord.x,(nearLayer?212.:424.)-gl_FragCoord.y);
  float amber=orb.w*(1.-orb.z);
@@ -57807,7 +57819,7 @@ void main(){
     if(d.photo)init(d.photo,d.rock);
     g.uniform1f(loc.rollAmount,.10+.15*Math.min(1,Math.max(0,Number(d.cover)||0)));g.uniform1f(loc.clouds,d.cover);g.uniform1f(loc.windX,d.x);g.uniform1f(loc.depthWind,d.depthWind);g.uniform1f(loc.spanTime,d.time);
     g.uniform4fv(loc.orb,d.orb);g.uniform1f(loc.beam,d.beam);g.uniform4f(loc.flowData,d.heading,0,d.snow,d.storm);
-    if(d.cover>.15&&d.cover<.97&&d.orb[2]<1.&&d.beam>0){
+    if(d.cover>.57&&d.cover<.97&&d.orb[2]<1.&&d.beam>0){
      g.uniform1i(loc.discLight,0);g.uniform1i(loc.gapPass,1);
      g.bindFramebuffer(g.FRAMEBUFFER,fb);g.viewport(0,0,1537,1);g.drawArrays(g.TRIANGLES,0,3)
     }
@@ -57896,9 +57908,9 @@ function paintMovingClouds(t,weights,night,q=ctx){
    if(!noHighWisps)paintExoticCloud(q,exoticCloudAt(now,weights,flow.lastStorm),sky,lit,opacity,quiet)
    paintThunderCloudGlow(q,t,weights,night,sky);q.restore()
    const {sun,moon,phase}=skyObjectPose(now)
-   if(sky107.stats().cover<.15)paintAmbientSunshaft(sun,night,q,null,1-.94*sunshaftUnit(valleySunshaftLanes[1].light/.115))
+
    paintAmbientSunshaft(moon,night,q,phase)
-   paintCloudSunshafts(t,weights,night,q,sun);paintCloudLensFlare(t,weights,night,q,sun)
+   paintCloudLensFlare(t,weights,night,q,sun)
    return
   }
  }
