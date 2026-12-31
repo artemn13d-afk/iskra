@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.11"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.12"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -57581,10 +57581,19 @@ float cloudCurl(vec2 p,float t){
  vec2 a=mat2(.81,.586,-.586,.81)*p;
  return .57*noise2(p+vec2(.45*t,-.64*t))+.29*noise2(a*2.08+vec2(-.73*t,.47*t))+.14*noise2(p*4.21+vec2(.6*t,.82*t))-.5;
 }
+
+float formation114(vec2 p){
+ return smoothstep(0.,1.,flowData.w);
+}
+// Expand the interior of each advected cell, keeping the support edge fixed.
+vec2 swell114(vec2 q,float f){
+ vec2 edge=smoothstep(vec2(.19),vec2(.5),abs(q));
+ return q*(1.-vec2(.32,.43)*f*(1.-edge));
+}
 float deck(vec2 p,float width,float height,float centre,float speed,float tile){
  // Scale and offset are properties of a moving cell, never screen coordinates.
  float x=(p.x-windX*speed)/width+tile*.137;
- float origin=floor(x/.54+.5);
+ float growth=formation114(p);float origin=floor(x/.54+.5);
  float sum=0.;
  for(int i=-1;i<=1;i++){
    float id=origin+float(i);
@@ -57601,7 +57610,7 @@ float deck(vec2 p,float width,float height,float centre,float speed,float tile){
    float variant=tile;
    if(tile==3.&&v>.68)variant=7.;
    if(tile==7.&&v<.32)variant=3.;
-   vec2 st=vec2(.5+local*flip,h);
+   vec2 st=.5+swell114(vec2(local*flip,h-.5),growth*(.68+.32*u));
    float mass=tileCloud(st,variant);
    if(rollAmount>0. && (tile==3.||tile==7.||tile==6.||tile==5.) && !(speed==1.&&width==663.)){
      // Eddies move with each cloud. Deform its source UVs rather than growing
@@ -57644,7 +57653,7 @@ float perspectiveBank(vec2 p,float rate,float offset,float tile){
    vec2 local=(grid-id)/vec2(1.38+.58*r,1.32+.54*hash21(id+7.13));
    local.x*=r>.52?-1.:1.;
    local.y+=.05*sin(local.x*7.+r*15.+spanTime*.09)*clamp(rollAmount,.10,.25);
-   vec2 st=local+.5;
+   vec2 st=.5+swell114(local,formation114(p)*(.64+.36*r));
    if(min(st.x,st.y)>0.&&max(st.x,st.y)<1.)sum+=tileCloud(st,r<.35?6.:tile)*(.57+.59*r);
  }
  return sum;
@@ -57658,7 +57667,7 @@ float towardColumn(vec2 p){
  float upper=perspectiveBank(p,.52,-817.,5.)*(1.-smoothstep(45.,130.,p.y));
  return smoothstep(.0,.45,clouds)*(.52*high+.52*mid*(.13+.84*clouds)+(.36+.35*clouds)*farBank+.75*upper)+smoothstep(.54,1.,clouds)*(.34+.87*low);
 }
-float column(vec2 p){
+float existing114(vec2 p){
  if(flowData.x==1.)return towardColumn(p);
  float thin=1.-smoothstep(.42,.91,clouds);
  float high=thin>0.?deck(p,802.,125.,16.,1.61,0.)*.47*thin:0.;
@@ -57668,13 +57677,11 @@ float column(vec2 p){
  float low=clouds>.54?deck(p,528.,223.,80.,.94,7.):0.;
  return smoothstep(.0,.45,clouds)*(high+.56*farBank+.61*intermediate+.74*closeBank)+smoothstep(.54,1.,clouds)*(.34+.87*low);
 }
-float frontOffset(vec2 p,float progress){
- float side=flowData.x==2.?1536.-p.x:p.x;
- return side-(progress*1.72-.16)*1536.;
-}
-float frontMask(vec2 p,float progress){
- float x=frontOffset(p,progress);
- return 1.-smoothstep(-128.,118.,x-.004*(p.y-95.)*(p.y-95.));
+
+float column(vec2 p){
+ float base=existing114(p);
+ float f=formation114(p);
+ return base*(1.+f*(1.15+1.55*(1.-clouds)))+f*.42*smoothstep(.005,.24,base);
 }
 // Limit in world pixels: the lower edge stays at 18% at every CSS size.
 const float cloudLimit=184.;
@@ -57685,14 +57692,11 @@ float lowOpacity(vec2 xy,float coverF,out float billowLow){
    float trailLow=toward?deck(xy,545.,121.,137.,1.61,2.):deck(xy,351.,135.,126.,.41,2.);
    billowLow=toward?deck(xy+vec2(91.,8.),357.,148.,153.,2.05,3.):deck(xy+vec2(91.,8.),561.,193.,92.,.97,3.);
    float dense=smoothstep(.57,.94,max(clouds,coverF));
-   float wrap=dense>0.?(toward?perspectiveBank(xy,.83,1396.,7.):deck(xy+vec2(1396.,0.),827.,275.,45.,1.75,7.)):0.;
-   float fringe=smoothstep(52.,100.,xy.y)*cloudBand(xy.y);
-   float gaps=smoothstep(.09,.50,trailLow+.48*billowLow);
-   float veil=fringe*lowStrength*mix(.08,.84,gaps)*min(1.,.51*trailLow+.78*billowLow);
-   float mass=1.24*wrap+.24*trailLow+.13*billowLow;
-   float peak=dense*cloudBand(xy.y)*smoothstep(18.,68.,xy.y)*smoothstep(.15,.55,mass);
-   billowLow=mix(billowLow,wrap,dense);
-   return 1.-(1.-veil*(1.-.54*dense))*(1.-peak);
+   float mass=.54*trailLow+.85*billowLow;
+   float fringe=smoothstep(18.,80.,xy.y)*cloudBand(xy.y);
+   float veil=fringe*lowStrength*(1.-exp(-mass*(.92+1.15*dense)));
+   billowLow=mass;
+   return veil*(.68+.24*dense);
 
 }
 
@@ -57773,33 +57777,12 @@ void main(){
    rainSky+=vec3(.125,.118,.10)*exp(-r*.069)*beam;
    rainSky*=mix(vec3(1.),vec3(1.,.72,.59),amber);
    rainSky*=1.-.77*orb.z;
-   vapor=mix(vapor,rainSky,thickAir);
+   float formed=formation114(xy);
+   float depth114=smoothstep(.08,3.8,mass);
+   vec3 body114=mix(vec3(.64,.74,.87),vec3(.09,.145,.245),.66*depth114+.34*smoothstep(8.,168.,xy.y));
+   body114+=vec3(.25,.095,-.025)*amber*(1.-depth114)+.075*(rim-.35)+.14*snowy;
+   vapor=mix(mix(vapor,rainSky,thickAir),body114*(1.-.77*orb.z),formed*.91);
    vapor=clamp(mix(vec3(dot(vapor,vec3(.213,.715,.072))),vapor,1.14)+(.5-vapor)*(-.09)*(1.-orb.z),.0,1.);
-   if(fm>.001){
-     float travel=windX*2.;
-     float x=xy.x-travel;
-     float driftHigh=x-.17*travel;
-     float driftMid=x+.07*travel;
-     float driftLow=x+.24*travel;
-     vec2 top=vec2(driftHigh,xy.y);
-     vec2 middle=vec2(driftMid,xy.y);
-     vec2 lower=vec2(driftLow,xy.y);
-     float upper=deck(top,734.,442.,30.,0.,6.);
-     float billow=deck(middle,557.,308.,61.,0.,3.);
-     float lowerBank=deck(lower,493.,248.,105.,0.,7.);
-     float body=.46*upper+.67*billow+.65*lowerBank;
-     float span=-160.;
-     float edge=1.-smoothstep(-146.,115.,span);
-     float underside=smoothstep(42.,165.,xy.y+26.*lowerBank);
-     float highlight=clamp(.17+.37*upper+.42*billow+.20*lowerBank,0.,1.);
-     float lit=clamp(.44+.30*upper+.34*billow-.34*lowerBank-.24*underside,0.,1.);
-     lit=mix(lit,.54+.31*highlight-.22*underside,smoothstep(-124.,70.,span));
-     vec3 thunder=mix(vec3(.055,.085,.15),vec3(.69,.76,.875),smoothstep(.12,.92,lit));
-     thunder+=vec3(.15,.10,.045)*amber*(1.-underside);
-     thunder+=.18*snowy;
-     vapor=mix(vapor,thunder*(1.-orb.z*.74),fm);
-     trans*=1.-.94*fm;
-   }
    float a=(1.-trans)*cloudBand(xy.y);
    outColor=vec4(vapor*a,a);
 }`);

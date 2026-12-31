@@ -54,10 +54,34 @@ float cloudCurl(vec2 p,float t){
  vec2 a=mat2(.81,.586,-.586,.81)*p;
  return .57*noise2(p+vec2(.45*t,-.64*t))+.29*noise2(a*2.08+vec2(-.73*t,.47*t))+.14*noise2(p*4.21+vec2(.6*t,.82*t))-.5;
 }
+float frontOffset(vec2 p,float progress){
+ if(flowData.x==1.){
+   // An advancing bank grows from the skyline; z matches perspectiveBank.
+   float z=178./max(64.,264.-min(162.,p.y));
+   float lateral=(p.x-768.)/768.;
+   float distanceToEdge=1.76-z+.27*lateral*lateral+.067*sin(p.x*.018)+.042*sin(p.x*.039)+.028*cos(p.x*.071);
+   return (distanceToEdge-(progress*2.00-.23))*1110.;
+ }
+ float side=flowData.x==2.?1536.-p.x:p.x;
+ return side-(progress*1.72-.16)*1536.;
+}
+float frontMask(vec2 p,float progress){
+ float x=frontOffset(p,progress);
+ return 1.-smoothstep(-480.,430.,x-.004*(p.y-95.)*(p.y-95.));
+}
+
+float formation114(vec2 p){
+ return flowData.w>.5?smoothstep(0.,.26,flowData.z)*frontMask(p,flowData.z):0.;
+}
+// Expand the interior of each advected cell, keeping the support edge fixed.
+vec2 swell114(vec2 q,float f){
+ vec2 edge=smoothstep(vec2(.19),vec2(.5),abs(q));
+ return q*(1.-vec2(.32,.43)*f*(1.-edge));
+}
 float deck(vec2 p,float width,float height,float centre,float speed,float tile){
  // Scale and offset are properties of a moving cell, never screen coordinates.
  float x=(p.x-windX*speed)/width+tile*.137;
- float origin=floor(x/.54+.5);
+ float growth=formation114(p);float origin=floor(x/.54+.5);
  float sum=0.;
  for(int i=-cellRadius;i<=cellRadius;i++){
    float id=origin+float(i);
@@ -74,7 +98,7 @@ float deck(vec2 p,float width,float height,float centre,float speed,float tile){
    float variant=tile;
    if(tile==3.&&v>.68)variant=7.;
    if(tile==7.&&v<.32)variant=3.;
-   vec2 st=vec2(.5+local*flip,h);
+   vec2 st=.5+swell114(vec2(local*flip,h-.5),growth*(.68+.32*u));
    float mass=tileCloud(st,variant);
    if(rollAmount>0. && (tile==3.||tile==7.||tile==6.||tile==5.) && !(speed==1.&&width==663.)){
      // Eddies move with each cloud. Deform its source UVs rather than growing
@@ -117,12 +141,12 @@ float perspectiveBank(vec2 p,float rate,float offset,float tile){
    vec2 local=(grid-id)/vec2(1.38+.58*r,1.32+.54*hash21(id+7.13));
    local.x*=r>.52?-1.:1.;
    local.y+=.05*sin(local.x*7.+r*15.+spanTime*.09)*clamp(rollAmount,.10,.25);
-   vec2 st=local+.5;
+   vec2 st=.5+swell114(local,formation114(p)*(.64+.36*r));
    if(min(st.x,st.y)>0.&&max(st.x,st.y)<1.)sum+=tileCloud(st,r<.35?6.:tile)*(.57+.59*r);
  }
  return sum;
 }
-float column(vec2 p){
+float existing114(vec2 p){
  bool toward=flowData.x==1.;
  float thin=1.-smoothstep(.42,.91,clouds);
  float light=smoothstep(.0,.45,clouds),storm=smoothstep(.54,1.,clouds);
@@ -156,20 +180,11 @@ float column(vec2 p){
  }
  return mass;
 }
-float frontOffset(vec2 p,float progress){
- if(flowData.x==1.){
-   // An advancing bank grows from the skyline; z matches perspectiveBank.
-   float z=178./max(64.,264.-min(162.,p.y));
-   float lateral=(p.x-768.)/768.;
-   float distanceToEdge=1.76-z+.27*lateral*lateral+.067*sin(p.x*.018)+.042*sin(p.x*.039)+.028*cos(p.x*.071);
-   return (distanceToEdge-(progress*2.00-.23))*1110.;
- }
- float side=flowData.x==2.?1536.-p.x:p.x;
- return side-(progress*1.72-.16)*1536.;
-}
-float frontMask(vec2 p,float progress){
- float x=frontOffset(p,progress);
- return 1.-smoothstep(-128.,118.,x-.004*(p.y-95.)*(p.y-95.));
+
+float column(vec2 p){
+ float base=existing114(p);
+ float f=formation114(p);
+ return base*(1.+f*(1.15+1.55*(1.-clouds)))+f*.42*smoothstep(.005,.24,base);
 }
 // Limit in world pixels: the lower edge stays at 18% at every CSS size.
 const float cloudLimit=184.;
@@ -180,14 +195,11 @@ float lowOpacity(vec2 xy,float coverF,out float billowLow){
    float trailLow=deck(xy,toward?545.:351.,toward?121.:135.,toward?137.:126.,toward?1.61:.41,2.);
    billowLow=deck(xy+vec2(91.,8.),toward?357.:561.,toward?148.:193.,toward?153.:92.,toward?2.05:.97,3.);
    float dense=smoothstep(.57,.94,max(clouds,coverF));
-   float wrap=dense>0.?(toward?perspectiveBank(xy,.83,1396.,7.):deck(xy+vec2(1396.,0.),827.,275.,45.,1.75,7.)):0.;
-   float fringe=smoothstep(52.,100.,xy.y)*cloudBand(xy.y);
-   float gaps=smoothstep(.09,.50,trailLow+.48*billowLow);
-   float veil=fringe*lowStrength*mix(.08,.84,gaps)*min(1.,.51*trailLow+.78*billowLow);
-   float mass=1.24*wrap+.24*trailLow+.13*billowLow;
-   float peak=dense*cloudBand(xy.y)*smoothstep(18.,68.,xy.y)*smoothstep(.15,.55,mass);
-   billowLow=mix(billowLow,wrap,dense);
-   return 1.-(1.-veil*(1.-.54*dense))*(1.-peak);
+   float mass=.54*trailLow+.85*billowLow;
+   float fringe=smoothstep(18.,80.,xy.y)*cloudBand(xy.y);
+   float veil=fringe*lowStrength*(1.-exp(-mass*(.92+1.15*dense)));
+   billowLow=mass;
+   return veil*(.68+.24*dense);
 
 }
 
@@ -234,8 +246,8 @@ void main(){
      float ang=float(j)*2.39996;
      vec2 ray=orb.xy+vec2(cos(ang),sin(ang))*sqrt(float(j))*6.;
      float cloudDepth=column(ray)*(2.5+clouds*2.7);
-     float cover=flowData.w>.5?frontMask(ray,flowData.z):0.;
-     float lowMass;float frontOpacity=ray.y>18.?lowOpacity(ray,cover,lowMass):0.;flux+=exp(-cloudDepth-4.2*cover)*(1.-frontOpacity);
+     float cover=formation114(ray);
+     float lowMass;float frontOpacity=ray.y>18.?lowOpacity(ray,cover,lowMass):0.;flux+=exp(-cloudDepth)*(1.-frontOpacity);
    }
    outColor=vec4(flux,0.,0.,1.);
    return;
@@ -271,7 +283,7 @@ float veil=0.;
  float fm=0.,landF=0.;
  if(flowData.w>.5&&mode.x>.5){
 #ifdef SKY
-   if(xy.y<360.)fm=frontMask(xy,phaseF);
+   if(xy.y<360.)fm=formation114(xy);
 #endif
    float path=flowData.x==1.?clamp((xy.y-145.)/879.,0.,1.):(flowData.x==2.?1.-uv.x:uv.x);
    landF=smoothstep(-.12,.12,phaseF*2.2-.84-path+.08*sin(uv.x*9.+uv.y*5.));
@@ -368,44 +380,14 @@ if(xy.y<360. && mode.x>.5){
    rainSky+=vec3(.125,.118,.10)*exp(-r*.069)*beam;
    rainSky*=mix(vec3(1.),vec3(1.,.72,.59),amber);
    rainSky*=1.-.77*orb.z;
-   vapor=mix(vapor,rainSky,thickAir);
+   float formed=formation114(xy);
+   float depth114=smoothstep(.08,3.8,mass);
+   vec3 body114=mix(vec3(.64,.74,.87),vec3(.09,.145,.245),.66*depth114+.34*smoothstep(8.,168.,xy.y));
+   body114+=vec3(.25,.095,-.025)*amber*(1.-depth114)+.075*(rim-.35)+.14*float(snowy);
+   vapor=mix(mix(vapor,rainSky,thickAir),body114*(1.-.77*orb.z),formed*.91);
    vapor=clamp(mix(vec3(dot(vapor,vec3(.213,.715,.072))),vapor,1.14)+(.5-vapor)*(-.09)*(1.-orb.z),.0,1.);
    sky=mix(vapor,sky,trans);
    sky+=amber*vec3(1.,.58,.22)*(.46*exp(-r*.53)+.13*halo)*exp(-mass*2.7);
- }
- if(xy.y<cloudLimit && flowData.w>.5 && mt.a<1.){
-   float xf=frontOffset(xy,phaseF);
-   // Leading edge is the optical depth of the moving layers, not a cut-out.
-   if(xf<238.){
-     float travel=phaseF*2641.92+flowData.y;
-     bool intoView=flowData.x==1.;
-     float x=xf-flowData.y;
-     float driftMid=x+.07*travel;
-     float upper,billow,lowerBank;
-     if(intoView){
-       // Match the phase and scale of each free cloud deck; never wrap a row of sprites.
-       upper=perspectiveBank(xy,.52,-817.,5.);
-       billow=perspectiveBank(xy,.83,1396.,7.);
-       lowerBank=perspectiveBank(xy,.22,343.,2.);
-       driftMid=(xy.x-768.)*178./max(64.,264.-xy.y)-windX*.12;
-     }else{
-       upper=deck(vec2(x-.17*travel,xy.y),734.,442.,30.,0.,6.);
-       billow=deck(vec2(driftMid,xy.y),557.,308.,61.,0.,3.);
-       lowerBank=deck(vec2(x+.24*travel,xy.y),493.,248.,105.,0.,7.);
-     }
-     float body=.46*upper+.67*billow+.65*lowerBank;
-     float lip=clamp(195.*(body-.45)+12.*sin(driftMid*.022)+.25*(xy.y-85.),-85.,120.);
-     float span=xf-lip;
-     float edge=1.-smoothstep(-146.,115.,span);
-     float underside=smoothstep(42.,165.,xy.y+26.*lowerBank);
-     float highlight=clamp(.17+.37*upper+.42*billow+.20*lowerBank,0.,1.);
-     float lit=clamp(.44+.30*upper+.34*billow-.34*lowerBank-.24*underside,0.,1.);
-     lit=mix(lit,.54+.31*highlight-.22*underside,smoothstep(-124.,70.,span));
-     vec3 thunder=mix(vec3(.055,.085,.15),vec3(.69,.76,.875),smoothstep(.12,.92,lit));
-     thunder+=vec3(.15,.10,.045)*amber*(1.-underside);
-     if(snowy)thunder+=.18;
-     sky=mix(sky,thunder*(1.-orb.z*.74),edge*(1.-.15*(1.-edge)));
-   }
  }
  sky=mix(clearSky,sky,cloudBand(xy.y));
  vec3 base=mix(sky,result,smoothstep(232.,278.,xy.y));
