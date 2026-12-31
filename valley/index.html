@@ -4,7 +4,7 @@
 nav{justify-content:center;gap:7px;padding:7px}strong{margin-right:8px}.meteo{background:#192629;margin-bottom:6px}#status{color:#ffd694;min-width:16ch}#advance{width:min(20vw,220px)}@media(max-height:500px){nav{font-size:12px;padding:3px;gap:4px}button,select{padding:3px 6px}strong{display:none}input{width:75px}section{width:min(100%,108vh)}}
 </style>
 <main><nav><strong>ИСКРА · ДОЛИНА</strong><select id=s><option>Весна<option selected>Лето<option>Осень<option>Зима</select><label><output id=h></output><input id=t type=range min=0 max=1439 value=299></label><button id=dawn>Рассвет</button><button id=noon>День</button><button id=dusk>Закат</button><button id=night>Полночь</button><label>Луна<input id=moon type=range min=0 max=100 value=100><output id=m></output></label><label>Облака<input type=range id=cloud min=0 max=100 value=48><output id=density style="width:4ch">48%</output></label><button id=wind aria-pressed=true>Ветер</button></nav>
-<nav class="meteo"><select id=dir aria-label="Направление ветра"><option value="1">К экрану</option><option value="-1">От экрана</option><option value="0">Слева направо</option><option value="2">Справа налево</option></select>
+<nav class="meteo"><select id=dir aria-label="Направление ветра"><option value="0">Слева направо</option><option value="2">Справа налево</option></select>
 <select id=kind aria-label="Погода"><option value="1">Дождевой фронт</option><option value="2">Грозовой фронт</option><option value="3">Снежный фронт</option><option value="0">Без фронта</option></select>
 <button id=audioBtn aria-pressed=true>Гром</button><button id=again>Сначала</button><label>Фронт<input id=advance aria-label="Положение фронта" type=range min=0 max=1000 value=0></label><output id=status></output></nav>
 <section><canvas id=world width=1536 height=1024></canvas><canvas id=front width=1536 height=1024></canvas></section>
@@ -13,11 +13,11 @@ nav{justify-content:center;gap:7px;padding:7px}strong{margin-right:8px}.meteo{ba
 const data=["../meadow-wide-v1/spring-plate.webp","spring-data.webp","../meadow-wide-v1/summer-plate.webp","summer-data.webp","../meadow-wide-v1/autumn-plate.webp","autumn-data.webp","../meadow-wide-v1/winter-plate.webp","winter-data.webp","ground-alpha.png","../dawn-well-v87.webp","../dawn/views/man2.webp","../dawn/skyforms.webp"],by=id=>document.getElementById(id),on=id=>by(id).getAttribute('aria-pressed')==='true',W=1536,H=1024;
 const layer=()=>Object.assign(document.createElement('canvas'),{width:W,height:H}).getContext('2d'),cast=layer(),path=layer(),front=by('front').getContext('2d'),gl=by('world').getContext('webgl2',{alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:true})
 if(!gl)throw Error(by('tip').textContent='Для просмотра нужен WebGL2')
-const p=gl.createProgram()
+let p
 function shader(type,src){let a=gl.createShader(type);gl.shaderSource(a,src);gl.compileShader(a);if(!gl.getShaderParameter(a,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(a));gl.attachShader(p,a)}
-shader(gl.VERTEX_SHADER,`#version 300 es
-void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`)
-shader(gl.FRAGMENT_SHADER,`#version 300 es
+const vertex=`#version 300 es
+void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`
+const fragment=`#version 300 es
 precision highp float;
 uniform sampler2D ridgeTex,skyDiffuse,discLight;uniform bool probeLight;uniform vec4 orb;uniform float clouds;uniform sampler2D plate,maps,mask,shadow,trail;
 uniform vec3 tint,sun;
@@ -27,15 +27,6 @@ uniform sampler2D skyAtlas;
 uniform float windX,beam;
 uniform vec4 flowData;
 uniform float spanTime;uniform vec3 flash;uniform vec4 arcData;
-vec2 projectAir(vec2 pt,float speed){
- // Smooth depth travel with finite shear: never turn cloud bodies into radial streaks.
- // Unlike x/depth(y), this has a bounded, near-unit Jacobian over the visible sky.
- float facing=abs(flowData.x)==1.?1.:0.;
- float t=flowData.y*speed;
- float k=1.+.09*cos(spanTime*.043+speed);
- float offset=18.*sin(spanTime*.03+speed);
- return mix(pt,vec2(768.+(pt.x-768.)*k+offset,pt.y*k+t),facing);
-}
 // A continuous seed-changing moisture field (no discrete cloud replacements).
 float hash21(vec2 a){vec3 p=fract(vec3(a.xyx)*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
 float noise2(vec2 a){
@@ -43,7 +34,7 @@ float noise2(vec2 a){
  return mix(mix(hash21(i),hash21(i+vec2(1,0)),u.x),mix(hash21(i+vec2(0,1)),hash21(i+1.),u.x),u.y);
 }
 float weatherField(vec2 pt){
- pt=projectAir(pt,.65);float age=spanTime*.024;
+ float age=spanTime*.024;
  vec2 p=pt/vec2(390.,106.)+vec2(-windX*.003,.15);
  float seed=noise2(p*.65+vec2(age*.4,age*.51));
  return noise2(p+vec2(seed*.56,age*.7))*.67+noise2(p*1.93+vec2(age*.6,-age*.8))*.33;
@@ -51,19 +42,7 @@ float weatherField(vec2 pt){
 // Puffs change their volume and gradually connect when humidity rises.
 float puff(vec2 pt,float span,float y,float depth,float speed,float tile,float age);
 float bank(vec2 pt,float span,float y,float depth,float speed,float tile){
- pt=projectAir(pt,speed);
- float age=spanTime*.065;
- if(abs(flowData.x)==1.){
-   float yc=(pt.y-y)/depth;
-   float strip=floor(yc+.5);
-   vec2 local=vec2(pt.x+strip*span*.327,pt.y-strip*depth);
-   float massA=puff(local,span,y,depth,speed,tile,age);
-   float side=sign(yc-strip);
-   vec2 nextPt=local+side*vec2(span*.327,-depth);
-   float weight=.5*smoothstep(.22,.5,abs(yc-strip));
-   return mix(massA,puff(nextPt,span,y,depth,speed,tile,age),weight);
- }
- return puff(pt,span,y,depth,speed,tile,age);
+ return puff(pt,span,y,depth,speed,tile,spanTime*.065);
 }
 float puff(vec2 pt,float span,float y,float depth,float speed,float tile,float age){
  float flow=(pt.x-speed*windX)/span;
@@ -79,7 +58,8 @@ float puff(vec2 pt,float span,float y,float depth,float speed,float tile,float a
    vec2 st=vec2(fract(x),.5+pos.y/(.76+.55*rng));
    st.x+=(warp-.5)*.24;st.y+=(warp2-.5)*.14;
    vec2 clip=smoothstep(vec2(0.),vec2(.15),min(st,1.-st));
-   float val=texture(skyAtlas,(clamp(st,.004,.996)+vec2(mod(choice,2.),floor(choice*.5)))*vec2(.5,.25)).r;
+   if(clip.x*clip.y==0.)continue;
+   float val=textureLod(skyAtlas,(clamp(st,.004,.996)+vec2(mod(choice,2.),floor(choice*.5)))*vec2(.5,.25),0.).r;
    float growth=.38+.62*noise2(vec2(cell*.67+tile,age*.75+rng*8.));
    float edge=smoothstep(0.,.16,min(fract(x),1.-fract(x)));total+=val*clip.x*clip.y*growth*edge;
  }
@@ -92,14 +72,14 @@ float column(vec2 pos){
  vec2 silk=pos+vec2(0.,13.*sin(pos.x*.003+spanTime*.041)+6.*noise2(pos/95.));
  float high=(bank(silk,1370.,32.,82.,.23,0.)*.54+bank(silk,1050.,54.,55.,.33,1.)*.37)*(1.-smoothstep(37.,94.,pos.y));
  float low=(bank(pos,420.,102.,200.,1.,3.)+bank(pos,570.,72.,240.,1.24,4.))*(.22+.78*smoothstep(8.,74.,pos.y));
- float storm=bank(pos,650.,23.,390.,1.51,7.)+bank(pos,610.,99.,372.,1.72,6.);
+ float storm=thick==0.?0.:bank(pos,650.,23.,390.,1.51,7.)+bank(pos,610.,99.,372.,1.72,6.);
  float detail=noise2(pos/vec2(75.,35.)+vec2(-windX*.012,windX*.002));
  float vapor=cover*(.045+mid*.105)*smoothstep(.0,.27,detail+moisture*.25)*(1.-smoothstep(110.,215.,pos.y));
  return w*(high*(.65-.45*thick)+low*(.14+mid*.64)*(1.-.72*thick)+vapor)*mix(.2,1.0,cover)+thick*(.48+storm*1.65+cover*.30);
 }
 float frontMask(vec2 p,float progress){
  float x=p.x/1536.,y=p.y/185.;
- float dist=flowData.x==1.?1.-y:flowData.x==-1.?y:flowData.x==2.?1.-x:x;
+ float dist=flowData.x==2.?1.-x:x;
  float wave=(noise2(p/vec2(160.,115.)+vec2(-windX*.003,spanTime*.07))-.5)*.51+(noise2(p/vec2(51.,48.)-spanTime*.023)-.5)*.18;
  return smoothstep(-.13,.13,progress*1.9-.3-dist+wave);
 }
@@ -112,7 +92,13 @@ float drops(vec2 p,float size,float speed,bool snow){
 }
 out vec4 outColor;
 void main(){
- if(probeLight){
+
+#ifdef PROBE
+ {
+   if(gl_FragCoord.x>=1.){
+    float wall=flowData.w>.5?frontMask(vec2(gl_FragCoord.x-1.,135.),flowData.z-.18)*smoothstep(.28,.56,flowData.z):0.;
+    outColor=vec4(wall,0.,0.,1.);return;
+   }
    float flux=0.;
    for(int j=0;j<7;j++){
      float ang=float(j)*2.39996;
@@ -124,6 +110,8 @@ void main(){
    outColor=vec4(vec3(.032+.968*flux/7.*(1.-smoothstep(.42,1.,clouds)*.97)),1.);
    return;
  }
+
+#else
  float direct=texelFetch(discLight,ivec2(0),0).r;
 vec2 sz=vec2(1536.,1024.),xy=vec2(gl_FragCoord.x,1024.-gl_FragCoord.y),uv=xy/sz;
 float a=texture(mask,uv).r;
@@ -150,8 +138,10 @@ float veil=0.;
  bool snowy=flowData.w>2.5;
  float fm=0.,landF=0.;
  if(flowData.w>.5&&mode.x>.5){
+#ifdef SKY
    if(xy.y<360.)fm=frontMask(xy,phaseF);
-   float path=flowData.x==1.?uv.y:flowData.x==-1.?1.-uv.y:flowData.x==2.?1.-uv.x:uv.x;
+#endif
+   float path=flowData.x==2.?1.-uv.x:uv.x;
    landF=smoothstep(-.12,.12,phaseF*2.2-.84-path+.08*sin(uv.x*9.+uv.y*5.));
  }
 if(clouds>0. && mode.x>.5 && mode.y>.5){
@@ -159,6 +149,8 @@ if(clouds>0. && mode.x>.5 && mode.y>.5){
  veil=smoothstep(.58-clouds*.43,.89-clouds*.40,weatherField(proj))*clouds;
  result*=1.-.12*veil;
 }
+
+#ifdef SKY
 if(xy.y<360. && mode.x>.5){
  vec4 mt=mix(texture(skyDiffuse,xy/vec2(1536.,360.)),texture(ridgeTex,xy/vec2(1536.,360.)),direct);
  vec2 q=(xy-orb.xy)/16.;
@@ -183,7 +175,7 @@ if(xy.y<360. && mode.x>.5){
  sky=mix(sky,vec3(.65,.69,.74)*(1.-orb.z*.79),clouds*clouds*.72);
  vec3 shine=mix(vec3(1.,.74,.35),vec3(.68,.81,1.),orb.z);
  sky+=shine*beam*(.54*exp(-r*.36)+.125*exp(-r*.061)+disk*mix(1.7,lit*1.65,orb.z));
- if(clouds>0.){
+ if(clouds>0. && mt.a<1.){
    float mass=column(xy);
    float trans=exp(-mass*(2.5+clouds*2.7));
    vec3 norm=normalize(vec3(-dFdx(mass)*5.,dFdy(mass)*5.,1.));
@@ -206,8 +198,8 @@ if(xy.y<360. && mode.x>.5){
    sky=mix(vapor,sky,trans);
    sky+=amber*vec3(1.,.58,.22)*(.46*exp(-r*.53)+.13*halo)*exp(-mass*2.7);
  }
- if(fm>0.){
-   vec2 air=projectAir(xy,1.15);
+ if(fm>0. && mt.a<1.){
+   vec2 air=xy;
    // Three photographic cumulus/layered-storm bands with different speeds,
    // condensed into a continuous volume. Their own gradients drive scattering.
    float tall=bank(xy,510.,55.,330.,.76,6.);
@@ -236,9 +228,10 @@ if(xy.y<360. && mode.x>.5){
  result+=shine*strength*direct*.14*exp(-r*.29);
  result+=amber*direct*(1.-fm)*vec3(.25,.136,.047)*exp(-length((xy-orb.xy)/vec2(294.,57.)))*mt.a;
 }
+#endif
 if(flowData.w>.5&&mode.x>.5){
   result*=mix(vec3(1.),vec3(.56,.64,.76),landF*smoothstep(80.,225.,xy.y));
-  float wall=frontMask(vec2(xy.x,135.),phaseF-.18)*smoothstep(.28,.56,phaseF);
+  float wall=texelFetch(discLight,ivec2(int(xy.x)+1,0),0).r;
   float veilF=wall*exp(-abs(xy.y-215.)*.008)*(.24+.27*noise2(vec2((xy.x-xy.y*.22)*.032,spanTime*.32)));
   result=mix(result,vec3(.54,.62,.71)*(1.-orb.z*.76),veilF);
   float rain=smoothstep(.64,.84,phaseF);
@@ -250,11 +243,12 @@ if(flowData.w>.5&&mode.x>.5){
    vec2 off=xy-vec2(flash.y,arcData.z);
    float glow=exp(-length(off/vec2(236.,72.)));
    float bolt=0.;
+#ifdef SKY
    if(arcData.x>1.5&&xy.y>74.&&xy.y<328.){
     float line=off.x-.31*off.y+53.*(noise2(vec2(xy.y*.023,flash.y))-.5)+17.*(noise2(vec2(xy.y*.11,flash.y))-.5)+4.*(noise2(vec2(xy.y*.55,flash.y))-.5);
     bolt=(1.-smoothstep(0.,2.8,abs(line))+.5*exp(-abs(line)*.16))*smoothstep(74.,104.,xy.y)*(1.-smoothstep(257.,324.,xy.y));
    }
-   if(arcData.x>.5&&arcData.x<1.5&&xy.y<180.){
+   if(arcData.x>.5&&arcData.x<1.5&&xy.y<180.&&abs(off.x)<arcData.y*.5){
      float t=off.x/arcData.y+.5;
      float seed=arcData.w;
      float mid=16.*(noise2(vec2(t*6.,seed))-.5)+9.*(noise2(vec2(t*19.,seed))-.5)+4.*(noise2(vec2(t*56.,seed))-.5)+1.9*(noise2(vec2(t*143.,seed))-.5);
@@ -272,35 +266,57 @@ if(flowData.w>.5&&mode.x>.5){
      }
      bolt*=1.-texture(ridgeTex,xy/vec2(1536.,360.)).a;
    }
+#endif
    float glowDetail=.54+.48*noise2(xy/vec2(91.,42.)+arcData.w);
    result+=flash.x*vec3(.71,.81,1.)*(glow*glowDetail*(.70+.4*flash.z)+bolt+.052*flash.z);
   }
 }
 outColor=vec4(result,mix(a,1.,mode.x));
-}`)
-gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));gl.useProgram(p)
-const u=k=>gl.getUniformLocation(p,k),textures=['plate','maps','mask','shadow','trail','ridgeTex','skyAtlas','skyDiffuse','discLight'].map((k,i)=>{gl.uniform1i(u(k),i);return gl.createTexture()})
+#endif
+}`
+const samplers=['plate','maps','mask','shadow','trail','ridgeTex','skyAtlas','skyDiffuse','discLight'],textures=samplers.map(()=>gl.createTexture());
+function compilePass(name){
+ p=gl.createProgram();shader(gl.VERTEX_SHADER,vertex);
+ shader(gl.FRAGMENT_SHADER,fragment.replace('precision highp float;','#define '+name+' 1\nprecision highp float;'));
+ gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+ gl.useProgram(p);
+ samplers.forEach((s,i)=>gl.uniform1i(gl.getUniformLocation(p,s),i));
+ return {program:p,loc:new Map()};
+}
+const probePass=compilePass('PROBE'),skyPass=compilePass('SKY'),landPass=compilePass('LAND');
+const params=new Map(),u=name=>name;
+function set(type,name,...values){params.set(name,[type,values])}
+function bindPass(pass){
+ gl.useProgram(pass.program);
+ for(const [name,[method,values]] of params){
+  if(!pass.loc.has(name))pass.loc.set(name,gl.getUniformLocation(pass.program,name));
+  const loc=pass.loc.get(name);if(loc!==null)gl[method](loc,...values);
+ }
+}
 function tex(i,im){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,textures[i]);for(let k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im)}
 let well={x:780,y:669},man={x:1060,y:800},assets,prev=-1,drag,side=1,last
 function sprite(o,ctx){let i=by('s').selectedIndex,[x,y]=[[586,518],[878,518],[842,2],[294,810]][i];if(o===well)ctx.drawImage(assets[9],x,y,288,288,-144,-217,288,288);else ctx.drawImage(assets[10],0,322,81,161,-40,-148,81,161)}
 function scale(o){return (.31+(o.y-420)*.00104)*(o===well?1.18:1)}
 
 let cached='',paint;
-let drift=0,lastSky=0,depthMove=0,elapsed=0,weatherTime=0;
-const windLoc=u('windX'),flowLoc=u('flowData'),timeLoc=u('spanTime');
+let drift=0,lastSky=0,elapsed=0,weatherTime=0;
+let lastShade='';const windLoc=u('windX'),flowLoc=u('flowData'),timeLoc=u('spanTime');
 const probeTarget=gl.createFramebuffer(),probeLoc=u('probeLight');
 gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,textures[8]);
-gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,1,1);
+gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,W+1,1);
 gl.bindFramebuffer(gl.FRAMEBUFFER,probeTarget);
 gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,textures[8],0);
 if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Light target');
 gl.bindFramebuffer(gl.FRAMEBUFFER,null);
 function drawLitSky(){
  gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,textures[2]);
- gl.bindFramebuffer(gl.FRAMEBUFFER,probeTarget);gl.viewport(0,0,1,1);
- gl.uniform1i(probeLoc,1);gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,probeTarget);gl.viewport(0,0,W+1,1);
+ bindPass(probePass);gl.drawArrays(gl.TRIANGLES,0,3);
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);
- gl.bindTexture(gl.TEXTURE_2D,textures[8]);gl.uniform1i(probeLoc,0);gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.bindTexture(gl.TEXTURE_2D,textures[8]);gl.enable(gl.SCISSOR_TEST);
+ bindPass(landPass);gl.scissor(0,0,W,H-360);gl.drawArrays(gl.TRIANGLES,0,3);
+ bindPass(skyPass);gl.scissor(0,H-360,W,360);gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.disable(gl.SCISSOR_TEST);
 }
 const strikeLoc=u('flash'),arcLoc=u('arcData');
 let kindArc=0,arcSpan=200,arcHeight=50,arcSeed=1,previousGround=-9;
@@ -342,27 +358,34 @@ function lightning(){
   }
  }
  const age=elapsed-litAt;
- gl.uniform4f(arcLoc,kindArc,arcSpan,arcHeight,arcSeed);gl.uniform3f(strikeLoc,age<.85?(near?1:.49)*Math.exp(-age*5.7):0,boltX,+near)
+ set('uniform4f',arcLoc,kindArc,arcSpan,arcHeight,arcSeed);set('uniform3f',strikeLoc,age<.85?(near?1:.49)*Math.exp(-age*5.7):0,boltX,+near)
 }
 function forecast(){
  lightning();
  const dir=+by('dir').value,k=+by('kind').value,f=k?Math.min(1,weatherTime/24):0;
- gl.uniform1f(windLoc,drift);gl.uniform1f(timeLoc,elapsed);gl.uniform4f(flowLoc,dir,depthMove,f,k);
+ set('uniform1f',windLoc,drift);set('uniform1f',timeLoc,elapsed);set('uniform4f',flowLoc,dir,0,f,k);
  const label=!k?'Без осадков':f<.25?'Фронт на подходе':f<.64?'Осадки вдали':f<.84?'Первые '+(k===3?'снежинки':'капли'):['','Дождь','Гроза','Снегопад'][k];
  if(by('status').value!==label)by('status').value=label;
  if(Math.round(f*1000)!==+by('advance').value)by('advance').value=Math.round(f*1000);
  if(by('advance').disabled!==!k)by('advance').disabled=!k;
- const shade='brightness('+(1-.37*Math.min(1,Math.max(0,(f-.61)*5))).toFixed(2)+')';if(front.canvas.style.filter!==shade)front.canvas.style.filter=shade;
+ const shade='brightness('+(1-.37*Math.min(1,Math.max(0,(f-.61)*5))).toFixed(2)+')';if(lastShade!==shade){front.canvas.style.filter=shade;lastShade=shade}
 }
-function moveSky(ts){
+let redrawQueued=false;function requestDraw(){redrawQueued=true}
+let lastFence=null;function moveSky(ts){
  requestAnimationFrame(moveSky);
+ if(lastFence){
+  const progress=gl.clientWaitSync(lastFence,0,0);
+  if(progress===gl.TIMEOUT_EXPIRED)return;
+  gl.deleteSync(lastFence);lastFence=null;
+ }
  const dt=lastSky?Math.min(.15,(ts-lastSky)*.001):0;lastSky=ts;
- if(!on('wind')||!on('back')||document.hidden)return;
+ if(redrawQueued){redrawQueued=false;draw();lastFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);return}
+ if(!on('wind')||!on('back')||document.hidden||(+by('kind').value===0&&+by('cloud').value===0))return;
  const dir=+by('dir').value;
  elapsed+=dt;weatherTime+=dt;
- drift+=dt*(dir===0?20:dir===2?-20:2);
- if(Math.abs(dir)===1)depthMove+=dt*dir*8.5;
- forecast();drawLitSky()
+ drift+=dt*(dir===0?20:-20);
+
+ forecast();drawLitSky();lastFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
 }
 function draw(){forecast();
 
@@ -384,9 +407,9 @@ function draw(){forecast();
  tex(5,mt);
  tex(7,paint({xyz:[x,(210.82-syOrb)/322.26,v],angle:v,phase:[night,0,phase,warm],season:[+(i===0),+(i===2),+(i===3)],cast:0}));cached=key;
  }
- gl.uniform4f(u('orb'),768+x*679.68,syOrb,night,warm);gl.uniform1f(u('clouds'),cloud);gl.uniform1f(u('beam'),beam);by('density').value=by('cloud').value+'%';
+ set('uniform4f',u('orb'),768+x*679.68,syOrb,night,warm);set('uniform1f',u('clouds'),cloud);set('uniform1f',u('beam'),beam);by('density').value=by('cloud').value+'%';
  tex(3,cast.canvas);tex(4,path.canvas)
- gl.uniform3fv(u('tint'),tint);gl.uniform3fv(u('sun'),[x,.42-.29*Math.abs(x),v].map(k=>k/Math.hypot(x,.42-.29*Math.abs(x),v)));gl.uniform4f(u('mode'),+on('back'),+on('sh'),+on('rel'),+(i===3));gl.uniform1f(u('strength'),light);gl.uniform1f(u('phase'),phase);drawLitSky()
+ set('uniform3fv',u('tint'),tint);set('uniform3fv',u('sun'),[x,.42-.29*Math.abs(x),v].map(k=>k/Math.hypot(x,.42-.29*Math.abs(x),v)));set('uniform4f',u('mode'),+on('back'),+on('sh'),+on('rel'),+(i===3));set('uniform1f',u('strength'),light);set('uniform1f',u('phase'),phase);drawLitSky()
 }
 function step(x,y,angle){let r=scale({y}),a=side*7*r;side*=-1;path.save();path.translate(x-a*Math.sin(angle),y+a*Math.cos(angle)*.65);path.rotate(angle);path.scale(r*14,r*6);const g=path.createRadialGradient(0,0,.1,0,0,1);g.addColorStop(0,'#fff');g.addColorStop(.64,'#ffffffcd');g.addColorStop(1,'#ffffff00');path.fillStyle=g;path.fillRect(-1,-1,2,2);path.restore()}
 function coords(e){let r=front.canvas.getBoundingClientRect();return [(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]}
@@ -597,8 +620,8 @@ function tex(n,i,data){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE
 }
 
 const bins=[0,1,2,3,4].map(n=>"../ridge-light-v5/"+n+".bin");
-Promise.all(data.map(async url=>{let im=new Image();im.src=url;await im.decode();return im})).then(async a=>{paint=await setup();assets=a;for(let k of ['dawn','dusk'])by(k).onclick=()=>{let dt=Math.round(720*Math.acos(-Math.tan([0,.409105,0,-.409105][by('s').selectedIndex]))/Math.PI)-42;by('t').value=720+(k==='dawn'?-dt:dt);draw()};by('again').onclick=()=>{resetStorm();weatherTime=elapsed=drift=depthMove=0;by('wind').setAttribute('aria-pressed','true');draw()};
+Promise.all(data.map(async url=>{let im=new Image();im.src=url;await im.decode();return im})).then(async a=>{paint=await setup();assets=a;for(let k of ['dawn','dusk'])by(k).onclick=()=>{let dt=Math.round(720*Math.acos(-Math.tan([0,.409105,0,-.409105][by('s').selectedIndex]))/Math.PI)-42;by('t').value=720+(k==='dawn'?-dt:dt);draw()};by('again').onclick=()=>{resetStorm();weatherTime=elapsed=drift=0;by('wind').setAttribute('aria-pressed','true');draw()};
 for(let id of ['dir','kind'])by(id).onchange=()=>{if(+by('kind').value===2)unlock();resetStorm();weatherTime=0;draw()};
-by('advance').oninput=e=>{resetStorm();weatherTime=+e.target.value*.024;by('wind').setAttribute('aria-pressed','false');draw()};
-tex(2,a[8]);tex(6,a[11]);requestAnimationFrame(moveSky);for(let x=385;x<1055;x+=18)step(x,800+69*Math.sin((x-1060)/157),Math.atan(.44*Math.cos((x-1060)/157)));draw();by('tip').textContent='Ползунок фронта ставит сцену на паузу. «Ветер» продолжает движение.';for(let b of document.querySelectorAll('[aria-pressed]'))b.onclick=()=>{b.setAttribute('aria-pressed',!on(b.id));if(b.id==='audioBtn'&&on(b.id))unlock();if(!on(b.id)&&['wind','back','audioBtn'].includes(b.id))silence();draw()};for(let id of ['s','t','moon','cloud'])by(id).oninput=draw;by('night').onclick=()=>{by('t').value=0;draw()};by('noon').onclick=()=>{by('t').value=720;draw()};by('clear').onclick=()=>{path.clearRect(0,0,W,H);draw()}})
+by('advance').oninput=e=>{resetStorm();weatherTime=+e.target.value*.024;by('wind').setAttribute('aria-pressed','false');requestDraw()};
+tex(2,a[8]);tex(6,a[11]);requestAnimationFrame(moveSky);for(let x=385;x<1055;x+=18)step(x,800+69*Math.sin((x-1060)/157),Math.atan(.44*Math.cos((x-1060)/157)));draw();by('tip').textContent='Ползунок фронта ставит сцену на паузу. «Ветер» продолжает движение.';for(let b of document.querySelectorAll('[aria-pressed]'))b.onclick=()=>{b.setAttribute('aria-pressed',!on(b.id));if(b.id==='audioBtn'&&on(b.id))unlock();if(!on(b.id)&&['wind','back','audioBtn'].includes(b.id))silence();draw()};for(let id of ['s','t','moon','cloud'])by(id).oninput=requestDraw;by('night').onclick=()=>{by('t').value=0;draw()};by('noon').onclick=()=>{by('t').value=720;draw()};by('clear').onclick=()=>{path.clearRect(0,0,W,H);draw()}})
 .catch(e=>{by('tip').textContent=e.message;console.error(e)})</script>
