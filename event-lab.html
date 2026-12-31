@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.4"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="iskra-build-version" content="V105.5"><style id="chroniteMotionStyle">/* ISKRA_CHRONITE_TESSERACT_V1: 24 shared pre-baked cells, no 3D math or frame callbacks during play. */
 .chronite-motion{display:inline-block;width:64px;height:64px;flex:none;vertical-align:middle;background-image:url("chronite-frames.webp");background-repeat:no-repeat;background-size:600% 400%;background-position:0 0;animation:none;pointer-events:none}
 .chronite-store{display:block;width:clamp(64px,11vw,92px);height:clamp(64px,11vw,92px);margin:0 auto 2px}
 .chronite-reward{display:inline-block;vertical-align:middle;width:48px;height:48px;margin:0 4px 0 0}
@@ -33271,6 +33271,7 @@ const frontWood106=(()=>{
 
 // ISKRA_RIDGE_V5: relight only terrain. No normal/height map is ever displayed.
 const ridgeLightV6=(()=>{
+ let blendCanvas=null;
  let resident=[],worker=null,busy=false,error='',old=null,img=null,stamp=-1,queued='',last=-Infinity,frames=0,light=null;
  const drop=()=>{old?.close();img?.close();old=img=null;worker?.terminate();worker=null;resident=[];busy=false;queued='';last=-Infinity};
  function fail(msg){error=msg;drop()}
@@ -33315,7 +33316,13 @@ const ridgeLightV6=(()=>{
   }
   if(img){
    const alpha=ctx.globalAlpha;
-   if(old&&mix<1){ctx.drawImage(old,0,0,W,360*H/1024);ctx.globalAlpha=alpha*mix}
+   if(old&&mix<1){
+    // Interpolate premultiplied layers, not two successive source-over masks.
+    const c=blendCanvas??=Object.assign(document.createElement('canvas'),{width:1536,height:360}).getContext('2d');
+    c.globalCompositeOperation='copy';c.globalAlpha=1-mix;c.drawImage(old,0,0);
+    c.globalCompositeOperation='lighter';c.globalAlpha=mix;c.drawImage(img,0,0);
+    ctx.drawImage(c.canvas,0,0,W,360*H/1024);return
+   }
    else{old?.close();old=null;if(mix<1)ctx.globalAlpha=alpha*mix}
    ctx.drawImage(img,0,0,W,360*H/1024);ctx.globalAlpha=alpha
   }
@@ -49898,9 +49905,9 @@ function paintCelestialSky(){
   if(!v82DrawSkyStars())for(let j=0;j<68;j++)oval(38+j*149%320,3+j*29%69,.20*aspect,.24,'#eef5ff')
   ctx.restore()
  }
- if(s.c.world!==5&&sun.alpha>.005){
+ if(s.c.world!==5&&sun.alpha>.005&&!sunAfterVeil105(weatherMixAt())){
   const radius=27+4*seasonEase(clamp01((sun.y-20)/45))
-  ctx.save();ctx.globalAlpha=sun.alpha*veil*(1-.38*darkness);ctx.translate(sun.x,sun.y);ctx.scale(aspect,1)
+  ctx.save();ctx.globalAlpha=sun.alpha*cloudDisc105(sun,veil)*(1-.38*darkness);ctx.translate(sun.x,sun.y);ctx.scale(aspect,1)
   ctx.drawImage(goldenSunSprite(s.c.world===0?solarPhotosphere(at):null),-radius,-radius,2*radius,2*radius)
   ctx.restore()
  }
@@ -56987,6 +56994,54 @@ function skyToneTable(lit,tone){
   skyColorTable[j+3]=value*((.68+.32*edge)*(1-.16*lit))
  }
 }
+function reliefCloud105(a,w,h,look){
+ if(!look)return;
+ const [amount,scroll,sx,sy,gold,day]=look;
+ const bands=reliefCloud105.bands??=new Float32Array(w*2);
+ for(let i=0;i<w;i++){
+  const t=6.2831853*(i/1280-scroll);
+  bands[i]=.6*Math.cos(3*t)+.32*Math.sin(7*t+1.6)+.21*Math.cos(11*t-.6);
+  bands[i+w]=.27*Math.sin(5*t)+.21*Math.cos(8*t);
+ }
+ for(let y=0;y<h;y++){
+  const cross=Math.sin(y*.056)*.19;
+  for(let i=0,j=y*w*4+3;i<w;i++,j+=4){
+   if(!a[j])continue;
+   const f=Math.min(1,Math.max(0,.61+bands[i]+cross+bands[i+w]*(y/64-1)));
+   a[j]=Math.min(255,a[j]*(1+amount*(1.17*f*f*(3-2*f)-.89)))
+  }
+ }
+}
+function cloudEdge105(a,w,h,look){
+ if(!look||look[5]<.01)return;
+ const [amount,scroll,sx,sy,gold,day]=look;
+ for(let y=0;y<h;y++){
+  const dy=sy-y,yo=dy<0?-3:3;
+  for(let i=0,j=y*w*4;i<w;i++,j+=4){
+   if(!a[j+3])continue;
+   const dx=sx-i,dist=1/(1+(dx*dx+dy*dy)/28000);
+   const other=(y+yo<0||y+yo>=h||i<4||i>=w-4)?0:a[j+3+4*(w*yo+(dx<0?-4:4))];
+   const edge=Math.max(0,(a[j+3]-other)/120);
+   const glow=amount*day*(.12+Math.min(1,edge)*.88)*(.28+.72*dist);
+   a[j]+=glow*(46+104*gold);a[j+1]+=glow*(38+17*gold);a[j+2]+=glow*(22-96*gold)
+  }
+ }
+}
+function cloudLook105(flow){
+ if(epoch>1||s.c.world!==0)return null;
+ const v=weatherMixAt(),a=v[1]+.58*v[3]+.65*v[6]+.5*v[11];
+ if(a<.003||v[5]>.001)return null;
+ const now=clockNow(),sun=skyObjectPose(now).sun;
+ return [a,flow.scroll,2*sun.x,2*sun.y,seasonEase(clamp01((sun.y-20)/35)),sun.alpha]
+}
+function cloudDisc105(sun,veil){
+ if(epoch>1||s.c.world!==0||!skyRaster)return veil;
+ const v=weatherMixAt(),k=v[1]+.47*v[3]+.55*v[6]+.45*v[11];
+ if(k<.003||v[5]>.001)return veil;
+ let d=0;
+ for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)d+=skyAlphaForRay(sun.x+3*i*aspect,sun.y+3*j);
+ return veil+(1-seasonEase(clamp01((d/9-.035)/.76))-veil)*k
+}
 function paintSkyDensitySync(q,sky,blend,flow,lit,tone){
  const w=2*W,h=192
  if(!skyRaster||skyRaster.sky!==sky){
@@ -57030,12 +57085,13 @@ function paintSkyDensitySync(q,sky,blend,flow,lit,tone){
  }
  if(!visible)return
  skyToneTable(lit,tone)
+ const look=cloudLook105(flow);reliefCloud105(a,w,earthCloudFloor.left*2,look);
  const pixels=w*2*earthCloudFloor.left
  for(let k=0;k<pixels;k++){
   const v=a[k*4+3]
   if(v)words[k]=skyColorWords[v]
  }
- c.putImageData(frame,0,0);q.drawImage(cv,0,0,W,96)
+ cloudEdge105(a,w,earthCloudFloor.left*2,look);c.putImageData(frame,0,0);q.drawImage(cv,0,0,W,96)
 }
 // ISKRA_CLOUD_DENSITY_WORKER_V2. Identical cloud pixel recipe and dimensions.
 // A single latest-request bank keeps cloud animation asynchronous but bounded.
@@ -57049,6 +57105,8 @@ function cloudDensityDispose(){
 function cloudDensityStart(sky,sync){
  const z={sky,sync,worker:null,ready:false,busy:false,last:null,pending:null,requested:-Infinity,visible:true,serial:0,minimum:0}
  const code=`
+ ${reliefCloud105.toString()}
+ ${cloudEdge105.toString()}
  let P=null,cv=null,ctx=null,frame=null,words=null;
  const clamp01=x=>Math.min(1,Math.max(0,x)),seasonEase=x=>{x=clamp01(x);return x*x*(3-2*x)},wrap=(x,m)=>((x%m)+m)%m;
  const table=new Uint8ClampedArray(1024),colors=new Uint32Array(table.buffer);
@@ -57081,7 +57139,7 @@ function cloudDensityStart(sky,sync){
     }
    }
   }
-  palette(x.lit,x.tone);
+  reliefCloud105(a,w,P.limit,x.look);palette(x.lit,x.tone);
   // ISKRA_CLOUD_ALPHA_TRANSFER_V1: the bitmap already carries RGBA.
   // Only the final alpha values are sampled by the sun/moon ray tests.
   let buffer;
@@ -57093,7 +57151,7 @@ function cloudDensityStart(sky,sync){
    for(let k=0;k<w*P.limit;k++){const v=a[k*4+3];if(v)words[k]=colors[v]}
    buffer=a.slice().buffer;
   }
-  ctx.putImageData(frame,0,0);
+  cloudEdge105(a,w,P.limit,x.look);ctx.putImageData(frame,0,0);
   const bitmap=cv.transferToImageBitmap();
   self.postMessage({kind:'frame',serial:x.serial,bitmap,buffer,compact:x.compact,ms:performance.now()-begin},[bitmap,buffer]);
  }catch(err){self.postMessage({kind:'error',message:String(err)})}};
@@ -57142,7 +57200,7 @@ function paintSkyDensity(q,sky,blend,flow,lit,tone){
  z.visible=true;
  if(now-z.requested>=31){
   z.requested=now;if(z.pending)cloudDensityStats.dropped++;
-  z.pending={kind:'draw',serial:++z.serial,far:Array.from(blend.far),near:Array.from(blend.near),scroll:flow.scroll,nearScroll:flow.nearScroll,lit,tone,compact:epoch<=1};
+  z.pending={kind:'draw',look:cloudLook105(flow),serial:++z.serial,far:Array.from(blend.far),near:Array.from(blend.near),scroll:flow.scroll,nearScroll:flow.nearScroll,lit,tone,compact:epoch<=1};
   cloudDensitySend(z)
  }
  if(painted)return;
@@ -58234,10 +58292,22 @@ window.iskraV85WeatherWarm=()=>({queued:v85WeatherAhead.jobs.length,warmed:v85We
  q.globalAlpha=1;ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.imageSmoothingEnabled=false;ctx.drawImage(c,0,0,map.width,h);ctx.restore();
  v82RasterStats.weatherBatches++;v82RasterStats.weatherLayers+=strips.length;return true
 }
+function sunAfterVeil105(weights){
+ return s.c.world===0&&epoch<=1&&weights[5]<.001&&(weights[1]+weights[3])>.002
+}
 function weatherVeil(t){
  const weights=weatherMixAt(),night=clamp01(darkness)
  if(!v82WeatherVeils(weights,night))for(let w=0;w<weights.length;w++)if(weights[w]>.004&&(w!==2||s.c.world!==0))paintWeatherAtmosphere(t,w,night,weights[w])
  paintThunderMeadowFlash(ctx,t,weights,night)
+ if(sunAfterVeil105(weights)){
+  const at=clockNow(),sun=skyObjectPose(at).sun,sky=rainbowSkyPath();
+  if(sky&&sun.alpha>.005){
+   const radius=27+4*seasonEase(clamp01((sun.y-20)/45)),veil=skyWeatherVisibility();
+   ctx.save();ctx.clip(sky);ctx.globalAlpha=sun.alpha*cloudDisc105(sun,veil)*(1-.38*night);
+   ctx.translate(sun.x,sun.y);ctx.scale(aspect,1);
+   ctx.drawImage(goldenSunSprite(solarPhotosphere(at)),-radius,-radius,2*radius,2*radius);ctx.restore()
+  }
+ }
  paintMovingClouds(t,weights,night)
  paintDistantLightning(t,weights,night)
  paintOrdinaryFog(t,weights,night)
