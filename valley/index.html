@@ -78,9 +78,16 @@ vec2 swell114(vec2 q,float f){
  vec2 edge=smoothstep(vec2(.19),vec2(.5),abs(q));
  return q*(1.-vec2(.32,.43)*f*(1.-edge));
 }
+uniform float depthWind;
+vec2 viewPlane116(vec2 p,float rate){
+ float z=178./max(64.,264.-p.y);
+ return vec2((p.x-768.)*z,(z-1.)*280.+depthWind*rate);
+}
 float deck(vec2 p,float width,float height,float centre,float speed,float tile){
  // Scale and offset are properties of a moving cell, never screen coordinates.
- float x=(p.x-windX*speed)/width+tile*.137;
+ bool towards=flowData.x==1.;
+ vec2 plane116=towards?viewPlane116(p,speed*.54):vec2(p.x-windX*speed,p.y);
+ float x=plane116.x/width+tile*.137;
  float growth=formation114(p);float origin=floor(x/.54+.5);
  float sum=0.;
  for(int i=-cellRadius;i<=cellRadius;i++){
@@ -94,6 +101,9 @@ float deck(vec2 p,float width,float height,float centre,float speed,float tile){
    float scaleY=.62+.43*u+.29*v;
    float lift=(v-.5)*height*.28;
    float h=.5+(p.y-centre+lift)/(height*scaleY);
+   if(towards){
+     h=fract(.5+(plane116.y+86.-centre+lift)/(height*scaleY)+jitter*.62);
+   }
    float flip=mod(id+tile,2.)<1.?1.:-1.;
    float variant=tile;
    if(tile==3.&&v>.68)variant=7.;
@@ -118,6 +128,7 @@ float deck(vec2 p,float width,float height,float centre,float speed,float tile){
      mass=mix(mass,.73*advected+.27*back,min(.25,amount*1.42));
      mass*=clamp(1.+amount*(.57*(f-g)+.19*spin),.55,1.58);
    }
+   if(towards)mass*=smoothstep(0.,.115,min(h,1.-h));
    sum+=mass*(.62+.37*jitter);
  }
  return sum;
@@ -126,11 +137,9 @@ float weatherField(vec2 p){
  return .26+.61*deck(p,663.,310.,82.,1.,3.);
 }
 
-// Horizontal parallax only. Each bank keeps its own altitude and scale.
-uniform float depthWind;
+
 float perspectiveBank(vec2 p,float rate,float offset,float tile){
- float z=178./max(64.,264.-p.y);
- vec2 plane=vec2((p.x-768.)*z-windX*.12, (z-1.)*280.+depthWind*rate);
+ vec2 plane=viewPlane116(p,rate);
  plane+=vec2(offset,offset*.47);
  vec2 grid=plane/vec2(462.,154.);
  vec2 cell=floor(grid);
@@ -192,8 +201,8 @@ float cloudBand(float y){return 1.-smoothstep(129.,cloudLimit,y);}
 float lowOpacity(vec2 xy,float coverF,out float billowLow){
    float lowStrength=max(smoothstep(.22,.96,clouds),coverF);
    bool toward=flowData.x==1.;
-   float trailLow=deck(xy,toward?545.:351.,toward?121.:135.,toward?137.:126.,toward?1.61:.41,2.);
-   billowLow=deck(xy+vec2(91.,8.),toward?357.:561.,toward?148.:193.,toward?153.:92.,toward?2.05:.97,3.);
+   float trailLow=toward?perspectiveBank(xy,.61,1024.,2.):deck(xy,351.,135.,126.,.41,2.);
+   billowLow=toward?perspectiveBank(xy,.83,1396.,3.):deck(xy+vec2(91.,8.),561.,193.,92.,.97,3.);
    float dense=smoothstep(.57,.94,max(clouds,coverF));
    float mass=.54*trailLow+.85*billowLow;
    float fringe=smoothstep(18.,80.,xy.y)*cloudBand(xy.y);
@@ -361,7 +370,7 @@ if(xy.y<360. && mode.x>.5){
  if(xy.y<cloudLimit && clouds>0. && mt.a<1.){
    float mass=column(xy);
    float trans=exp(-mass*(2.5+clouds*2.7));
-   vec2 broad=vec2(xy.x-windX,xy.y)/vec2(240.,128.);
+   vec2 broad=(flowData.x==1.?viewPlane116(xy,.52):vec2(xy.x-windX,xy.y))/vec2(240.,128.);
    float shapeN=.7*noise2(broad)+.3*noise2(broad*2.15);
    vec3 norm=normalize(vec3(-dFdx(shapeN)*45.,dFdy(shapeN)*45.,1.));
    float rim=max(0.,dot(norm,normalize(vec3(-q,3.))));rim=mix(rim,.15,amber*.6);
